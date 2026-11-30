@@ -10,8 +10,8 @@ agy plugin install https://github.com/wildcrane-ai/wildcrane/tree/antigravity-pl
 Run `/wildcrane` to open local settings. Tell AGy what you want to build to save a goal you can start on the web, or ask it to find a task. The plugin uses your existing WildCrane login and folder bindings.
 用 `/wildcrane` 打开本机设置。和 AGy 讨论要做的事，在网页启动保存的目标，也可以请 AGy 查找任务。插件沿用 WildCrane 登录和项目目录绑定。
 
-On first use the launcher reuses or downloads WildCrane Runner 0.6.107 or later. Runner updates automatically.
-首次使用时，启动器复用或下载 WildCrane Runner 0.6.107 或更高版本。Runner 会自动更新。
+On first use the launcher reuses or downloads WildCrane Runner. Runner updates automatically.
+首次使用时，启动器复用或下载 WildCrane Runner。Runner 会自动更新。
 
 Uninstalling keeps your WildCrane account, project bindings, goals and tasks.
 卸载后保留 WildCrane 账号、项目绑定、目标和任务。
