@@ -13,12 +13,11 @@ on first start, and the Runner updates itself.
   the web: Codex never starts a task.
 - **Settings**: `$wildcrane` opens this computer's settings in the browser — sign-in, project
   folders and AI tools.
-- **Ask Codex**: to sign in, to add this folder as a new or existing project, or for your projects, recent
-  discussions and agent connections.
+- **Tasks**: ask Codex to look up or manage tasks with `akb`.
 - **Updates**: when a newer plugin is released, Codex mentions it the first time you ask for your
-  WildCrane status in a conversation. An install from an unzipped folder is told how to switch.
+  WildCrane status in a conversation.
 - **`akb`**: when none is installed, Codex is told the full path of the Runner's, which finds the
-  board of a folder added to a project. Not on Windows.
+  board of a folder added to a project. The plugin provides both shell and CMD shims on Windows.
 - **Approvals**: Codex asks before each WildCrane tool call unless you approve it for the session.
 
 ## Install
@@ -56,4 +55,4 @@ plugins/codex/server/bin/wildcrane codex </dev/null && echo started
 
 ## 运行电脑设置
 
-要求 Codex“打开 WildCrane 设置”，通过 `wildcrane_open_settings({ path?, project? })` 打开共用页面。参数仅预填上下文，不授予目录权限。原有 `wildcrane_sign_in` 和 `wildcrane_add_folder` 保持兼容；新配置优先在设置页完成。
+要求 Codex“打开 WildCrane 设置”，通过 `wildcrane_open_settings({ path?, project? })` 打开共用页面。参数仅预填上下文，不授予目录权限。
