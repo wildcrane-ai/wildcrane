@@ -16,7 +16,8 @@ const gate = (n: number) => path.join(runnerHome(), `gate-${n}`)
 const calls = () => fs.existsSync(process.env.FAKE_AKB_LOG!)
   ? fs.readFileSync(process.env.FAKE_AKB_LOG!, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line) as string[])
   : []
-const commands = (verb: string) => calls().filter((c) => c[0] === 'raw' && (verb === 'preview' ? c[1] === 'previews' && c[2] === 'designer' : c[1] === 'card' && c[2] === verb))
+const commands = (verb: string) => calls().filter((c) => verb === 'preview'
+  ? c.slice(0, 3).join(' ') === 'raw previews designer' : c[0] === 'task' && c[1] === verb)
 const launch = () => {
   host = spawn(process.execPath, [entry], { env: process.env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] })
   host.stderr!.on('data', (s) => { log += s })

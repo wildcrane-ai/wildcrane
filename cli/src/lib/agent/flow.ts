@@ -1,3 +1,4 @@
+import { isCodingStudio } from '../shared/board-files'
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -165,10 +166,7 @@ function approvedField(delivery: DeliveryRecord | undefined): string[] {
   const lead =
     delivery.cardId === null
       ? ['build exactly this — it is the whole of what was asked for, and there is no card:']
-      : [
-          'build THIS, not the card file as it reads now — it is the card as it was approved when',
-          'the delivery started, and the file may have moved on since:',
-        ]
+      : ['build against the current approved requirements saved for this delivery:']
   return [
     ...field('delivery', `${delivery.deliveryId} — you are working inside it`),
     ...field(
@@ -184,12 +182,12 @@ function approvedField(delivery: DeliveryRecord | undefined): string[] {
 
 // The code a delivery has built so far. A small patch is printed in full; a large one gets
 // every changed file and its line counts so the run can open only what it needs.
-function workspaceField(delivery: DeliveryRecord | undefined): string[] {
+function workspaceField(delivery: DeliveryRecord | undefined, includeLanding: boolean): string[] {
   return field('workspace', [
     `authorized project: ${REPO_ROOT}; board: ${boardCommand()}.`,
     ...(delivery ? [
       `delivery ${delivery.deliveryId}; target branch: ${delivery.targetBranch ?? 'inspect the project'}.`,
-      `existing context: ${JSON.stringify({ worktree: delivery.worktree, branch: delivery.branch, base: delivery.base, landing: delivery.landing, completions: delivery.completions })}`,
+      `existing context: ${JSON.stringify({ worktree: delivery.worktree, branch: delivery.branch, base: delivery.base, ...(includeLanding ? { landing: delivery.landing, completions: delivery.completions } : {}) })}`,
       'Inspect existing files, commits, staged changes and unfinished Git operations before continuing. Use `git worktree list --porcelain` to find existing checkouts. Preserve completed work.',
     ] : []),
   ])
@@ -200,14 +198,10 @@ function answeringField(delivery: DeliveryRecord, self: string): string[] {
   const say = (flag: string) => `  ${self} delivery answered ${delivery.deliveryId} ${flag}`
   return [
     ...field('delivery', [
-      `${delivery.deliveryId} is already building this card, from the copy below — frozen when it started.`,
-      `once your answers are on the card, say what they did to it:`,
-      `${say('--unchanged "<why>"')} — it carries on`,
-      `${say('--changed "<why>"')} — the board ends it and builds the card as it then reads`,
-      `judge the MEANING, not the words. Confirming an option that is already built, writing down a decision`,
-      `the card already carries and tidying prose are all --unchanged. Adding, dropping or changing a`,
-      `requirement is --changed — and so is confirming an implementation that contradicts the copy below,`,
-      `however finished it is.`,
+      `${delivery.deliveryId} is building the approved requirements below.`,
+      'Save the applied answers on the card and follow `akb guide resolve` to record one conclusion:',
+      `${say('--unchanged "<why>"')}`,
+      `${say('--changed "<why>"')}`,
     ]),
     ...field(
       'approved',
@@ -283,7 +277,7 @@ interface Flow {
 
 /** Guides supplied upfront, general rules before the action's own flow. */
 const GUIDES_FOR: Record<StartableAction, string[]> = {
-  implement: ['board', 'archive', 'implement'],
+  implement: ['implement'],
   sub: [],
   // One planning session (#1203): the page that plans, and the two it writes the card by.
   clarify: ['refine', 'writing', 'update-questions'],
@@ -334,6 +328,8 @@ function buildFlow(req: AgentRequest, program: string): Flow {
   const facts: string[] = []
   const close: string[] = []
   const next: string[] = []
+  const phase = deliveryPhase()
+  const implementOnly = phase === 'implement' || !phase && isCodingStudio(req.studio)
   const card = req.id !== undefined ? readCard(req.id, req.action === 'reflect' ? 'archive' : 'board') : null
 
   // Every card action opens the same way: where the card is, and what it says about itself.
@@ -344,7 +340,7 @@ function buildFlow(req: AgentRequest, program: string): Flow {
   switch (req.action) {
     case 'implement': {
       facts.push(...approvedField(delivery))
-      facts.push(...workspaceField(delivery))
+      facts.push(...workspaceField(delivery, !implementOnly))
       // A build with no card (#428): the typed sentence is the whole requirement, so there
       // is no plan to work through, nothing on the board to tick and no memory line to
       // write — the flow says so rather than leaving the reader to look for a card.
@@ -352,7 +348,7 @@ function buildFlow(req: AgentRequest, program: string): Flow {
         close.push(
           ...committingClose(delivery),
           'build exactly the sentence above and nothing more — no card was written, so nothing else records what this was for',
-          'write no card, tick nothing, raise no question, and archive nothing: this build leaves a delivery and a commit, and that is all',
+          'Write no card or checklist. Commit the verified changes when using Git.',
         )
         break
       }
@@ -363,7 +359,6 @@ function buildFlow(req: AgentRequest, program: string): Flow {
       if (settled) facts.push(...notesField(card))
       facts.push(...stepsField(card))
       if (card.meta.questions.length) facts.push(...questionsField(card.meta))
-      const phase = deliveryPhase()
       if (phase === 'land') {
         close.push(
           'Follow the current Studio Land instructions. Verify existing results before applying pending changes.',
@@ -377,8 +372,8 @@ function buildFlow(req: AgentRequest, program: string): Flow {
           ? ['honour the notes above as requirements — they are decisions already settled on this card, and nothing here reopens them']
           : []),
         'tick each box in ## Todo as you finish it — they are the record of what was built',
-        phase === 'implement'
-          ? 'Save and verify the implementation in the delivery workspace. Commit Git changes there. Leave merge, application and archive to Land.'
+        implementOnly
+          ? 'Save and verify the implementation in the delivery workspace. Commit Git changes there.'
           : `Record the outcome and verification, then run ${self} task archive ${req.id}.`,
       )
       if (card.meta.questions.length) {
@@ -404,7 +399,7 @@ function buildFlow(req: AgentRequest, program: string): Flow {
         facts.push(...notesField(card!))
         close.push(
           'record the effect with one of the delivery answer commands above before closing the questions',
-          'do not run `refine` while a delivery is in flight — even if requirements changed, the build carries on in execution once all questions are dropped',
+          'Once all questions are closed, continue with implementation in the same delivery.',
         )
       } else {
         close.push('once no question is left, refine the card as `akb guide refine` says; if any question remains open, leave it waiting')
@@ -493,7 +488,9 @@ function buildFlow(req: AgentRequest, program: string): Flow {
     }
   }
 
-  return { lead: leadLine(req, program), facts, guides: guidesFor(req), close, next }
+  return { lead: leadLine(req, program), facts, guides: req.action === 'implement' && phase === 'land' ? ['archive']
+    : req.action === 'implement' && !implementOnly && card ? ['board', 'archive', 'implement']
+    : guidesFor(req), close, next }
 }
 
 // One word a POSIX shell hands back unchanged, on one line: `'…'`, or `$'…'` when it holds a

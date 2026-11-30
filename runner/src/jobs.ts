@@ -1,6 +1,6 @@
 import { readPin, readRuntimeContext, readStudioSession, saveRuntimeContext, saveStudioSession, STUDIO_SNAPSHOT_ENV } from '../../cli/src/lib/agent/cloud-studios'
 import { reviewAllows, reviewAuthorization } from '../../cli/src/lib/shared/review-plan'
-import { reviewBoundary, taskReviewBoundary } from '../../cli/src/lib/shared/review-plan'
+import { taskReviewBoundary } from '../../cli/src/lib/shared/review-plan'
 import { createHash, randomUUID } from 'node:crypto'
 import { ownCost } from '../../cli/src/lib/agent/own-cost'
 import { attachmentPaths } from '../../cli/src/lib/agent/pictures'
@@ -10,7 +10,7 @@ import { createIdleWatchdog, IDLE_FAILURE } from '../../cli/src/lib/agent/idle'
 import { clipDetail, clipSummary, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, mergeRetryHistory, pauseLine, planRetry, recoveryPrompt, retryBudget, retryContinuePrompt, retryRecord, syncRepairPrompt, waitForRetry, type ExecutionFailure, type FailureDetail, type RetryPause, type RetryRecord, type RetryRuntime, type SessionAction } from '../../cli/src/lib/agent/retry'
 import { ExecutionError, executionFailure } from '../../cli/src/lib/agent/wire/failures'
 import { contextUpdate, reviewBlock, reviewFingerprint, taskCardBlock, type ContextBlock, type SentContext } from '../../cli/src/lib/agent/runtime-context'
-import { taskContextBlocks, taskStudioContext, taskStudioComponents, taskStudio } from './task-folder'
+import { taskContextBlocks } from './task-folder'
 import { connectionIdentity, endConnection } from '../../cli/src/lib/agent/connection-process'
 import { conversationProgress } from './conversation-progress'
 import { readSession } from '../../cli/src/lib/cloud/session'
@@ -31,7 +31,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { contextLimit, refreshCatalog } from '../../cli/src/lib/agent/catalog'
-import { confirmLandArchive, protectLandArchive, pullChanges, syncedArchive, withBoard, taskAssetsSynced } from './task-folder'
+import { confirmLandArchive, protectLandArchive, pullChanges, syncedArchive, taskAssetsSynced } from './task-folder'
 import { akbEnv, type Akb } from './akb'
 import { currentAkb } from './akb-version'
 import { turnSubmitted } from '../../cli/src/lib/agent/wire/events'
@@ -44,7 +44,6 @@ import { hold } from './cache'
 import { allowedProjects } from './folders'
 import { readGoals, writeGoals } from './goals'
 import { replySpent, checkpointEvent, checkpointRecovery, clearCheckpoint, readCheckpoint, recoveryBlocked, retryFileOf, saveCheckpoint, stopReply, isReply, replyRecovery, replayable, usesBoardRun, type Checkpoint } from './recovery'
-import { noteLandArchive, queueDeliveryCleanup } from './delivery-cleanup'
 import { runnerHome } from './home'
 import { logChildOutput } from './runner-log'
 import { landArchiveRefusal, landLeaseLost, resumeArchive, retryableSync, staleArchiveReceipt, syncBackoff, syncRefusal, syncStopped, writeBlock, type SyncStep, type Sync } from './sync-retry'
@@ -975,8 +974,6 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     if (sent.ok && sent.value) {
       if (outcome === 'done' && checkpoint.reviewMarks) markReviewed(checkpoint.reviewMarks)
       if (archive && ws) {
-        noteLandArchive(ws.cwd, job, report)
-        queueDeliveryCleanup(ws.cwd)
         await confirmLandArchive(ws, id)
       }
       if (outcome !== 'failed' || !report?.recovery && (!job.task || !report?.failure?.safeToRetry)) clearCheckpoint(id)
@@ -1461,10 +1458,9 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
         let images: string[] | undefined
         let discussionImages: DiscussionImages | undefined
         let requiredImages = attachments.files
-        const canonical = deps.akb.canonicalCommands === true
         const previous = ws?.cloudTask && resume ? readRuntimeContext(ws.cloudTask, job.runtime, resume) : undefined
         const action = job.chat ? 'chat' : job.stage === 'plan' ? 'refine' : 'implement'
-        const blocks = ws && !job.agent ? taskContextBlocks(ws, action, canonical) : []
+        const blocks = ws && !job.agent ? taskContextBlocks(ws, action) : []
         sessionContext = undefined
         if (replyInput) {
           const continuing = directRecovery === 'resume' && !replayable(checkpoint)
@@ -1507,17 +1503,13 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
           const needsTranscript = !resume || recoveringTurn && replayable(checkpoint) && !previous?.transcript
           const transcript = file && needsTranscript ? `This task came out of a discussion. Read it for what the card leaves out: ${file}` : ''
           const review = job.taskReview
-          const previews = !canonical && ws && !job.agent && review?.preview_definitions?.length ? taskStudio(ws)?.def.previews : undefined
           const reviewOptions = { phase: job.flow?.phase ?? job.sessionKind ?? undefined }
-          const boundary = review ? (canonical ? taskReviewBoundary(review, undefined, reviewOptions)
-            : reviewBoundary(review, undefined, previews, reviewOptions)) : ''
+          const boundary = review ? taskReviewBoundary(review, undefined, reviewOptions) : ''
           const direct: ContextBlock[] = [
             ...(ws && !job.agent ? [taskCardBlock(cardFile(ws)), ...blocks] : []),
             reviewBlock(boundary, review && reviewFingerprint(review), previous),
-            ['inline-studio', ws && !job.agent && !canonical ? taskStudioContext(ws, { docs: false, canonicalCommands: false, config: false }) : ''],
             ['transcript', transcript],
           ]
-          if (ws && !job.agent && !canonical && !job.resume) direct.push(['components', taskStudioComponents(false)])
           const update = contextUpdate(previous, direct)
           sessionContext = ws && !job.agent ? update.sent : undefined
           const previewIssues = ws && !job.agent ? undrawnPreviews(ws) : []

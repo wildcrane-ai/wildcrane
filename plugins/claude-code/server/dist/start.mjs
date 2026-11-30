@@ -1,4 +1,4 @@
-// wildcrane-runner 0.6.136 — built by runner/scripts/build.mjs. Do not edit.
+// wildcrane-runner 0.6.137 — built by runner/scripts/build.mjs. Do not edit.
 import { createRequire as __ai4kanbanRequire } from 'node:module'
 const require = __ai4kanbanRequire(import.meta.url)
 var __create = Object.create;
@@ -26939,7 +26939,7 @@ var VERSION, AKB_VERSION, AKB_CONTRACT, EXIT_REFUSED, EXIT_OUTDATED, EXIT_UPDATE
 var init_protocol = __esm({
   "src/protocol.ts"() {
     "use strict";
-    VERSION = true ? "0.6.136" : "0.0.0";
+    VERSION = true ? "0.6.137" : "0.0.0";
     AKB_VERSION = true ? "0.11.117" : "0.0.0";
     AKB_CONTRACT = true ? 46 : 0;
     EXIT_REFUSED = 10;
@@ -27120,7 +27120,7 @@ function meets(version, comparator) {
     }
   }
 }
-var PACKAGE, OFFICIAL_REGISTRY, TIMEOUT_MS, versionsDir, legacyVersionsDir, versionDir, entryOf, RUNNER, testRegistryOverride, cachedKeys, install2, parse;
+var PACKAGE, OFFICIAL_REGISTRY, TIMEOUT_MS, versionsDir, versionDir, entryOf, RUNNER, testRegistryOverride, cachedKeys, install2, parse;
 var init_update = __esm({
   "src/update.ts"() {
     "use strict";
@@ -27129,7 +27129,6 @@ var init_update = __esm({
     OFFICIAL_REGISTRY = "https://registry.npmjs.org";
     TIMEOUT_MS = 6e4;
     versionsDir = () => path3.join(runnerHome(), "bin", "runner");
-    legacyVersionsDir = () => path3.join(runnerHome(), "runner");
     versionDir = (version) => path3.join(versionsDir(), version);
     entryOf = (dir) => path3.join(dir, "dist", "runner.mjs");
     RUNNER = { name: PACKAGE, dirOf: versionDir, entryOf };
@@ -42669,13 +42668,6 @@ var init_board_conflicts = __esm({
   }
 });
 
-// ../cli/src/lib/agent/delivery-cleanup-receipt.ts
-var init_delivery_cleanup_receipt = __esm({
-  "../cli/src/lib/agent/delivery-cleanup-receipt.ts"() {
-    "use strict";
-  }
-});
-
 // ../cli/src/lib/agent/argv.ts
 function splitCommand(command) {
   const argv = [];
@@ -48462,7 +48454,6 @@ var init_opencode = __esm({
       label: "OpenCode",
       icon: "/agents/opencode.svg",
       command: "opencode acp",
-      formerCommands: ["opencode run --format json"],
       // Nothing, ever: what a harness returns here is appended after `acp`, which rejects it.
       extraArgs() {
         return [];
@@ -48824,7 +48815,6 @@ var init_cache = __esm({
     "use strict";
     init_board_conflicts();
     init_cloud_studios();
-    init_delivery_cleanup_receipt();
     init_session();
     init_project();
     init_api();
@@ -49196,7 +49186,7 @@ async function findUpdate(own, current2, source2, online = false) {
   logRunner("launcher", "update_ready", { version, source: source2, stage: "download" });
   return { version, entry, target: latest };
 }
-async function pluginEntry(min, source2, bundled) {
+async function pluginEntry(source2, bundled) {
   if (process.env.WILDCRANE_RUNNER_DIR) return pluginOf(process.env.WILDCRANE_RUNNER_DIR);
   const { verified, retry: retry2 } = readState();
   let names = [];
@@ -49204,13 +49194,13 @@ async function pluginEntry(min, source2, bundled) {
     names = fs24.readdirSync(versionsDir());
   } catch {
   }
-  const installed = names.filter((v) => isVersion(v) && (!min || compare(v, min) >= 0) && fs24.existsSync(pluginOf(versionDir(v)))).sort((a, b) => a === verified ? -1 : b === verified ? 1 : compare(b, a)).filter((v) => retry2?.version !== v || retry2.after <= Date.now());
+  const installed = names.filter((v) => isVersion(v) && fs24.existsSync(pluginOf(versionDir(v)))).sort((a, b) => a === verified ? -1 : b === verified ? 1 : compare(b, a)).filter((v) => retry2?.version !== v || retry2.after <= Date.now());
   const current2 = installed.find((v) => !bundled || compare(v, bundled) >= 0);
   if (current2) return pluginOf(versionDir(current2));
   const target = await askTarget(machineId());
   const offered = target && (!bundled || compare(target.version, bundled) >= 0) && !cooling(target.version) ? target.version : void 0;
   for (const version of /* @__PURE__ */ new Set([offered, bundled])) {
-    if (!version || min && compare(version, min) < 0) continue;
+    if (!version) continue;
     const got = await install2(version);
     if (!got.ok) {
       logRunner("launcher", "update_failed", { version, source: source2, stage: "download", code: got.why });
@@ -49298,7 +49288,6 @@ function runOnce(own, candidate, options, trial) {
         connected = true;
         logRunner("launcher", "connected", fields2);
         if (timer) clearTimeout(timer);
-        if (cached2(candidate)) fs24.rmSync(legacyVersionsDir(), { recursive: true, force: true });
         verify(candidate);
         if (trial) status(t.updated(candidate.version));
       }
@@ -49417,11 +49406,10 @@ var { useRunnerHome: useRunnerHome2 } = await Promise.resolve().then(() => (init
 var { pluginEntry: pluginEntry2 } = await Promise.resolve().then(() => (init_launcher(), launcher_exports));
 var { VERSION: VERSION3 } = await Promise.resolve().then(() => (init_protocol(), protocol_exports));
 var { errno: errno2, logRunner: logRunner2, logRunnerOutput: logRunnerOutput2 } = await Promise.resolve().then(() => (init_runner_log(), runner_log_exports));
-var FIRST = { kimi: "0.6.35", grok: "0.6.53", opencode: "0.6.55", antigravity: "0.6.107" };
 useRunnerHome2();
 var source = process.argv[2] ?? "claude-code";
 try {
-  const entry = await pluginEntry2(FIRST[source], source, VERSION3);
+  const entry = await pluginEntry2(source, VERSION3);
   if (entry) await import(pathToFileURL(entry).href);
   else {
     logRunner2("launcher", "startup_failed", { source, stage: "plugin_entry", code: "unavailable" });

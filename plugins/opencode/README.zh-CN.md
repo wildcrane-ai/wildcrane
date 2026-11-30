@@ -1,6 +1,6 @@
 # OpenCode 的 WildCrane 插件
 
-在 OpenCode 讨论目标，到 WildCrane 网页审阅、启动；也能查询、创建和管理任务。沿用已有登录、项目与计费。需要 OpenCode 2.2.7+、Node.js 22+、Runner 0.6.55+；首次使用自动下载 Runner。
+在 OpenCode 讨论目标，到 WildCrane 网页审阅、启动；也能查询、创建和管理任务。沿用已有登录、项目与计费。需要 OpenCode 2.2.7+ 和 Node.js 22+。首次使用时自动下载 Runner。
 
 ## 安装
 
@@ -8,7 +8,7 @@
 npx --yes wildcrane-opencode@latest install
 ```
 
-安装器先下载 WildCrane，再修改全局 `opencode.json(c)` 中的本插件条目。保留其他插件、注释、instructions、权限和用户技能。无需配置 MCP 或复制技能。插件注册六个原生工具，以及 `wildcrane-discuss-goal`、`wildcrane-tasks`、`wildcrane`（设置）三个技能；同名用户技能优先。
+安装器先下载 WildCrane，再修改全局 `opencode.json(c)` 中的本插件条目。保留其他插件、注释、instructions、权限和用户技能。无需配置 MCP 或复制技能。插件注册三个原生工具，以及 `wildcrane-discuss-goal`、`wildcrane-tasks`、`wildcrane`（设置）三个技能；同名用户技能优先。
 
 让 OpenCode 打开 WildCrane 设置，即可登录、添加项目。讨论工作只保存目标，用户从网页开始；明确要求新建任务时会实际创建任务。插件只传工具参数及会话身份，不上传整段对话。
 

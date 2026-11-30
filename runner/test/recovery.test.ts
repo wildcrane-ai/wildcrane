@@ -162,9 +162,9 @@ test('a resumed revision stays in the refine slot when the card has a delivery (
     assert.equal(end.ok, true, !end.ok ? end.reason : '')
     assert.equal(end.ok && end.report.deliveryCompleted, undefined)
     assert.equal(end.ok && end.report.session, 'refine-947')
-    const verbs = ctx.calls().map((a) => a.slice(0, 3).join(' '))
-    assert.ok(!verbs.some(verb => verb.startsWith('raw delivery ')))
-    assert.ok(verbs.includes('raw card revise'))
+    const verbs = ctx.calls().map((a) => a.slice(0, 2).join(' '))
+    assert.ok(!verbs.includes('raw delivery'))
+    assert.ok(verbs.includes('task revise'))
   } finally { ctx.cleanup() }
 })
 
@@ -210,9 +210,9 @@ test('running delivery attaches via run log without calling run stop (#966)', as
     const end = await runFlow(ctx.job, ctx.ws, ctx.deps, ctx.io)
     assert.equal(end.ok, true, !end.ok ? end.reason : '')
     assert.equal(end.ok && end.report.deliveryId, 'd_live')
-    const verbs = ctx.calls().map((a) => a.slice(0, 3).join(' '))
-    assert.ok(verbs.includes('raw run log'))
-    assert.ok(!verbs.includes('raw run stop'))
+    const verbs = ctx.calls().map((a) => a.slice(0, 2).join(' '))
+    assert.ok(verbs.includes('run log'))
+    assert.ok(!verbs.includes('run stop'))
   } finally { ctx.cleanup() }
 })
 
@@ -226,9 +226,9 @@ test('completed delivery reports deliveryId and landing without starting an agen
     assert.equal(end.ok && end.report.deliveryCompleted, true)
     assert.equal(end.ok && end.report.deliveryId, 'd_done')
     assert.deepEqual(end.ok && end.report.landing, { commit: 'c'.repeat(40), branch: 'main' })
-    const verbs = ctx.calls().map((a) => a.slice(0, 3).join(' '))
-    assert.ok(!verbs.includes('raw card implement'))
-    assert.ok(!verbs.includes('raw card revise'))
+    const verbs = ctx.calls().map((a) => a.slice(0, 2).join(' '))
+    assert.ok(!verbs.includes('task implement'))
+    assert.ok(!verbs.includes('task revise'))
   } finally { ctx.cleanup() }
 })
 
@@ -270,7 +270,7 @@ test('failed delivery reconciliation preserves its cause and skips delivery exec
     assert.equal(end.ok, false)
     assert.equal(!end.ok && end.reason, 'secret internal lock error')
     assert.equal(!end.ok && end.failure?.code, 'task_recovery_unverified')
-    assert.equal(ctx.calls().filter((a) => a.slice(0, 3).join(' ') === 'raw delivery reconcile').length, 1)
+    assert.equal(ctx.calls().filter((a) => a.slice(0, 2).join(' ') === 'delivery reconcile').length, 1)
     assert.match(ctx.logs.join(''), /d_bad/)
     assert.match(ctx.logs.join(''), /secret internal lock error/)
   } finally { ctx.cleanup() }
@@ -314,7 +314,7 @@ test('a legacy #1247 run under #1246 blocks exit proof without taking ownership 
     assert.equal((await flowRunEvidence(ctx.ws, ctx.job, ctx.deps)).stopped, false)
     assert.equal(await taskSessionMatches(ctx.ws, ctx.deps, 'other-agent'), false)
     assert.equal(await stopFlowRuns(ctx.ws, ctx.job, ctx.deps), true)
-    assert.deepEqual(ctx.calls().filter(c => c.slice(0, 3).join(' ') === 'raw run stop').map(c => c[3]), ['stray'])
+    assert.deepEqual(ctx.calls().filter(c => c.slice(0, 2).join(' ') === 'run stop').map(c => c[2]), ['stray'])
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).find((r: { sessionId: string }) => r.sessionId === 'independent').status, 'running')
     if (process.platform !== 'win32') {
       const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
@@ -464,7 +464,7 @@ test('re-verifies real Codex stop state on #1258/#1263 manual resume, chained re
     assert.equal(resumed.ok, true, !resumed.ok ? resumed.reason : '')
     assert.equal(resumed.ok && resumed.report.landReady?.deliveryId, 'd1258')
     assert.equal(resumed.ok && resumed.report.session, thread1258)
-    assert.ok(ctx1258.calls().some((c) => c.slice(0, 4).join(' ') === 'raw run resume s1258' && c.includes('--require-session')))
+    assert.ok(ctx1258.calls().some((c) => c.slice(0, 3).join(' ') === 'run resume s1258' && c.includes('--require-session')))
     assert.equal(fs.readFileSync(savedFile, 'utf8'), 'preserved-1258')
 
     // Automatic recovery on transient failure with stale retryPause: 'unsafe' also re-verifies and resumes instead of deadlocking.
@@ -563,7 +563,7 @@ test('re-verifies real Codex stop state on #1258/#1263 manual resume, chained re
     const ok1263 = await runFlow(ctx1263.job, ctx1263.ws, ctx1263.deps, ctx1263.io)
     assert.equal(ok1263.ok, true, !ok1263.ok ? ok1263.reason : '')
     assert.equal(ok1263.ok && ok1263.report.session, thread1263)
-    assert.ok(ctx1263.calls().some((c) => c.slice(0, 4).join(' ') === 'raw run resume s1263' && c.includes('--require-session')))
+    assert.ok(ctx1263.calls().some((c) => c.slice(0, 3).join(' ') === 'run resume s1263' && c.includes('--require-session')))
   } finally {
     ctx1263.cleanup()
   }

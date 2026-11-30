@@ -407,7 +407,7 @@ interface DashboardResponse {
 export async function cmdStudioDashboardPublish(
   studioId: string,
   dir: string,
-  opts: { access?: string; name?: string; workspace?: string } = {},
+  opts: { access?: string; workspace?: string } = {},
 ): Promise<MoveResult> {
   if (opts.access !== undefined && opts.access !== 'private' && opts.access !== 'public') {
     die('--access must be "private" or "public"', 'bad-args')
@@ -426,17 +426,15 @@ export async function cmdStudioDashboardPublish(
       cloudOk(await call<DashboardResponse>('POST', '/v1/dashboards', {
         workspace,
         studio: studioId,
-        name: opts.name?.trim() || studioId,
         ...(opts.access ? { access: opts.access } : {}),
       })),
       'the created dashboard',
       (v) => typeof v.id === 'string',
     )
-  } else if (opts.access !== undefined || opts.name !== undefined) {
+  } else if (opts.access !== undefined) {
     dash = requireResponse(
       cloudOk(await call<DashboardResponse>('PATCH', `/v1/dashboards/${enc(dash.id)}`, {
-        ...(opts.name !== undefined ? { name: opts.name.trim() } : {}),
-        ...(opts.access !== undefined ? { access: opts.access } : {}),
+        access: opts.access,
       })),
       'the updated dashboard',
       (v) => typeof v.id === 'string',

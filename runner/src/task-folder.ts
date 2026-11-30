@@ -8,7 +8,6 @@ import { stampLeavingIn } from '../../cli/src/lib/leaving'
 import { normalizeCardFrontmatter, parseFrontmatter } from '../../cli/src/lib/frontmatter'
 import { landArchiveMarker, landArchiveOwners, readLandArchiveOwner, restoreLandBlockers, writeLandArchiveOwner } from '../../cli/src/lib/shared/land-archives'
 import { parseStudioFile } from '../../cli/src/lib/agent/studio-def'
-import { allComponents, componentDocsText } from '../../cli/src/lib/components'
 // 按 seq 同步；仅自动合并无冲突修改，内容冲突留给当前任务 Agent。
 
 import { isAssetRef, isLegacyAssetRef } from '../../artifact-sdk/src/internal/task-assets'
@@ -16,6 +15,7 @@ import type { Kind } from '../../artifact-sdk/src/internal/references'
 import { fileManifest, splitFileReference } from '../../artifact-sdk/src/internal/file-references'
 import { mapReferences } from '../../artifact-sdk/src/internal/manifest'
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import crypto from 'node:crypto'
@@ -30,7 +30,6 @@ import { diff3Merge } from 'node-diff3'
 import { BOARD_FILE_LIMIT, assetsFile, cardFront, groupOfCard, isBoardPath, isSettingsPath, numberOfCard, studioName, taskOfAssets } from '../../cli/src/lib/shared/board-files.ts'
 import { studioContextBlocks } from '../../cli/src/lib/agent/studio-shared'
 import type { ContextBlock } from '../../cli/src/lib/agent/runtime-context'
-import { studioConfigContext } from '../../cli/src/lib/agent/studio-config.ts'
 import { describeTaskPreviewProblems } from '../../cli/src/lib/shared/task-preview-validation'
 import type { SourceProblem } from '../../cli/src/lib/shared/preview-blocks'
 import { migrateHistoricalArchive } from '../../cli/src/lib/shared/studio-migration'
@@ -43,10 +42,8 @@ import * as api from './api'
 import type { Job } from './api'
 import { assetsOf, assetsText, bundleDigest, uploadTaskAssets, type AssetRecord, type Assets } from '../../cli/src/lib/cloud/task-assets-upload'
 import { busy, hold, kept as cacheKept, markUsed, markUnsent, unsent } from './cache'
-import { queueDeliveryCleanup } from './delivery-cleanup'
 import { keepOutOfGit } from './kanban-skill'
 import { sharedMemory, type Shared } from './memory-files'
-import { memoryDirectories } from '../../cli/src/lib/memory'
 import { errno, logRunner } from './runner-log'
 import { countSync, logSync, syncDebug } from './sync-debug'
 
@@ -180,9 +177,32 @@ export function keptBoard(cwd: string): TaskFolder | null {
 const turns = new Map<string, Promise<unknown>>()
 const writeTurns = new Map<string, Promise<unknown>>()
 
+type LockKind = 'folder' | 'writeTurn' | 'preparing'
+const lockScope = new AsyncLocalStorage<Record<LockKind, ReadonlySet<string>>>()
+
+function assertNotHolding(kind: LockKind, key: string) {
+  if (lockScope.getStore()?.[kind].has(key)) throw new Error(`Re-entrant ${kind} lock on ${key}`)
+}
+
+function enterScope<T>(kind: LockKind, key: string, work: () => Promise<T>): Promise<T> {
+  assertNotHolding(kind, key)
+  const current = lockScope.getStore()
+  const next: Record<LockKind, ReadonlySet<string>> = {
+    folder: current?.folder ?? new Set<string>(),
+    writeTurn: current?.writeTurn ?? new Set<string>(),
+    preparing: current?.preparing ?? new Set<string>(),
+  }
+  const updated = new Set(next[kind])
+  updated.add(key)
+  next[kind] = updated
+  return lockScope.run(next, work)
+}
+
 /** Serialize local board-push passes in this process without holding the cross-process lock across network I/O. */
 function inWriteTurn<T>(dir: string, work: () => Promise<T>): Promise<T> {
-  const next = (writeTurns.get(dir) ?? Promise.resolve()).then(work, work)
+  assertNotHolding('writeTurn', dir)
+  const run = () => enterScope('writeTurn', dir, work)
+  const next = (writeTurns.get(dir) ?? Promise.resolve()).then(run, run)
   const held = next.catch(() => {})
   writeTurns.set(dir, held)
   void held.then(() => writeTurns.get(dir) === held && writeTurns.delete(dir))
@@ -191,11 +211,12 @@ function inWriteTurn<T>(dir: string, work: () => Promise<T>): Promise<T> {
 
 /** One read or write of a folder's board at a time. */
 function inFolder<T>(dir: string, work: () => Promise<T>): Promise<T> {
+  assertNotHolding('folder', dir)
   const queued = performance.now()
   const run = async () => {
     const started = performance.now()
     logSync('board.start', { dir, waitMs: Math.round(started - queued) })
-    try { return await withSyncLock(path.join(dir, '.akb', 'kanban'), work) }
+    try { return await withSyncLock(path.join(dir, '.akb', 'kanban'), () => enterScope('folder', dir, work)) }
     finally { logSync('board.end', { dir, ms: Math.round(performance.now() - started) }) }
   }
   const next = (turns.get(dir) ?? Promise.resolve()).then(run, run)
@@ -614,48 +635,54 @@ export function pull(ws: TaskFolder, machineId: string, stopped?: () => boolean,
   const taskChat = mode === 'chat' ? ws.task : undefined
   return catchBoardBusy(async () => {
     if (mode === 'land') return prepareTask(ws, true, stopped, undefined, ws.task)
-    const started = performance.now()
-    const chatNumber = mode === 'chat' ? (ws.number ?? readRecord(ws).number ?? null) : undefined
-    const sent = await sendBoard(boardFolder(ws), machineId, {
-      taskChat, ...(mode === 'chat' ? { taskNumber: chatNumber } : {}),
-    }, { waitPrepared: true, stopped })
-    if (!sent.ok && sent.code === 'stopped') return preparationStopped
-    logSync('board.push.done', { ms: Math.round(performance.now() - started), ok: sent.ok })
-    let validation: ExecutionFailure | undefined
-    if (!sent.ok) {
-      const previews = sent.previews?.filter(p => numberOfCard(p.file) === ws.number)
-      const refused = sent.tasks?.[ws.cloudTask ?? ''] ?? (sent.tasks || sent.previews ? undefined : { ...sent, blocking: true })
-      if (previews?.length) validation = validationFailure(describeTaskPreviewProblems(previews))
-      else if (refused?.failure?.source === 'validation') validation = refused.failure
-      else if (refused && refused.blocking !== false) {
-        if (sent.conflict) {
+    for (let pass = 0; pass < 3; pass++) {
+      const started = performance.now()
+      const chatNumber = mode === 'chat' ? (ws.number ?? readRecord(ws).number ?? null) : undefined
+      const sent = await sendBoard(boardFolder(ws), machineId, {
+        taskChat, ...(mode === 'chat' ? { taskNumber: chatNumber } : {}),
+      }, { waitPrepared: true, stopped })
+      if (!sent.ok && sent.code === 'stopped') return preparationStopped
+      logSync('board.push.done', { ms: Math.round(performance.now() - started), ok: sent.ok })
+      let validation: ExecutionFailure | undefined
+      if (!sent.ok) {
+        const previews = sent.previews?.filter(p => numberOfCard(p.file) === ws.number)
+        const refused = sent.tasks?.[ws.cloudTask ?? ''] ?? (sent.tasks || sent.previews ? undefined : { ...sent, blocking: true })
+        if (previews?.length) validation = validationFailure(describeTaskPreviewProblems(previews))
+        else if (refused?.failure?.source === 'validation') validation = refused.failure
+        else if (refused && refused.blocking !== false) {
+          if (sent.conflict) {
+            const prepared = await prepareConflictTask(ws, stopped)
+            if (!prepared.ok) return prepared
+            if (prepared.value === 'resolved') continue
+          }
+          return { ok: false, error: `This computer's board changes could not be sent: ${refused.error}`, ...(refused.offline ? {} : { code: sent.conflict ? 'board_content_conflict' : refused.code ?? 'version_conflict' }) }
+        }
+      }
+      const readAt = performance.now()
+      try {
+        const read = await prepareTask(ws, !!validation, stopped, taskChat)
+        if (!read.ok && read.code === 'board_content_conflict') {
           const prepared = await prepareConflictTask(ws, stopped)
           if (!prepared.ok) return prepared
+          if (prepared.value === 'resolved') continue
         }
-        return { ok: false, error: `This computer's board changes could not be sent: ${refused.error}`, ...(refused.offline ? {} : { code: sent.conflict ? 'board_content_conflict' : refused.code ?? 'version_conflict' }) }
-      }
+        return read.ok && validation ? { ok: false, code: 'bad_request', error: validation.summary, failure: validation } : read
+      } finally { logSync('board.pull.done', { ms: Math.round(performance.now() - readAt) }) }
     }
-    const readAt = performance.now()
-    try {
-      const read = await prepareTask(ws, !!validation, stopped, taskChat)
-      if (!read.ok && read.code === 'board_content_conflict') {
-        const prepared = await prepareConflictTask(ws, stopped)
-        if (!prepared.ok) return prepared
-      }
-      return read.ok && validation ? { ok: false, code: 'bad_request', error: validation.summary, failure: validation } : read
-    } finally { logSync('board.pull.done', { ms: Math.round(performance.now() - readAt) }) }
+    return { ok: false, code: 'board_content_conflict', error: 'Resolve the saved board content conflicts before refreshing.' }
   })
 }
 
-async function prepareConflictTask(ws: TaskFolder, stopped?: () => boolean): Promise<api.Call<void>> {
-  if (!ws.cloudTask) return { ok: true, value: undefined }
+async function prepareConflictTask(ws: TaskFolder, stopped?: () => boolean): Promise<api.Call<'prepared' | 'resolved'>> {
+  if (!ws.cloudTask) return { ok: true, value: 'prepared' }
   const refused = (error: string): Extract<api.Call<never>, { ok: false }> => ({ ok: false, code: 'conflict', error })
-  const checked = await inReadyFolder<api.Call<void>>(ws, preparationStopped, async () => {
+  const checked = await inReadyFolder<api.Call<'prepared' | 'resolved'>>(ws, preparationStopped, async () => {
     const conflicts = pendingConflicts(ws.board)
-    if (!conflicts.length || conflicts.some(r => r.project !== ws.project)) return refused('The saved conflicts do not belong to this project.')
-    return { ok: true, value: undefined }
+    if (!conflicts.length) return { ok: true, value: 'resolved' }
+    if (conflicts.some(r => r.project !== ws.project)) return refused('The saved conflicts do not belong to this project.')
+    return { ok: true, value: 'prepared' }
   }, stopped)
-  if (!checked.ok) return checked
+  if (!checked.ok || checked.value === 'resolved') return checked
 
   const task = await api.readTask(ws.cloudTask)
   if (!task.ok) return task
@@ -669,9 +696,10 @@ async function prepareConflictTask(ws: TaskFolder, stopped?: () => boolean): Pro
   if (!studio.ok) return studio
   if (stopped?.()) return preparationStopped
 
-  const planned = await inReadyFolder<api.Call<AssetPullPlan>>(ws, preparationStopped, async () => {
+  const planned = await inReadyFolder<api.Call<AssetPullPlan | 'resolved'>>(ws, preparationStopped, async () => {
     const conflicts = pendingConflicts(ws.board)
-    if (!conflicts.length || conflicts.some(r => r.project !== ws.project)) return refused('The saved conflicts do not belong to this project.')
+    if (!conflicts.length) return { ok: true, value: 'resolved' }
+    if (conflicts.some(r => r.project !== ws.project)) return refused('The saved conflicts do not belong to this project.')
     const root = rootOf(ws)
     const cards = read.value.files.filter(f => ws.number !== null && f.content !== null && f.path.startsWith(root) && numberOfCard(f.path.slice(root.length)) === ws.number)
     const missing = ws.number !== null && !akbCardOf(ws)
@@ -701,19 +729,21 @@ async function prepareConflictTask(ws: TaskFolder, stopped?: () => boolean): Pro
     return { ok: true, value: planPullAssets(ws, record, assets, true) }
   }, stopped)
   if (!planned.ok) return planned
+  if (planned.value === 'resolved') return { ok: true, value: 'resolved' }
+  const plan = planned.value
 
-  const downloaded = await downloadPlannedAssets(ws, planned.value, stopped)
+  const downloaded = await downloadPlannedAssets(ws, plan, stopped)
   if (!downloaded.ok) return downloaded
 
-  return inReadyFolder<api.Call<void>>(ws, preparationStopped, async () => {
+  return inReadyFolder<api.Call<'prepared' | 'resolved'>>(ws, preparationStopped, async () => {
     const base = readBase(ws)
     if (base.project && base.project !== ws.project) return refused('The board project binding changed.')
     const record = readRecord(ws)
     applyStudioFiles(ws, record, studio.value)
     const currentAssets = assetsOf(readText(path.join(ws.board, assetsFile(ws.task))) ?? assetsListOf(ws, base))
-    applyDownloadedAssets(ws, record, planned.value, downloaded.value, currentAssets)
+    applyDownloadedAssets(ws, record, plan, downloaded.value, currentAssets)
     writeRecord(ws, record)
-    return { ok: true, value: undefined }
+    return { ok: true, value: 'prepared' }
   }, stopped)
 }
 
@@ -738,18 +768,6 @@ export function syncedArchive(ws: TaskFolder): Omit<ArchiveCompletion, 'task'> |
       (assets?.content ?? null) !== readText(path.join(ws.board, list)) ||
       base.pendingAssets?.includes(ws.task) || base.pendingPreviews?.some(held => held === p || held === list)) return
   return { path: p, seq: card.seq, assets_seq: assets?.seq ?? base.deleted?.[root + list] ?? 0 }
-}
-
-export function syncedDeliveryArchive(cwd: string, project: string, card: number, task?: string) {
-  const board = path.join(cwd, '.akb', 'kanban')
-  task ??= taskOfCardNumber({ board, cwd }, card)
-  if (!task || !TASK_ID.test(task)) return
-  const archive = syncedArchive({ cwd, board, project, task, number: card, cloudTask: task, studio: null })
-  if (!archive || numberOfCard(archive.path) !== card) return
-  const receipt = readBase({ cwd }).archiveReceipts?.[task]
-  const confirmed = receipt?.status === 'confirmed' && receipt.path === archive.path &&
-    receipt.seq === archive.seq && receipt.assets_seq === archive.assets_seq
-  return { task, archive, confirmed }
 }
 
 export const readHead = (ws: Pick<TaskFolder, 'cwd'>): number | null => readBase(ws).head_seq
@@ -1039,7 +1057,6 @@ function reconcileBoard(ws: TaskFolder, base: Base, board: { files: api.BoardFil
   if (!skipped) base.head_seq = board.head_seq
   base.project = ws.project
   writeBase(ws, base)
-  if (archives.length) queueDeliveryCleanup(ws.cwd)
   writeIndex(ws.board)
   const tasks = index?.ready ? affectedTasks(ws, paths) : undefined
   if (ws.cloudTask === ws.task) tasks?.add(ws.task)
@@ -1598,6 +1615,7 @@ interface SendAccess {
 type LockResult<T> = { ok: true; value: T } | { ok: false; result: Pushed }
 
 async function lockSend<T>(ws: TaskFolder, access: SendAccess, work: () => T): Promise<LockResult<T>> {
+  if (!access.allowPrepared && access.waitPrepared) assertNotHolding('preparing', preparationKey(ws))
   while (true) {
     if (access.stopped?.()) return { ok: false, result: { ok: false, conflict: false, code: 'stopped', error: 'Task preparation stopped.' } }
     const step = await inFolder(ws.cwd, async () => {
@@ -1622,6 +1640,7 @@ const preparationKey = (ws: TaskFolder) => path.join(projectStateDir(ws.board), 
 
 /** Wait outside the synchronization lock so the owner can publish and release it. */
 async function inReadyFolder<T>(ws: TaskFolder, cancelled: T, work: () => Promise<T>, stopped = () => false): Promise<T> {
+  assertNotHolding('preparing', preparationKey(ws))
   while (!stopped()) {
     const result = await inFolder(ws.cwd, async () => {
       if (stopped()) return { value: cancelled }
@@ -1635,10 +1654,11 @@ async function inReadyFolder<T>(ws: TaskFolder, cancelled: T, work: () => Promis
 
 /** Preparation stays private to its task until its files can be sent. */
 export async function withBoard<T>(ws: TaskFolder, work: (send: (job: { id: string; machineId: string }) => Promise<Pushed>) => Promise<T>, stopped?: () => boolean): Promise<T | undefined> {
-  const release = await inReadyFolder(ws, undefined, async () => hold(preparationKey(ws)), stopped)
+  const key = preparationKey(ws)
+  const release = await inReadyFolder(ws, undefined, async () => hold(key), stopped)
   if (!release) return
   try {
-    if (!stopped?.()) return await work(job => catchBoardBusyPush(() => sendMarked(ws, job, {}, { allowPrepared: true })))
+    if (!stopped?.()) return await enterScope('preparing', key, () => work(job => catchBoardBusyPush(() => sendMarked(ws, job, {}, { allowPrepared: true }))))
   } finally { release() }
 }
 
@@ -1743,6 +1763,7 @@ async function sendBoard(ws: TaskFolder, machineId: string, scope: BoardWriteSco
     return runSendMarked(ws, { id: null, machineId }, scope, stepAccess)
   })
   if (!access.waitPrepared) return once(access)
+  assertNotHolding('preparing', preparationKey(ws))
   while (!access.stopped?.()) {
     if (busy(preparationKey(ws))) {
       await delay(100)
@@ -2844,7 +2865,7 @@ async function reconcileArchives(ws: TaskFolder, archives: Map<string, string>, 
     const result = await api.completeArchives(ws.project, machine, batch)
     const applied = await lockSend(ws, access, () => {
       const base = readBase(ws)
-      if (base.project && base.project !== ws.project) return { stop: true, confirmed: false }
+      if (base.project && base.project !== ws.project) return { stop: true }
       const pending = new Map(Object.entries(base.pendingArchives ?? {}))
       const receipts = base.archiveReceipts ??= {}
       const stillCurrent = (card: ArchiveCompletion) => {
@@ -2869,7 +2890,7 @@ async function reconcileArchives(ws: TaskFolder, archives: Map<string, string>, 
         base.pendingArchives = Object.fromEntries(pending)
         delete base.reconciledArchives
         writeBase(ws, base)
-        return { stop: true, confirmed: false }
+        return { stop: true }
       }
       const received = new Map<string, ArchiveCompletionReceipt>()
       const repeated = new Set<string>()
@@ -2879,7 +2900,6 @@ async function reconcileArchives(ws: TaskFolder, archives: Map<string, string>, 
         if (receipt.status === 'confirmed' || (['pending', 'rejected'].includes(receipt.status)
             && 'code' in receipt && hasText(receipt.code) && hasText(receipt.message))) received.set(receipt.task, receipt)
       }
-      let anyConfirmed = false
       for (const card of batch) {
         const { task, ...version } = card
         if (!stillCurrent(card)) continue
@@ -2893,7 +2913,6 @@ async function reconcileArchives(ws: TaskFolder, archives: Map<string, string>, 
           : found
         receipts[task] = { ...version, ...receipt }
         if (receipt.status !== 'pending') pending.delete(task)
-        if (receipt.status === 'confirmed') anyConfirmed = true
         if (receipt.status === 'rejected' || receipt.status === 'pending' && receipt.code === 'invalid_response') {
           errors[task] = { error: `Archive ${task}: ${receipt.message}`, code: receipt.code, offline: receipt.status === 'pending', blocking: false }
         }
@@ -2901,16 +2920,15 @@ async function reconcileArchives(ws: TaskFolder, archives: Map<string, string>, 
       base.pendingArchives = Object.fromEntries(pending)
       delete base.reconciledArchives
       writeBase(ws, base)
-      return { stop: false, confirmed: anyConfirmed }
+      return { stop: false }
     })
     if (!applied.ok) return applied
-    if (applied.value.confirmed) queueDeliveryCleanup(ws.cwd)
     if (applied.value.stop) break
   }
   return { ok: true, value: errors }
 }
 
-export function taskStudio(ws: TaskFolder) {
+function taskStudio(ws: TaskFolder) {
   if (!ws.cloudTask) return null
   const pin = ws.studioSnapshot ?? readPin(ws.cloudTask), held = pin && readVersion(pin.studio, pin.version)
   if (!held) throw new Error(pin ? missingStudioVersion(pin) : 'The task Studio version is not downloaded.')
@@ -2919,11 +2937,10 @@ export function taskStudio(ws: TaskFolder) {
   return { held, def: read.def }
 }
 
-export function taskContextBlocks(ws: TaskFolder, action: string, canonicalCommands = true) {
+export function taskContextBlocks(ws: TaskFolder, action: string) {
   const studio = taskStudio(ws)
   if (!studio) return []
-  const blocks = studioContextBlocks(studio.held, action, studio.def, ws.board, ws.project,
-    canonicalCommands ? 'akb studio file' : 'akb raw file')
+  const blocks = studioContextBlocks(studio.held, action, studio.def, ws.board, ws.project, 'akb studio file')
   if (action !== 'chat') return blocks
   const previews = studio.def.previews.map(({ id, title }) => {
     const titles = [title?.en, title?.zh].map(text => text?.replace(/\s+/g, ' ').trim()).filter(Boolean)
@@ -2935,24 +2952,4 @@ export function taskContextBlocks(ws: TaskFolder, action: string, canonicalComma
   return blocks.flatMap((block): ContextBlock[] => block[0] === 'skills'
     ? [['studio-previews', catalog], ['skills', block[1] || 'Studio skills: none.']]
     : [block])
-}
-
-export function taskStudioContext(ws: TaskFolder, { docs = true, canonicalCommands = true, config = true } = {}): string {
-  const studio = taskStudio(ws)
-  if (!studio) return ''
-  const { held, def } = studio
-  const studioFile = canonicalCommands ? 'akb studio file' : 'akb raw file'
-  return ['<studio>', def.rules,
-    ...def.previews.map(({ id, instructions }) => `<Preview id="${id}">\n${instructions}\n</Preview>`),
-    `Follow \`akb guide board\` for task context. Do not write memory in task runs. Read linked Studio files with \`${studioFile} ${def.id} <path>\`.`,
-    held.files['shared/RULES.md'] ?? '', '</studio>',
-    config && studioConfigContext(held.id, ws.project, 'implement', file => readText(path.join(ws.board, file)) ?? undefined),
-    ...memoryDirectories(ws.board).map(dir => `Memory directory: ${dir}`),
-    docs && taskStudioComponents(canonicalCommands),
-  ].filter(Boolean).join('\n\n')
-}
-
-export function taskStudioComponents(canonicalCommands: boolean): string {
-  const components = componentDocsText(allComponents())
-  return 'Preview Components\n\n' + (canonicalCommands ? components : components.replace('akb studio preview', 'akb raw studio preview'))
 }

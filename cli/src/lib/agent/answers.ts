@@ -1,26 +1,4 @@
-// What one round of applied answers did to a delivery's requirements (#637).
-//
-// A delivery builds the card as it was approved when it started, and answering the card's
-// open questions is the one thing that rewrites that card underneath it. So answering is the
-// one moment a delivery can be building the wrong thing — and the board used to decide by
-// comparing its frozen copy with the card as it now reads.
-//
-// Text is not requirements. Tidying a sentence read as a changed plan; a card written from a
-// plan never matched the plan at all, so confirming an option that was already built
-// cancelled the build and started it again (#613).
-//
-// The run that APPLIES the answers is the one thing that can tell, so it says so:
-// `akb raw delivery answered <id> --changed|--unchanged "<why>"`, written down before the
-// questions are dropped. The review an answer resumes and the landing queue both read that
-// conclusion; neither reads card text.
-//
-// A conclusion belongs to ONE delivery and one round. It never reaches the fresh delivery a
-// supersede opens — that one starts on the card as it then reads, with none — and `actedAt`
-// is what stops one from concluding twice.
-//
-// A round nothing judged — questions skipped, or dropped by hand in the card file — changed
-// nothing (#831): the card is what it was, so the delivery carries on.
-
+import { executionOf, WRONG_TASK } from '../cloud/execution'
 import { withStore } from './store'
 import type { AnswerOutcome, AnswerVerdict, DeliveryRecord } from './types'
 
@@ -28,14 +6,8 @@ import type { AnswerOutcome, AnswerVerdict, DeliveryRecord } from './types'
 export const pendingAnswers = (delivery: DeliveryRecord): AnswerVerdict[] =>
   (delivery.answers ?? []).filter((a) => !a.actedAt)
 
-/** What the rounds this delivery has not acted on concluded — `unchanged` when no run judged
- *  them.
- *
- *  `changed` wins: a later round that moved nothing does not undo an earlier one that did, so
- *  a real change can never be answered away by the answers that followed it. */
-export function answerOutcome(delivery: DeliveryRecord): AnswerOutcome {
-  return pendingAnswers(delivery).some((a) => a.outcome === 'changed') ? 'changed' : 'unchanged'
-}
+export const requirementsPending = (delivery: DeliveryRecord): boolean =>
+  pendingAnswers(delivery).some((a) => a.outcome === 'changed')
 
 /** Write down what one round of answers concluded. Refused on a delivery that is not in
  *  flight: a conclusion about a build nobody is running would sit unread for good. */
@@ -49,6 +21,8 @@ export function recordAnswer(
   return withStore<{ ok: true } | { ok: false; error: string }>((store) => {
     const delivery = store.deliveries.find((d) => d.deliveryId === deliveryId)
     if (!delivery) return { ok: false, error: `no delivery here answers to "${deliveryId}".` }
+    const card = executionOf()?.card
+    if (card !== undefined && card !== delivery.cardId) return { ok: false, error: WRONG_TASK }
     if (delivery.status !== 'active') return { ok: false, error: `delivery ${deliveryId} has already ended.` }
     delivery.answers = [...(delivery.answers ?? []), { outcome, why: line, at: Date.now() }]
     return { ok: true }

@@ -1,18 +1,22 @@
+import { requirementsPending } from './answers'
 import recoverManual from '../../prompts/recover-manual.md'
 import { reviewBoundary, taskReviewBoundary } from '../shared/review-plan'
 import { inPlaceLanding, recordDeliveryArchive, recordImplementationCommit } from './delivery-archive'
-import { deliveryPhase, SAVED_PREVIEW_FILE_ENV, taskReviewContext } from './env'
+import { DELIVERY_PHASE_ENV, deliveryPhase, SAVED_PREVIEW_FILE_ENV, taskReviewContext } from './env'
 import { connectionIdentity, connectionStopped, endConnection } from './connection-process'
 import { verifyCodexStopState } from './wire/codex-verify'
 import { deliveryFor, findDelivery, openQuestions } from './deliveries'
-import { branchHeadCommit, gitCheckoutSummary, gitWorktreeStatus, lockDeliveryProject, PROJECT_CHECKOUT, verifiedWorkspace } from './delivery-workspace'
+import { branchHeadCommit, gitCheckoutSummary, gitWorktreeStatus, lockDeliveryProject, PROJECT_CHECKOUT, verifiedDeliveryWorkspace } from './delivery-workspace'
+import { deliveryCwd } from './commit-mode'
+import { cleanupCodingWorkspace } from '../studios/coding-delivery'
+import { isCodingStudio, studioName } from '../shared/board-files'
 import { headCommit } from './worktree'
 import { studioForRun } from './runner'
 import { runnerProject, workspaceTask } from '../cloud/tasks'
 import { missingStudioVersion, readRuntimeContext, readVersion, saveRuntimeContext, saveStudioSession, STUDIO_SNAPSHOT_ENV, type HeldVersion } from './cloud-studios'
 import { listedStudioVersion, studioContextBlocks } from './studio-shared'
 import { compactReview, contextAction, contextFingerprint, contextUpdate, reviewBlock, taskCardBlock, type ContextBlock } from './runtime-context'
-import { parseStudioFile, studioLand } from './studio-def'
+import { parseStudioFile, studioLand, studioWork } from './studio-def'
 import { boardCommand } from './command'
 import { studioFor } from './studios'
 // The process that watches one run.
@@ -97,6 +101,17 @@ const STOP_FINISH_MS = 10_000
 
 
 export async function watchRun(sessionId: string, resume = startResume, retryBackoff = backoffMs): Promise<number> {
+  const phase = peekRun(sessionId)?.deliveryPhase
+  const prior = deliveryPhase()
+  if (phase) process.env[DELIVERY_PHASE_ENV] = phase
+  try { return await watch(sessionId, resume, retryBackoff) }
+  finally {
+    if (prior === undefined) delete process.env[DELIVERY_PHASE_ENV]
+    else process.env[DELIVERY_PHASE_ENV] = prior
+  }
+}
+
+async function watch(sessionId: string, resume: typeof startResume, retryBackoff: typeof backoffMs): Promise<number> {
   const spec = readSpec(sessionId)
   const run = peekRun(sessionId)
   if (!run || !spec) {
@@ -136,6 +151,9 @@ export async function watchRun(sessionId: string, resume = startResume, retryBac
 
   const land = run.action === 'implement' && deliveryPhase() === 'land'
   const delivery = run.deliveryId ? findDelivery(run.deliveryId) : undefined
+  const coding = isCodingStudio(delivery?.studio?.id ?? studio?.id ?? run.studio)
+  const codingLand = coding && land
+  const localImplement = coding && run.deliveryPhase === 'implement' && !run.cloudExecution && !workspaceTask() && run.cardId !== null
   const inPlace = run.action === 'implement' && delivery?.worktree === PROJECT_CHECKOUT
   const resolving = run.action === 'resolve' && run.cloudExecution?.sessionKind === 'implement' && !!delivery?.worktree
   let releaseProject: (() => void) | undefined
@@ -151,7 +169,8 @@ export async function watchRun(sessionId: string, resume = startResume, retryBac
       }
     }
     if ((resolving || run.action === 'implement' && (delivery?.worktree || land)) &&
-        (!delivery || !verifiedWorkspace(REPO_ROOT, delivery, run.cwd))) {
+        (!delivery || !verifiedDeliveryWorkspace(REPO_ROOT, delivery, codingLand ? undefined : run.cwd) ||
+          codingLand && (run.cwd !== REPO_ROOT || spec.plan.cwd !== REPO_ROOT))) {
       throw new Error('The saved delivery workspace is unavailable.')
     }
     if (inPlace && land && !inPlaceLanding(delivery)) {
@@ -282,11 +301,14 @@ export async function watchRun(sessionId: string, resume = startResume, retryBac
   const fromSession = record.continues?.resumeId ?? (carriesSession(record) ? active.resumeId : undefined)
   const previous = fromSession ? readRuntimeContext(scope, record.harness, fromSession) : undefined
   const action = land ? 'land' : contextAction(record.action)
-  const parsed = studio && parseStudioFile(studio.id, studio.files['STUDIO.md'] ?? '', 'STUDIO.md')
+  const parsed = studio && parseStudioFile(studioName(studio.id), studio.files['STUDIO.md'] ?? '', 'STUDIO.md')
   const command = boardCommand()
   const studioBlocks = studio ? studioContextBlocks(studio, action, parsed && 'def' in parsed ? parsed.def : { name: studio.name, rules: '' },
     KANBAN, runnerProject(KANBAN), /^akb(?: |$)/.test(command) ? undefined : command + ' studio file') : []
-  const launchStudio = !compact && (spec.studioAtLaunch || record.resumedFrom)
+  const work = run.action === 'implement' && deliveryPhase() === 'implement'
+  const studioRules = parsed && 'def' in parsed ? parsed.def.rules : delivery?.studio?.rules ?? ''
+  const workRules = work && studioWork(studioRules)
+  const launchStudio = !land && (!work || !studioRules) && !compact && (spec.studioAtLaunch || record.resumedFrom)
     ? studioRulesBlock(studioRequest, !studio) : ''
   const card = compact ? cardFileOf(studioRequest.id) : ''
   const manualRecovery = record.harness === 'antigravity' && record.resumedFrom ? recoverManual.trim() : ''
@@ -302,15 +324,17 @@ export async function watchRun(sessionId: string, resume = startResume, retryBac
     : reviewBoundary(savedPreviews ? { ...review, stages: review.stages.map(stage => ({ ...stage, snapshot: null })) }
       : review, reviewContext.assigned, studioPreviews, reviewOptions))
   const savedPrompt = (!compact || land) && savedPreviews
-    ? `Use the task inputs and pinned files listed in \`${savedPreviews}\`. Follow the task's delivery instructions.`
+    ? `Use the task inputs and pinned files listed in \`${savedPreviews}\`.`
     : ''
-  const landRules = land && parsed && 'def' in parsed ? studioLand(parsed.def.rules) : ''
+  const landRules = land && studioLand(studioRules)
   const implementation = land && inPlace ? inPlaceLanding(delivery) : undefined
   const isolated = delivery?.worktree && delivery.worktree !== PROJECT_CHECKOUT && delivery.branch && delivery.base
-  const implementWorkspace = action === 'implement' && isolated && delivery.targetBranch
-    ? `Implement, test and commit on ${delivery.branch} in ${active.cwd ?? record.cwd}. Land applies the saved work to ${delivery.targetBranch}.`
+  const savedWorkspaceDir = deliveryCwd(delivery ?? {})
+  const implementWorkspace = work && delivery?.worktree
+    ? delivery.branch
+      ? `Implement, test and commit on ${delivery.branch} in ${savedWorkspaceDir}.`
+      : `Implement and test in ${savedWorkspaceDir}.`
     : ''
-  const savedWorkspaceDir = active.cwd ?? record.cwd
   const projectCheckout = land ? gitCheckoutSummary(REPO_ROOT) : undefined
   const workspaceStatus = land && isolated && savedWorkspaceDir ? gitWorktreeStatus(savedWorkspaceDir) : undefined
   const targetHead = land && delivery?.targetBranch ? branchHeadCommit(REPO_ROOT, delivery.targetBranch) : undefined
@@ -329,10 +353,13 @@ export async function watchRun(sessionId: string, resume = startResume, retryBac
     : ''
   const blocks = (prior: typeof previous): ContextBlock[] => [
     ...(card ? [taskCardBlock(card)] : []),
-    ...studioBlocks.filter(([key]) => key === 'studio' || !land && key === 'skills'),
+    ['delivery-studio', (work || land) && studio ? 'Studio: ' + studio.name + '.' : ''],
+    ...studioBlocks.filter(([key]) => key === 'studio' && !work && !land || !land && key === 'skills'),
     reviewBlock(boundary ?? '', reviewContext?.fingerprint, prior),
     ...studioBlocks.filter(([key]) => !land && key === 'setup' && compact || key === 'config' && (compact || spec.studioAtLaunch)),
-    ['inline-studio', launchStudio], ['implement-workspace', implementWorkspace], ['land', landingContext], ['approved-inputs', savedPrompt],
+    ['inline-studio', launchStudio],
+    ['work', workRules ? `## Work\n\n${workRules}\n\nRead linked Studio files with the Studio file command.` : ''],
+    ['implement-workspace', implementWorkspace], ['land', landingContext], ['approved-inputs', savedPrompt],
   ]
   const context = contextUpdate(previous, blocks(previous))
   const diagnostics = [process.env.AI4KANBAN_SYNC_DIAGNOSTIC ? syncRepairPrompt(process.env.AI4KANBAN_SYNC_DIAGNOSTIC) : '',
@@ -427,7 +454,7 @@ export async function watchRun(sessionId: string, resume = startResume, retryBac
       // which never see a run id. It is what stops a run spawning a copy of itself —
       // an agent inside a run that asks for a board action gets the flow printed instead
       // (lib/agent/flow.ts).
-      env: runEnv(active.env, sessionId),
+      env: runEnv({ ...active.env, [DELIVERY_PHASE_ENV]: deliveryPhase() }, sessionId),
       shell: false,
       // `claude -p` waits ~3s on a piped stdin, then logs a "no stdin data" warning into
       // our log. Close stdin so the log is only agent output.
@@ -631,13 +658,14 @@ export async function watchRun(sessionId: string, resume = startResume, retryBac
       const subRunsStopped = await stopSubRuns(sessionId)
       if (silent && !subRunsStopped) patch(sessionId, run => { run.cleanup = { status: 'unconfirmed', execution: sessionId, kept: [] } })
       const taskCompleted = completed()
-      if ((taskCompleted || releaseProject) && !client?.managedProcess) {
+      if ((taskCompleted || releaseProject || localImplement) && (!client?.managedProcess || codingLand || localImplement)) {
         endChild()
         const mark = runMark(sessionId, agentStartedAt)
-        const root = child.pid ? { pid: child.pid, since: agentStartedAt } : undefined
+        const root = child.pid ? { pid: child.pid, since: agentStartedAt, identity: peekRun(sessionId)?.agentIdentity } : undefined
+        const isDown = () => client?.managedProcess ? connectionStopped(root) : !root || processesStopped(mark, root)
         const until = Date.now() + STOP_GRACE_MS + STOP_CLOSE_MS
-        while (!processesStopped(mark, root) && Date.now() < until) await sleep(100)
-        if (!processesStopped(mark, root)) {
+        while (!isDown() && Date.now() < until) await sleep(100)
+        if (!isDown()) {
           spawnError = 'Task completed, but its background processes could not be confirmed stopped.'
           code = 1
         }
@@ -672,7 +700,8 @@ export async function watchRun(sessionId: string, resume = startResume, retryBac
           const saved = recordImplementationCommit(delivery.deliveryId, sessionId, implementationHead)
           if (!saved && code === 0 && deliveryPhase() === 'implement' &&
               (run.cardId === null || !openQuestions(run.cardId))) {
-            spawnError = 'Commit the task changes on the saved target branch before Land.'
+            spawnError = 'Commit the task changes on the saved target branch before finishing implementation.'
+            spawnFailure = makeFailure('validation', spawnError, { code: 'implementation_commit_missing' })
             code = 1
           }
         } catch (error) {
@@ -921,7 +950,33 @@ export async function watchRun(sessionId: string, resume = startResume, retryBac
         noteWhy,
         endedAt,
       })
+      if (codingLand && record.deliveryId && record.cardId !== null && completed() && !asked) {
+        const warning = subRunsStopped && !spawnError
+          ? cleanupCodingWorkspace(record.deliveryId, record.cardId)
+          : `Archive confirmed. Cleanup deferred for ${savedWorkspaceDir} because delivery processes may still be active.`
+        if (warning) patch(sessionId, r => { r.result = joinNotes(r.result, warning) })
+      }
       letGo()
+      if (localImplement && status === 'done' && subRunsStopped && !taskCompleted && record.deliveryId &&
+          record.cardId !== null && !openQuestions(record.cardId)) {
+        const owner = peekRun(sessionId)
+        const active = findDelivery(record.deliveryId)
+        if (owner && active?.status === 'active' && !requirementsPending(active)) {
+          const continuation = resumeSessionId(owner)
+          let diagnostic = 'The original Implement session is unavailable.'
+          if (continuation) {
+            process.env[DELIVERY_PHASE_ENV] = 'land'
+            try {
+              const started = await startRun({ action: 'implement', id: record.cardId, deliveryId: record.deliveryId,
+                studio: record.studio, runtime: record.runtime, carry: { resumeId: continuation, landFrom: owner.sessionId, costFrom: owner.sessionCostUsd } })
+              diagnostic = 'error' in started ? started.error : started.spawned ? '' : 'Could not start the Land run watcher.'
+            } catch (error) {
+              diagnostic = error instanceof Error ? error.message : String(error)
+            } finally { process.env[DELIVERY_PHASE_ENV] = 'implement' }
+          }
+          if (diagnostic) patch(sessionId, r => { r.note = joinNotes(r.note, diagnostic) })
+        }
+      }
       if (retrying) {
         const next = await resume(sessionId, { automatic: true })
         if ('error' in next) patch(sessionId, (r) => {

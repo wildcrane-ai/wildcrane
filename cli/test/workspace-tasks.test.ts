@@ -8,7 +8,7 @@ import path from 'node:path'
 import { after, afterEach, beforeEach, describe, it } from 'node:test'
 
 import { runAgent } from '../src/lib/agent-cli.ts'
-import { DELIVERY_PHASE_ENV, RUN_ENV } from '../src/lib/agent/env.ts'
+import { DELIVERY_ID_ENV, DELIVERY_PHASE_ENV, RUN_ENV } from '../src/lib/agent/env.ts'
 import { withStore } from '../src/lib/agent/store.ts'
 import { TASK_ENV } from '../src/lib/cloud/tasks.ts'
 import { writeSession } from '../src/lib/cloud/session.ts'
@@ -325,13 +325,18 @@ describe('task archive', () => {
     assert.ok(fs.existsSync(marker))
   })
 
-  it('records the exact Cloud archive version for a managed Land delivery', async () => {
+  it('cleans a managed Coding workspace after Cloud confirms its archive without a local receipt', async t => {
     const deliveryId = 'testland'
     process.env[DELIVERY_PHASE_ENV] = 'land'
+    process.env[DELIVERY_ID_ENV] = deliveryId
+    t.after(() => { delete process.env[DELIVERY_ID_ENV] })
     setBoardDir(board, root)
+    const worktree = path.join('.akb', 'worktrees', deliveryId, 'work')
+    fs.mkdirSync(path.join(root, worktree), { recursive: true })
+    fs.mkdirSync(path.join(root, worktree, '..', 'base'))
     withStore(store => store.deliveries.push({
-      deliveryId, cardId: 3, title: 'Current', status: 'active', startedAt: Date.now(), sessions: [], steps: [], approved: '',
-      worktree: path.join('.akb', 'worktrees', deliveryId, 'work'),
+      deliveryId, cardId: 3, title: 'Current', status: 'active', startedAt: Date.now(), sessions: [], steps: [], approved: '', worktree,
+      studio: { id: 'coding', name: 'Coding', needsArtifact: false, rules: '', previews: [] },
     }))
     const job = JSON.parse(process.env.AI4KANBAN_EXECUTION!).job
     const fetch = globalThis.fetch
@@ -340,11 +345,16 @@ describe('task archive', () => {
       if (!String(url).endsWith('/archive')) return response
       return Response.json({ ...await response.json() as object, project: 'prj_1', last_job: job })
     }) as typeof fetch
-    const result = await archive('3')
-    assert.equal(result.code, 0, JSON.stringify(result.value))
-    assert.equal(post()[0]?.body?.delivery_id, deliveryId)
-    const receipt = path.join(root, '.akb', 'state', 'delivery-cleanup', deliveryId + '.json')
-    assert.deepEqual(JSON.parse(fs.readFileSync(receipt, 'utf8')), { project: 'prj_1', task: 'task_src', card: 3, deliveryId, seq: 5 })
+    const previous = process.cwd()
+    process.chdir(root)
+    try {
+      const result = await archive('3')
+      assert.equal(result.code, 0, JSON.stringify(result.value))
+      assert.equal(result.value.archive_status, 'archived')
+      assert.equal(post()[0]?.body?.delivery_id, deliveryId)
+      assert.ok(!fs.existsSync(path.join(root, worktree)))
+      assert.ok(!fs.existsSync(path.join(root, '.akb', 'state', 'delivery-cleanup')))
+    } finally { process.chdir(previous) }
   })
 
   it('uploads attachments in the calling session and sends their manifest in the archive request', async () => {
@@ -365,7 +375,7 @@ describe('task archive', () => {
 
   it('rejects Implement, and keeps the local card when Cloud is unreachable', async () => {
     process.env[DELIVERY_PHASE_ENV] = 'implement'
-    assert.match(JSON.stringify((await archive('3')).value), /during Land/)
+    assert.match(JSON.stringify((await archive('3')).value), /unavailable during implementation/)
     assert.equal(sent.length, 0)
     process.env[DELIVERY_PHASE_ENV] = 'land'
     const before = fs.readFileSync(current, 'utf8')

@@ -14,13 +14,10 @@ const { pluginEntry } = await import('./launcher')
 const { VERSION } = await import('./protocol')
 const { errno, logRunner, logRunnerOutput } = await import('./runner-log')
 
-/** The first Runner whose component knows each host; an older one would run it as Claude Code. */
-const FIRST: Record<string, string> = { kimi: '0.6.35', grok: '0.6.53', opencode: '0.6.55', antigravity: '0.6.107' }
-
 useRunnerHome()
 const source = process.argv[2] ?? 'claude-code'
 try {
-  const entry = await pluginEntry(FIRST[source], source, VERSION)
+  const entry = await pluginEntry(source, VERSION)
   if (entry) await import(pathToFileURL(entry).href)
   else {
     logRunner('launcher', 'startup_failed', { source, stage: 'plugin_entry', code: 'unavailable' })

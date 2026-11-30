@@ -282,4 +282,20 @@ describe('explicit board conflict resolution (#806)', () => {
     assert.equal(conflictShow(board, id).state, 'resolved')
     assert.equal(writes.length, 1)
   })
+
+  it('ignores retired board paths in already-resolved historical conflict records', async () => {
+    await resolve()
+    const file = path.join(projectStateDir(board), 'conflicts', `${id}.json`)
+    const retired = 'triage/retired-proposal.md'
+    const remoteRetired = `projects/${project}/${retired}`
+    const record = JSON.parse(fs.readFileSync(file, 'utf8'))
+    record.files[0].path = retired
+    record.files[0].remotePath = remoteRetired
+    record.draft.files[0].path = retired
+    record.draft.writes[0].path = remoteRetired
+    record.receipt.files[0].path = remoteRetired
+    fs.writeFileSync(file, JSON.stringify(record))
+    assert.deepEqual(conflictList(board), [])
+    assert.equal(conflictShow(board, id).files[0]!.working.content, null)
+  })
 })

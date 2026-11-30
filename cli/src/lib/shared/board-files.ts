@@ -66,6 +66,8 @@ export const studioName = (id: string) =>
   id.startsWith('wf_builtin_') ? id.slice('wf_builtin_'.length).replace(/_/g, '-') : studioFolder(id)
 
 export const projectConfigFile = 'rules/config.md'
+export const isCodingStudio = (id: string | undefined): boolean => id === 'coding' || id === 'wf_builtin_coding'
+
 export const studioConfigFile = (id: string) => `rules/studios/${studioName(id)}/config.md`
 export const legacyStudioRuleFile = (id: string) => `rules/studios/${studioName(id)}.md`
 export const isStudioConfigPath = (path: string) => /^rules\/studios\/[^/]+(?:\/config)?\.md$/.test(path)

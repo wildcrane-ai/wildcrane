@@ -37,12 +37,12 @@ for (const pendingWrites of [false, true]) it(`preserves W-1198 background verif
     assert.match(original.report?.failure?.detail ?? '', /操作结果|operation results/i)
     assert.equal(resumed.outcome, 'failed', log)
     assert.equal(resumed.reason, 'task_recovery_unverified')
-    assert.ok(!calls().some(args => args[1] === 'run' && args[2] === 'resume'))
+    assert.ok(!calls().some(args => args[0] === 'run' && args[1] === 'resume'))
   } else {
     assert.equal(resumed.outcome, 'done', `${log}\n${resumed.reason}`)
     assert.equal(resumed.report?.session, session)
     assert.equal(resumed.report?.deliveryId, 'original-delivery')
-    assert.ok(calls().some(args => args.slice(0, 4).join(' ') === 'raw run resume run-implement-1' && args.includes('--require-session')))
+    assert.ok(calls().some(args => args.slice(0, 3).join(' ') === 'run resume run-implement-1' && args.includes('--require-session')))
   }
   assert.equal(commands('implement').length, 1)
   assert.equal(fs.readFileSync(path.join(folder(), '.akb/kanban', file), 'utf8'), saved)
@@ -82,8 +82,8 @@ for (const mode of ['available', 'preflight', 'runtime', 'no-id']) it(`resumes t
   assert.equal(resumed.claims, 1)
   assert.equal(resumed.report?.session, mode === 'available' ? session : 'new-agent-session')
   assert.equal(resumed.report?.deliveryId, deliveryId)
-  const resumes = calls().filter(args => args[1] === 'run' && args[2] === 'resume')
-  assert.deepEqual(resumes.map(args => args.slice(3, 5)), [
+  const resumes = calls().filter(args => args[0] === 'run' && args[1] === 'resume')
+  assert.deepEqual(resumes.map(args => args.slice(2, 4)), [
     ...(mode === 'no-id' ? [] : [[attempt, '--require-session']]),
     ...(mode === 'available' ? [] : [[mode === 'runtime' ? `missing-${attempt}` : attempt, '--fresh']]),
   ])

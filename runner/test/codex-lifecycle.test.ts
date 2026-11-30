@@ -53,7 +53,6 @@ for(const signal of ['SIGTERM','SIGKILL','update']as const){
   })
   await launch();const current=JSON.parse(fs.readFileSync(codexRecordFile(),'utf8'));assert.notEqual(current.pid,old.pid);assert.equal(current.pid,host!.pid)
   assert.equal(backend().instance,original.instance);assert.ok(await a.rpc.call('thread/read',{threadId:a.id}));assert.equal(calls().filter(c=>c.method==='spawn').length,1);assert.equal(calls().filter(c=>c.method==='turn/start').length,1);assert.equal(calls().filter(c=>c.method==='turn/interrupt').length,0)
-  assert.equal(fs.existsSync(path.join(root,'codex-service-v2.json')),false)
  })
 }
 it('rebuilds a dead native backend and resumes saved history without replacing another live backend',async()=>{

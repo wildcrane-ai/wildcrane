@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { locate, locateArchived } from '../cards'
+import { studioName } from '../shared/board-files'
 import { parseFrontmatter } from '../frontmatter'
 import { die } from '../paths'
 import type { Meta } from '../types'
@@ -50,6 +51,6 @@ export const cardStudio = (id: number | null | undefined): Studio | undefined =>
   studioFor(typeof id === 'number' ? cardStudioId(id) : '')
 
 export function frozenStudio(id: string): FrozenStudio | undefined {
-  const flow = studioFor(id)
+  const flow = studioFor(id) ?? studioFor(studioName(id))
   return flow ? { id: flow.id, name: flow.name, needsArtifact: flow.needsArtifact, allowedFollowUps: flow.allowedFollowUps, previews: flow.previews, rules: flow.rules } : undefined
 }

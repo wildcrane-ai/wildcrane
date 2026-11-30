@@ -12,7 +12,6 @@ import { verifyCodexStopState, verifyCodexStopStateSync, type CodexStopVerificat
 import * as api from './api'
 import type { Job, JobReport, ReplyContext } from './api'
 import { runnerHome } from './home'
-import { migrateGoalData } from './goal-migration'
 import type { SyncStep } from './sync-retry'
 
 export const recoveryBlocked = (job: Job) => cloudLanguage(job) === 'zh'
@@ -102,9 +101,6 @@ export function readCheckpoint(id: string): Checkpoint | null {
       if (!pending) held.retry.at = held.retry.pending.at ?? 0
       held.retry.pending = pending
     }
-    const migrated = [held.completed?.report, held.ending?.report, held.boardContinuation?.report]
-      .map(report => report && migrateGoalData(report)).some(Boolean)
-    if (migrated) saveCheckpoint(id, held)
     return held
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null

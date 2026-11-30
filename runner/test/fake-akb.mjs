@@ -10,10 +10,11 @@ import path from 'node:path'
 const argv = process.argv.slice(2)
 if (process.env.FAKE_AKB_LOG) fs.appendFileSync(process.env.FAKE_AKB_LOG, `${JSON.stringify(argv)}\n`)
 const cut = argv.indexOf('--')
-// `raw <group> …` (#551) dispatches below by the group, as `memory review|prune` by its old name.
-const local = argv[0] === 'raw' && !['init', 'create'].includes(argv[1])
-  ? argv[1] === 'memory' ? [`${argv[2] === 'review' ? 'review' : 'prune'}-memory`, ...argv.slice(3)] : argv.slice(1)
-  : argv
+let local = argv[0] === 'raw' && !['init', 'create'].includes(argv[1]) ? argv.slice(1) : argv
+if (local[0] === 'memory') {
+  const verb = local[1] === 'describe-project' ? 'describe-project' : `${local[1]}-memory`
+  local = [verb, ...local.slice(2)]
+}
 let words = cut < 0 ? local : local.slice(0, local.indexOf('--'))
 if (words[0] === 'previews' && words[1] && !words[1].startsWith('--')) words = ['card', 'preview', words[2], ...words.slice(3)]
 const text = cut < 0 ? '' : argv.slice(cut + 1).join(' ')
@@ -92,9 +93,10 @@ if (a === 'raw' && b === 'init') {
   fs.writeFileSync(path.join(board, 'todo', `${id}-${(flag('--slug') ?? flag('--title')).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'task'}.md`), `---\ntitle: ${flag('--title')}\n${studio}questions: []\n---\n\n${body}`)
   if (interrupt === 'after') process.kill(process.pid, 'SIGKILL')
   console.log(JSON.stringify({ ok: true, id }))
-} else if (a === 'card') {
+} else if (a === 'card' || (a === 'task' && ['refine', 'revise', 'implement', 'resolve'].includes(b))) {
   const how = plan[b] ?? {}
   if (how.refuse) fail(how.refuse)
+  if (how.expectedDelivery && how.expectedDelivery !== process.env.AI4KANBAN_DELIVERY_ID) fail('Wrong delivery selected.')
   const id = Number(c)
   const file = cardOf(id)
   if (!file) fail(`no task with id ${id}`)
@@ -188,6 +190,7 @@ if (a === 'raw' && b === 'init') {
     try { return JSON.parse(process.env.AI4KANBAN_EXECUTION_RUNTIMES ?? '').default?.harness } catch { return undefined }
   })()
   const evidence = how.trackExecution && { action: b, status: 'done', deliveryId: how.delivery?.id, resumeId: how.agentSession, cwd: how.cwd,
+    requirementsRevision: how.delivery?.requirementsRevision,
     ...(harness ? { harness } : {}),
     ...(phase === 'land' ? { deliveryPhase: 'land' } : {}),
     cloudExecution: JSON.parse(process.env.AI4KANBAN_EXECUTION), pendingWrites: false }
@@ -214,7 +217,7 @@ if (a === 'raw' && b === 'init') {
     ...(delivery ? { delivery } : {}) }))
 } else if (a === 'delivery' && b === 'reconcile') {
   const id = Number(c)
-  const how = plan.reconcile
+  const how = flag('--resume-delivery') ? plan.recoverDelivery : plan.reconcile
   if (how) {
     const attempt = (read('reconcile-attempts.json', 0) || 0) + 1
     write('reconcile-attempts.json', attempt)

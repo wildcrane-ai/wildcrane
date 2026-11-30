@@ -38,12 +38,12 @@ for (const scenario of ['confirmed', 'legacy_terminal', 'running_item', 'foreign
     if (scenario === 'running_item' || scenario === 'foreign_session') {
       assert.equal(resumed.outcome, 'failed', log)
       assert.equal(resumed.reason, 'task_recovery_unverified')
-      assert.ok(!calls().some(args => args[1] === 'run' && args[2] === 'resume'))
+      assert.ok(!calls().some(args => args[0] === 'run' && args[1] === 'resume'))
     } else {
       assert.equal(resumed.outcome, 'done', `${log}\n${resumed.reason}`)
       assert.equal(resumed.report?.session, session)
       assert.equal(resumed.report?.deliveryId, 'original-delivery')
-      assert.ok(calls().some(args => args.slice(0, 4).join(' ') === 'raw run resume run-implement-1' && args.includes('--require-session')))
+      assert.ok(calls().some(args => args.slice(0, 3).join(' ') === 'run resume run-implement-1' && args.includes('--require-session')))
     }
     assert.equal(fs.readFileSync(path.join(folder(), '.akb/kanban', file), 'utf8'), saved)
   })

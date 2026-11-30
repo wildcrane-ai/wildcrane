@@ -72,9 +72,7 @@ Releasing: [`docs/deploy.md`](../docs/deploy.md).
 
 ## 插件目标草稿
 
-Codex 使用 `wildcrane_draft_read({ path?, discussionId? })`，Claude 使用 `wildcrane_draft_read({ discussionId?, sessionId? })`。返回 version、studios、goals 和同值 ideas，以及讨论 url 和各目标 url；已开始目标链接任务。
-
-`wildcrane_draft_save({ discussionId, expectedVersion, goals })` 保存全部开放目标，最多 10 个，遗漏的开放目标会丢弃，保存不会开始任务。旧 ideas 入参继续可用，缺少或同传两者均返回 bad_request。冲突返回最新 version、goals 和 ideas，供合并后重试。两个宿主的保存结果都含目标网页链接。目标从网页管理和开始。`wildcrane_status().recent[]` 提供 goals 计数及兼容 ideas 计数。
+dsh、Grok Build、Antigravity CLI 和 OpenCode 使用 `wildcrane_draft_read({ path?, discussionId? })` 读取讨论、目标和工作台，并获得讨论地址。用返回的 `akb` 配合 `WILDCRANE_DISCUSSION` 编辑目标。其他宿主由 `akb` 识别会话。用户在网页审阅和启动目标。
 
 `wildcrane_status({ path? })` 另返回 `akb`：本插件 `akb` 的绝对路径，登录与否都有；本机未能写好时省略。不支持 MCP 说明的宿主（如 dsh）用它运行 `akb task`，无需打开讨论。
 
@@ -87,13 +85,11 @@ Runner（含启动器的更新与下载、它启动的看板命令）与其启�
 
 ## 共享本机设置
 
-运行 `wildcrane-runner --settings`，或在 Claude Code、Codex 中要求打开 WildCrane 设置，即可登录、查看工具状态、选择项目文件夹和解除绑定。Claude Code 的 `/wildcrane`、Codex 的 `$wildcrane` 直接打开它；旧的登录和添加目录工具继续可用。
+运行 `wildcrane-runner --settings`，或在任一支持的插件宿主中要求打开 WildCrane 设置，即可登录、查看工具状态、选择项目文件夹和解除绑定。Claude Code 的 `/wildcrane` 和 Codex 的 `$wildcrane` 可直接打开设置。
 
-选择文件夹后仍需确认才会授权。新项目可直接选择所属空间；绑定仅指定任务目录，不提供文件系统隔离。界面随 Runner 和两种插件打包，无需联网下载页面资源。
+选择文件夹后仍需确认才会授权。新项目可直接选择所属空间；绑定仅指定任务目录，不提供文件系统隔离。界面随 Runner 打包。
 
 设置服务仅在前台宿主运行期间可用，同一配置目录共用一个入口；关闭宿主后，从其他插件重新打开即可。终端复用已有入口时正常退出，承载服务时保持前台运行。本机运行过更新的 Runner 时，设置页由它提供，无需更新插件；旧版 Runner 不带设置页时使用宿主自带的。无法自动打开浏览器时，可在同一电脑手动访问输出的临时地址。
-
-先发布支持协议 14 的 Runner 与插件，再发布云端设置引导。云端仍接受现有协议，不提高最低版本；旧插件显示更新提示。回退保留原会话和兼容目录清单。
 
 本机设置的“接受 Alpha 版本更新”默认关闭，Alpha 风险较高，不建议日常使用。
 开启一次后持续接收团队验证版本；关闭后保留当前版本，等待正式版追上，不会因关闭选项自动降级。

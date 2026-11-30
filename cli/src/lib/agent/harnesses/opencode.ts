@@ -9,16 +9,11 @@ import { machineFile, MCP_CONFIG, type Harness } from './types'
 //
 // Nothing about permissions: OpenCode writes inside the project and runs its commands without
 // asking, and refuses what lies outside it.
-//
-// Proved by hand against opencode 1.18.30 on 2026-10-26: `session/load` reopens a session by
-// id, plans arrive as `todowrite` tool calls, and `usage_update` carries the context window and
-// the session's price.
 export const OPENCODE: Harness = {
   name: 'opencode',
   label: 'OpenCode',
   icon: '/agents/opencode.svg',
   command: 'opencode acp',
-  formerCommands: ['opencode run --format json'],
 
   // Nothing, ever: what a harness returns here is appended after `acp`, which rejects it.
   extraArgs() {

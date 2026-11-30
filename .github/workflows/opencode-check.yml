@@ -24,13 +24,19 @@ jobs:
         working-directory: runner
       - run: npm test -- opencode
         working-directory: runner
-      - run: |
-          npm pack --pack-destination "$RUNNER_TEMP"
-          npm install --prefix "$RUNNER_TEMP/packed" "$RUNNER_TEMP"/wildcrane-opencode-*.tgz
-          npm install --prefix "$RUNNER_TEMP/host-v1" opencode-ai@1.18.30
-          npm install --prefix "$RUNNER_TEMP/host-v2" @opencode/cli@2.2.7
-        working-directory: plugins/opencode
-      - name: Check native hosts with the packed plugin
+      - name: Pack the current and previous plugins
         run: |
-          export WILDCRANE_RUNNER_DIR="$GITHUB_WORKSPACE/runner"
-          node runner/scripts/check-opencode.mjs --package "$RUNNER_TEMP/packed/node_modules/wildcrane-opencode" --v1 "$RUNNER_TEMP/host-v1/node_modules/opencode-ai/bin/opencode.exe" --v2 "$RUNNER_TEMP/host-v2/node_modules/@opencode/cli/bin/opencode.exe"
+          version=$(node -p "require('./package.json').version")
+          npm pack --pack-destination "$RUNNER_TEMP"
+          previous=$(npm pack "wildcrane-opencode@<$version" --json --pack-destination "$RUNNER_TEMP" |
+            node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8"))[0].version')
+          npm install --prefix "$RUNNER_TEMP/host" @opencode/cli@2
+          echo "PLUGIN_VERSION=$version" >> "$GITHUB_ENV"
+          echo "PREVIOUS_PLUGIN_VERSION=$previous" >> "$GITHUB_ENV"
+        working-directory: plugins/opencode
+      - name: Check OpenCode V2 with the packed plugins
+        run: |
+          node runner/scripts/check-opencode.mjs \
+            --opencode "$RUNNER_TEMP/host/node_modules/@opencode/cli/bin/opencode.exe" \
+            --package "$RUNNER_TEMP/wildcrane-opencode-$PLUGIN_VERSION.tgz" \
+            --previous "$RUNNER_TEMP/wildcrane-opencode-$PREVIOUS_PLUGIN_VERSION.tgz"

@@ -157,7 +157,6 @@ export class FakeCloud {
   discussions: { id: string; request: string; project: string | null }[] = []
   inbox: { review: unknown[]; running: unknown[] } = { review: [], running: [] }
   /** This computer's running and queued tasks (#18), and every stop asked for. */
-  machineTasks: Record<string, unknown>[] = []
   stops: string[] = []
   /** The archived tasks this computer reviews, chat or none (#2065, #165). */
   chats: { task: string; project: string; number: number; archivedAt: string }[] = []
@@ -456,7 +455,6 @@ export class FakeCloud {
       return send(200, { released: true })
     }
     const mine = (machine: string) => this.runner?.live && this.runner.machineId === machine
-    if (route === '/v1/runner/tasks') return send(200, { tasks: this.machineTasks })
     if (route === '/v1/runner/chats') return send(200, { chats: mine(url.searchParams.get('machine')!) ? this.chats : [], projects: this.reviewProjects })
     if (route === '/v1/runner/reviews') {
       this.reviews.push({ project: body.project, tasks: body.tasks, runtime: body.runtime, model: body.model })

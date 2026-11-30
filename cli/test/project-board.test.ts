@@ -35,6 +35,7 @@ const CARD = [
   'blocked_by: []',
   'related: []',
   'modules: []',
+  'studio: coding',
   'questions: []',
   '---',
   '',

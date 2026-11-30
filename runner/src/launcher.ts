@@ -7,7 +7,7 @@ import { machineId, runnerCwd } from './home'
 import { status, t } from './i18n'
 import { acceptAlphaUpdates } from './preferences'
 import { EXIT_ALREADY_RUNNING, EXIT_UPDATE } from './protocol'
-import { compare, entryOf, install, legacyVersionsDir, versionDir, versionsDir } from './update'
+import { compare, entryOf, install, versionDir, versionsDir } from './update'
 import { busy, hold } from './cache'
 import { errno, logRunner, startRunnerLogMaintenance } from './runner-log'
 
@@ -141,12 +141,12 @@ async function findUpdate(own: Candidate, current: Candidate, source: string, on
 
 export const pluginOf = (dir: string) => path.join(dir, 'dist', 'plugin.mjs')
 
-export async function pluginEntry(min?: string, source?: string, bundled?: string): Promise<string | null> {
+export async function pluginEntry(source?: string, bundled?: string): Promise<string | null> {
   if (process.env.WILDCRANE_RUNNER_DIR) return pluginOf(process.env.WILDCRANE_RUNNER_DIR)
   const { verified, retry } = readState()
   let names: string[] = []
   try { names = fs.readdirSync(versionsDir()) } catch { /* nothing installed */ }
-  const installed = names.filter((v) => isVersion(v) && (!min || compare(v, min) >= 0) && fs.existsSync(pluginOf(versionDir(v))))
+  const installed = names.filter((v) => isVersion(v) && fs.existsSync(pluginOf(versionDir(v))))
     .sort((a, b) => a === verified ? -1 : b === verified ? 1 : compare(b, a))
     .filter((v) => retry?.version !== v || retry.after <= Date.now())
   const current = installed.find((v) => !bundled || compare(v, bundled) >= 0)
@@ -156,7 +156,7 @@ export async function pluginEntry(min?: string, source?: string, bundled?: strin
   // The plugin's own release carries its launcher, even when Cloud targets an older Runner.
   const offered = target && (!bundled || compare(target.version, bundled) >= 0) && !cooling(target.version) ? target.version : undefined
   for (const version of new Set([offered, bundled])) {
-    if (!version || min && compare(version, min) < 0) continue
+    if (!version) continue
     const got = await install(version)
     if (!got.ok) {
       logRunner('launcher', 'update_failed', { version, source, stage: 'download', code: got.why })
@@ -247,7 +247,6 @@ function runOnce(own: Candidate, candidate: Candidate, options: LaunchOptions, t
         connected = true
         logRunner('launcher', 'connected', fields)
         if (timer) clearTimeout(timer)
-        if (cached(candidate)) fs.rmSync(legacyVersionsDir(), { recursive: true, force: true })
         verify(candidate)
         if (trial) status(t.updated(candidate.version))
       }

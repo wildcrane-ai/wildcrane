@@ -9,6 +9,7 @@ import path from 'node:path'
 import { agentRecovery, isSessionMissingFailure, pauseLine, recoveryPrompt, RETRY_FILE_ENV, resumeBlocked, retryContinuePrompt } from './retry'
 import { workspaceTask } from '../cloud/tasks'
 import { activeStudioPin, missingStudioVersion, readStudioSession, readVersion } from './cloud-studios'
+import { requirementsPending } from './answers'
 import { executionHeld, executionOf, WRONG_TASK, type CloudExecution } from '../cloud/execution'
 
 import { boardCardIds, cardFile, locate, locateArchived } from '../cards'
@@ -33,7 +34,9 @@ import {
   findDelivery,
   joinDelivery,
   namedDelivery,
+  openQuestions,
   pendingDeliveryRun,
+  refreshRequirements,
   resumableDelivery,
   resumeRecord,
   resumeRefusal,
@@ -45,14 +48,15 @@ import {
 } from './deliveries'
 import { DELIVERY_FLOWS } from './flows'
 import { deliveryCwd, prepareDelivery, type DeliveryStart } from './commit-mode'
-import { PROJECT_CHECKOUT, verifiedWorkspace } from './delivery-workspace'
+import { PROJECT_CHECKOUT, verifiedDeliveryWorkspace, verifiedWorkspace } from './delivery-workspace'
 import { inPlaceLanding } from './delivery-archive'
 import { reportsSessionTotal } from './own-cost'
 import { durationLine, pruneLogs, readLogTail, splitLog } from './log'
 import { adoptsSessionId, harnessLabel, onOwnEndpoint, planFork, planResume, planRun, resumesUnder, shipsHarness, type RunPlan } from './resolve'
 import { moveRunPictures } from './pictures'
 import { buildRun, compactTaskPrompt, restartPrompt, RESUME_PROMPT, resumePrompt } from './prompts'
-import { agentForRun } from './runner'
+import { agentForRun, studioForRun } from './runner'
+import { isCodingStudio } from '../shared/board-files'
 import { killMarked, killTreeOnWindows, killUnderOnWindows, probeProcesses, processesStopped, runMark } from './stop'
 import { readRuntimes, runRuntimeById } from './runtimes'
 import { dropReflected, stampMemoryPrune, stampMemoryReview, stampProjectDescription } from './settings'
@@ -753,6 +757,12 @@ export function openRun(
   said?: CarriedSession,
   studioAtLaunch = false,
 ): { run: RunRecord; spec: RunSpec } | RunRefusal {
+  return withCreationLock(() => openRunLocked(req, prompt, notes, sessionId, said, studioAtLaunch))
+}
+
+function openRunLocked(
+  req: AgentRequest, prompt: string, notes: string[], sessionId: string, said: CarriedSession | undefined, studioAtLaunch: boolean,
+): { run: RunRecord; spec: RunSpec } | RunRefusal {
   const retired = retiredStudioRun(req.action)
   if (retired) return retired
   if (req.deliveryId && findDelivery(req.deliveryId)?.scheduled) return retiredStudioRun('scheduled')!
@@ -777,8 +787,9 @@ export function openRun(
   const direct = req.action === 'implement' && cardId === null ? approvedDirect(req) : undefined
   if (direct && 'error' in direct) return direct
   const cardless = !!direct
-  const resolvingDelivery = req.action === 'resolve' && execution?.sessionKind === 'implement'
+  const expectedDelivery = execution?.sessionKind === 'implement' && ['implement', 'resolve'].includes(req.action)
     ? process.env[DELIVERY_ID_ENV] : undefined
+  const resolvingDelivery = req.action === 'resolve' ? expectedDelivery : undefined
   const joining = DELIVERY_FLOWS.has(req.action) || resolvingDelivery
     ? req.deliveryId
       ? findDelivery(req.deliveryId)
@@ -789,25 +800,36 @@ export function openRun(
   if (req.deliveryId && DELIVERY_FLOWS.has(req.action) && joining?.status !== 'active') {
     return refusal('deliveryNone', 'The named delivery is no longer active.')
   }
+  if (expectedDelivery && joining?.deliveryId !== expectedDelivery) {
+    return refusal('deliveryNone', 'The named delivery is no longer active.')
+  }
   // A sub-run works in its parent's folder, inside its parent's delivery and flow (#1421).
   const parent = req.action === 'sub' && req.parentId ? peekRun(req.parentId) : undefined
+  const task = workspaceTask()
+  const carriedPin = task && said?.continues ? readStudioSession(task, said.continues) : null
+  const pin = carriedPin ?? (task ? activeStudioPin(task) : null)
+  if (pin && !readVersion(pin.studio, pin.version)) return refusal('studioOffline', missingStudioVersion(pin))
+  const studio = joining?.studio?.id ?? pin?.studio ?? studioForRun(req) ?? (cardless ? 'coding' : undefined)
+  const coding = isCodingStudio(studio)
   const needsWorkspace = resolvingDelivery || req.action === 'implement' &&
     (joining?.worktree || deliveryPhase() === 'land' || deliveryPhase() === 'implement' && joining)
   if (needsWorkspace &&
-      (!joining || resolvingDelivery && resolvingDelivery !== joining.deliveryId || !verifiedWorkspace(REPO_ROOT, joining))) {
+      (!joining || resolvingDelivery && resolvingDelivery !== joining.deliveryId || !verifiedDeliveryWorkspace(REPO_ROOT, joining))) {
     return refusal('deliveryNone', 'The saved delivery workspace is unavailable.')
   }
   const isLandRun = req.action === 'implement' && deliveryPhase() === 'land'
-  if (isLandRun && execution?.sessionKind && !said) {
+  if (isLandRun && (execution?.sessionKind || coding) && !said) {
     return refusal('runSessionMissing', 'The original Implement session is unavailable.')
   }
+  const locked = lockedBy(readRuns(), req.action, cardId, req.discard)
+  if (locked) return locked
   let start: DeliveryStart | undefined
   if (req.action === 'implement' && !joining && (cardless || cardId !== null)) {
-    const prepared = prepareDelivery(cardId)
+    const prepared = prepareDelivery(cardId, studio)
     if ('error' in prepared) return prepared
     start = prepared.start
   }
-  const cwd = parent?.cwd ?? deliveryCwd(start ?? joining ?? {})
+  const cwd = parent?.cwd ?? (isLandRun && coding ? REPO_ROOT : deliveryCwd(start ?? joining ?? {}))
   const plan = said
     ? { ...said.plan(cwd, sessionId), note: null }
     : planRun(sessionId, cwd, agentForRun(req), req.runtime ? { pin: req.runtime } : {})
@@ -817,15 +839,13 @@ export function openRun(
   // goes in the log rather than being swallowed: a run on another tool than the one asked
   // for is the first thing to check when its output looks wrong.
   if (plan.note) notes = [...notes, plan.note]
-  const task = workspaceTask()
-  const carriedPin = task && said?.continues ? readStudioSession(task, said.continues) : null
-  const pin = carriedPin ?? (task ? activeStudioPin(task) : null)
-  if (pin && !readVersion(pin.studio, pin.version)) return refusal('studioOffline', missingStudioVersion(pin))
   const record: RunRecord = {
     sessionId,
     cloudExecution: execution,
     sessionKind: execution?.sessionKind,
-    ...(isLandRun ? { deliveryPhase: 'land' as const } : {}),
+    ...(isLandRun ? { deliveryPhase: 'land' as const } :
+      req.action === 'implement' && (deliveryPhase() === 'implement' || coding && cardId !== null)
+        ? { deliveryPhase: 'implement' as const } : {}),
     studioPin: pin ?? undefined,
     cardId,
     action: req.action,
@@ -852,9 +872,7 @@ export function openRun(
     ...(said?.continues ? { continues: { resumeId: said.continues, ...(said.fork ? { fork: true } : {}) } } : {}),
     ...(said?.continues && said.continues === req.carry?.resumeId && req.carry.costFrom !== undefined ? { sessionCostFrom: req.carry.costFrom } : {}),
     logPath: logPathOf(sessionId),
-    ...(req.action === 'implement' && cardId === null
-      ? { studio: req.studio?.trim() || undefined }
-      : {}),
+    ...(req.action === 'implement' ? { studio } : {}),
     cards: req.action === 'reflect' ? req.cards : undefined,
     // Internal refinement sessions name their position in the request. A standalone
     // resolve carries no round.
@@ -862,15 +880,20 @@ export function openRun(
     flowId: parent?.flowId ?? req.flowId ?? randomUUID(),
     ...(parent ? { parentId: parent.sessionId, deliveryId: parent.deliveryId, specAgent: req.specAgent } : {}),
   }
-  const out = withCreationLock(() => withStore<{ run: RunRecord } | RunRefusal>((store) => {
+  const out = withStore<{ run: RunRecord } | RunRefusal>(store => {
     const locked = lockedBy(store.runs, req.action, cardId, req.discard)
     if (locked) return locked
-    const expected = resolvingDelivery ?? (DELIVERY_FLOWS.has(req.action) ? req.deliveryId : undefined)
-    if (expected && !store.deliveries.some(d => d.deliveryId === expected && d.status === 'active')) {
+    const heldDelivery = joining && store.deliveries.find(d => d.deliveryId === joining.deliveryId && d.status === 'active')
+    const expected = expectedDelivery ?? (DELIVERY_FLOWS.has(req.action) ? req.deliveryId : undefined)
+    if (expected && heldDelivery?.deliveryId !== expected) {
       return refusal('deliveryNone', 'The named delivery is no longer active.')
     }
     if (req.action === 'implement' && cardId !== null && activeIn(store, cardId)?.deliveryId !== joining?.deliveryId) {
       return refusal('runContinued', 'The delivery changed. Check its latest record before continuing.')
+    }
+    if (req.action === 'implement' && heldDelivery) {
+      const refused = prepareImplementation(heldDelivery, record)
+      if (refused) return refused
     }
     store.runs.push(record)
     if (req.action === 'clarify' && cardId !== null) noteRefineTried(store, cardId)
@@ -879,7 +902,7 @@ export function openRun(
       joinDelivery(store, record, title, req.action, start, direct)
     }
     return { run: record }
-  }))
+  })
   if ('error' in out) return out
   const spec: RunSpec = {
     sessionId,
@@ -895,6 +918,16 @@ export function openRun(
   reportRun('started', record.harness, isCustomAgent(record.agent))
   reportBoardNumbers(() => customAgentsOn().length)
   return { run: record, spec }
+}
+
+function prepareImplementation(delivery: DeliveryRecord, run: RunRecord): RunRefusal | undefined {
+  if (run.deliveryPhase === 'land') {
+    if (requirementsPending(delivery)) return refusal('runContinued', 'Implement the updated requirements before Land.')
+    return
+  }
+  const refused = refreshRequirements(delivery, run.startedAt)
+  if (refused) return refused
+  run.requirementsRevision = delivery.requirementsRevision
 }
 
 /** A session a planning run carries on (#1304), resumed or — with `fork` — copied. */
@@ -965,11 +998,11 @@ export function carriedSession(
   const kind = executionOf()?.sessionKind
   const isLand = req.action === 'implement' && deliveryPhase() === 'land'
   const deliveryStep = req.action === 'implement' && (kind === 'implement' || isLand)
-  if (!PLANNING.has(req.action) && !(isLand && kind) && !(deliveryStep && req.carry?.resumeId)) return undefined
+  if (!PLANNING.has(req.action) && !isLand && !(deliveryStep && req.carry?.resumeId)) return undefined
   const delivery = deliveryStep || req.action === 'resolve' && kind === 'implement' ? activeDelivery(req.id) : undefined
-  const cwd = deliveryCwd(delivery ?? {})
+  const cwd = isLand && isCodingStudio(delivery?.studio?.id ?? studioForRun(req)) ? REPO_ROOT : deliveryCwd(delivery ?? {})
   const fresh = (why: string) => ({ note: `new session — ${why}` })
-  if (isLand && kind && (req.session === 'new' || !req.carry?.resumeId)) {
+  if (isLand && (req.session === 'new' || !req.carry?.resumeId)) {
     throw new ExecutionError({ source: 'runtime', code: 'session_not_found', summary: 'The original Implement session is unavailable.' })
   }
   if (req.session === 'new') return fresh('the earlier one is gone, so this step was started again')
@@ -977,11 +1010,20 @@ export function carriedSession(
   const own = planRun(randomUUID(), cwd, agent, req.runtime ? { pin: req.runtime } : {})
   // Cloud's task session (#2146) is on this step's connector and model already.
   const resumeId = req.carry?.resumeId
-  const found = resumeId ? { session: { harness: own.harness, resumeId }, fork: req.carry?.fork === true } : planningSession(req.id as number, REPO_ROOT, verifiedMap)
+  const localImplement = isLand && !executionOf() ? readRuns().find(run => run.sessionId === req.carry?.landFrom) : undefined
+  if (isLand && !executionOf()) {
+    const previous = localImplement
+    if (!delivery || !previous || previous.status !== 'done' || previous.deliveryPhase !== 'implement' ||
+        previous.deliveryId !== delivery.deliveryId || previous.cardId !== req.id ||
+        resumeSessionId(previous) !== resumeId || !verifiedDeliveryWorkspace(REPO_ROOT, delivery, previous.cwd)) {
+      throw new ExecutionError({ source: 'runtime', code: 'session_mismatch', summary: 'The original Implement session could not be verified.' })
+    }
+  }
+  const found = resumeId ? { session: { harness: localImplement?.harness ?? own.harness, resumeId }, fork: !isLand && req.carry?.fork === true } : planningSession(req.id as number, REPO_ROOT, verifiedMap)
   if ('none' in found) {
     return fresh(found.none === 'elsewhere' ? 'the earlier session was opened in another folder' : 'no earlier session of this card is on record')
   }
-  if (own.harness !== found.session.harness) {
+  if (!localImplement && own.harness !== found.session.harness) {
     if (isLand) {
       throw new ExecutionError({ source: 'runtime', code: 'session_mismatch',
         summary: `The original Implement session was held by ${harnessLabel(found.session.harness)}, not ${harnessLabel(own.harness)}.` })
@@ -990,8 +1032,8 @@ export function carriedSession(
   }
   const plan = (cwd: string, sessionId: string): RunPlan | null => {
     const session = { ...found.session, cwd }
-    const pin = { pin: own.runtime }
-    return found.fork ? planFork(session, agent, pin, sessionId) : planResume(session, agent, pin)
+    const pin = { pin: localImplement ? localImplement.runtime : own.runtime }
+    return found.fork ? planFork(session, agent, pin, sessionId) : planResume(session, localImplement?.agent ?? agent, pin)
   }
   if (!plan(cwd, randomUUID())) {
     if (isLand) {
@@ -1114,7 +1156,7 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
   const manual = requireSession ? 'session' : forced ? 'fresh' : undefined
   const strictBuild = build ?? (forced && prev.action === 'implement' ? prev.deliveryId : undefined)
   const expectedDelivery = execution?.sessionKind && process.env[DELIVERY_ID_ENV]
-  if (expectedDelivery && (prev.deliveryId !== expectedDelivery || !delivery?.worktree)) {
+  if (expectedDelivery && (prev.deliveryId !== expectedDelivery || !delivery)) {
     return refusal('runContinued', 'The saved delivery workspace is unavailable.')
   }
   if (opts?.automatic && prev.cardId !== null && prev.cloudExecution &&
@@ -1163,11 +1205,14 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
     await new Promise(resolve => setTimeout(resolve, Math.max(0, pending.at - Date.now())))
     if (!await executionHeld(executionOf())) return retryRefusal(prev, 'authorization')
   }
-  // Resumed where the run it continues worked: a delivery's own worktree, or the project
-  // itself.
-  const cwd = requireSession && prev.cwd ? prev.cwd : deliveryCwd(resuming ?? delivery ?? {})
-  if ((strictBuild && forced || (resuming ?? delivery)?.worktree) &&
-      !savedDeliveryCwd(resuming ?? delivery, prev, cwd)) {
+  const coding = isCodingStudio(delivery?.studio?.id ?? prev.studioPin?.studio ??
+    studioForRun({ action: prev.action, id: prev.cardId ?? undefined, studio: prev.studio }))
+  const codingLand = isLand && coding
+  const phase = isLand ? 'land' : prev.deliveryPhase ??
+    (coding && prev.action === 'implement' && prev.cardId !== null ? 'implement' : undefined)
+  const cwd = codingLand ? REPO_ROOT : requireSession && prev.cwd ? prev.cwd : deliveryCwd(resuming ?? delivery ?? {})
+  if ((isLand || strictBuild && forced || (resuming ?? delivery)?.worktree) &&
+      !savedDeliveryCwd(resuming ?? delivery, prev, cwd, codingLand)) {
     return refusal('runNoSession', 'The saved delivery workspace is unavailable.')
   }
   const sessionId = randomUUID()
@@ -1209,8 +1254,9 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
   }
 
   // Read before the resumed run joins the delivery, which clears its stop.
-  const buildResume = prev.action === 'implement' && prev.deliveryId ? resumePrompt(prev.deliveryId, prev.action, prev.cardId ?? undefined) : undefined
-  const opened = await resumeHeld(prev, plan, sessionId, fresh, !!pending, manual, strictBuild,
+  const buildResume = prev.action === 'implement' && prev.deliveryId ?
+    resumePrompt(prev.deliveryId, prev.action, prev.cardId ?? undefined, phase) : undefined
+  const opened = await resumeHeld(prev, plan, sessionId, phase, fresh, !!pending, manual, strictBuild,
     recoverMissing && requireSession ? { notes: opts?.notes } : undefined, codex)
   if ('error' in opened) return opened
   if (!opened.spec.prompt && buildResume) opened.spec.prompt = buildResume
@@ -1225,10 +1271,12 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
   return opened
 }
 
-function savedDeliveryCwd(delivery: DeliveryRecord | undefined, run: RunRecord, cwd: string): boolean {
-  if (!delivery || deliveryCwd(delivery) !== path.resolve(cwd)) return false
-  if (delivery.worktree) return !!verifiedWorkspace(REPO_ROOT, delivery, run.cwd)
-  return (!run.cwd || path.resolve(run.cwd) === cwd) && fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory() === true
+function savedDeliveryCwd(delivery: DeliveryRecord | undefined, run: RunRecord, cwd: string, codingLand = false): boolean {
+  if (!delivery) return false
+  const expected = codingLand ? REPO_ROOT : deliveryCwd(delivery)
+  if (path.resolve(cwd) !== expected) return false
+  const prior = codingLand && run.deliveryPhase === 'land' && run.cwd && path.resolve(run.cwd) === REPO_ROOT ? undefined : run.cwd
+  return !!verifiedDeliveryWorkspace(REPO_ROOT, delivery, prior)
 }
 
 /** How a retry starts (#1321): a sort under the terms the board starts one itself, and every
@@ -1262,6 +1310,7 @@ async function resumeHeld(
   prev: RunRecord,
   plan: RunPlan,
   sessionId: string,
+  phase: RunRecord['deliveryPhase'],
   fresh?: FreshStart,
   automatic = false,
   manual?: ManualResume,
@@ -1274,7 +1323,7 @@ async function resumeHeld(
     sessionId,
     cloudExecution: executionOf(),
     sessionKind: executionOf()?.sessionKind ?? prev.sessionKind,
-    ...(deliveryPhase() === 'land' || prev.deliveryPhase === 'land' ? { deliveryPhase: 'land' as const } : {}),
+    deliveryPhase: phase,
     studioPin: prev.studioPin ?? (workspaceTask() ? activeStudioPin(workspaceTask()!) ?? undefined : undefined),
     cardId: prev.cardId,
     createdCardIds: prev.createdCardIds,
@@ -1331,8 +1380,10 @@ async function resumeHeld(
       const blocked = manualResumeRefusal(latest, evidence, manual)
       if (blocked) return blocked
       const workspace = resuming ?? store.deliveries.find(d => d.deliveryId === latest.deliveryId)
-      if ((workspace?.worktree || manual === 'fresh' && resuming) &&
-          (!plan.cwd || !savedDeliveryCwd(workspace, latest, plan.cwd))) {
+      const codingLand = record.deliveryPhase === 'land' &&
+        isCodingStudio(workspace?.studio?.id ?? latest.studioPin?.studio ?? latest.studio)
+      if ((codingLand || workspace?.worktree || manual === 'fresh' && resuming) &&
+          (!plan.cwd || !savedDeliveryCwd(workspace, latest, plan.cwd, codingLand))) {
         return refusal('runNoSession', 'The saved delivery workspace is unavailable.')
       }
       if (manual === 'fresh' && resuming) {
@@ -1343,7 +1394,7 @@ async function resumeHeld(
         }
       }
       if (manual === 'session' && (evidence.session !== plan.resumeId || latest.harness !== plan.harness
-        || !!latest.runtime && latest.runtime !== plan.runtime || !!latest.cwd && latest.cwd !== plan.cwd
+        || !!latest.runtime && latest.runtime !== plan.runtime || !!latest.cwd && latest.cwd !== plan.cwd && !codingLand
         || latest.deliveryId !== prev.deliveryId)) {
         return refusal('runContinued', 'The original run changed. Check its latest record before resuming.')
       }
@@ -1359,9 +1410,13 @@ async function resumeHeld(
     if (heldCreation) return refusal('creationHeld', 'A card from this creation is already being worked on. Wait for that run to finish.')
     const locked = lockedBy(all, prev.action, prev.cardId, prev.discard)
     if (locked) return locked
+    const current = resuming ?? store.deliveries.find((d) => d.deliveryId === prev.deliveryId && d.status === 'active')
+    if (current && record.action === 'implement') {
+      const refused = prepareImplementation(current, record)
+      if (refused) return refused
+    }
     all.push(record)
-    const delivery = resuming ? activateDelivery(store, resuming, record.startedAt, record.cloudExecution)
-      : store.deliveries.find((d) => d.deliveryId === prev.deliveryId && d.status === 'active')
+    const delivery = resuming ? activateDelivery(store, resuming, record.startedAt, record.cloudExecution) : current
     if (delivery) {
       delivery.sessions.push(record.sessionId)
       if (!resuming) delivery.steps.push({ step: 'resume', at: record.startedAt })
@@ -1604,8 +1659,10 @@ export async function cancelDelivery(id: string): Promise<{ ok: boolean; deliver
   if (delivery.status === 'finished') return { ok: true, deliveryId: delivery.deliveryId }
   withStore((store) => {
     const row = store.deliveries.find((d) => d.deliveryId === delivery.deliveryId)
-    if (row?.steps.some((s) => s.step === 'superseded') && !row.steps.some((s) => s.step === 'dropped')) {
-      row.steps.push({ step: 'dropped', at: Date.now() })
+    if (wasSuperseded(row ?? delivery)) {
+      const cancelled = row ?? delivery
+      cancelled.steps.push({ step: 'dropped', at: Date.now() })
+      writeAudit(cancelled, store.runs)
     }
   })
   endDelivery(delivery.deliveryId, 'cancelled')
@@ -1669,10 +1726,12 @@ async function runIsDown(sessionId: string): Promise<void> {
   }
 }
 
+type RequirementsEvidence = { requirementsRevision?: number; requirementsPending?: boolean }
+
 export type ReconcileResult =
   | { kind: 'running'; deliveryId?: string; sessionId: string; action: AgentAction }
-  | { kind: 'completed'; deliveryId: string; sessionId?: string; commit?: string; branch?: string }
-  | {
+  | ({ kind: 'completed'; deliveryId: string; sessionId?: string; commit?: string; branch?: string; recoveredFrom?: string } & RequirementsEvidence)
+  | ({
       kind: 'resumable'
       deliveryId: string
       status: DeliveryRecord['status']
@@ -1681,7 +1740,8 @@ export type ReconcileResult =
       worktree?: string
       branch?: string
       base?: string
-    }
+      recoveredFrom?: string
+    } & RequirementsEvidence)
   | { kind: 'none' }
   | { kind: 'unverified'; deliveryId?: string; diagnostic: string; retryable?: boolean }
 
@@ -1720,7 +1780,65 @@ function verifyDeliveryRunsStopped(
   return undefined
 }
 
-export async function reconcileCardDelivery(cardId: number): Promise<ReconcileResult> {
+function wasSuperseded(delivery: DeliveryRecord): boolean {
+  return delivery.steps.some(s => s.step === 'superseded') &&
+    !delivery.steps.some(s => s.step === 'dropped' || s.step === 'discarded')
+}
+
+function recoverSupersededDelivery(store: Store, deliveries: DeliveryRecord[], id: string, card: number, execution?: CloudExecution):
+  DeliveryRecord | Extract<ReconcileResult, { kind: 'unverified' }> | undefined {
+  const original = deliveries.find(d => d.deliveryId === id)
+  if (original?.status !== 'cancelled') return
+  const unverified = (diagnostic: string) => ({ kind: 'unverified' as const, deliveryId: id, diagnostic, retryable: false })
+  if (!wasSuperseded(original)) return unverified('The saved delivery was cancelled or discarded.')
+  if (original.endedAt === undefined || !locate(card)) return unverified('The cancelled delivery has no verifiable task card or end record.')
+  const successors = deliveries.filter(d => d.deliveryId !== id && d.startedAt >= original.endedAt!)
+  if (successors.length > 1 || deliveries.some(d => d.status === 'active' && !successors.includes(d))) {
+    return unverified('The delivery that took over this task could not be verified.')
+  }
+  const delivery = successors[0] ?? original
+  if (delivery !== original && delivery.status === 'cancelled') return unverified('The replacement delivery was cancelled or discarded.')
+  const previous = store.runs.filter(r => r.deliveryId === delivery.deliveryId && r.action === 'implement' && r.deliveryPhase !== 'land')
+    .sort((a, b) => a.startedAt - b.startedAt).at(-1)
+  const foreign = (held?: CloudExecution) => held &&
+    (held.card !== undefined && held.card !== card || !!execution && held.machine !== execution.machine)
+  if (!previous || previous.cardId !== card || !delivery.sessions.includes(previous.sessionId) ||
+      foreign(original.cloudExecution) || foreign(delivery.cloudExecution) || foreign(previous.cloudExecution)) {
+    return unverified('The saved implementation run does not have verified ownership of this task.')
+  }
+  const processError = verifyDeliveryRunsStopped(store.runs, delivery.deliveryId, card)
+  if (processError) return unverified(processError)
+  if (!previous.cwd || !verifiedWorkspace(REPO_ROOT, delivery, previous.cwd)) {
+    return unverified('The saved delivery workspace is unavailable.')
+  }
+  const session = resumeSessionId(previous)
+  const evidence = runRecoveryEvidence(previous, session, previous.failure, store.runs)
+  if (!evidence.stopped) return unverified('The previous implementation has not stopped.')
+  if (!session || !evidence.ownershipOk || evidence.unconfirmedCleanup) {
+    return unverified('The saved implementation session or its cleanup could not be verified.')
+  }
+  if (delivery === original) {
+    if (openQuestions(card)) {
+      const lastChange = delivery.answers?.filter(a => a.outcome === 'changed').at(-1)
+      if (!lastChange) return unverified('The cancelled delivery has no saved requirement change.')
+      delete lastChange.actedAt
+    } else {
+      const refused = refreshRequirements(delivery, Date.now(), true)
+      if (refused) return unverified(refused.error)
+    }
+  }
+  if (delivery.status === 'finished' || delivery.status === 'active') return delivery
+  const active = activateDelivery(store, delivery, Date.now(), execution)
+  writeAudit(active, store.runs)
+  return active
+}
+
+export async function reconcileCardDelivery(cardId: number, recover?: string): Promise<ReconcileResult> {
+  const execution = executionOf()
+  if (recover && (deliveryPhase() === 'land' || execution && (execution.card !== cardId ||
+      execution.sessionKind !== 'implement' || !await executionHeld(execution)))) {
+    return { kind: 'unverified', deliveryId: recover, diagnostic: 'Could not confirm authorization to recover this delivery.', retryable: false }
+  }
   const reaped: RunRecord[] = []
   const restore: RunRecord[] = []
   let result: ReconcileResult
@@ -1738,7 +1856,7 @@ export async function reconcileCardDelivery(cardId: number): Promise<ReconcileRe
       const deliveries = [...merged.values()]
         .filter((d) => !(Number.isFinite(restoredAt) && restoredAt > d.startedAt))
         .sort((a, b) => a.startedAt - b.startedAt)
-      const activeOrLatest =
+      const latest =
         deliveries.find((d) => d.status === 'active') ??
         deliveries.filter((d) => d.status !== 'cancelled').pop()
       const liveRun = store.runs.find(
@@ -1746,18 +1864,28 @@ export async function reconcileCardDelivery(cardId: number): Promise<ReconcileRe
           r.status === 'running' &&
           r.action !== 'sub' &&
           !!r.deliveryId &&
-          (r.cardId === cardId || (activeOrLatest && r.deliveryId === activeOrLatest.deliveryId)),
+          (r.cardId === cardId || (latest && r.deliveryId === latest.deliveryId)),
       )
       if (liveRun) {
         return {
           kind: 'running',
-          deliveryId: liveRun.deliveryId ?? activeOrLatest?.deliveryId,
+          deliveryId: liveRun.deliveryId ?? latest?.deliveryId,
           sessionId: liveRun.sessionId,
           action: liveRun.action,
         }
       }
+      const recovered = recover ? recoverSupersededDelivery(store, deliveries, recover, cardId, execution) : undefined
+      if (recovered && 'kind' in recovered) return recovered
+      const activeOrLatest = recovered ?? latest
       if (!activeOrLatest) return { kind: 'none' }
-      const finished = activeOrLatest.status === 'finished' || activeOrLatest.completions?.some(c => c.finished)
+      const pending = requirementsPending(activeOrLatest)
+      const requirements = {
+        ...(activeOrLatest.requirementsRevision !== undefined ? { requirementsRevision: activeOrLatest.requirementsRevision } : {}),
+        ...(pending ? { requirementsPending: true } : {}),
+        ...(recovered ? { recoveredFrom: recover } : {}),
+      }
+      const finished = !pending && (activeOrLatest.status === 'finished' ||
+        activeOrLatest.requirementsRevision === undefined && activeOrLatest.completions?.some(c => c.finished))
       if (activeOrLatest.worktree === PROJECT_CHECKOUT && deliveryPhase() === 'land' && !inPlaceLanding(activeOrLatest)) {
         return { kind: 'unverified', deliveryId: activeOrLatest.deliveryId, retryable: false,
           diagnostic: 'The saved implementation commit could not be verified on the target branch.' }
@@ -1771,6 +1899,7 @@ export async function reconcileCardDelivery(cardId: number): Promise<ReconcileRe
           sessionId: lastSession,
           commit: activeOrLatest.landing?.commit ?? code?.commit,
           branch: activeOrLatest.targetBranch ?? code?.branch,
+          ...requirements,
         }
       }
       const refused = resumeRefusal(activeOrLatest, store)
@@ -1795,7 +1924,9 @@ export async function reconcileCardDelivery(cardId: number): Promise<ReconcileRe
         .filter((r) => r.deliveryId === activeOrLatest.deliveryId && r.action !== 'sub')
         .sort((a, b) => a.startedAt - b.startedAt)
         .pop()
-      if (activeOrLatest.worktree && !verifiedWorkspace(REPO_ROOT, activeOrLatest, lastRun?.cwd)) {
+      const workspaceRun = lastRun?.deliveryPhase === 'land' && lastRun.cwd && path.resolve(lastRun.cwd) === REPO_ROOT
+        ? undefined : lastRun?.cwd
+      if (activeOrLatest.worktree && !verifiedWorkspace(REPO_ROOT, activeOrLatest, workspaceRun)) {
         return { kind: 'unverified', deliveryId: activeOrLatest.deliveryId, retryable: false,
           diagnostic: 'The saved delivery workspace is unavailable.' }
       }
@@ -1808,6 +1939,7 @@ export async function reconcileCardDelivery(cardId: number): Promise<ReconcileRe
         worktree: activeOrLatest.worktree,
         branch: activeOrLatest.branch,
         base: activeOrLatest.base,
+        ...requirements,
       }
     })
   } catch (error) {

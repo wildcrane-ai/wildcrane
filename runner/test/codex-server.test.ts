@@ -125,7 +125,6 @@ it('retains execution subscriptions and adopts services without a shared daemon 
  } finally { observer.close() }
  assert.deepEqual((await c.rpc.call('thread/resume', { threadId: id })).retainedTerminals, resumed.retainedTerminals)
  await c.rpc.call('turn/start',{threadId:id,input:[{text:'finish-service'}]});await c.close()
- assert.equal(fs.existsSync(path.join(root,'codex-service-v2.json')),false)
 })
 it('isolates provider crashes and preserves saved-thread recovery',async()=>{
  const a=await peer(['-c','model_provider="alpha"']),b=await peer(['-c','model_provider="beta"'])

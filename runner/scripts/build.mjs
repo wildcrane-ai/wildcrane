@@ -17,7 +17,6 @@ import { copySkills, SKILLS } from './plugin-skills.mjs'
 import { settingsClientPlugin } from './settings-client.mjs'
 
 const PKG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-fs.rmSync(path.join(PKG_DIR, 'dist', 'codex-service-main.mjs'), { force: true })
 const VERSION = JSON.parse(fs.readFileSync(path.join(PKG_DIR, 'package.json'), 'utf8')).version
 const CLI_DIR = path.join(PKG_DIR, '..', 'cli')
 const { version: CLI_VERSION, akbContract: AKB_CONTRACT } = JSON.parse(fs.readFileSync(path.join(CLI_DIR, 'package.json'), 'utf8'))

@@ -35,6 +35,9 @@ describe('the akb the Runner carries (#171)', () => {
     shim: '',
   }
   const held = process.env.PATH
+  const execution = JSON.stringify({
+    job: 'a0000000-0000-4000-8000-000000000001', machine: 'a0000000-0000-4000-8000-000000000002',
+  })
   let project = ''
   let board = ''
 
@@ -115,10 +118,10 @@ describe('the akb the Runner carries (#171)', () => {
 
   it('runs an agent through the bundled CLI and lists the result and usage', async () => {
     const started = Date.now()
-    assert.equal(typeof finishes(await onBoard(['raw', 'card', 'refine', '2', ...follow])).agentSession, 'string')
+    assert.equal(typeof finishes(await onBoard(['task', 'refine', '2', ...follow])).agentSession, 'string')
 
     const listed = answerOf<{ runs?: { sessionId: string; status?: string; startedAt?: number; result?: string; usage?: { input: number; cacheCreation: number; cacheRead: number; output: number }; costUsd?: number }[] }>(
-      await onBoard(['raw', 'run', 'list', '--card', '2', '--all', '--json']))
+      await onBoard(['run', 'list', '--card', '2', '--all', '--json']))
     const run = listed?.runs?.at(-1)
     assert.ok(run, 'no run was listed')
     assert.equal(typeof run.sessionId, 'string')
@@ -127,14 +130,16 @@ describe('the akb the Runner carries (#171)', () => {
     assert.equal(run.result, 'Done.')
     assert.equal(run.usage?.output, 1)
     assert.ok(run.costUsd === undefined || typeof run.costUsd === 'number')
-    ok(await onBoard(['raw', 'run', 'list', '--all', '--json']))
-    assert.notEqual((await onBoard(['raw', 'run', 'stop', 'nobody'])).code, 0)
+    ok(await onBoard(['run', 'list', '--all', '--json']))
+    assert.notEqual((await onBoard(['run', 'stop', 'nobody'])).code, 0)
   })
 
   it('builds a card on its picked runtime, and leaves the delivery the Runner reads', async () => {
     const builder = { id: 'rt_builder', name: 'Task runtime', harness: 'claude-code', settings: { model: 'opus' } }
     ok(await onBoard(['raw', 'agent', 'picks', JSON.stringify({ builder })]))
-    const ran = await onBoard(['raw', 'card', 'implement', '2', ...follow])
+    const ran = await runAkb(akb, ['task', 'implement', '2', '--board', board, ...follow], {
+      cwd: project, board, env: { AI4KANBAN_EXECUTION: execution, AI4KANBAN_DELIVERY_PHASE: 'implement', COMPAT_IMPLEMENT: '1' },
+    })
     ok(ran)
     const answer = answerOf<{ delivery?: { id?: string } }>(ran)
     const id = answer?.delivery?.id
@@ -144,7 +149,7 @@ describe('the akb the Runner carries (#171)', () => {
     assert.equal(held.cardId, 2)
     assert.equal(typeof held.status, 'string')
     assert.ok(held.steps?.every((s) => typeof s.step === 'string'))
-    const runs = await onBoard(['raw', 'run', 'list', '--card', '2', '--all', '--json'])
+    const runs = await onBoard(['run', 'list', '--card', '2', '--all', '--json'])
     ok(runs)
     assert.ok(answerOf<{ runs: { runtime?: string; result?: string }[] }>(runs)?.runs.some(
       (run) => run.runtime !== builder.id && run.result === 'Done.',
@@ -164,8 +169,8 @@ describe('the akb the Runner carries (#171)', () => {
     const base = git(project, 'rev-parse', 'HEAD')
     const branch = git(project, 'symbolic-ref', '--short', 'HEAD')
     ok(await onBoard(['raw', 'create', '--title', 'Managed build', '--studio', 'coding', '--id', '12', '--json']))
-    const ran = await runAkb(akb, ['raw', 'card', 'implement', '12', '--board', board, ...follow], {
-      cwd: project, board, env: { AI4KANBAN_DELIVERY_PHASE: 'implement', COMPAT_IMPLEMENT: '1' },
+    const ran = await runAkb(akb, ['task', 'implement', '12', '--board', board, ...follow], {
+      cwd: project, board, env: { AI4KANBAN_EXECUTION: execution, AI4KANBAN_DELIVERY_PHASE: 'implement', COMPAT_IMPLEMENT: '1' },
     })
     ok(ran)
     const id = answerOf<{ delivery?: { id: string } }>(ran)?.delivery?.id
@@ -193,7 +198,7 @@ describe('the akb the Runner carries (#171)', () => {
   })
 
   it('takes every other verb a job sends', async () => {
-    refused(await runAkb({ ...akb, canonicalCommands: true }, ['delivery', 'resume', 'gone', '--json'], { cwd: project, board }), /no delivery/)
+    refused(await runAkb(akb, ['raw', 'delivery', 'resume', 'gone', '--json'], { cwd: project, board }), /no delivery/)
     refused(await onBoard(['raw', 'delivery', 'cancel', 'gone', '--json']), /no delivery/)
     refused(await onBoard(['raw', 'agent', 'run', 'coding', 'nobody', ...follow]), /Studio roles no longer run on their own/)
   })

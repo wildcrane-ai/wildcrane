@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { SESSIONS_FILE, projectStateDir } from '../../cli/src/lib/machine/project'
 import { loadPublishedStudio, readVersion, savePin, saveVersion } from '../../cli/src/lib/agent/cloud-studios'
 import { captureConflict } from '../../cli/src/lib/shared/board-conflicts'
-import { IDLE_MS, cacheDir, clearAkb, hold, markUnsent, markUsed, removeLegacy, sweepCache, sweepStudios } from '../src/cache'
+import { IDLE_MS, cacheDir, clearAkb, hold, markUnsent, markUsed, sweepCache, sweepStudios } from '../src/cache'
 import { disallow } from '../src/folders'
 import { runnerHome, useRunnerHome } from '../src/home'
 import { FakeCloud, writeFakeSession } from './fake-cloud'
@@ -113,6 +113,19 @@ describe('the cache (#2147)', () => {
     assert.deepEqual([has('prj_running'), has('prj_paused'), has('prj_unsent')], [false, false, false])
   })
 
+  it('preserves cached and linked projects with saved delivery workspaces', async () => {
+    const cache = cached('prj_delivery', OLD)
+    const project = linked(OLD)
+    for (const dir of [cache, project]) {
+      const work = path.join(dir, '.akb', 'worktrees', 'delivery', 'work')
+      fs.mkdirSync(work, { recursive: true })
+      fs.writeFileSync(path.join(work, 'saved.txt'), 'Saved work')
+      assert.equal(clearAkb(dir), false)
+      assert.ok(!(await sweepCache(MACHINE, NOW)).includes(dir))
+      assert.equal(fs.readFileSync(path.join(work, 'saved.txt'), 'utf8'), 'Saved work')
+    }
+  })
+
   it('keeps legacy board state until the shared initializer can migrate it', async () => {
     const dir = cached('prj_legacy', OLD)
     const file = path.join(dir, '.akb/boards/.akb/kanban/assets/1/saved.txt')
@@ -164,14 +177,6 @@ describe('the cache (#2147)', () => {
     assert.deepEqual(fs.readdirSync(path.join(dir, '.akb')), [])
   })
 
-  it('removes the folders from before the cache, and an account folder left empty', () => {
-    const home = runnerHome()
-    for (const dir of ['boards/prj_1', 'akb-bin', 'acct/unfiled/prj_1/.akb', 'other/unfiled', 'work/j1']) fs.mkdirSync(path.join(home, dir), { recursive: true })
-    fs.writeFileSync(path.join(home, 'other', 'keep.json'), '{}')
-    removeLegacy()
-    for (const gone of ['boards', 'akb-bin', 'acct', 'other/unfiled']) assert.equal(fs.existsSync(path.join(home, gone)), false, gone)
-    for (const kept of ['other/keep.json', 'work/j1', 'session.json']) assert.ok(fs.existsSync(path.join(home, kept)), kept)
-  })
 })
 
 describe('studio versions (#651)', () => {

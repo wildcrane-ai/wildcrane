@@ -25,8 +25,8 @@ The definitions file contains the complete custom list.
 ```
 
 - **Limits**. Use up to 50 definitions with stable lowercase IDs, English and Chinese titles of up to 100 characters, and nonblank instructions of up to 10,000 characters. Omit `components` to allow all standard Preview Components.
-- **Draft**. `GET /v1/discussions/{id}` and `wildcrane_draft_read` return definitions per Goal. The tool also returns Studio Preview display names. `PUT /v1/discussions/{id}/draft` and `wildcrane_draft_save` accept `preview_definitions?` and `review_plan: { previews: string[] }` per Goal, under `goals`. Omitting definitions preserves the saved list. An explicit `[]` clears it.
-- **Validation**. Invalid plans or definitions reject the entire write and preserve the saved draft. The HTTP endpoint returns `400 bad_request`, the MCP tool returns `isError: true`, and the CLI exits with a nonzero status. `PATCH /v1/discussions/{id}/goals/{goal}` validates the saved plan and definitions against the selected Studio before changing it. Concurrent changes return `409/version_conflict`.
+- **Draft**. `GET /v1/discussions/{id}` and `wildcrane_draft_read` return definitions per Goal. The tool also returns Studio Preview display names. `PUT /v1/discussions/{id}/draft` accepts `preview_definitions?` and `review_plan: { previews: string[] }` per Goal, under `goals`. Omitting definitions preserves the saved list. An explicit `[]` clears it.
+- **Validation**. Invalid plans or definitions reject the entire write and preserve the saved draft. The HTTP endpoint returns `400 bad_request` and the CLI exits with a nonzero status. `PATCH /v1/discussions/{id}/goals/{goal}` validates the saved plan and definitions against the selected Studio before changing it. Concurrent changes return `409/version_conflict`.
 
 `POST /v1/discussions/{id}/goals/{goal}/start` takes `{ expectedVersion?, action?, project?, machine?, runtime? }` and returns the Task with status 201. A stale version returns `409/version_conflict`. External discussions require `expectedVersion` and can retry to recover the same Task.
 

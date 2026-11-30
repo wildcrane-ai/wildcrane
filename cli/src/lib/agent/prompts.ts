@@ -22,6 +22,8 @@ import { CARD_TEMPLATE_FILE } from '../shared/studio-files'
 import { cardMeta, cardStudioId, studioFor } from './studios'
 import { followUpAdmission } from './cloud-studios'
 import { contextAction } from './runtime-context'
+import { isCodingStudio } from '../shared/board-files'
+import { studioLand, studioWork } from './studio-def'
 import { studioConfigContext } from './studio-config'
 import { roleNamed } from './roles'
 import { ruleBlock, ruleOwner } from './rules'
@@ -53,7 +55,7 @@ function stopReason(deliveryId: string): string | undefined {
   const ids = new Set(delivery.sessions)
   const last = readRuns().filter((r) => ids.has(r.sessionId) && r.action === 'implement' && r.status !== 'running').at(-1)
   if (!last) return undefined
-  if (last.status === 'done' && delivery.status === 'active' && deliveryPhase() !== 'implement') {
+  if (last.status === 'done' && delivery.status === 'active' && !isCodingStudio(delivery.studio?.id) && !deliveryPhase()) {
     return notCompletedWhy(delivery.cardId, boardCommand())
   }
   if (last.status === 'error' || last.status === 'interrupted') return firstLine(last.error)
@@ -61,7 +63,8 @@ function stopReason(deliveryId: string): string | undefined {
 }
 
 /** Resume the same action; a build gets only its stop reason, since its session has the rest. */
-export function resumePrompt(deliveryId: string | undefined, action: AgentAction, cardId?: number): string {
+export function resumePrompt(deliveryId: string | undefined, action: AgentAction, cardId?: number, phase = deliveryPhase()): string {
+  if (cardId !== undefined && action === 'implement' && phase === 'land') return landPrompt(cardId, boardCommand())
   if (deliveryId && action === 'implement' && compactTaskPrompt({ action, id: cardId })) {
     return deliveryResumePrompt(deliveryId, cardId!, stopReason(deliveryId))
   }
@@ -184,6 +187,25 @@ export function studioRulesBlock(req: AgentRequest, includeConfig = true): strin
   const selected = review ? reviewPreviewIds(review.plan) : meta?.previews
   const previews = frozen?.previews ?? flow?.previews ?? []
   const rules = frozen?.rules ?? flow?.rules ?? ''
+  const phase = req.action === 'implement' && (deliveryPhase() ?? (isCodingStudio(id) ? 'implement' : undefined))
+  if (phase === 'implement' || phase === 'land') {
+    const section = phase === 'land' ? studioLand(rules) : studioWork(rules)
+    return [
+      section && `<studio>
+${section}
+
+Read linked Studio files with the Studio file command.
+</studio>`,
+      ...(selected?.length ? ['Follow `akb guide writing` for task Previews.', `Selected Preview IDs: ${JSON.stringify(selected)}`] : []),
+      ...previews.filter(preview => selected?.includes(preview.id)).map(p => `<Preview id="${p.id}">
+${p.instructions}
+</Preview>`),
+      includeConfig && studioConfigContext(id, runnerProject(KANBAN), phase, file => {
+        try { return fs.readFileSync(path.join(KANBAN, file), 'utf8') } catch { return undefined }
+      }),
+      ...studioSections(id),
+    ].filter(Boolean).join('\n\n')
+  }
   const admission = followUpAdmission(id)
   const template = studioFiles(id)?.[CARD_TEMPLATE_FILE]?.trim()
   return [
@@ -295,12 +317,17 @@ export function compactTaskPrompt(req: Pick<AgentRequest, 'id' | 'action'>): boo
   return req.id !== undefined && !!workspaceTask() && !!taskGuides[req.action]
 }
 
+const landingInstructions = (command: string) =>
+  `Follow the Studio's Land instructions. Check existing results before applying pending changes. Follow \`${command} guide archive\`.`
+
+const landPrompt = (card: number, command: string) => `Land the saved work for task #${card}. ${landingInstructions(command)}`
+
 function followTaskGuide(action: AgentAction, command: string): string {
   if (action === 'implement' && deliveryPhase() === 'land') {
-    return `Land the saved work under the Studio's Land instructions. Check existing results before applying pending changes. Follow \`${command} guide archive\`.`
+    return landingInstructions(command)
   }
   if (action === 'implement' && deliveryPhase() === 'implement') {
-    return `Follow \`${command} guide implement\`. Build and verify in this delivery workspace. Leave merge, application and archive to Land.`
+    return `Follow \`${command} guide implement\`. Build and verify in the saved delivery workspace.`
   }
   return `Follow \`${command} guide ${taskGuides[action]}\`.`
 }
@@ -400,6 +427,7 @@ function actionPrompt(req: AgentRequest, command: string, notes: string[]): stri
           .filter(Boolean)
           .join(' ')
       }
+      if (deliveryPhase() === 'land') return landPrompt(req.id, command)
       return [
         `Implement task ${req.id} ${named} following \`akb guide implement\`. Read its current card before starting.`,
         carriedNote(req),

@@ -334,7 +334,7 @@ describe('a task’s folder (#2037)', () => {
     assert.ok(!fs.existsSync(path.join(board(), 'agents', 'software-planner')), 'a studio agent was placed on the board')
     assert.ok(!fs.existsSync(path.join(board(), 'agents', 'old', 'AGENT.md')), 'an agent an earlier Runner placed stayed')
     assert.equal(read('agents/old/notes.md'), 'Edited.')
-    assert.match(planned[0]!.prompt, /^Studio: .+\. Read `akb raw file wf-own STUDIO.md`/m)
+    assert.match(planned[0]!.prompt, /^Studio: .+\. Read `akb studio file wf-own STUDIO.md`/m)
 
     const studio = cloud.task.studio!
     cloud.task.studio = { ...studio, version: 3, files: { ...studio.files, 'references/planning.md': 'Plan the update.' } }

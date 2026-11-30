@@ -7,7 +7,6 @@ import path from 'node:path'
 import os from 'node:os'
 import { afterEach, describe, it } from 'node:test'
 
-import { markUnsent } from '../src/cache'
 import { runnerHome, useRunnerHome } from '../src/home'
 import { hostOf, nextOf, noticeOf, type Seen } from '../src/plugin'
 import { acquireMachine, lockPath, RunnerAlreadyRunning } from '../src/lock'
@@ -118,10 +117,12 @@ const components = new Set<ReturnType<typeof spawn>>()
 afterEach(() => { for (const child of components) child.kill('SIGKILL'); components.clear() })
 
 /** The built component of `host`'s plugin, spoken to over stdio. */
-function component(host: 'claude-code' | 'codex' | 'dsh' | 'grok' | 'opencode' | 'antigravity', cloud = 'http://127.0.0.1:9', env: Record<string, string> = {}) {
-  const server = path.join(process.env.RUNNER_DIST!, '..', '..', 'plugins', host, 'server', 'dist', 'start.mjs')
-  const child = spawn(process.execPath, [server, ...(host === 'claude-code' ? [] : [host])], {
-    stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, CLAUDE_PLUGIN_ROOT: path.resolve(path.dirname(server), '..', '..'), WILDCRANE_RUNNER_DIR: path.resolve(process.env.RUNNER_DIST!, '..'), AI4KANBAN_CLOUD_URL: cloud, HTTPS_PROXY: 'http://127.0.0.1:9', CODEX_HOME: path.join(os.tmpdir(), 'wildcrane-no-codex-home'), ...env },
+function component(host: 'claude-code' | 'codex' | 'cursor' | 'kimi' | 'zcode' | 'dsh' | 'grok' | 'opencode' | 'antigravity', cloud = 'http://127.0.0.1:9', env: Record<string, string> = {}) {
+  const folder = host === 'zcode' ? 'claude-code' : host === 'kimi' ? 'kimi-code' : host
+  const server = path.join(process.env.RUNNER_DIST!, '..', '..', 'plugins', folder, 'server', 'dist', 'start.mjs')
+  const root = path.resolve(path.dirname(server), '..', '..')
+  const child = spawn(process.execPath, [server, ...(folder === 'claude-code' ? [] : [host])], {
+    stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, CLAUDE_PLUGIN_ROOT: root, ...(host === 'zcode' && { ZCODE_PLUGIN_ROOT: root }), WILDCRANE_RUNNER_DIR: path.resolve(process.env.RUNNER_DIST!, '..'), AI4KANBAN_CLOUD_URL: cloud, HTTPS_PROXY: 'http://127.0.0.1:9', CODEX_HOME: path.join(os.tmpdir(), 'wildcrane-no-codex-home'), ...env },
   })
   components.add(child)
   child.once('close', () => components.delete(child))
@@ -137,7 +138,7 @@ function component(host: 'claude-code' | 'codex' | 'dsh' | 'grok' | 'opencode' |
   const send = (id: number, method: string, params: unknown) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
   const ready = (async () => {
     send(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } })
-    await until(() => answers.has(1))
+    await until(() => answers.has(1), 10_000)
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
   })()
   return { child, answers, send, ready }
@@ -198,8 +199,8 @@ describe('the host the Claude Code plugin runs in (#532)', () => {
 })
 
 describe("the Codex status's next line", () => {
-  const newer = { version: '0.1.4', latest: '0.1.5', source: 'git' as const }
-  const current = { version: '0.1.5', latest: null, source: 'git' as const }
+  const newer = { version: '0.1.4', latest: '0.1.5' }
+  const current = { version: '0.1.5', latest: null }
   const ready = { label: 'Codex', state: 'ready' as const, command: null }
   const out = { label: 'Codex', state: 'signedOut' as const, command: 'codex login' }
   const missing = { label: 'Claude Code', state: 'notInstalled' as const, command: null }
@@ -240,13 +241,6 @@ describe("the Codex status's next line", () => {
     assert.match(String(noticeOf('zh', 'running', newer)), /新版本 0\.1\.5.*claude plugin update wildcrane@wildcrane/)
     assert.match(String(noticeOf('en', 'outdated', newer)), /out of date.*restart Claude Code/)
     assert.equal(noticeOf('en', 'running', current), null)
-  })
-
-  it('tells a local-folder install how to switch to the source that updates, first after outdated (#528)', () => {
-    const local = { ...current, source: 'local' as const }
-    const next = String(nextOf('codex', 'running', local, seen({ connections: [out], folder: null })))
-    assert.match(next, /installed from a local folder.*`codex plugin marketplace add wildcrane-ai\/wildcrane --ref codex-plugin`/)
-    assert.match(String(nextOf('codex', 'outdated', local)), /tasks no longer run.*restart Codex/)
   })
 
   it('names every tool not ready with its command, and the web, when none is', () => {
@@ -359,7 +353,8 @@ describe('the plugin component', () => {
     try {
       await plugin.ready
       let reported = await status(10)
-      for (let id = 11; id <= 30 && reported.runner !== 'already-running'; id++) {
+      const deadline = Date.now() + 10_000
+      for (let id = 11; Date.now() < deadline && reported.runner !== 'already-running'; id++) {
         await new Promise(resolve => setTimeout(resolve, 50))
         reported = await status(id)
       }
@@ -408,222 +403,49 @@ describe('the plugin component', () => {
     } finally { await stop(a); await stop(b); fs.rmSync(home, { recursive: true, force: true }) }
   })
 
-  it('answers MCP on stdout, keeps the panel tool behind its key, and ends with its host', async () => {
-    const { child, answers, send, ready } = component('claude-code')
-    await ready
-    send(2, 'tools/list', {})
-    send(3, 'tools/call', { name: 'wildcrane_panel', arguments: { key: 'guess', action: 'state' } })
-    await until(() => answers.has(2) && answers.has(3))
-    const tools = (answers.get(2)!.result as { tools: { name: string }[] }).tools.map((t) => t.name)
-    assert.deepEqual(tools, ['wildcrane_open_settings', 'wildcrane_draft_read', 'wildcrane_draft_save', 'wildcrane_panel'])
-    assert.equal((answers.get(3)!.result as { isError: boolean }).isError, true)
-    const exited = new Promise<number | null>((r) => child.on('exit', r))
-    child.stdin.end()
-    assert.equal(await exited, 0)
-  })
-
-  it('gives Codex its own tools, no panel and no start, and asks it to sign in first', async () => {
-    const { child, answers, send, ready } = component('codex')
-    await ready
-    send(2, 'tools/list', {})
-    send(3, 'tools/call', { name: 'wildcrane_draft_read', arguments: { path: process.cwd() }, _meta: { threadId: 'thread-1' } })
-    await until(() => answers.has(2) && answers.has(3))
-    const tools = (answers.get(2)!.result as { tools: { name: string }[] }).tools.map((t) => t.name)
-    assert.deepEqual(tools, ['wildcrane_open_settings', 'wildcrane_draft_read', 'wildcrane_draft_save', 'wildcrane_status', 'wildcrane_sign_in', 'wildcrane_add_folder'])
-    const read = answers.get(3)!.result as { isError: boolean; content: { text: string }[] }
-    assert.equal(read.isError, true)
-    assert.equal(JSON.parse(read.content[0]!.text).error, 'signed_out')
-    const exited = new Promise<number | null>((r) => child.on('exit', r))
-    child.stdin.end()
-    assert.equal(await exited, 0)
-  })
-
-  it('binds the folder to an existing project, and refuses one already holding another', async () => {
-    useRunnerHome()
-    fs.rmSync(runnerHome(), { recursive: true, force: true })
-    writeFakeSession(runnerHome())
-    const cloud = new FakeCloud()
-    await cloud.start()
-    cloud.others = [{ project: 'prj_docs', name: '帮助文档', workspace: 'ws_team', workspace_name: 'Northwind', personal: false }]
-    const site = fs.mkdtempSync(path.join(os.homedir(), '.wildcrane-test-site-'))
-    const docs = fs.mkdtempSync(path.join(os.homedir(), '.wildcrane-test-docs-'))
-    const { child, answers, send, ready } = component('claude-code', `http://127.0.0.1:${cloud.port}`)
-    let id = 10
-    const panel = async (args: Record<string, unknown>) => {
-      const n = id++
+  it('opens settings from the Claude Code panel and rejects other actions', async () => {
+    const { child, answers, send, ready } = component('claude-code', undefined, { PATH: '' })
+    const exited = once(child, 'exit')
+    const call = async (id: number, key: string, action: string) => {
+      send(id, 'tools/call', { name: 'wildcrane_panel', arguments: { key, action, cwd: '/project' } })
+      await until(() => answers.has(id))
+      return answers.get(id)!.result as { isError?: boolean; content: { text: string }[] }
+    }
+    try {
+      await ready
       const key = fs.readFileSync(path.join(runnerHome(), 'plugin', 'panel.key'), 'utf8').trim()
-      send(n, 'tools/call', { name: 'wildcrane_panel', arguments: { key, ...args } })
-      await until(() => answers.has(n), 10_000)
-      return JSON.parse((answers.get(n)!.result as { content: { text: string }[] }).content[0]!.text) as Record<string, unknown>
-    }
-    try {
-      await ready
-      const before = await panel({ action: 'state', cwd: docs })
-      assert.deepEqual(before.elsewhere, [{ project: 'prj_docs', name: '帮助文档', workspace_name: 'Northwind', personal: false, board: `${before.web}/projects/prj_docs` }])
-
-      assert.equal((await panel({ action: 'addFolder', cwd: site })).added, true)
-      const siteName = path.basename(fs.realpathSync(site))
-      assert.deepEqual(await panel({ action: 'addFolder', cwd: site, project: 'prj_docs' }), { error: 'folder_taken', message: 'taken', name: siteName })
-
-      const legacy = path.join(docs, '.agents/skills/kanban')
-      fs.mkdirSync(legacy, { recursive: true })
-      fs.writeFileSync(path.join(legacy, 'SKILL.md'), '<!-- ai4kanban 0.1.0 -->')
-      const bound = await panel({ action: 'addFolder', cwd: docs, project: 'prj_docs' })
-      assert.equal(bound.project, 'prj_docs')
-      for (const dir of [site, docs]) for (const folder of ['.claude', '.agents']) {
-        assert.equal(fs.existsSync(path.join(dir, folder, 'skills/kanban')), false)
-      }
-      assert.equal((await panel({ action: 'addFolder', cwd: docs, project: 'prj_docs' })).project, 'prj_docs')
-      assert.equal(fs.existsSync(legacy), false)
-      const after = await panel({ action: 'state', cwd: docs })
-      assert.equal((after.folder as { project: string }).project, 'prj_docs')
-      assert.deepEqual(after.elsewhere, [])
+      assert.equal((await call(2, 'guess', 'openSettings')).isError, true)
+      assert.equal((await call(3, key, 'state')).isError, true)
+      const result = JSON.parse((await call(4, key, 'openSettings')).content[0]!.text)
+      assert.equal((await fetch(result.url)).status, 200)
     } finally {
-      const exited = new Promise((r) => child.on('exit', r))
       child.stdin.end()
-      await exited
-      await cloud.stop()
-      fs.rmSync(site, { recursive: true, force: true })
-      fs.rmSync(docs, { recursive: true, force: true })
+      assert.equal((await exited)[0], 0)
     }
   })
 
-  it('adds a typed folder, refuses one already added, and unbinds one no job holds', async () => {
-    useRunnerHome()
-    fs.rmSync(runnerHome(), { recursive: true, force: true })
-    writeFakeSession(runnerHome())
-    const cloud = new FakeCloud()
-    await cloud.start()
-    cloud.others = [{ project: 'prj_docs', name: '帮助文档', workspace: 'ws_team', workspace_name: 'Northwind', personal: false }]
-    const site = fs.mkdtempSync(path.join(os.homedir(), '.wildcrane-test-site-'))
-    const docs = fs.mkdtempSync(path.join(os.homedir(), '.wildcrane-test-docs-'))
-    const { child, answers, send, ready } = component('claude-code', `http://127.0.0.1:${cloud.port}`)
-    let id = 10
-    const panel = async (args: Record<string, unknown>) => {
-      const n = id++
-      const key = fs.readFileSync(path.join(runnerHome(), 'plugin', 'panel.key'), 'utf8').trim()
-      send(n, 'tools/call', { name: 'wildcrane_panel', arguments: { key, cwd: site, ...args } })
-      await until(() => answers.has(n), 10_000)
-      return JSON.parse((answers.get(n)!.result as { content: { text: string }[] }).content[0]!.text) as Record<string, unknown>
-    }
+  for (const [host, expected] of [
+    ['claude-code', ['wildcrane_panel']],
+    ['zcode', ['wildcrane_status']],
+    ['codex', ['wildcrane_status']],
+    ['cursor', ['wildcrane_status']],
+    ['kimi', ['wildcrane_status']],
+    ['dsh', ['wildcrane_draft_read', 'wildcrane_status']],
+    ['grok', ['wildcrane_draft_read', 'wildcrane_status']],
+    ['opencode', ['wildcrane_draft_read', 'wildcrane_status']],
+    ['antigravity', ['wildcrane_draft_read', 'wildcrane_status']],
+  ] as const) it(`exposes only the active MCP tools for ${host}`, async () => {
+    const { child, answers, send, ready } = component(host)
+    const exited = once(child, 'exit')
     try {
       await ready
-      assert.equal((await panel({ action: 'addFolder', path: `~/${path.basename(site)}` })).added, true)
-      assert.equal((await panel({ action: 'addFolder', path: site })).error, 'folder_taken')
-      assert.equal((await panel({ action: 'addFolder', path: '~' })).error, 'home')
-      assert.equal((await panel({ action: 'addFolder', path: path.join(site, 'nowhere') })).error, 'missing')
-      assert.equal((await panel({ action: 'addFolder', path: docs, project: 'prj_docs' })).project, 'prj_docs')
-      const added = await panel({ action: 'state' })
-      assert.equal((added.projects as unknown[]).length, 2)
-      assert.deepEqual(added.elsewhere, [])
-
-      markUnsent(fs.realpathSync(docs), true)
-      assert.deepEqual(await panel({ action: 'removeFolder', project: 'prj_docs' }), { error: 'busy' })
-      assert.equal(((await panel({ action: 'state' })).projects as { busy: boolean }[]).find((p) => p.busy) !== undefined, true)
-      markUnsent(fs.realpathSync(docs), false)
-
-      const removed = await panel({ action: 'removeFolder', project: 'prj_docs' })
-      assert.deepEqual((removed.projects as { project: string }[]).map((p) => p.project), [(removed.folder as { project: string }).project])
-      assert.deepEqual((removed.elsewhere as { project: string }[]).map((p) => p.project), ['prj_docs'])
-      assert.ok(fs.existsSync(docs))
+      send(2, 'tools/list', {})
+      await until(() => answers.has(2))
+      const tools = (answers.get(2)!.result as { tools: { name: string }[] }).tools.map((tool) => tool.name)
+      assert.deepEqual(tools, ['wildcrane_open_settings', ...expected])
     } finally {
-      const exited = new Promise((r) => child.on('exit', r))
       child.stdin.end()
-      await exited
-      await cloud.stop()
-      fs.rmSync(site, { recursive: true, force: true })
-      fs.rmSync(docs, { recursive: true, force: true })
-    }
-  })
-
-  it("names the account, reads a session's discussion for the model, and signs out", async () => {
-    useRunnerHome()
-    fs.rmSync(runnerHome(), { recursive: true, force: true })
-    writeFakeSession(runnerHome())
-    const held = JSON.parse(fs.readFileSync(path.join(runnerHome(), 'session.json'), 'utf8'))
-    fs.writeFileSync(path.join(runnerHome(), 'session.json'), JSON.stringify({ ...held, name: 'Lin Chen', email: 'lin@acme.dev' }))
-    const cloud = new FakeCloud()
-    await cloud.start()
-    const { child, answers, send, ready } = component('claude-code', `http://127.0.0.1:${cloud.port}`)
-    let id = 10
-    const call = async (name: string, args: Record<string, unknown>) => {
-      const n = id++
-      send(n, 'tools/call', { name, arguments: args })
-      await until(() => answers.has(n), 10_000)
-      return JSON.parse((answers.get(n)!.result as { content: { text: string }[] }).content[0]!.text) as Record<string, unknown>
-    }
-    const panel = (args: Record<string, unknown>) =>
-      call('wildcrane_panel', { key: fs.readFileSync(path.join(runnerHome(), 'plugin', 'panel.key'), 'utf8').trim(), cwd: os.homedir(), ...args })
-    try {
-      await ready
-      assert.deepEqual((await panel({ action: 'state' })).account, { name: 'Lin Chen', email: 'lin@acme.dev' })
-
-      const read = await call('wildcrane_draft_read', { sessionId: 'sess-1' })
-      assert.equal(read.discussion, 'dsc_1')
-      assert.equal((await call('wildcrane_draft_read', { sessionId: 'sess-1' })).discussion, 'dsc_1')
-      assert.deepEqual(read.goals, [])
-      assert.equal(Object.hasOwn(read, 'ideas'), false)
-      assert.equal((read.studios as { when: string }[])[0]!.when, 'Software changes.')
-      assert.match(String(read.url), /discussions\/dsc_1$/)
-      assert.equal(cloud.discussions.length, 1)
-
-      const review_plan = { rule: '', previews: ['ui-design'] }
-      const goals = [{ title: '目标', outcome: '结果', acceptance: ['验收'], studio: 'wf_builtin_coding', review_plan }]
-      const saved = await call('wildcrane_draft_save', { discussionId: 'dsc_1', expectedVersion: 1, goals })
-      assert.equal(saved.saved, true)
-      assert.equal(Object.hasOwn(saved, 'ideas'), false)
-      assert.match(String((saved.goals as { url: string }[])[0].url), /discussions\/dsc_1$/)
-      assert.deepEqual(cloud.draftBodies[0].goals, goals)
-      const reopened = await call('wildcrane_draft_read', { sessionId: 'sess-1' })
-      assert.deepEqual((reopened.goals as { review_plan: unknown }[])[0]?.review_plan, review_plan)
-      const invalid = id++
-      send(invalid, 'tools/call', { name: 'wildcrane_draft_save', arguments: { discussionId: 'dsc_1', expectedVersion: 2, ideas: goals } })
-      await until(() => answers.has(invalid), 10_000)
-      const refusal = answers.get(invalid)!.result as { isError: boolean; content: { text: string }[] }
-      assert.equal(refusal.isError, true)
-      assert.match(refusal.content[0]!.text, /goals/)
-      assert.equal(cloud.draftWrites, 1)
-      const conflict = await call('wildcrane_draft_save', { discussionId: 'dsc_1', expectedVersion: 1, goals })
-      assert.equal(conflict.saved, false)
-      assert.equal(conflict.reason, 'The goals have changed. Merge your changes with the latest goals and save again.')
-      assert.equal(cloud.draftWrites, 1)
-      assert.deepEqual(conflict.goals, saved.goals)
-      assert.equal(conflict.version, 2)
-      assert.equal(Object.hasOwn(conflict, 'ideas'), false)
-      await call('wildcrane_draft_read', { sessionId: 'sess-1' })
-      const current = await call('wildcrane_draft_save', { discussionId: 'dsc_1', expectedVersion: 2, goals })
-      assert.equal(current.saved, true)
-      assert.deepEqual(cloud.draftBodies.at(-1)?.goals, goals)
-      assert.equal(cloud.log.some((line) => /\/ideas\/.*\/start|\/goals\/.*\/start/.test(line)), false, '保存不得开始任务')
-
-      // This computer's tasks (#18): read from Cloud, stopped by the route each names.
-      const since = new Date(Date.now() - 12 * 60_000 - 5_000).toISOString()
-      cloud.machineTasks = [
-        { task: 'task_1', key: 'AKB-1', title: 'Fix sign-in', project: 'ai4kanban', runtime: 'claude-code', state: 'running', since, stop: 'task' },
-        { task: 'task_2', key: null, title: 'Release notes', project: null, runtime: 'codex', state: 'queued', since, stop: null },
-      ]
-      const listed = (await panel({ action: 'tasks' })).tasks as Record<string, unknown>[]
-      assert.deepEqual(listed.map((t) => [t.title, t.project, t.agent, t.state, t.minutes, t.stop]), [
-        ['Fix sign-in', 'ai4kanban', 'Claude Code', 'running', 12, 'task'],
-        ['Release notes', '', 'Codex', 'queued', 12, null],
-      ])
-      assert.match(String(listed[0]!.url), /\/tasks\/AKB-1$/)
-      assert.match(String(listed[1]!.url), /\/tasks\/task_2$/)
-      assert.deepEqual(await panel({ action: 'stopTask', task: 'task_1', stop: 'task' }), { stopped: true })
-      assert.deepEqual(await panel({ action: 'stopTask', task: 'task_3', stop: 'chat' }), { stopped: true })
-      assert.deepEqual(cloud.stops, ['stop task_1', 'chat/stop task_3'])
-      assert.equal((await panel({ action: 'stopTask', task: 'refused', stop: 'task' })).error, 'forbidden')
-
-      const out = await panel({ action: 'signOut' })
-      assert.equal(out.signedIn, false)
-      assert.equal(out.runner, 'off')
-      assert.equal(fs.existsSync(path.join(runnerHome(), 'session.json')), false)
-      assert.equal((await call('wildcrane_draft_read', { sessionId: 'sess-1' })).error, 'signed_out')
-    } finally {
-      const exited = new Promise((r) => child.on('exit', r))
-      child.stdin.end()
-      await exited
-      await cloud.stop()
+      assert.equal((await exited)[0], 0)
     }
   })
 
@@ -636,32 +458,30 @@ describe('the plugin component', () => {
     await cloud.start()
     const children: ReturnType<typeof component>['child'][] = []
     const status = async (as: 'claude-code' | 'codex') => {
-      const { child, answers, send, ready } = component(as, `http://127.0.0.1:${cloud.port}`)
+      const { child, answers, send, ready } = component(as, `http://127.0.0.1:${cloud.port}`, { PATH: '' })
       children.push(child)
       await ready
       for (let n = 10; ; n++) {
         if (as === 'codex') send(n, 'tools/call', { name: 'wildcrane_status', arguments: { path: os.homedir() } })
         else {
           const key = fs.readFileSync(path.join(runnerHome(), 'plugin', 'panel.key'), 'utf8').trim()
-          send(n, 'tools/call', { name: 'wildcrane_panel', arguments: { key, action: 'state', cwd: os.homedir() } })
+          send(n, 'tools/call', { name: 'wildcrane_panel', arguments: { key, action: 'openSettings', cwd: os.homedir() } })
         }
         await until(() => answers.has(n), 10_000)
         const now = JSON.parse((answers.get(n)!.result as { content: { text: string }[] }).content[0]!.text) as Record<string, unknown>
-        if (now.runner === 'outdated') return now
+        if (as === 'codex' ? now.runner === 'outdated' : String(now.notice).includes('out of date')) return now
         await new Promise((r) => setTimeout(r, 100))
       }
     }
     try {
       const panel = await status('claude-code')
-      assert.match(String(panel.next), /restart Claude Code/)
-      const own = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_DIST!, '..', '..', 'plugins', 'claude-code', '.claude-plugin', 'plugin.json'), 'utf8')) as { version: string }
-      assert.deepEqual(panel.plugin, { version: own.version, latest: null })
+      assert.match(String(panel.notice), /restart Claude Code/)
       children[0]!.stdin.end()
       await new Promise((r) => children[0]!.on('exit', r))
       const codex = await status('codex')
       assert.match(String(codex.next), /restart Codex/)
       const ownCodex = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_DIST!, '..', '..', 'plugins', 'codex', 'plugin.json'), 'utf8')) as { version: string }
-      assert.deepEqual(codex.plugin, { version: ownCodex.version, latest: null, source: null })
+      assert.deepEqual(codex.plugin, { version: ownCodex.version, latest: null })
     } finally {
       for (const child of children) {
         if (child.exitCode !== null) continue
@@ -713,18 +533,18 @@ describe('the plugin component', () => {
     }
   })
 
-  it('keeps web discussions on their draft and lets independent Codex sessions open one (#982)', async () => {
+  it('keeps managed OpenCode discussions on their draft and opens independent ones (#982)', async () => {
     useRunnerHome()
     fs.rmSync(runnerHome(), { recursive: true, force: true })
     writeFakeSession(runnerHome())
     const cloud = new FakeCloud()
     await cloud.start()
     const url = `http://127.0.0.1:${cloud.port}`
-    const web = component('codex', url, { WILDCRANE_JOB: '1' })
-    const local = component('codex', url, { WILDCRANE_JOB: '' })
+    const web = component('opencode', url, { WILDCRANE_JOB: '1' })
+    const local = component('opencode', url, { WILDCRANE_JOB: '' })
     const call = async (client: typeof web, id: number, name: string, args: Record<string, unknown>) => {
       await client.ready
-      client.send(id, 'tools/call', { name, arguments: args, _meta: { threadId: 'test-codex-thread' } })
+      client.send(id, 'tools/call', { name, arguments: args, _meta: { threadId: 'test-opencode-thread' } })
       await until(() => client.answers.has(id))
       const result = client.answers.get(id)!.result as { isError?: boolean; content: { text: string }[] }
       return { ...JSON.parse(result.content[0]!.text), isError: result.isError }
@@ -738,9 +558,6 @@ describe('the plugin component', () => {
       const draft = await call(local, 2, 'wildcrane_draft_read', { path: os.homedir() })
       assert.equal(cloud.discussions.length, 1)
       assert.equal((await call(local, 3, 'wildcrane_draft_read', { path: os.homedir() })).discussion, draft.discussion)
-      const save = await call(web, 3, 'wildcrane_draft_save', { discussionId: draft.discussion, expectedVersion: draft.version, goals: [] })
-      assert.equal(save.isError, true)
-      assert.match(save.message, /akb goal/)
       assert.equal((await call(local, 4, 'wildcrane_draft_read', { discussionId: draft.discussion })).version, draft.version)
       assert.equal(cloud.discussions.length, 1)
     } finally {
@@ -775,38 +592,6 @@ describe('the plugin component', () => {
       child.stdin.end()
       await exited
       await cloud.stop()
-    }
-  })
-
-  it('lets Codex bind the folder to an existing project', async () => {
-    useRunnerHome()
-    fs.rmSync(runnerHome(), { recursive: true, force: true })
-    writeFakeSession(runnerHome())
-    const cloud = new FakeCloud()
-    await cloud.start()
-    cloud.others = [{ project: 'prj_docs', name: '帮助文档', workspace: 'ws_team', workspace_name: 'Northwind', personal: false }]
-    const docs = fs.mkdtempSync(path.join(os.homedir(), '.wildcrane-test-docs-'))
-    const { child, answers, send, ready } = component('codex', `http://127.0.0.1:${cloud.port}`)
-    let id = 10
-    const call = async (name: string, args: Record<string, unknown>) => {
-      const n = id++
-      send(n, 'tools/call', { name, arguments: args })
-      await until(() => answers.has(n), 10_000)
-      return JSON.parse((answers.get(n)!.result as { content: { text: string }[] }).content[0]!.text) as Record<string, unknown>
-    }
-    try {
-      await ready
-      const before = await call('wildcrane_status', { path: docs })
-      assert.deepEqual(before.elsewhere, [{ project: 'prj_docs', name: '帮助文档', workspace_name: 'Northwind', personal: false, board: `${before.web}/projects/prj_docs` }])
-      assert.equal((await call('wildcrane_add_folder', { path: docs, project: 'prj_docs' })).project, 'prj_docs')
-      const after = await call('wildcrane_status', { path: docs })
-      assert.equal((after.folder as { project: string }).project, 'prj_docs')
-    } finally {
-      const exited = new Promise((r) => child.on('exit', r))
-      child.stdin.end()
-      await exited
-      await cloud.stop()
-      fs.rmSync(docs, { recursive: true, force: true })
     }
   })
 })

@@ -6,13 +6,19 @@ import path from 'node:path'
 import http from 'node:http'
 import net from 'node:net'
 import { spawn } from 'node:child_process'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
 
-const option = (key) => process.argv[process.argv.indexOf(key) + 1]
-const executable = path.resolve(option('--opencode'))
-const pkg = path.resolve(option('--package'))
-const previous = path.resolve(option('--previous'))
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wildcrane-opencode-699-'))
+const { values } = parseArgs({ options: {
+  opencode: { type: 'string' }, package: { type: 'string' }, previous: { type: 'string' },
+} })
+if (!values.opencode || !values.package || !values.previous) {
+  throw new Error('Usage: check-opencode.mjs --opencode <executable> --package <current.tgz> --previous <previous.tgz>')
+}
+const executable = path.resolve(values.opencode)
+const pkg = path.resolve(values.package)
+const previous = path.resolve(values.previous)
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wildcrane-opencode-'))
 const command = (exe, args, env, cwd) => new Promise((resolve, reject) => {
   const child = spawn(exe, args, { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] })
   let stdout = '', stderr = ''
@@ -24,6 +30,9 @@ const command = (exe, args, env, cwd) => new Promise((resolve, reject) => {
 })
 const packInfo = async (file) => JSON.parse(await command('tar', ['-xOf', file, 'package/package.json'], process.env, root))
 const old = await packInfo(previous), next = await packInfo(pkg)
+assert.notEqual(old.version, next.version)
+await command('tar', ['-xf', pkg], process.env, root)
+const manager = path.join(root, 'package', 'dist', 'manage.mjs')
 let latest = old.version
 const registry = http.createServer((req, res) => {
   if (req.url === '/wildcrane-opencode') {
@@ -35,13 +44,14 @@ const registry = http.createServer((req, res) => {
 })
 await new Promise((r) => registry.listen(0, '127.0.0.1', r))
 const home = path.join(root, 'home'), dir = path.join(root, 'project'), configDir = path.join(root, 'config/opencode')
-for (const p of [home, dir, configDir, path.join(root, 'bin')]) fs.mkdirSync(p, { recursive: true })
-fs.symlinkSync(executable, path.join(root, 'bin/opencode'))
+const bin = process.platform === 'win32' ? path.dirname(executable) : path.join(root, 'bin')
+for (const p of [home, dir, configDir, bin]) fs.mkdirSync(p, { recursive: true })
+if (process.platform !== 'win32') fs.symlinkSync(executable, path.join(bin, 'opencode'))
 const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(root, 'config'), XDG_DATA_HOME: path.join(root, 'data'),
   XDG_CACHE_HOME: path.join(root, 'cache'), XDG_STATE_HOME: path.join(root, 'state'), WILDCRANE_HOME: path.join(root, 'wildcrane'),
-  WILDCRANE_RUNNER_DIR: path.resolve('runner'), OPENCODE_SERVER_PASSWORD: 'disposable-test',
+  WILDCRANE_RUNNER_DIR: fileURLToPath(new URL('../', import.meta.url)), OPENCODE_SERVER_PASSWORD: 'disposable-test',
   npm_config_registry: `http://127.0.0.1:${registry.address().port}`, npm_config_cache: path.join(root, 'npm'),
-  PATH: `${path.join(root, 'bin')}${path.delimiter}${process.env.PATH}` }
+  PATH: `${bin}${path.delimiter}${process.env.PATH}` }
 for (const key of ['OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG_DIR']) delete env[key]
 const other = path.join(root, 'other')
 fs.mkdirSync(other)
@@ -66,7 +76,12 @@ const keep = () => {
   assert.equal(config.plugins[0], before.plugins[0])
   userFiles.forEach((f, i) => assert.equal(fs.readFileSync(f, 'utf8'), contents[i]))
 }
-const manage = async (...args) => { const result = await command('npm', ['exec', '--yes', '--package', pkg, '--', 'wildcrane-opencode', ...args], env, dir); keep(); console.log(`${args.join(' ')}: ${result}`); return result }
+const manage = async (...args) => {
+  const result = await command(process.execPath, [manager, ...args], env, dir)
+  keep()
+  console.log(`${args.join(' ')}: ${result}`)
+  return result
+}
 let child
 try {
   console.log(`Host: ${await command(executable, ['--version'], env, dir)}; packages: ${old.version} → ${next.version}`)

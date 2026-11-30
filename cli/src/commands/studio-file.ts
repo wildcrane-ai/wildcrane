@@ -1,3 +1,6 @@
+import { deliveryPhase } from '../lib/agent/env'
+import { studioWork } from '../lib/agent/studio-def'
+import { isCodingStudio } from '../lib/shared/board-files'
 import { say } from '../lib/io'
 import { die } from '../lib/paths'
 import { studioFiles } from '../lib/agent/studio-shared'
@@ -9,11 +12,19 @@ export function cmdStudioFile(askedStudio: string, askedFile: string): MoveResul
   const files = studioFiles(studio)
   if (!files) die(`no studio ${studio}`, { kind: 'no-such-studio', studio })
   const file = askedFile.trim().replace(/^\.\//, '')
-  const readable = Object.keys(files!).filter(f => safeStudioPath(f) && f !== VERSION_FILE && !isAboutFile(f)).sort()
+  const codingWork = deliveryPhase() === 'implement' && isCodingStudio(studio)
+  const readable = Object.keys(files!).filter(f => safeStudioPath(f) && f !== VERSION_FILE && !isAboutFile(f) &&
+    !(codingWork && f === 'references/land.md')).sort()
   if (!readable.includes(file)) {
     die(`${studio} has no ${file}. It has: ${readable.join(', ')}.`, { kind: 'no-such-studio-file', studio, file })
   }
-  const text = files![file]!
+  let text = files![file]!
+  if (deliveryPhase() === 'implement') {
+    if (file === 'STUDIO.md') text = studioWork(text.replace(/^---\r?\n[^]*?\r?\n---(?:\r?\n|$)/, ''))
+    if (codingWork && file === 'references/implement.md') {
+      text = text.split('\n').filter(line => !/\]\((?:\.\/)?land\.md\)/.test(line)).join('\n')
+    }
+  }
   say(text)
   return { studio, file, text }
 }

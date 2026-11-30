@@ -22,7 +22,6 @@ export interface Akb {
   command: string
   args: string[]
   version: string
-  canonicalCommands?: boolean
   /** The folder its `akb` shim lives in. */
   shim: string
 }
@@ -43,7 +42,6 @@ export const bundledAkb = (dist = HERE): Akb => ({
   command: process.execPath,
   args: akbArgs(path.join(dist, 'akb', 'bin', 'ai4kanban.mjs'), dist),
   version: AKB_VERSION,
-  canonicalCommands: true,
   shim: path.join(akbHome(), BUNDLED_SHIM),
 })
 
@@ -103,18 +101,6 @@ export interface Ran {
 
 const KEEP = 256 * 1024
 
-/** Older CLI packages can still be selected under the same Runner contract. */
-function compatibleArgs(akb: Akb, args: string[]): string[] {
-  const [group, verb, ...rest] = args
-  if (group === 'delivery' && verb === 'resume') return ['raw', ...args]
-  if (akb.canonicalCommands) return args
-  if (group === 'run' || group === 'delivery') return ['raw', ...args]
-  if (group === 'task' && verb && ['refine', 'revise', 'resolve', 'implement'].includes(verb)) return ['raw', 'card', verb, ...rest]
-  if (group === 'memory' && verb === 'describe-project') return ['raw', verb, ...rest]
-  if (group === 'memory' && verb === 'review') return ['raw', ...args]
-  return args
-}
-
 /** Run one akb command to its end. `env` goes on top of `akbEnv`'s; `show` receives its output
  *  as it arrives. */
 export function runAkb(
@@ -131,7 +117,7 @@ export function runAkb(
     }
     let child: ChildProcess
     try {
-      child = spawn(akb.command, [...akb.args, ...compatibleArgs(akb, args)], { cwd: opts.cwd, env: { ...akbEnv(akb, opts.board, opts.task, opts.language), ...opts.env }, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
+      child = spawn(akb.command, [...akb.args, ...args], { cwd: opts.cwd, env: { ...akbEnv(akb, opts.board, opts.task, opts.language), ...opts.env }, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
     } catch (e) {
       return resolve({ code: null, out: '', last: e instanceof Error ? e.message : String(e) })
     }

@@ -10,7 +10,6 @@ import { runnerHome, machineId, machineName } from './home'
 import { LABELS, detectRuntimes, hints } from './runtimes'
 import { bundledAkb, shimDir } from './akb'
 import { RUNTIMES } from './api'
-import { runnerSettingsSupport } from './lock'
 import { signIn } from './signin'
 import { acceptAlphaUpdates, saveAlphaUpdates } from './preferences'
 import { stopExecutors } from './settings-control'
@@ -50,7 +49,6 @@ export function cancelSignIn(): void {
 }
 
 export async function signOut() {
-  if (await runnerSettingsSupport() === false) return { error: 'upgrade' }
   stopping = true
   cancelSignIn()
   clearSession()
@@ -68,7 +66,7 @@ export async function folderOf(cwd: string) {
   return { folders: list.value.folders, folder: list.value.folders.find((f) => real(f.path) === real(cwd)) ?? null }
 }
 
-export async function addFolder(dir: string, bind?: string, strict = false) {
+export async function addFolder(dir: string, bind?: string) {
   if (!readSession()) return { error: 'signed_out' }
   adoptLegacy()
   const subject = readSession()!.subject
@@ -78,7 +76,7 @@ export async function addFolder(dir: string, bind?: string, strict = false) {
   const found = await folderOf(real)
   if ('error' in found) return found
   let project = found.folder?.project
-  if (found.folder && (bind ? bind !== project : strict)) return { error: 'folder_taken', message: 'taken', name: found.folder.name }
+  if (found.folder && bind && bind !== project) return { error: 'folder_taken', message: 'taken', name: found.folder.name }
   if (!project) {
     const added = await api.addFolder(machineId(), path.basename(real) || real, real, bind)
     if (!added.ok) return failure(added)
@@ -139,7 +137,6 @@ export async function settingsState(context: SettingsContext, retryTransport = f
   adoptLegacy()
   const session = readSession()
   const base = { machine: machineName(), machineId: machineId(), signedIn: !!session, signing, context, acceptAlphaUpdates: acceptAlphaUpdates() }
-  if (await runnerSettingsSupport() === false) return { ...base, upgrade: true }
   if (!session) return base
   if (retryTransport) await accessToken({ retryTransport: true })
   const account = { id: session.subject, name: session.name ?? session.handle, email: session.email }

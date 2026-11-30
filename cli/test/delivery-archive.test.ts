@@ -11,6 +11,7 @@ import { afterEach, beforeEach, it } from 'node:test'
 import { buildAkbProgram } from '../src/lib/cli/akb.ts'
 import { buildBoardProgram } from '../src/lib/cli/board.ts'
 import { cmdLog, cmdResume } from '../src/commands/run.ts'
+import { recordAnswer } from '../src/lib/agent/answers.ts'
 import { activeDelivery, findDelivery, joinDelivery, settleOrphanedDeliveries } from '../src/lib/agent/deliveries.ts'
 import { DELIVERY_PHASE_ENV, RUN_ENV } from '../src/lib/agent/env.ts'
 import { nextDeliveryRun } from '../src/lib/agent/progress.ts'
@@ -91,7 +92,7 @@ it('keeps a non-Git implementation and its baseline separate from the project', 
   process.env[DELIVERY_PHASE_ENV] = 'implement'
   try {
     fs.writeFileSync(path.join(root, 'article.md'), 'Original')
-    const made = prepareDelivery(1)
+    const made = prepareDelivery(1, 'coding')
     assert.ok('start' in made)
     const work = path.join(root, made.start.worktree!)
     fs.writeFileSync(path.join(work, 'article.md'), 'Draft')
@@ -104,7 +105,7 @@ it('saves the first Git implementation commit without including user changes or 
   git('init', '-qb', 'main')
   git('config', 'user.name', 'Test')
   git('config', 'user.email', 'test@example.com')
-  const made = prepareDelivery(1)
+  const made = prepareDelivery(1, 'coding')
   assert.ok('start' in made)
   assert.equal(made.start.worktree, '.')
   assert.equal(made.start.base, undefined)
@@ -138,7 +139,7 @@ it('uses a directory copy with an initialized repository when Git is unavailable
   const env = process.env.PATH
   process.env.PATH = ''
   try {
-    const made = prepareDelivery(1)
+    const made = prepareDelivery(1, 'coding')
     assert.ok('start' in made)
     assert.match(made.start.worktree!, /worktrees[/\\].+[/\\]work$/)
     assert.equal(made.start.branch, undefined)
@@ -215,26 +216,123 @@ it('retains old Git context and leaves directories intact on cancel', async () =
   assert.ok('error' in stale)
   assert.equal(findDelivery(deliveryId)?.status, 'cancelled')
 })
-it('keeps questions open and supersedes changed approved requirements', async () => {
-  patch((d) => { d.answers = [{ outcome: 'changed', why: 'New requirement', at: Date.now() }] })
-  await closeRun('first', { status: 'done' })
-  const next = nextDeliveryRun(deliveryId)
-  assert.equal(next?.id, 1)
-  assert.equal(next?.deliveryId, undefined)
-  assert.equal(findDelivery(deliveryId)?.status, 'cancelled')
-})
-it('waits on nextDeliveryRun while open questions remain and resumes implement once all are cleared', async () => {
+it('picks up changed requirements when the next run starts in the same delivery', async () => {
+  const approved = findDelivery(deliveryId)!.approved
   await move(root, ['update-questions', '1', '--append', 'First?', '--recommended-option', 'A', '--option', 'B',
     '--append', 'Second?', '--recommended-option', 'C', '--option', 'D'])
-  patch((d) => { d.answers = [{ outcome: 'changed', why: 'Updated scope', at: Date.now() }] })
+  fs.appendFileSync(card, '\n## Done when\n- Deliver the updated scope.\n')
+  assert.equal(recordAnswer(deliveryId, 'changed', 'Updated scope').ok, true)
+  assert.equal(recordAnswer(deliveryId, 'unchanged', 'Confirmed another option').ok, true)
   await closeRun('first', { status: 'done' })
   await move(root, ['update-questions', '1', '--drop', '1'])
   assert.equal(nextDeliveryRun(deliveryId), undefined)
   assert.equal(findDelivery(deliveryId)?.status, 'active')
   await move(root, ['update-questions', '1', '--drop', '1'])
   const next = nextDeliveryRun(deliveryId)
-  assert.equal(next?.action, 'implement')
-  assert.equal(next?.id, 1)
+  assert.equal(next?.deliveryId, deliveryId)
+  assert.equal(findDelivery(deliveryId)?.approved, approved)
+  assert.equal(findDelivery(deliveryId)?.answers?.[0]?.actedAt, undefined)
+  const waiting = await reconcileCardDelivery(1)
+  assert.equal(waiting.kind === 'resumable' && waiting.requirementsPending, true)
+  process.env[DELIVERY_PHASE_ENV] = 'implement'
+  delete process.env[RUN_ENV]
+  try {
+    const followed = await cmdLog('first', { follow: true })
+    assert.equal((followed.delivery as { requirementsPending?: boolean }).requirementsPending, true)
+    const started = await openResume('first', { deliveryId, exact: true })
+    assert.ok('run' in started, 'error' in started ? started.error : '')
+    assert.equal(started.run.deliveryId, deliveryId)
+    assert.equal(started.run.requirementsRevision, 1)
+    const active = findDelivery(deliveryId)!
+    assert.equal(active.status, 'active')
+    assert.match(active.approved, /Deliver the updated scope/)
+    assert.ok(active.answers?.every(answer => answer.actedAt))
+    assert.equal(nextDeliveryRun(deliveryId), undefined)
+  } finally { delete process.env[DELIVERY_PHASE_ENV] }
+})
+
+async function cancelledDelivery() {
+  const worktree = path.join('.akb', 'worktrees', deliveryId, 'work')
+  const work = path.join(root, worktree)
+  fs.mkdirSync(work, { recursive: true })
+  fs.mkdirSync(path.join(work, '../base'))
+  fs.writeFileSync(path.join(work, 'saved.txt'), 'Saved implementation')
+  withStore(store => {
+    const run = store.runs.find(r => r.sessionId === 'first')!
+    run.cwd = work
+    run.resumeId = 'implement-session'
+  })
+  await closeRun('first', { status: 'done' })
+  delete process.env[RUN_ENV]
+  patch(d => {
+    Object.assign(d, { status: 'cancelled', worktree, endedAt: Date.now() })
+    d.steps.push({ step: 'superseded', at: d.endedAt! })
+    d.answers = [{ outcome: 'changed', why: 'Updated scope', at: d.startedAt, actedAt: d.endedAt }]
+  })
+  return work
+}
+
+it('reconciles a legacy automatic cancellation back to the same delivery on repeated resumes', async () => {
+  const work = await cancelledDelivery()
+  fs.appendFileSync(card, '\n## Done when\n- Preserve the saved work.\n')
+  assert.equal((await reconcileCardDelivery(1)).kind, 'none')
+  const first = await reconcileCardDelivery(1, deliveryId)
+  assert.equal(first.kind, 'resumable', first.kind === 'unverified' ? first.diagnostic : '')
+  assert.equal(first.deliveryId, deliveryId)
+  assert.equal(first.requirementsRevision, 1)
+  assert.equal(first.recoveredFrom, deliveryId)
+  const again = await reconcileCardDelivery(1, deliveryId)
+  assert.equal(again.kind === 'resumable' && again.deliveryId, deliveryId)
+  const saved = findDelivery(deliveryId)!
+  assert.equal(saved.requirementsRevision, 1)
+  assert.deepEqual(saved.sessions, ['first'])
+  assert.match(saved.approved, /Preserve the saved work/)
+  assert.equal(fs.readFileSync(path.join(work, 'saved.txt'), 'utf8'), 'Saved implementation')
+})
+
+it('pauses legacy recovery when the workspace or task ownership cannot be verified', async () => {
+  const work = await cancelledDelivery()
+  withStore(store => { store.runs.find(r => r.sessionId === 'first')!.cardId = 2 })
+  const foreign = await reconcileCardDelivery(1, deliveryId)
+  assert.equal(foreign.kind, 'unverified')
+  assert.match(foreign.diagnostic, /ownership/)
+  withStore(store => { store.runs.find(r => r.sessionId === 'first')!.cardId = 1 })
+  fs.renameSync(work, `${work}-moved`)
+  const missing = await reconcileCardDelivery(1, deliveryId)
+  assert.equal(missing.kind, 'unverified')
+  assert.match(missing.diagnostic, /workspace is unavailable/)
+  assert.equal(findDelivery(deliveryId)?.status, 'cancelled')
+})
+
+it('keeps a verified replacement selected on repeated legacy resumes', async () => {
+  await cancelledDelivery()
+  const endedAt = findDelivery(deliveryId)!.endedAt!
+  const replacement = open('replacement-run')
+  const worktree = path.join('.akb', 'worktrees', replacement, 'work')
+  const cwd = path.join(root, worktree)
+  fs.mkdirSync(cwd, { recursive: true })
+  fs.mkdirSync(path.join(cwd, '../base'))
+  withStore(store => {
+    Object.assign(store.deliveries.find(d => d.deliveryId === replacement)!, { worktree, startedAt: endedAt + 1 })
+    store.runs.find(r => r.sessionId === 'replacement-run')!.cwd = cwd
+  })
+  await closeRun('replacement-run', { status: 'done' })
+  for (const _ of [1, 2]) {
+    const saved = await reconcileCardDelivery(1, deliveryId)
+    assert.equal(saved.kind, 'resumable', saved.kind === 'unverified' ? saved.diagnostic : '')
+    assert.equal(saved.deliveryId, replacement)
+    assert.equal(saved.recoveredFrom, deliveryId)
+  }
+  assert.equal(findDelivery(deliveryId)?.status, 'cancelled')
+  assert.equal(findDelivery(replacement)?.status, 'active')
+})
+
+it('does not revive a historically cancelled delivery after the user cancels it', async () => {
+  await cancelledDelivery()
+  assert.equal((await cancelDelivery(deliveryId)).ok, true)
+  const recovered = await reconcileCardDelivery(1, deliveryId)
+  assert.equal(recovered.kind, 'unverified')
+  assert.match(recovered.diagnostic, /cancelled or discarded/)
   assert.equal(findDelivery(deliveryId)?.status, 'cancelled')
 })
 
@@ -353,7 +451,7 @@ it('reads a legacy landing receipt from the archived delivery', async () => {
   })
 })
 
-it('verifies the Land commit and saves the receipt only after Cloud confirms', async () => {
+it('verifies the Land commit and finishes only after Cloud confirms', async () => {
   const board = path.join(root, '.akb', 'kanban')
   const todo = 'todo/1-deliver-it.md'
   const file = path.join(board, todo)
@@ -395,7 +493,9 @@ it('verifies the Land commit and saves the receipt only after Cloud confirms', a
         posted.push(JSON.parse(String(init.body)))
         if (blocked) return Response.json({ error: { code: 'conflict', message: 'Finish review.' } }, { status: 409 })
       }
-      return Response.json({ id: 'task_abc', key: 'WC-1', project: 'prj_1', status: init?.method === 'POST' ? 'done' : 'running' })
+      const archived = init?.method === 'POST'
+      const landing = archived ? JSON.parse(String(init.body)).landing : undefined
+      return Response.json({ id: 'task_abc', key: 'WC-1', project: 'prj_1', status: archived ? 'done' : 'running', landing })
     }) as typeof fetch
     const archive = () => taskArchive('task_abc', { cwd: root, board })
     await assert.rejects(archive, /implementation commit could not be verified/)

@@ -12,7 +12,7 @@ This repository holds the parts of WildCrane that run on your computer:
 | --- | --- |
 | `cli/` | `akb`, the command-line tool (npm package `wildcrane`) |
 | `runner/` | The Runner that runs tasks on your computer (npm package `wildcrane-runner`) |
-| `plugins/` | The WildCrane plugins for Claude Code, ZCode, Codex, Cursor, dsh, Kimi Code, Grok Build and OpenCode |
+| `plugins/` | The WildCrane plugins for Claude Code, ZCode, Codex, Cursor, dsh, Kimi Code, Grok Build, OpenCode and Antigravity CLI |
 | `artifact-sdk/` | The SDK for previews (npm package `wildcrane-artifact-sdk`) |
 | `official/` | Official studios and preview agents |
 

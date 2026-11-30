@@ -1042,8 +1042,7 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
 })
 `
     const transport: NonNullable<Deps['plan']> = (...args) => ({ ...runtimePlan(...args), command: process.execPath, args: ['-e', script] })
-    const akb = () => ({ ...fakeAkb(), canonicalCommands: true })
-    start('', { plan: transport, akb })
+    start('', { plan: transport })
     if (!discussion) cloud.task.studio = { studio: 'wf_builtin_coding', version: 1, files: {
       'STUDIO.md': `---
 name: Coding
@@ -1160,7 +1159,7 @@ preferences:
       assert.equal(lastPrompt(), `Studio configuration cleared.\n\n${body}`)
       assert.doesNotMatch(lastPrompt(), /Review ·|New project defaults/)
       await runner?.close()
-      start('', { plan: transport, akb })
+      start('', { plan: transport })
       previousContext = undefined
       await turn('no-context-receipt', session, 7, 7, false, 'running')
       assert.equal(lastPrompt(), body)
@@ -1182,7 +1181,7 @@ preferences:
       // Changing runtime starts a fresh conversation.
       const acp = path.join(runnerHome(), 'switched-runtime.jsonl')
       await runner?.close()
-      start('', { akb, plan: (...args) => ({ ...runtimePlan(...args), command: process.execPath, args: ['-e', ACP_AGENT],
+      start('', { plan: (...args) => ({ ...runtimePlan(...args), command: process.execPath, args: ['-e', ACP_AGENT],
         env: { ...process.env, ACP_CAPTURE: acp } }) })
       const switched = cloud.dispatch({
         id: 'switched', task: 'task_1', project: 'prj_1', number: 1, runtime: 'cursor',

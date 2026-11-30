@@ -12,7 +12,7 @@ import { projectStateDir } from '../../cli/src/lib/machine/project'
 import { keptBoard, pushBoard } from '../src/task-folder'
 import { unsent } from '../src/cache'
 import { until } from './fake-cloud'
-import { cloud, setInstalled, MACHINE, cached, fakeAkb, start, flowReport, flowFixture, useCustomStudio } from './runner-harness'
+import { cloud, setInstalled, MACHINE, cached, start, flowReport, flowFixture, useCustomStudio } from './runner-harness'
 
 describe('flow jobs (#2020)', () => {
   const { board, typed, calls, runtimeFor, cardCalls, flowJob } = flowFixture()
@@ -436,8 +436,7 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
 })
 `
     const transport: NonNullable<Deps['plan']> = (...args) => ({ ...runtimePlan(...args), command: process.execPath, args: ['-e', script] })
-    const akb = () => ({ ...fakeAkb(), canonicalCommands: true })
-    start('', { plan: transport, akb, replyBackoff: () => 0 })
+    start('', { plan: transport, replyBackoff: () => 0 })
     const historyMessages: api.ReplyHistoryMessage[] = [
       { role: 'user', body: 'Original goal discussion' },
       { role: 'agent', body: 'Original goal reply' },
@@ -614,7 +613,7 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
     process.env.FAKE_AKB = JSON.stringify({ implement: { result: 'Built it.', landed: 'Landed it.' } })
     const answered = await flowJob('j4', { verb: 'implement', card: 2, text: 'Keep the old page?\n\nNo' })
     assert.equal(answered.outcome, 'done', answered.reason)
-    assert.ok(typed().some((c) => c.slice(0, 3).join(' ') === 'raw card resolve'), 'the Runner typed the old path')
+    assert.ok(typed().some((c) => c.slice(0, 2).join(' ') === 'task resolve'), 'the Runner typed the old path')
     const log = calls().map((c) => c.join(' '))
     const resolveAt = log.findIndex((l) => l.startsWith('card resolve 2 --follow --events --json'))
     assert.ok(resolveAt >= 0 && log.slice(resolveAt).some((l) => l.startsWith('card implement 2 --follow --events --json')),

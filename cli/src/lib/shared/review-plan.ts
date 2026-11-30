@@ -22,7 +22,7 @@ export function isFlatReviewPlan(plan: ReviewPlan | undefined): plan is FlatRevi
 
 export const previewSelectionSchema = z.union([
   flatReviewPlanSchema.extend({ rule: z.literal('').default('') }),
-  z.tuple([]),
+  z.array(z.string()).max(0).transform((): [] => []),
 ]).nullable()
 
 export function reviewPlanFromOptions(previews: string | undefined): FlatReviewPlan | undefined {

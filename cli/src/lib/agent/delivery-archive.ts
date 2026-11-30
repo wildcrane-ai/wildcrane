@@ -40,6 +40,10 @@ export function landingOf(delivery: DeliveryRecord) {
     if (commit && commit !== delivery.base && branch && branch === delivery.targetBranch) return { commit, branch }
     return
   }
+  const saved = delivery.landing?.status === 'landed' && delivery.landing.commit
+  if (saved && delivery.targetBranch && containsCommit(REPO_ROOT, saved, `refs/heads/${delivery.targetBranch}`)) {
+    return { branch: delivery.targetBranch, commit: saved }
+  }
   const recorded = delivery.completions?.slice().reverse().find(receipt => receipt.commit && receipt.branch)
   const branch = recorded?.branch ?? delivery.targetBranch
   if (!branch) return
@@ -54,8 +58,8 @@ export function landingOf(delivery: DeliveryRecord) {
   if (commit) return { branch, commit }
 }
 
-export function recordDeliveryArchive(card: number | null, session = insideRun()) {
-  const id = card === null ? undefined : activeDelivery(card)?.deliveryId
+export function recordDeliveryArchive(card: number | null, session = insideRun(), expected?: string) {
+  const id = expected ?? (card === null ? undefined : activeDelivery(card)?.deliveryId)
   if (!id && !session) return
   const saved = withStore(store => {
     const run = session ? store.runs.find(row => row.sessionId === session) : undefined

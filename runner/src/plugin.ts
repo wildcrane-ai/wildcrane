@@ -1,6 +1,4 @@
-import { previewDefinitionsSchema } from '../../cli/src/lib/shared/preview-definitions'
 import type { Goal } from '../../cli/src/lib/shared/goal'
-import { previewSelectionSchema } from '../../cli/src/lib/shared/review-plan'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -8,7 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Writable } from 'node:stream'
 
-import { McpServer, type ToolCallback } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
 
@@ -23,7 +21,6 @@ import { machineId, runnerHome, useRunnerHome } from './home'
 import { linesFor } from './i18n'
 import { pluginInfo, type PluginInfo } from './plugin-version'
 import { EXIT_ALREADY_RUNNING, EXIT_OUTDATED, VERSION } from './protocol'
-import { LABELS } from './runtimes'
 import { versionDir } from './update'
 import * as settings from './settings'
 import { closeSettings, openSettings } from './settings-server'
@@ -37,8 +34,8 @@ export function hostOf(arg: string | undefined, env: NodeJS.ProcessEnv): Host {
   return env.ZCODE_PLUGIN_ROOT && env.ZCODE_PLUGIN_ROOT === env.CLAUDE_PLUGIN_ROOT ? 'zcode' : 'claude-code'
 }
 
-/** The panel's tool takes this file's key, so the model, which never reads it, cannot start a task. */
-export const panelKeyFile = () => path.join(runnerHome(), 'plugin', 'panel.key')
+/** Keep Claude Code's settings shortcut behind its panel key. */
+const panelKeyFile = () => path.join(runnerHome(), 'plugin', 'panel.key')
 const chatsFile = () => path.join(runnerHome(), 'plugin', 'chats.json')
 
 function panelKey(): string {
@@ -63,7 +60,7 @@ export interface Chat {
   at: string
 }
 
-export function readChats(): Chat[] {
+function readChats(): Chat[] {
   try {
     const held = JSON.parse(fs.readFileSync(chatsFile(), 'utf8')) as { chats?: Chat[] }
     return Array.isArray(held.chats) ? held.chats : []
@@ -163,24 +160,18 @@ function run(): void {
   })
 }
 
-const startSignIn = settings.startSignIn
-
 /** This folder's project, when it was added. */
 const folderOf = settings.folderOf
 
-/** Codex updates from the `codex-plugin` branch (#528); any other install switches to it, which also updates. */
-const CODEX_UPGRADE = 'run `codex plugin marketplace upgrade wildcrane` in a terminal, then restart Codex'
-const CODEX_SWITCH = 'run `codex plugin marketplace add wildcrane-ai/wildcrane --ref codex-plugin` and `codex plugin add wildcrane@wildcrane` in a terminal, then restart Codex'
 const DSH_UPDATE = 'run `dsh plugin --profile web add wildcrane-dsh@latest` in a terminal, then restart dsh'
 const KIMI_UPDATE = 'run `/plugins` in Kimi Code, update WildCrane, then restart Kimi Code'
 const GROK_UPDATE = 'run `grok plugin update wildcrane` in a terminal, then reopen the Grok Build session'
 const OPENCODE_UPDATE = 'run `npx --yes wildcrane-opencode@latest update`, then reopen OpenCode. Pinned versions stay pinned; see the plugin README to change the pin'
 const ANTIGRAVITY_UPDATE = 'run `agy plugin install https://github.com/wildcrane-ai/wildcrane/tree/antigravity-plugin` in a terminal, then reopen Antigravity CLI'
 const HOST_UPDATE: Partial<Record<Host, string>> = {
+  codex: 'run `codex plugin marketplace upgrade wildcrane` in a terminal, then restart Codex',
   dsh: DSH_UPDATE, kimi: KIMI_UPDATE, grok: GROK_UPDATE, opencode: OPENCODE_UPDATE, antigravity: ANTIGRAVITY_UPDATE,
 }
-const updateSteps = (as: Host, plugin: PluginInfo) => HOST_UPDATE[as] ?? (plugin.source === 'git' ? CODEX_UPGRADE : CODEX_SWITCH)
-
 /** Cloud refused the Runner and it could not update itself; a restart downloads it again. */
 const OUTDATED = {
   'claude-code': "WildCrane's Runner is out of date and could not update, so tasks no longer run on this computer. Tell the user to check the network, then restart Claude Code.",
@@ -194,11 +185,9 @@ const OUTDATED = {
   kimi: "WildCrane's Runner is out of date and could not update, so tasks no longer run on this computer. Tell the user to check the network, then restart Kimi Code.",
 }
 
-const LOCAL = `This WildCrane plugin was installed from a local folder, so it gets no updates. Tell the user once in this conversation how to switch to the source that updates: ${CODEX_SWITCH}.`
-
 /** Hosts without their own update UI announce a newer release through `next`. */
 const NEWER = (as: Host, plugin: PluginInfo) =>
-  `WildCrane plugin ${plugin.latest} is out; this computer has ${plugin.version}, and tasks still run. Tell the user once in this conversation, with the steps: ${updateSteps(as, plugin)}.`
+  `WildCrane plugin ${plugin.latest} is out; this computer has ${plugin.version}, and tasks still run. Tell the user once in this conversation, with the steps: ${HOST_UPDATE[as]}.`
 
 type Connection = { label: string; state: 'notInstalled' | 'signedOut' | 'ready'; command: string | null }
 
@@ -218,10 +207,9 @@ export function nextOf(as: Host, state: typeof runnerState, plugin: PluginInfo, 
   if (state === 'already-running') return linesFor(false).alreadyRunning()
   if (state === 'outdated') return OUTDATED[as]
   if (as === 'claude-code') return null
-  if (as === 'codex' && plugin.source === 'local') return LOCAL
   if (seen && !seen.connections.some((c) => c.state === 'ready')) return NOT_READY(seen.connections, seen.web)
   if (seen && seen.folder === null && seen.refused === null) return NOT_ADDED
-  return (as === 'codex' || HOST_UPDATE[as]) && plugin.version && plugin.latest ? NEWER(as, plugin) : null
+  return HOST_UPDATE[as] && plugin.version && plugin.latest ? NEWER(as, plugin) : null
 }
 
 async function state(cwd: string) {
@@ -245,28 +233,10 @@ async function state(cwd: string) {
   }
 }
 
-/** 先关闭 Runner，停止正在执行的任务。 */
-async function signOut(cwd: string) {
-  const result = await settings.signOut()
-  if ('error' in result) return result
-  await runner?.close()
-  return state(cwd)
-}
-
 async function elsewhere() {
   const list = await api.listElsewhere(machineId())
   if (!list.ok) return []
   return list.value.projects.map(({ project, name, workspace_name, personal }) => ({ project, name, workspace_name, personal, board: boardUrl(project) }))
-}
-
-const typed = (given: string, cwd: string) => path.resolve(cwd, given.trim().replace(/^~(?=$|[\\/])/, os.homedir()))
-async function addFolder(dir: string, bind?: string, strict = false) {
-  const result = await settings.addFolder(dir, bind, strict)
-  return 'error' in result ? result : { ...result, board: boardUrl(result.project!) }
-}
-async function removeFolder(cwd: string, project: string) {
-  const result = await settings.removeFolder(project)
-  return 'error' in result ? result : state(cwd)
 }
 
 async function chats() {
@@ -281,55 +251,19 @@ async function chats() {
   }
 }
 
-/** This computer's running and queued tasks, from Cloud: whichever process holds the lock runs them. */
-async function tasks() {
-  const list = await api.listMachineTasks(machineId())
-  if (!list.ok) return failure(list)
-  const now = Date.now()
-  return {
-    tasks: list.value.tasks.map((t) => ({
-      task: t.task,
-      title: t.title,
-      project: t.project ?? '',
-      agent: LABELS[t.runtime] ?? t.runtime,
-      state: t.state,
-      minutes: Math.max(0, Math.floor((now - Date.parse(t.since)) / 60_000)),
-      stop: t.stop,
-      url: taskUrl(t.key || t.task),
-    })),
-  }
-}
-
-const connections = settings.connections
-
 /** The host session's discussion, opened on Cloud and kept on this computer. */
-async function open(session: string, project: string | null, cwd: string) {
-  // Cloud knows no `zcode` host; ZCode runs the Claude Code plugin.
-  const opened = await api.openDiscussion(project, session, host === 'zcode' ? 'claude-code' : host)
+async function open(as: DiscussionHost, session: string, project: string | null, cwd: string) {
+  const opened = await api.openDiscussion(project, session, as)
   if (!opened.ok) return failure(opened)
   keepChat({ session, discussion: opened.value.id, project: project ?? '', dir: realpath(cwd), at: new Date().toISOString() })
   return opened.value
 }
 
-/** A Claude Code session's draft: opened on first read in `cwd`'s project, or in none until one is chosen. */
-async function sessionDraft(session: string, cwd: string) {
-  const held = readChats().find((c) => c.session === session)
-  if (held) return draftOf(held.discussion)
-  const found = await folderOf(cwd)
-  if ('error' in found) return found
-  const opened = await open(session, found.folder?.project ?? null, cwd)
-  return 'error' in opened ? opened : draftOf(opened.id)
-}
-
 const PanelArgs = {
   key: z.string(),
-  action: z.enum(['state', 'signIn', 'signOut', 'addFolder', 'removeFolder', 'connections', 'tasks', 'stopTask', 'openSettings']),
-  session: z.string().optional(),
+  action: z.literal('openSettings'),
   cwd: z.string().optional(),
   project: z.string().optional(),
-  path: z.string().optional(),
-  task: z.string().optional(),
-  stop: z.enum(['task', 'chat']).optional(),
   lang: z.enum(['zh', 'en']).optional(),
 }
 
@@ -348,65 +282,23 @@ export function noticeOf(lang: 'zh' | 'en', state: typeof runnerState, plugin: P
     : `Version ${plugin.latest} is available. Run \`${UPDATE_COMMANDS}\` in a terminal, then /reload-plugins.`
 }
 
-type Panel = { [K in keyof typeof PanelArgs]: z.infer<(typeof PanelArgs)[K]> }
-
-export async function panel(args: Panel): Promise<unknown> {
-  const cwd = args.cwd ?? process.cwd()
-  switch (args.action) {
-    case 'state':
-      return state(cwd)
-    case 'openSettings': {
-      const opened = await openSettings(settings.settingsAction, { path: cwd, project: args.project })
-      const notice = noticeOf(args.lang ?? 'en', runnerState, pluginInfo(host))
-      return notice ? { ...opened, notice } : opened
-    }
-    case 'signIn':
-      startSignIn()
-      return { signing: settings.signingState() }
-    case 'signOut':
-      return signOut(cwd)
-    case 'addFolder':
-      return args.path ? addFolder(typed(args.path, cwd), args.project, true) : addFolder(cwd, args.project)
-    case 'removeFolder':
-      return args.project ? removeFolder(cwd, args.project) : { error: 'bad_request' }
-    case 'connections':
-      return connections()
-    case 'tasks':
-      return tasks()
-    case 'stopTask': {
-      if (!args.task || !args.stop) return { error: 'bad_request' }
-      const stopped = await api.stopTask(args.task, args.stop)
-      return stopped.ok ? { stopped: true } : failure(stopped)
-    }
-  }
-}
-
-const GoalInput = z.object({
-  id: z.string().optional().describe('A goal from wildcrane_draft_read to update; leave out for a new one.'),
-  title: z.string().max(200),
-  outcome: z.string().optional().describe('What the user gets, in at most 150 words, in their language.'),
-  acceptance: z.array(z.string()).optional().describe('`Done when` checks a reviewer can verify.'),
-  studio: z.string().optional().describe('One of the studio ids wildcrane_draft_read lists.'),
-  review_plan: previewSelectionSchema.optional(),
-  preview_definitions: previewDefinitionsSchema.optional(),
-}).strict()
-
 /** 已开始目标链接任务，其余链接讨论。 */
 const linked = (id: string, goals: Goal[]) =>
   goals.map(goalOf).map(goal => ({ ...goal, url: goal.task?.url ?? discussionUrl(id) }))
 
-/** These hosts pass back the discussion ID because MCP has no stable chat identity. */
-const passesDiscussionId = (as: Host) => as === 'dsh' || as === 'grok' || as === 'antigravity'
-const PROCESS = `process-${crypto.randomUUID()}`
+type DiscussionHost = 'dsh' | 'grok' | 'antigravity' | 'opencode'
+const discussionHost = (as: Host): as is DiscussionHost =>
+  as === 'dsh' || as === 'grok' || as === 'antigravity' || as === 'opencode'
+
 type Meta = { threadId?: unknown; 'x-codex-turn-metadata'?: { workspaces?: Record<string, unknown> } } | undefined
-const threadOf = (meta: Meta) => {
-  if (host === 'opencode' && (typeof meta?.threadId !== 'string' || !meta.threadId.trim())) throw new Error('OpenCode session identity is missing. Reload the WildCrane plugin and retry.')
-  return `${host}:${passesDiscussionId(host) ? crypto.randomUUID() : typeof meta?.threadId === 'string' && meta.threadId ? meta.threadId : PROCESS}`
+function threadOf(as: DiscussionHost, meta: Meta): string {
+  if (as !== 'opencode') return `${as}:${crypto.randomUUID()}`
+  if (typeof meta?.threadId !== 'string' || !meta.threadId.trim()) throw new Error('OpenCode session identity is missing. Reload the WildCrane plugin and retry.')
+  return `${as}:${meta.threadId}`
 }
 const pathOf = (given: string | undefined, meta: Meta) => given || Object.keys(meta?.['x-codex-turn-metadata']?.workspaces ?? {})[0] || ''
 
 const SIGNED_OUT = { error: 'signed_out', message: 'Not signed in to WildCrane. Call wildcrane_open_settings to open settings and sign in, then try again.' }
-const PANEL_SIGNED_OUT = { error: 'signed_out', message: 'Not signed in to WildCrane. Tell the user to run /wildcrane and sign in, then try again.' }
 const jobDraft = () => ({ ...text({ error: 'runner_managed_draft', message: 'Use `akb goal` in the current web discussion to work with its draft.' }), isError: true })
 
 export function server(): McpServer {
@@ -419,29 +311,15 @@ export function server(): McpServer {
     try { return text(await openSettings(settings.settingsAction, context)) }
     catch { return { ...text({ error: 'settings_unavailable', message: '无法打开本机设置，请重试。' }), isError: true } }
   })
-  const saveSchema = { discussionId: z.string(), expectedVersion: z.number().int(), goals: z.array(GoalInput).max(10) }
-  const save: ToolCallback<typeof saveSchema> = async ({ discussionId, expectedVersion, goals }) => {
-    if (process.env.WILDCRANE_JOB) return jobDraft()
-    if (!readSession()) return { ...text(host === 'claude-code' ? PANEL_SIGNED_OUT : SIGNED_OUT), isError: true }
-    const saved = await api.saveDraft(discussionId, expectedVersion, goals)
-    if (saved.ok) {
-      return text({ saved: true, url: discussionUrl(discussionId), version: saved.value.version, goals: linked(discussionId, saved.value.goals) })
-    }
-    if (saved.discussion) {
-      return text({ saved: false, reason: 'The goals have changed. Merge your changes with the latest goals and save again.', url: discussionUrl(discussionId), version: saved.discussion.version, goals: linked(discussionId, saved.discussion.goals) })
-    }
-    return { ...text({ saved: false, ...failure(saved) }), isError: true }
-  }
-  const saveWhat = '保存讨论中全部开放目标，必须使用最近读取的版本；遗漏的开放目标会被丢弃。保存不会开始任务，用户从网页开始。'
-
-  if (host !== 'claude-code') {
+  const as = host
+  if (discussionHost(as)) {
     mcp.registerTool('wildcrane_draft_read', {
-      description: passesDiscussionId(host)
+      description: as !== 'opencode'
         ? "Read a WildCrane discussion: its goals, their version, the studios a goal can use, and its web page. Without `discussionId` it opens a new one in the project of `path`; pass the returned `discussion` on every later call in this chat."
         : "Read this session's WildCrane discussion: its goals, their version, the studios a goal can use, and its web page. Opens one on first use, in the project of `path`.",
       inputSchema: {
         path: z.string().optional().describe('The current working directory. The component runs elsewhere and cannot see it.'),
-        discussionId: z.string().optional().describe(passesDiscussionId(host) ? 'Leave out only on the first call in this chat.' : "Leave out for this session's discussion."),
+        discussionId: z.string().optional().describe(as !== 'opencode' ? 'Leave out only on the first call in this chat.' : "Leave out for this session's discussion."),
       },
     }, async ({ path: given, discussionId }, extra) => {
       if (process.env.WILDCRANE_JOB) return jobDraft()
@@ -449,13 +327,13 @@ export function server(): McpServer {
       let id = discussionId
       let project: { name: string; board: string } | null = null
       if (!id) {
-        const session = threadOf(extra._meta as Meta)
+        const session = threadOf(as, extra._meta as Meta)
         id = readChats().find((c) => c.session === session)?.discussion
         if (!id) {
           const dir = pathOf(given, extra._meta as Meta)
           const found = dir ? await folderOf(dir) : { folders: [], folder: null }
           if ('error' in found) return { ...text(found), isError: true }
-          const opened = await open(session, found.folder?.project ?? null, dir)
+          const opened = await open(as, session, found.folder?.project ?? null, dir)
           if ('error' in opened) return { ...text(opened), isError: true }
           id = opened.id
         }
@@ -474,14 +352,26 @@ export function server(): McpServer {
         ...(project ? {} : { note: 'This folder is not a WildCrane project: goals go to General. The user can ask to add it.' }),
       })
     })
-    mcp.registerTool('wildcrane_draft_save', { description: saveWhat, inputSchema: saveSchema }, save)
+  }
+  if (as === 'claude-code') {
+    const key = panelKey()
+    mcp.registerTool('wildcrane_panel', {
+      description: 'Opens local settings from the WildCrane panel. Used by the panel only.',
+      inputSchema: PanelArgs,
+    }, async (args) => {
+      if (args.key !== key) return { ...text({ error: 'not_yours' }), isError: true }
+      const opened = await openSettings(settings.settingsAction, { path: args.cwd ?? process.cwd(), project: args.project })
+      const notice = noticeOf(args.lang ?? 'en', runnerState, pluginInfo(as))
+      return text(notice ? { ...opened, notice } : opened)
+    })
+  } else {
     mcp.registerTool('wildcrane_status', {
       description: "WildCrane on this computer: whether the user is signed in, the `akb` to run, the projects added here with their boards (the one for `path` marked), this computer's recent discussions, which agent CLIs are ready, and `next` when the plugin needs an update, setup on this computer is unfinished, or a newer one is out.",
       inputSchema: { path: z.string().optional().describe('The current working directory.') },
     }, async ({ path: given }, extra) => {
       const dir = pathOf(given, extra._meta as Meta)
       const now = await state(dir || os.homedir())
-      const found = (await connections()).connections
+      const found = (await settings.connections()).connections
       const akb = akbFile ? { akb: akbFile } : {}
       if (!now.signedIn) return text({ signedIn: false, ...akb, signing: settings.signingState(), connections: found })
       const recent = (await chats()).chats.map((c) => ({ title: c.title, goals: c.goals, at: c.at, dir: c.dir, url: discussionUrl(c.discussion) }))
@@ -489,51 +379,7 @@ export function server(): McpServer {
       const next = nextOf(host, runnerState, now.plugin, { connections: found, folder: 'folder' in now ? now.folder : null, refused: 'refused' in now ? now.refused : undefined, web: now.web })
       return text({ ...rest, ...akb, ...(next ? { next } : {}), dir: dir ? home(dir) : null, recent, connections: found })
     })
-    mcp.registerTool('wildcrane_sign_in', {
-      description: 'Sign in to WildCrane in the browser. When goal commands report signed out, call this and retry after sign-in. Answers at once when already signed in.',
-      inputSchema: {},
-    }, async () => {
-      if (readSession()) return text({ signedIn: true })
-      startSignIn()
-      let signing = settings.signingState()
-      const end = Date.now() + 5_000
-      while (signing && !signing.url && !signing.failed && Date.now() < end) { await new Promise((r) => setTimeout(r, 50)); signing = settings.signingState() }
-      return text({ signedIn: !!readSession(), opened: !!signing?.url, url: signing?.url ?? null, failed: signing?.failed ?? null,
-        next: 'Finish signing in in the browser, then try again.' })
-    })
-    mcp.registerTool('wildcrane_add_folder', {
-      description: 'Add a folder to WildCrane as a project on this computer, new or an existing one. Only when the user asks to.',
-      inputSchema: {
-        path: z.string().describe('The git root of the current working directory.'),
-        project: z.string().optional().describe("An `elsewhere` project's id from `wildcrane_status`, to bind the folder to it; omit to make a new project."),
-      },
-    }, async ({ path: given, project }) => {
-      if (!readSession()) return { ...text(SIGNED_OUT), isError: true }
-      const added = await addFolder(given, project)
-      return 'error' in added ? { ...text(added), isError: true } : text(added)
-    })
-    return mcp
   }
-
-  const key = panelKey()
-  mcp.registerTool('wildcrane_draft_read', {
-    description: "Read a WildCrane discussion: its goals, their version, and the studios a goal can use. Give `sessionId` for this Claude Code session's discussion, opened on first use.",
-    inputSchema: {
-      discussionId: z.string().optional(),
-      sessionId: z.string().optional().describe("This Claude Code session's id, given at session start."),
-    },
-  }, async ({ discussionId, sessionId }) => {
-    if (process.env.WILDCRANE_JOB) return jobDraft()
-    if (!readSession()) return { ...text(PANEL_SIGNED_OUT), isError: true }
-    if (!discussionId && !sessionId) return { ...text({ error: 'bad_request', message: 'Give discussionId or sessionId.' }), isError: true }
-    const draft = discussionId ? await draftOf(discussionId) : await sessionDraft(sessionId!, process.cwd())
-    return text(draft)
-  })
-  mcp.registerTool('wildcrane_draft_save', { description: saveWhat, inputSchema: saveSchema }, save)
-  mcp.registerTool('wildcrane_panel', {
-    description: 'Used by the WildCrane panel only. Never call it.',
-    inputSchema: PanelArgs,
-  }, async (args) => (args.key === key ? text(await panel(args)) : { ...text({ error: 'not_yours' }), isError: true }))
   return mcp
 }
 

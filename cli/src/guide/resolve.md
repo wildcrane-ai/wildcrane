@@ -28,30 +28,20 @@ is waiting.
 When an answer selects one of several options in a Preview block, remove the rejected
 options and their spec-tmp files.
 
-## Say what the answers did to a build in flight
+## Record requirement changes for an active delivery
 
-A delivery builds the card as it was approved when it started, and applying answers is the
-only thing that rewrites that card underneath it. You read the question and you wrote the
-answer, so you are the only one who can tell a confirmation from a change — the board reads
-your conclusion and never the card's text.
+Compare the applied answers with the delivery's approved requirements from
+`akb task implement <id> --print`. Record one conclusion per round before closing the questions.
 
 ```text
 akb delivery answered <delivery> --unchanged "<why>"
 akb delivery answered <delivery> --changed "<why>"
 ```
 
-- **Record it before you drop the questions**: dropping the last one is what puts the board
-  back in motion, and until the conclusion is written the build does not land.
-- **Judge the meaning, not the words**: confirming an option that is already built, writing
-  down a decision the card already carries, and tidying prose are all `--unchanged`.
-  Adding, dropping or changing a requirement is `--changed`.
-- **A wrong implementation confirmed is still a change**: an answer that blesses work
-  contradicting the approved copy is `--changed`, however finished that work is.
-- **One conclusion per round**: it covers every answer you applied in this session. The
-  delivery a `--changed` reopens starts on the card as it then reads, with none of its own.
-
-`akb task implement <id> --print` prints the delivery's id and the copy it is building.
-Nothing to record when no delivery is in flight.
+- **Unchanged**: the answers confirm existing requirements or clarify wording.
+- **Changed**: the answers add, remove, or change a requirement, including accepting work
+  that differs from the approved requirements. The same delivery resumes with the updated
+  requirements and its saved work.
 
 ## Curate the human half
 
@@ -74,8 +64,7 @@ akb task update-questions <task> --drop <n[,n...]>
 ## Refine
 
 If any question remains open, stop and leave the card waiting. When a delivery is in flight,
-never refine — even if `--changed` updated requirements, execution resumes directly from the
-updated card.
+continue through implementation after the questions close.
 
 Once no question is left and no delivery is building the card, refine it in this session by
 `akb guide refine`, which decides readiness:

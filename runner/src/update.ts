@@ -18,7 +18,6 @@ const TIMEOUT_MS = 60_000
 
 export const versionsDir = () => path.join(runnerHome(), 'bin', 'runner')
 /** Where versions went before #2147: an older launcher still starts them from there. */
-export const legacyVersionsDir = () => path.join(runnerHome(), 'runner')
 export const versionDir = (version: string) => path.join(versionsDir(), version)
 export const entryOf = (dir: string) => path.join(dir, 'dist', 'runner.mjs')
 

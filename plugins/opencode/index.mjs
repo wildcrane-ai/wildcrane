@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import manifest from './package.json' with { type: 'json' }
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const recovery = 'WildCrane could not connect to its Runner. Check the network and Node.js 22+, then reload the plugin.'
@@ -23,7 +24,7 @@ function connection() {
     if (current) return Promise.resolve(current)
     if (opening) return opening
     opening = (async () => {
-      const client = new Client({ name: 'wildcrane-opencode', version: '0.1.22' })
+      const client = new Client({ name: manifest.name, version: manifest.version })
       const transport = new StdioClientTransport({
         command: 'node',
         args: [path.join(root, 'server/dist/start.mjs'), 'opencode'],
@@ -47,7 +48,7 @@ function connection() {
     async tools() { return (await (await connect()).listTools()).tools },
     async call(name, args, context) {
       if (!context?.sessionID?.trim() || !context.directory) throw new Error('OpenCode session identity or directory is missing. Reload the WildCrane plugin and retry.')
-      const signal = context.signal ?? context.abort
+      const signal = context.signal
       signal?.throwIfAborted()
       const client = await connect()
       signal?.throwIfAborted()

@@ -26,7 +26,7 @@ it('registers native tools and preserves user skills and permissions (#676)', as
       session: { get: async () => ({ location: { directory: os.homedir() } }) },
       permission: { assert: async ({ action }: { action: string }) => { permissions.push(action) } },
     })
-    assert.equal(tools.size, 6)
+    assert.deepEqual([...tools.keys()], ['wildcrane_open_settings', 'wildcrane_draft_read', 'wildcrane_status'])
     assert.equal(skills.size, 3)
     assert.equal(skills.get('wildcrane-tasks').content, 'user skill')
     const native = tools.get('wildcrane_draft_read')

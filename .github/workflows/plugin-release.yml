@@ -1,12 +1,6 @@
-# Builds the plugins' start script (runner/ writes plugins/<host>/server/dist/start.mjs) and attaches the
-# Codex marketplace with its plugin as wildcrane-codex.zip (#2160) to the release of the tag
-# `plugin-v<version>` (every plugin.json's version). The same Codex marketplace becomes the
-# next commit of the `codex-plugin` branch, the Git source Codex installs and upgrades from (#528);
-# the zip stays for older plugins whose update steps still name it. The Cursor plugin becomes the next
-# commit of the `cursor-plugin` branch, at its root, which the Cursor Marketplace reads (#530).
-# Claude Code and ZCode install plugins/claude-code from main, which public-sync builds (#532).
-# The dsh plugin goes to npm as wildcrane-dsh, by trusted publishing (#531). The Kimi Code plugin becomes
-# the next commit of the `kimi-plugin` branch, at its root, which `/plugins install` reads (#533).
+# Builds the plugins and publishes the Codex, Cursor, Kimi Code, Grok Build and
+# Antigravity CLI branches. Claude Code and ZCode install from public main.
+# npm publishes dsh and OpenCode through trusted publishing.
 name: plugin-release
 
 on:
@@ -52,11 +46,6 @@ jobs:
         working-directory: runner
       - run: npm run build
         working-directory: runner
-      - name: Pack the Codex marketplace
-        working-directory: plugins
-        run: |
-          zip -qr "$GITHUB_WORKSPACE/wildcrane-codex.zip" .agents codex -x 'codex/node_modules/*'
-          echo "codex sha256: $(sha256sum "$GITHUB_WORKSPACE/wildcrane-codex.zip" | cut -d' ' -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Publish plugin branches
         run: |
           publish() { # <branch> <folder> <name>
@@ -104,4 +93,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          gh release create "$GITHUB_REF_NAME" wildcrane-codex.zip --title "WildCrane plugins ${GITHUB_REF_NAME#plugin-v}" --notes "Claude Code: \`claude plugin marketplace add wildcrane-ai/wildcrane\`, then \`claude plugin install wildcrane@wildcrane\`. ZCode: Settings → Plugin Management → Discover → +, enter \`wildcrane-ai/wildcrane\`, then Get wildcrane. Codex: \`codex plugin marketplace add wildcrane-ai/wildcrane --ref codex-plugin\`, then \`codex plugin add wildcrane@wildcrane\`. Cursor: the \`cursor-plugin\` branch. dsh: \`dsh plugin --profile web add wildcrane-dsh\`. OpenCode 2.2.7+: \`npx --yes wildcrane-opencode@latest install\`. Grok Build: \`grok plugin install wildcrane-ai/wildcrane@grok-plugin --trust\`. Kimi Code: \`/plugins install https://github.com/wildcrane-ai/wildcrane/tree/kimi-plugin\`. Antigravity CLI: \`agy plugin install https://github.com/wildcrane-ai/wildcrane/tree/antigravity-plugin\`." --latest=false
+          gh release create "$GITHUB_REF_NAME" --title "WildCrane plugins ${GITHUB_REF_NAME#plugin-v}" --notes "Claude Code: \`claude plugin marketplace add wildcrane-ai/wildcrane\`, then \`claude plugin install wildcrane@wildcrane\`. ZCode: Settings → Plugin Management → Discover → +, enter \`wildcrane-ai/wildcrane\`, then Get wildcrane. Codex: \`codex plugin marketplace add wildcrane-ai/wildcrane --ref codex-plugin\`, then \`codex plugin add wildcrane@wildcrane\`. Cursor: the \`cursor-plugin\` branch. dsh: \`dsh plugin --profile web add wildcrane-dsh\`. OpenCode 2.2.7+: \`npx --yes wildcrane-opencode@latest install\`. Grok Build: \`grok plugin install wildcrane-ai/wildcrane@grok-plugin --trust\`. Kimi Code: \`/plugins install https://github.com/wildcrane-ai/wildcrane/tree/kimi-plugin\`. Antigravity CLI: \`agy plugin install https://github.com/wildcrane-ai/wildcrane/tree/antigravity-plugin\`." --latest=false

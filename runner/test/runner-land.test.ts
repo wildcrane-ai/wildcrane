@@ -152,11 +152,8 @@ describe('flow jobs (#2020)', () => {
     const review = { revision, plan: [], stages: [] }
     cloud.task.review = review
     const flow = { verb: 'implement', studio: 'wf_custom', card: 2, review_revision: revision, review_stages: [] }
-    const worktree = '.akb/worktrees/d1/work'
-    fs.mkdirSync(path.join(cached(), worktree), { recursive: true })
-    fs.mkdirSync(path.join(cached(), worktree, '../base'))
     process.env.FAKE_AKB = JSON.stringify({
-      implement: { trackExecution: true, agentSession: 'implementation-session', result: 'Saved files.', delivery: { id: 'd1', status: 'active' } },
+      implement: { trackExecution: true, agentSession: 'implementation-session', cwd: cached(), result: 'Saved files.', delivery: { id: 'd1', status: 'active' } },
     })
     const built = await flowJob('implement-land', { ...flow, phase: 'implement' }, { taskReview: review, sessionKind: 'implement' })
     assert.equal(built.outcome, 'done', built.reason)
@@ -168,7 +165,7 @@ describe('flow jobs (#2020)', () => {
     assert.ok(cloud.file('todo/2-pricing-page.md'))
     assert.equal(cloud.file('.archive/2-pricing-page.md'), null)
 
-    const resumable = { kind: 'resumable', deliveryId: 'd1', status: 'active', worktree }
+    const resumable = { kind: 'resumable', deliveryId: 'd1', status: 'active' }
     process.env.FAKE_AKB = JSON.stringify({
       reconcile: [resumable, { kind: 'completed', deliveryId: 'd1' }],
       implement: { trackExecution: true, agentSession: 'implementation-session', delivery: { id: 'd1', status: 'active' } },
@@ -337,6 +334,113 @@ describe('flow jobs (#2020)', () => {
     assert.match(foreign.reason ?? '', /could not be verified/)
     assert.equal(cardCalls().length, launchesBeforeForeign)
   })
+
+  it('runs Implement again on the same delivery after an answer and gives Land the updated result', async () => {
+    const todo = 'todo/2-pricing.md'
+    cloud.put({ 'config.md': '# Board\n', [todo]: '---\ntitle: Pricing\nstudio: coding\nquestions: []\n---\n' })
+    const worktree = '.akb/worktrees/d1/work'
+    const cwd = path.join(cached(), worktree)
+    fs.mkdirSync(cwd, { recursive: true })
+    fs.mkdirSync(path.join(cwd, '../base'))
+    const session = 'pricing-implementation'
+    const binding = { sessionKind: 'implement' as const, resume: session }
+    const active = { kind: 'resumable', deliveryId: 'd1', status: 'active', worktree }
+    const implement = { trackExecution: true, agentSession: session, cwd, delivery: { id: 'd1', status: 'active' } }
+    const flow = { verb: 'implement', card: 2, phase: 'implement' as const }
+    process.env.FAKE_AKB = JSON.stringify({ implement: { ...implement, question: 'Use yearly pricing?' } })
+    const built = await flowJob('impl-before-answer', flow, { sessionKind: binding.sessionKind })
+    assert.equal(built.outcome, 'done', built.reason)
+    assert.equal(built.report?.landReady, undefined)
+    const runs = () => JSON.parse(fs.readFileSync(path.join(board(), '.fake/runs.json'), 'utf8'))
+    const original = runs().at(-1)
+    process.env.FAKE_AKB = JSON.stringify({ reconcile: active, resolve: { ...implement, result: 'Use yearly pricing.' } })
+    const answered = await flowJob('resolve-during-implement', {
+      verb: 'resolve', card: 2, delivery_id: 'd1', text: 'Use yearly pricing.',
+    }, binding)
+    assert.equal(answered.outcome, 'done', answered.reason)
+    assert.equal(answered.report?.landReady, undefined)
+
+    const pending = { ...active, requirementsPending: true, sessionId: original.sessionId }
+    const land = { ...flow, phase: 'land' as const, delivery_id: 'd1', land_from: built.id }
+    process.env.FAKE_AKB = JSON.stringify({ reconcile: pending })
+    const stale = await flowJob('land-before-new-implementation', land, binding)
+    assert.equal(stale.outcome, 'failed')
+    assert.match(stale.reason ?? '', /updated requirements/)
+    assert.equal(cardCalls().length, 2)
+
+    const rebuiltDelivery = { ...implement.delivery, requirementsRevision: 1 }
+    process.env.FAKE_AKB = JSON.stringify({ reconcile: pending,
+      implement: { ...implement, delivery: rebuiltDelivery, result: 'Saved yearly pricing.' } })
+    const rebuilt = await flowJob('impl-after-answer', {
+      ...flow, resume: true, delivery_id: 'd1', session_from: built.id,
+    }, binding)
+    assert.equal(rebuilt.outcome, 'done', rebuilt.reason)
+    assert.deepEqual(rebuilt.report?.landReady, { deliveryId: 'd1' })
+    assert.equal(rebuilt.report?.session, session)
+    assert.equal(rebuilt.report?.reply, 'Saved yearly pricing.')
+    assert.ok(cardCalls().at(-1)?.includes(`--session ${session}`))
+    assert.ok(!calls().some(call => call[0] === 'run' && call[1] === 'log' && call[2] === original.sessionId))
+
+    const updated = { ...active, requirementsRevision: 1, sessionId: runs().at(-1).sessionId }
+    fs.rmSync(path.join(board(), '.fake/reconcile-attempts.json'), { force: true })
+    process.env.FAKE_AKB = JSON.stringify({
+      reconcile: [updated, { kind: 'completed', deliveryId: 'd1', requirementsRevision: 1 }],
+      implement: { ...implement, delivery: { ...rebuiltDelivery, status: 'finished' } },
+    })
+    const landed = await flowJob('land-after-answer', { ...land, land_from: rebuilt.id }, binding)
+    assert.equal(landed.outcome, 'done', landed.reason)
+    assert.equal(landed.report?.archive?.path, '.archive/2-pricing.md')
+  })
+
+  for (const replacement of [false, true]) {
+    it(`continues ${replacement ? 'a verified replacement' : 'the original delivery'} after a legacy cancellation`, async () => {
+      cloud.put({ 'config.md': '# Board\n', 'todo/2-pricing.md': '---\ntitle: Pricing\nstudio: coding\nquestions: []\n---\n' })
+      const deliveryId = replacement ? 'd-replacement' : 'd-legacy'
+      const worktree = `.akb/worktrees/${deliveryId}/work`
+      const cwd = path.join(cached(), worktree)
+      fs.mkdirSync(cwd, { recursive: true })
+      fs.mkdirSync(path.join(cwd, '../base'))
+      const session = `native-${deliveryId}`
+      const options = { sessionKind: 'implement' as const, language: 'en' as const }
+      const flow = { verb: 'implement', card: 2, phase: 'implement' as const }
+      const initial = { trackExecution: true, agentSession: session, cwd, delivery: { id: deliveryId, status: 'active' } }
+      process.env.FAKE_AKB = JSON.stringify({ implement: initial })
+      const built = await flowJob('impl-before-legacy-cancel', flow, options)
+      assert.equal(built.outcome, 'done', built.reason)
+      const runs = () => JSON.parse(fs.readFileSync(path.join(board(), '.fake/runs.json'), 'utf8'))
+      const initialRun = runs().at(-1)
+      const active = { kind: 'resumable', deliveryId, status: 'active', worktree, sessionId: initialRun.sessionId }
+      const baseline = replacement ? {} : { requirementsRevision: 1 }
+      const seen = replacement ? active : { kind: 'none' }
+      const resume = { ...flow, resume: true, delivery_id: 'd-legacy' }
+      process.env.FAKE_AKB = JSON.stringify({ reconcile: seen,
+        recoverDelivery: { kind: 'unverified', diagnostic: 'The saved delivery workspace is unavailable.', retryable: false } })
+      const missing = await flowJob('legacy-resume-unverified', resume, options)
+      assert.equal(missing.outcome, 'failed')
+      assert.equal(missing.report?.failure?.summary, 'The saved delivery workspace is unavailable.')
+      assert.equal(cardCalls().length, 1)
+
+      process.env.FAKE_AKB = JSON.stringify({
+        reconcile: seen,
+        recoverDelivery: { ...active, ...baseline, recoveredFrom: 'd-legacy' },
+        implement: { ...initial, expectedDelivery: deliveryId, delivery: { ...initial.delivery, ...baseline } },
+      })
+      const resumed = await flowJob('legacy-resume', resume, { ...options, resume: session })
+      assert.equal(resumed.outcome, 'done', resumed.reason)
+      assert.deepEqual(resumed.report?.landReady, { deliveryId })
+      assert.equal(resumed.report?.session, session)
+      const launches = cardCalls().length
+      assert.ok(cardCalls().at(-1)?.includes(`--session ${session}`))
+      const latest = { ...active, ...baseline, sessionId: runs().at(-1).sessionId }
+      process.env.FAKE_AKB = JSON.stringify({
+        reconcile: latest, recoverDelivery: { ...latest, recoveredFrom: 'd-legacy' },
+      })
+      const repeated = await flowJob('legacy-resume-again', { ...resume, session_from: resumed.id }, { ...options, resume: session })
+      assert.equal(repeated.outcome, 'done', repeated.reason)
+      assert.deepEqual(repeated.report?.landReady, { deliveryId })
+      assert.equal(cardCalls().length, launches)
+    })
+  }
 
   it('resolves writeback board conflicts in a fresh project-root session without resuming an isolated worktree session (#1396)', async () => {
     const todo = 'todo/2-pricing.md'

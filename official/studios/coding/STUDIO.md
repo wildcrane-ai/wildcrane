@@ -67,11 +67,12 @@ description to decide whether to select it. Read linked references or AKB Guides
 
 ## Work
 
-Follow `akb guide implement` and the project's instructions. Use the [implementation requirements](references/implement.md) to build and verify changes.
+Follow `akb guide implement` and the project's instructions. Use the
+[implementation requirements](references/implement.md) to prepare the workspace, build and verify.
 
 ## Land
 
-Follow the [landing requirements](references/land.md) to verify the saved work, apply any pending changes, and archive the task.
+Follow the [landing requirements](references/land.md) to land the saved work and clean up the delivery workspace after archive confirmation.
 
 ## Previews
 

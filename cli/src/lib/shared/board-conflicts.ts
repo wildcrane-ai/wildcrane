@@ -73,6 +73,10 @@ export function boardTextAt(board: string, name: string): string | null {
     throw e
   }
 }
+function isSafePath(p: unknown): p is string {
+  return typeof p === 'string' && !!p && p.length <= 500 && !p.startsWith('/') && !p.includes('\\') && !p.includes('\0')
+    && !p.split('/').some(part => !part || part === '.' || part === '..')
+}
 function save(board: string, record: ConflictRecord): void { atomicJson(fileOf(board, record.id), record) }
 function read(board: string, id: string): ConflictRecord {
   const file = fileOf(board, id)
@@ -81,8 +85,9 @@ function read(board: string, id: string): ConflictRecord {
     const r = JSON.parse(fs.readFileSync(file, 'utf8')) as ConflictRecord
     if (r.id !== id || !r.project || !['open', 'unconfirmed', 'resolved'].includes(r.state) || !Array.isArray(r.files) || !r.files.length) throw Error()
     const names = new Set<string>()
+    const validPath = r.state === 'resolved' ? isSafePath : isBoardPath
     for (const f of r.files) {
-      if (!isBoardPath(f.path) || names.has(f.path) || (f.remotePath !== `projects/${r.project}/${f.path}` && !(f.path.startsWith('memory/') && f.remotePath === f.path))) throw Error()
+      if (!validPath(f.path) || names.has(f.path) || (f.remotePath !== `projects/${r.project}/${f.path}` && !(f.path.startsWith('memory/') && f.remotePath === f.path))) throw Error()
       names.add(f.path)
       if (typeof f.conflicted !== 'boolean' || !f.local || !(f.local.content === null || typeof f.local.content === 'string')) throw Error()
       if (f.automatic && !(f.automatic.content === null || typeof f.automatic.content === 'string')) throw Error()
@@ -108,7 +113,7 @@ export const pendingConflicts = (board: string) => conflictRecords(board).filter
 export const conflictList = (board: string) => pendingConflicts(board).map(({ id, state, files }) => ({ id, state, paths: files.filter(f => f.conflicted).map(f => f.path) }))
 export function conflictShow(board: string, id: string) {
   const record = read(board, id)
-  const files = record.files.map(({ remotePath: _, automatic: _automatic, ...f }) => ({ ...f, working: { content: boardTextAt(board, f.path) } }))
+  const files = record.files.map(({ remotePath: _, automatic: _automatic, ...f }) => ({ ...f, working: { content: isBoardPath(f.path) ? boardTextAt(board, f.path) : null } }))
   return { id: record.id, state: record.state, files, receipt: record.receipt,
     revision: digest({ record, working: files.map(f => f.working) }),
     ...(record.draft ? { draft: { revision: record.draft.revision, record: fileOf(board, id), field: 'draft.files' } } : {}),

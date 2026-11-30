@@ -717,11 +717,11 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     .argument('<studio>', 'a studio id')
     .argument('<dir>', 'folder containing index.html and static assets')
     .option('--access <mode>', 'private or public')
-    .option('--name <name>', 'dashboard display name')
+    .addOption(new Option('--name <name>').hideHelp())
     .option('--workspace <id>', 'target workspace id')
     .summary('pack and publish a static dashboard for a studio')
     .action(async function (this: Command, studioId: string, dir: string) {
-      const opts = this.opts<{ access?: string; name?: string; workspace?: string }>()
+      const opts = this.opts<{ access?: string; workspace?: string }>()
       if (opts.workspace) await boardless(this, cli, () => cmdStudioDashboardPublish(studioId, dir, opts))
       else await onBoard(this, cli, () => cmdStudioDashboardPublish(studioId, dir, opts))
     })
@@ -854,17 +854,15 @@ function declareDelivery(delivery: Command, cli: AgentCliOptions, canonical: boo
     .argument('<delivery>', DELIVERY)
     .summary('say what a round of applied answers did to its requirements')
     .description(
-      'Written by the run that put the answers on the card, before it drops the questions — it read both the ' +
-        'question and what it wrote, so it is the one thing that can tell a confirmation from a change. The ' +
-        'delivery reads this and never the card’s text. Exactly one of ' +
-        'the two flags, each with its own one-line reason.',
+      'Save the applied answers on the card, then record their effect before closing the questions. ' +
+        'Use exactly one flag with a one-line reason.',
     )
     .addOption(
       new Option('--unchanged <why>', 'nothing it was approved to build moved — the delivery carries on').conflicts(
         'changed',
       ),
     )
-    .option('--changed <why>', 'a requirement was added, dropped or changed — the board reopens it on the new card')
+    .option('--changed <why>', 'refresh the approved requirements for the next Implement run in this delivery')
     .action(async function (this: Command, ...vals: unknown[]) {
       const [named] = positional(vals) as [string]
       await onBoard(this, cli, () => cmdAnswered(named, this.opts()))
@@ -900,9 +898,10 @@ function declareDelivery(delivery: Command, cli: AgentCliOptions, canonical: boo
   verb('reconcile', true)
     .argument('<card>', 'card number', cardId)
     .summary('reconcile local delivery state for a card before recovery')
+    .option('--resume-delivery <delivery>', 'recover the named delivery after a legacy automatic cancellation')
     .action(async function (this: Command, ...vals: unknown[]) {
       const [id] = positional(vals) as [number]
-      await onBoard(this, cli, () => cmdReconcileDelivery(id))
+      await onBoard(this, cli, () => cmdReconcileDelivery(id, this.opts().resumeDelivery))
     })
 
   verb('release', true)

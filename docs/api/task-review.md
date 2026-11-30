@@ -4,7 +4,7 @@ Goal 的 `review_plan` 和 Task 的 `review.plan` 记录所选 Preview。Preview
 
 - `{ "previews": ["copy"] }` 选择 Preview ID。响应同时包含兼容字段 `rule: ""`。
 - `{ "previews": [] }` 或 `[]` 表示明确无 Preview。创建时省略表示待定，编辑 Goal 时省略则保留已有选择。
-- Goal 通过 `PUT /v1/discussions/{id}/draft` 或 `wildcrane_draft_save` 保存选择。修改任务选择使用 `POST /v1/tasks/{id}/review`。
+- Goal 通过 `PUT /v1/discussions/{id}/draft` 保存选择。修改任务选择使用 `POST /v1/tasks/{id}/review`。
 
 ```json
 {"operation":"plan","review_revision":8,"review_plan":{"previews":["copy"]}}

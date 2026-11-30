@@ -421,18 +421,6 @@ describe('the launcher', () => {
     }
   })
 
-  it('removes the versions folder from before bin/ once a version there connects (#2147)', async () => {
-    const legacy = path.join(runnerHome(), 'runner', '0.4.0')
-    fs.mkdirSync(legacy, { recursive: true })
-    assert.equal(await launch(own), 0)
-    assert.ok(fs.existsSync(legacy), 'removed while starting a version from elsewhere')
-    published['1.1.0'] = { script: CONNECTS }
-    target = '1.1.0'
-    assert.equal(await launch(own), 0)
-    assert.equal(fs.existsSync(path.join(runnerHome(), 'runner')), false)
-    assert.ok(versionDir('1.1.0').startsWith(path.join(runnerHome(), 'bin', 'runner')))
-  })
-
   it('rolls back after a crash, skips the target during cooldown and retries the same version', async (test) => {
     target = '1.1.0'
     const healthy = path.join(runnerHome(), 'healthy')
@@ -560,19 +548,11 @@ describe("the plugins' component (#529)", () => {
     fs.writeFileSync(path.join(versionsDir(), 'state.json'), JSON.stringify({ good: [old, '0.9.0'], bad: [target] }))
     const bundled = '1.2.0'
     published[bundled] = { script: CRASHES, plugin: true }
-    const plugin = await pluginEntry(undefined, 'codex', bundled)
+    const plugin = await pluginEntry('codex', bundled)
     assert.equal(plugin, path.join(versionDir(bundled), 'dist', 'plugin.mjs'))
     assert.equal(await launch({ version: bundled, entry: path.join(path.dirname(plugin!), 'runner.mjs') }), 0)
     assert.deepEqual(ran(), [target])
     assert.deepEqual(savedState(), { verified: target, rollbackAt: { [target]: 0 } })
-  })
-
-  it("skips a Runner older than the host's first and downloads one that knows it (#533)", async () => {
-    fs.mkdirSync(path.join(versionDir('1.1.0'), 'dist'), { recursive: true })
-    fs.writeFileSync(path.join(versionDir('1.1.0'), 'dist', 'plugin.mjs'), '')
-    target = '1.2.0'; published['1.2.0'] = { script: CONNECTS, plugin: true }
-    assert.equal(await pluginEntry('1.2.0'), path.join(versionDir('1.2.0'), 'dist', 'plugin.mjs'))
-    assert.equal(await pluginEntry('1.3.0'), null)
   })
 
   it('answers none when the named version carries no component or cannot be had', async () => {

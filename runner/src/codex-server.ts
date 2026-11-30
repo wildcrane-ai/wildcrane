@@ -139,7 +139,6 @@ export async function codexServer() {
   writePrivate(codexRecordFile(), record)
   const sweep = async () => {
     if (closed) return
-    retireLegacy(generation)
     for (const name of fs.readdirSync(nativeDirectory()).filter(value => /^[a-f0-9]{64}\.json$/.test(value))) {
       const backend = readPrivate<NativeBackend>(path.join(nativeDirectory(), name))!
       if (backend.generation === generation && liveBackend(backend)) {
@@ -175,18 +174,6 @@ export async function codexServer() {
   return { env: { WILDCRANE_CODEX_SERVER: codexRecordFile(), WILDCRANE_CODEX_GENERATION: generation, WILDCRANE_CODEX_PROXY: entryOf('codex-proxy.mjs') }, close,
     async shutdown() { stopNativeBackends(); await close() },
   }
-}
-
-/** Old tasks drain on their original connection; new work never attaches to the old daemon. */
-function retireLegacy(generation: string) {
-  const legacy = readPrivate<CodexRecord>(path.join(runnerCwd(), 'codex-service-v2.json'))
-  if (!legacy || legacy.generation !== generation) return
-  const socket = net.connect(legacy.path)
-  socket.on('error', () => socket.destroy())
-  socket.once('connect', () => socket.write(JSON.stringify({ token: legacy.token, protocol: 2, generation, control: true }) + '\n'))
-  socket.once('data', () => { socket.end(JSON.stringify({ method: 'shutdown' }) + '\n') })
-  const timer = setTimeout(() => socket.destroy(), 1000); timer.unref()
-  socket.once('close', () => clearTimeout(timer))
 }
 
 export async function requestCodexBackend(argv: string[], env: NodeJS.ProcessEnv): Promise<{ backend: NativeBackend; config: Json }> {

@@ -5,7 +5,6 @@ import type { Job } from './api'
 import type { Goal } from '../../cli/src/lib/shared/goal'
 import { readGoalDraft, writeGoalDraft } from '../../cli/src/lib/goal-draft'
 import { runnerHome } from './home'
-import { migrateGoalData, type SavedGoalData } from './goal-migration'
 import { readSession } from '../../cli/src/lib/cloud/session'
 import { accountGeneration } from './settings-control'
 
@@ -18,24 +17,14 @@ export async function writeGoals(
   const file = goalsFileOf(job)
   try {
     const ids = sourceId && sourceId !== job.id ? [job.id, sourceId] : [job.id]
-    const saved = preserveGoals ? ids.flatMap(id => [
-      { path: goalsFileOf({ id }), legacy: false },
-      { path: path.join(runnerHome(), 'ideas', `${id}.json`), legacy: true },
-    ]).find(entry => fs.existsSync(entry.path)) : undefined
-    const goals = !saved ? job.discussion.goals : saved.legacy ? migrateDraft(saved.path) : readGoalDraft(saved.path).goals
+    const saved = preserveGoals ? ids.map(id => goalsFileOf({ id })).find(entry => fs.existsSync(entry)) : undefined
+    const goals = saved ? readGoalDraft(saved).goals : job.discussion.goals
     const studios = await studioSnapshot(job.discussion.workspace, job.discussion.catalog, list)
     fs.mkdirSync(path.dirname(file), { recursive: true })
     writeGoalDraft(file, { workspace: job.discussion.workspace, studios, goals })
-    if (saved && saved.path !== file) fs.rmSync(saved.path, { force: true })
+    if (saved && saved !== file) fs.rmSync(saved, { force: true })
     return { file, preserved: !!saved }
   } catch (e) { return { error: e instanceof Error ? e.message : String(e) } }
-}
-
-function migrateDraft(file: string): Goal[] {
-  const draft = JSON.parse(fs.readFileSync(file, 'utf8')) as SavedGoalData | null
-  if (draft) migrateGoalData(draft)
-  if (!Array.isArray(draft?.goals)) throw new Error('The goals array is missing or invalid.')
-  return draft.goals
 }
 
 export function readGoals(file: string): Goal[] | undefined {

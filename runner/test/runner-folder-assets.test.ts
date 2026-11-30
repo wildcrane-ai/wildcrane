@@ -12,7 +12,7 @@ import { runnerHome } from '../src/home'
 import { type Deps } from '../src/jobs'
 import { syncBackoff } from '../src/sync-retry'
 import { projectStateDir } from '../../cli/src/lib/machine/project'
-import { keptBoard, mergeFile, openTaskFolder, pull, pullChanges, push, pushBoard, readHead, withBoard, taskStudioContext } from '../src/task-folder'
+import { keptBoard, mergeFile, openTaskFolder, pull, pullChanges, push, pushBoard, readHead, withBoard, taskContextBlocks } from '../src/task-folder'
 import { watchBoards } from '../src/board-watch'
 import { hold, unsent } from '../src/cache'
 import { until } from './fake-cloud'
@@ -1191,6 +1191,37 @@ Old design
     assert.equal(cloud.file('memory/readme.md'), 'Shipped')
   })
 
+  it('rejects re-entrant preparation locks instead of deadlocking', async () => {
+    await prepareBoard()
+    const ws = openTaskFolder({ task: 'task_1', project: 'prj_1', number: 1 }, cached())
+    await withBoard(ws, async () => {
+      await assert.rejects(() => withBoard(ws, async () => {}), /Re-entrant preparing lock/)
+      await assert.rejects(() => pull(ws, MACHINE), /Re-entrant preparing lock/)
+    })
+  })
+
+  it('retries pull cleanly when another task resolves a conflict before conflict preparation finishes', async () => {
+    await prepareBoard()
+    fs.writeFileSync(path.join(board(), 'memory/readme.md'), 'local edit')
+    cloud.put({ 'memory/readme.md': 'remote edit' })
+    assert.equal((await pushBoard(keptBoard(cached())!, MACHINE)).ok, false)
+    assert.equal(pendingConflicts(board()).length, 1)
+
+    const ws = openTaskFolder({ task: 'task_1', project: 'prj_1', number: 1 }, cached())
+    let cleared = false
+    cloud.service = async (method, url) => {
+      if (!cleared && method === 'GET' && url.pathname === '/v1/tasks/task_1') {
+        cleared = true
+        fs.rmSync(path.join(projectStateDir(board()), 'conflicts'), { recursive: true, force: true })
+        fs.writeFileSync(path.join(board(), 'memory/readme.md'), 'remote edit')
+      }
+      return undefined
+    }
+    const pulled = await pull(ws, MACHINE)
+    assert.equal(cleared, true)
+    assert.equal(pulled.ok, true, !pulled.ok ? pulled.error : '')
+  })
+
   it('repairs a required Preview attachment in the saved task session (#885)', async () => {
     await prepareBoard()
     const output = `
@@ -1324,9 +1355,8 @@ Old design
     assert.ok(planned.at(-1)!.prompt.includes('Revised note'))
     assert.ok(!planned.at(-1)!.prompt.includes(note))
     const ws = openTaskFolder({ task: 'task_1', project: 'prj_1', number: 1 }, cloud.folder!('prj_1'))
-    assert.ok(!taskStudioContext({ ...ws, board: path.join(cached(), 'other-board') }).includes('Revised note'))
-    assert.match(taskStudioContext(ws), /akb studio file wf-own <path>/)
-    assert.match(taskStudioContext(ws, { docs: false, canonicalCommands: false }), /akb raw file wf-own <path>/)
+    assert.doesNotMatch(taskContextBlocks({ ...ws, board: path.join(cached(), 'other-board') }, 'chat').flat().join(' '), /Revised note/)
+    assert.match(taskContextBlocks(ws, 'chat').flat().join(' '), /akb studio file wf-own/)
     cloud.put({ [config]: '', 'rules/studios/wf-own.md': note })
     assert.equal((await runTask('notes-3')).outcome, 'done')
     assert.ok(!planned.at(-1)!.prompt.includes('Revised note'))
@@ -1346,9 +1376,7 @@ Old design
     `)
     assert.equal(first.outcome, 'done', first.reason)
     const ws = openTaskFolder({ task: 'task_1', project: 'prj_1', number: 1 }, cloud.folder!('prj_1'))
-    const hints = taskStudioContext(ws)
-    assert.match(hints, /memory\/previews\/coding\/prompts\/project\//)
-    assert.match(hints, /memory\/previews\/coding\/prompts\/workspace\//)
+    const hints = taskContextBlocks(ws, 'chat').flat().join(' ')
     assert.doesNotMatch(hints, /Project preference|Workspace preference|style.md/)
     fs.writeFileSync(path.join(board(), own), 'Revised project preference')
     fs.writeFileSync(path.join(board(), shared), 'Confirmed cross-project preference')

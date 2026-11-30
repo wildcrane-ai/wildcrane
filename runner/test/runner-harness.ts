@@ -234,9 +234,13 @@ export function flowFixture() {
 
   const typed = () => fs.readFileSync(process.env.FAKE_AKB_LOG!, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string[])
 
-  // The calls by the group they act on: `raw card refine` (#551) reads as `card refine`.
-  const calls = () => typed().map((c) =>
-    c[0] !== 'raw' || c[1] === 'init' || c[1] === 'create' ? c : c[1] === 'memory' ? [`${c[2]}-memory`, ...c.slice(3)] : c.slice(1))
+  // Group CLI calls that act on a task card together.
+  const calls = () => typed().map((args) => {
+    const [group, action, ...rest] = args
+    if (group === 'task' && ['refine', 'revise', 'resolve', 'implement'].includes(action!)) return ['card', action!, ...rest]
+    if (group === 'raw' && action !== 'init' && action !== 'create') return args.slice(1)
+    return args
+  })
 
   const runtimeFor = (id = 2) => JSON.parse(fs.readFileSync(path.join(board(), '.fake', `runtime-${id}.json`), 'utf8'))
 

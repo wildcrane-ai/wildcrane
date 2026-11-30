@@ -71,6 +71,7 @@ export async function acquireMachine(kind: Holder): Promise<MachineLock> {
     const server = net.createServer((peer) => {
       peers.add(peer)
       peer.on('error', () => {}).on('close', () => peers.delete(peer))
+      // Older open settings pages read this marker during a Runner update.
       peer.write(`${JSON.stringify({ kind, settings: 1 })}\n`)
     })
     server.once('error', reject)
@@ -102,28 +103,4 @@ export async function acquireMachine(kind: Holder): Promise<MachineLock> {
     unlock?.()
     throw error
   }
-}
-
-/** 旧执行者不识别退出广播时，先要求用户重开插件。 */
-export function runnerSettingsSupport(): Promise<boolean | null> {
-  return new Promise((resolve) => {
-    const peer = net.connect(lockPath())
-    let data = '', ended = false
-    const finish = (value: boolean | null) => {
-      if (ended) return
-      ended = true
-      clearTimeout(timer)
-      peer.destroy()
-      resolve(value)
-    }
-    const timer = setTimeout(() => finish(false), 1000)
-    peer.on('error', () => finish(null))
-    peer.on('data', (chunk) => {
-      data += chunk
-      if (!data.includes('\n')) return
-      try { finish((JSON.parse(data.split('\n')[0]!) as { settings?: number }).settings === 1) }
-      catch { finish(false) }
-    })
-    peer.on('end', () => finish(false))
-  })
 }

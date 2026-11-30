@@ -53,11 +53,8 @@ cd runner && npm install && npm run build      # writes runner/dist/ and plugins
 WILDCRANE_RUNNER_DIR=$PWD claude --plugin-dir ../plugins/claude-code   # run this checkout's Runner
 ```
 
-Releasing: raise `version` in `.claude-plugin/plugin.json` (and `plugins/codex/plugin.json`, `plugins/cursor/.cursor-plugin/plugin.json`, `plugins/kimi-code/kimi.plugin.json`), push
-the tag `plugin-v<version>`
-(`.github/workflows/plugin-release.yml`, which updates Codex's and Cursor's branches). The marketplace
-installs this folder from the public repo's main, where `public-sync` adds the built
-`server/dist/start.mjs`; it carries no Runner.
+The marketplace installs this folder from public main. Public sync adds the built launcher.
+Release the compatible Runner before syncing the new plugin version to public main.
 
 ## Check it
 

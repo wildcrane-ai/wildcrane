@@ -63,6 +63,12 @@ export function verifiedWorkspace(project: string, saved: Workspace, runCwd?: st
   }
 }
 
+export function verifiedDeliveryWorkspace(project: string, saved: Workspace, runCwd?: string): string | undefined {
+  if (saved.worktree) return verifiedWorkspace(project, saved, runCwd)
+  const dir = path.resolve(project)
+  return (!runCwd || path.resolve(runCwd) === dir) && fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ? dir : undefined
+}
+
 export function commonGitDir(dir: string): string | undefined {
   const common = git(['rev-parse', '--git-common-dir'], dir)?.trimEnd()
   return common ? fs.realpathSync(path.resolve(dir, common)) : undefined

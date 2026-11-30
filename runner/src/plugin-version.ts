@@ -2,7 +2,6 @@
 // offline, a blocked GitHub or a manifest it cannot read all answer null.
 
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 
 import type { Host } from './plugin'
@@ -10,7 +9,6 @@ import { compare } from './update'
 
 /** The released plugin: the marketplace installs the public repo's folder (#532). */
 export const RELEASED = 'https://raw.githubusercontent.com/wildcrane-ai/wildcrane/main/plugins/claude-code/.claude-plugin/plugin.json'
-const ANTIGRAVITY_RELEASED = 'https://raw.githubusercontent.com/wildcrane-ai/wildcrane/antigravity-plugin/plugin.json'
 const TIMEOUT_MS = 5_000
 const KEEP_MS = 6 * 60 * 60_000
 const RETRY_MS = 5 * 60_000
@@ -58,25 +56,12 @@ export function checkReleased(url = RELEASED, now = Date.now()): Promise<void> {
   return fetching
 }
 
-/** Where Codex installs this plugin from: the `codex-plugin` Git branch (#528), a local folder such as an
- *  unzipped release, or null when Codex's config does not say. */
-export function codexSource(home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex')): 'git' | 'local' | null {
-  try {
-    const config = fs.readFileSync(path.join(home, 'config.toml'), 'utf8')
-    const section = /^\[marketplaces\.wildcrane\][^\n]*\n((?:(?!\[)[^\n]*\n?)*)/m.exec(config)?.[1] ?? ''
-    const type = /^source_type\s*=\s*"(\w+)"/m.exec(section)?.[1]
-    return type === 'git' || type === 'local' ? type : null
-  } catch {
-    return null
-  }
-}
-
-export type PluginInfo = { version: string | null; latest: string | null; source?: 'git' | 'local' | null }
+export type PluginInfo = { version: string | null; latest: string | null }
 
 export function pluginInfo(host: Host = 'claude-code'): PluginInfo {
-  void checkReleased(host === 'antigravity' ? ANTIGRAVITY_RELEASED : RELEASED)
+  void checkReleased()
   const version = pluginVersion(host)
-  return { version, latest: newerOf(version, released?.value ?? null), ...(host === 'codex' ? { source: codexSource() } : {}) }
+  return { version, latest: newerOf(version, released?.value ?? null) }
 }
 
 export function forgetReleased(): void {

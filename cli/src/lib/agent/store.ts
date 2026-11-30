@@ -141,6 +141,7 @@ function parseStore(): Store {
       sessionId: entry.sessionId,
       sessionKind,
       ...(deliveryPhase ? { deliveryPhase } : {}),
+      requirementsRevision: entry.requirementsRevision,
       cloudExecution: execution,
       studioPin: typeof entry.studioPin?.studio === 'string' && Number.isSafeInteger(entry.studioPin.version)
         && entry.studioPin.version > 0 ? entry.studioPin : undefined,
@@ -372,6 +373,7 @@ export function readDeliveryRow(raw: unknown): DeliveryRecord | null {
     sessions: Array.isArray(entry.sessions) ? entry.sessions.filter((s) => typeof s === 'string') : [],
     cloudExecution: executionOf(entry.cloudExecution ?? null),
     approved: typeof entry.approved === 'string' ? entry.approved : '',
+    requirementsRevision: entry.requirementsRevision,
     // The plan a card-less build was started from (#481), where it was one.
     plan: text(entry.plan),
     initialQuestions:

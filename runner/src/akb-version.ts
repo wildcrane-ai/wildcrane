@@ -46,9 +46,9 @@ function writeAkbState(state: State): void {
   fs.renameSync(staging, stateFile())
 }
 
-function packageInfo(dir: string): { akbContract?: number; canonicalCommands?: boolean } {
+function packageInfo(dir: string): { akbContract?: number } {
   try {
-    return (JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')) as { akbContract?: number; canonicalCommands?: boolean }) ?? {}
+    return (JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')) as { akbContract?: number }) ?? {}
   } catch {
     return {}
   }
@@ -68,7 +68,7 @@ export function currentAkb(): Akb {
   } catch {
     // Only the cleanup reads it.
   }
-  return { command: process.execPath, args: akbArgs(entryOf(dir)), version: current, canonicalCommands: packageInfo(dir).canonicalCommands === true, shim: path.join(dir, 'shim') }
+  return { command: process.execPath, args: akbArgs(entryOf(dir)), version: current, shim: path.join(dir, 'shim') }
 }
 
 const answers = (dir: string, version: string) =>
