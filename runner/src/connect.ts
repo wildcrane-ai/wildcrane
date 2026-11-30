@@ -16,6 +16,7 @@ import { askDueAgents, nextMinute } from './agents'
 import { followAkb, sweepAkb } from './akb-version'
 import * as api from './api'
 import { SWEEP_MS, sweepCache, sweepStudios } from './cache'
+import { cleanDeliveryWorkspaces } from './delivery-cleanup'
 import { pruneChats, reviewChats } from './chats'
 import { watchBoards, type BoardWatch } from './board-watch'
 import { answerHint } from './diff'
@@ -203,7 +204,7 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
     try {
       await reclaimFlowWorkers(registration.machineId, options.deps)
       sweepAkb()
-      await sweepCache(registration.machineId)
+      await sweepCache(registration.machineId, Date.now(), cleanDeliveryWorkspaces)
       await sweepStudios()
     } catch (e) {
       console.error(`runner: the cache was not cleaned: ${e instanceof Error ? e.message : String(e)}`)

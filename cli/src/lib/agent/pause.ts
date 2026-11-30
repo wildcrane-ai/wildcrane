@@ -117,7 +117,7 @@ export function deliveryState(delivery: DeliveryRecord, questions: number): Deli
     line:
       delivery.cardId === null
         ? `Building what you typed${where}.`
-        : `Building the approved requirements for this card${where}.`,
+        : `Building this card as it was approved when work started${where}.`,
     paused: false,
     kind: delivery.cardId === null ? 'building-typed' : 'building',
     branch,

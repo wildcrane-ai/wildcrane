@@ -1,6 +1,3 @@
-import { cleanupCodingWorkspace } from '../lib/studios/coding-delivery'
-import { isCodingStudio } from '../lib/shared/board-files'
-import { lockDeliveryProject } from '../lib/agent/delivery-workspace'
 import { nextDeliveryRun } from '../lib/agent/progress'
 // Starting a run, and everything you do to one afterwards: watch it, list them, stop one,
 // continue one that stopped short.
@@ -9,7 +6,7 @@ import { nextDeliveryRun } from '../lib/agent/progress'
 // run's id and exits — the run outlives it — so the same run can be followed, stopped or
 // continued from anywhere, by anyone, including a process that never saw it start.
 
-import { recordAnswer, requirementsPending } from '../lib/agent/answers'
+import { recordAnswer } from '../lib/agent/answers'
 import {
   activeDelivery,
   deliveryAcceptsAnswers,
@@ -57,9 +54,9 @@ import type {
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { say, warn } from '../lib/io'
+import { say } from '../lib/io'
 import { pidAlive } from '../lib/lock'
-import { die, KANBAN, REPO_ROOT } from '../lib/paths'
+import { die, KANBAN } from '../lib/paths'
 import { executionOf, WRONG_TASK } from '../lib/cloud/execution'
 import { runnerProject, workspaceTask } from '../lib/cloud/tasks'
 import { findCard } from '../lib/view/read'
@@ -325,14 +322,6 @@ export async function cmdResume(id: string | undefined, opts: { follow?: boolean
     die(WRONG_TASK, { kind: 'run-refused' })
   }
   if (completed?.status === 'finished') {
-    if (previous.deliveryPhase === 'land' && previous.cardId !== null && previous.cardId === completed.cardId &&
-        isCodingStudio(completed.studio?.id) && !executionOf()) {
-      const release = await lockDeliveryProject(REPO_ROOT, () => false)
-      try {
-        const warning = cleanupCodingWorkspace(completed.deliveryId, previous.cardId)
-        if (warning) warn(warning)
-      } finally { release?.() }
-    }
     say(`delivery ${completed.deliveryId} is complete.`)
     return { sessionId: previous.sessionId, resumedFrom: previous.resumedFrom, delivery: deliveryOutcome(completed.deliveryId) }
   }
@@ -354,8 +343,8 @@ export async function cmdCancel(named: string): Promise<MoveResult> {
   return { deliveryId: res.deliveryId }
 }
 
-export async function cmdReconcileDelivery(cardId: number, recover?: string): Promise<MoveResult> {
-  const result = await reconcileCardDelivery(cardId, recover)
+export async function cmdReconcileDelivery(cardId: number): Promise<MoveResult> {
+  const result = await reconcileCardDelivery(cardId)
   if (result.kind === 'unverified') {
     say(`delivery${result.deliveryId ? ` ${result.deliveryId}` : ''}: unverified — ${result.diagnostic}`)
   } else if (result.kind === 'none') {
@@ -391,7 +380,14 @@ export async function cmdResumeDelivery(named: string, opts: { follow?: boolean;
   return { deliveryId, sessionId: started.run.sessionId }
 }
 
-/** Record the effect of applied answers before closing the questions. */
+/** Say what a round of applied answers did to a delivery's requirements (#637).
+ *
+ *  Written by the run that put the answers on the card, before it drops the questions — it
+ *  read both the question and what it wrote, so it is the one thing that can tell a
+ *  confirmation from a change. The delivery reads this and never the card's text: a tidied sentence is not a changed requirement.
+ *
+ *  `--unchanged` carries the delivery on; `--changed` ends it and opens a fresh one on the
+ *  card as it then reads. Exactly one of them, each with its own one-line reason. */
 export async function cmdAnswered(
   named: string,
   opts: { changed?: string; unchanged?: string },
@@ -407,7 +403,7 @@ export async function cmdAnswered(
   say(
     outcome === 'unchanged'
       ? `delivery ${delivery.deliveryId} carries on — the answers changed nothing it was approved to build.`
-      : `delivery ${delivery.deliveryId} will continue with updated requirements after the questions close.`,
+      : `delivery ${delivery.deliveryId} is superseded — the board ends it and builds the card as it now reads.`,
   )
   return { deliveryId: delivery.deliveryId, answered: outcome }
 }
@@ -735,11 +731,10 @@ type Idle = { mark: string; since: number; timedOut?: boolean }
 // moved on here, as a board tick would. The run that landing wants started, null to look
 // again shortly, or undefined when it is settled, waits on the user, or has sat idle too long.
 async function moveDelivery(deliveryId: string, idle: Idle): Promise<RunView | null | undefined> {
-  if (deliveryPhase()) return undefined
   const delivery = findDelivery(deliveryId)
   if (!delivery || delivery.status !== 'active') return undefined
   const ask = nextDeliveryRun(deliveryId)
-  if (!ask) return undefined
+  if (!ask || deliveryPhase()) return undefined
   const started = await startRun(ask)
   return 'error' in started ? undefined : { ...started.run }
 }
@@ -748,14 +743,9 @@ async function moveDelivery(deliveryId: string, idle: Idle): Promise<RunView | n
 function deliveryOutcome(
   deliveryId: string,
   card?: number | null,
-): { id: string; status: DeliveryStatus; stage?: string; line: string; commit?: string; branch?: string; ending?: DeliveryEnding;
-  requirementsRevision?: number; requirementsPending?: boolean } | undefined {
+): { id: string; status: DeliveryStatus; stage?: string; line: string; commit?: string; branch?: string; ending?: DeliveryEnding } | undefined {
   const delivery = findDelivery(deliveryId) ?? endedDelivery(deliveryId)
   if (!delivery || card !== undefined && delivery.cardId !== card) return undefined
-  const requirements = {
-    ...(delivery.requirementsRevision !== undefined ? { requirementsRevision: delivery.requirementsRevision } : {}),
-    ...(requirementsPending(delivery) ? { requirementsPending: true } : {}),
-  }
   if (delivery.status !== 'active') {
     const commit = delivery.status === 'finished' ? delivery.landing?.commit : undefined
     const line = commit ? `landed as ${commit.slice(0, 7)}` : delivery.status === 'finished' ? 'finished, nothing committed' : delivery.status
@@ -763,7 +753,6 @@ function deliveryOutcome(
       id: deliveryId,
       status: delivery.status,
       line,
-      ...requirements,
       ...(delivery.status === 'cancelled' ? {
         ending: { kind: delivery.steps.some((s) => s.step === 'discarded') ? 'discarded' : 'stopped' },
       } : {}),
@@ -777,7 +766,6 @@ function deliveryOutcome(
     status: delivery.status,
     stage: state.stage,
     line: state.line,
-    ...requirements,
     ...(reason ? { ending: { kind: 'blocked', reason } } : {}),
   }
 }

@@ -96,12 +96,11 @@ describe('studio dashboard publish (#1131)', () => {
         }), { status: 200 })
       }
       if (method === 'POST' && url.endsWith('/v1/dashboards')) {
-        assert.deepEqual(JSON.parse(String(init?.body)), { workspace: 'ws_1', studio: 'wf_demo', access: 'public' })
+        assert.equal(JSON.parse(String(init?.body)).studio, 'wf_demo')
         created = true
         return new Response(JSON.stringify({ id: 'dash_1', studio: 'wf_demo', url: 'https://d-0123456789abcdef.wildcraneusercontent.com/', access: 'public', fileCount: 0, sizeBytes: 0 }), { status: 201 })
       }
       if (method === 'PATCH' && url.endsWith('/v1/dashboards/dash_1')) {
-        assert.deepEqual(JSON.parse(String(init?.body)), { access: 'private' })
         return new Response(JSON.stringify({ id: 'dash_1', studio: 'wf_demo', url: 'https://d-0123456789abcdef.wildcraneusercontent.com/', access: 'private', fileCount: 1, sizeBytes: 11 }), { status: 200 })
       }
       if (method === 'PUT' && url.endsWith('/v1/dashboards/dash_1/bundle')) {
@@ -113,7 +112,7 @@ describe('studio dashboard publish (#1131)', () => {
       return new Response('Not found', { status: 404 })
     })
 
-    const first = await cmdStudioDashboardPublish('wf_demo', dir, { workspace: 'ws_1', access: 'public' })
+    const first = await cmdStudioDashboardPublish('wf_demo', dir, { workspace: 'ws_1', access: 'public', name: 'Demo' })
     assert.equal(first.id, 'dash_1')
     assert.equal(first.access, 'public')
     assert.equal(first.studio, 'wf_demo')

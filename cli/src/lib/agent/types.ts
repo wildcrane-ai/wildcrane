@@ -121,7 +121,7 @@ export interface AgentRequest {
   /** clarify, resolve, edit: the session Cloud's task carries (#2146), over the board's
    *  own — resumed, or copied with `fork` — and the discussion the task came from, read when none is.
    *  `costFrom` is the session's last recorded total (#627), taken off this run's. */
-  carry?: { resumeId?: string; fork?: boolean; transcript?: string; costFrom?: number; landFrom?: string }
+  carry?: { resumeId?: string; fork?: boolean; transcript?: string; costFrom?: number }
   /** The flow this run belongs to. Absent on the run that opens one — it is given an id
    *  when it is written down, and every session it goes on to start inherits that id. A
    *  run that joins a delivery takes the delivery's id instead, whatever is asked for
@@ -324,7 +324,6 @@ export interface RunRecord {
   sessionId: string
   sessionKind?: import('../cloud/execution').FlowSessionKind
   deliveryPhase?: 'implement' | 'land'
-  requirementsRevision?: number
   cloudExecution?: import('../cloud/execution').CloudExecution
   studioPin?: import('./cloud-studios').StudioPin
   pendingWrites?: boolean
@@ -518,13 +517,17 @@ export type AnswerOutcome =
   /** A requirement was added, dropped or changed. */
   | 'changed'
 
-/** The effect of one round of applied answers on this delivery. */
+/** One round of answers, as the run that applied them concluded (#637).
+ *
+ *  It belongs to ONE delivery and one round: it never reaches the fresh delivery a supersede
+ *  opens, and `actedAt` is what keeps it from concluding twice. */
 export interface AnswerVerdict {
   outcome: AnswerOutcome
   /** Why, in one short sentence, from the run that applied the answers. */
   why: string
   at: number
-  /** When implementation picked up the answer. */
+  /** When the board acted on it — the run it started, the new round that replaced it, or the
+   *  supersede it caused. Unstamped is a conclusion still owed its effect. */
   actedAt?: number
 }
 
@@ -639,9 +642,8 @@ export interface DeliveryRecord {
   endedAt?: number
   /** Every run in this delivery, oldest first. */
   sessions: string[]
-  /** Approved requirements, refreshed when answers change them. */
+  /** Requirements frozen when the delivery started, including `## Done when` and legacy `## Scope`. */
   approved: string
-  requirementsRevision?: number
   /** The plan this build was started from (#481), as a path from the project root. Set only
    *  on a card-less build under the plan handoff, where `approved` is that file's text as it
    *  read when the run was written down. */
@@ -657,7 +659,10 @@ export interface DeliveryRecord {
   base?: string
   /** Why the delivery stopped, and what each review before #1203 concluded (#302). */
   review?: DeliveryReview
-  /** The recorded effect of each round of applied answers, oldest first. */
+  /** What each round of applied answers concluded about these requirements (#637), oldest
+   *  first. The run that writes the answers onto the card is the one that can tell, so it
+   *  says so with `delivery answered` before it drops the questions — and the landing queue
+   *  reads THIS rather than comparing card text. */
   answers?: AnswerVerdict[]
   /** The card's stage the instant before the delivery's FIRST run overwrote it with
    *  `implementing`, so the end of the delivery puts back what was there — not the

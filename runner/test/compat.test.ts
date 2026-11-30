@@ -35,9 +35,6 @@ describe('the akb the Runner carries (#171)', () => {
     shim: '',
   }
   const held = process.env.PATH
-  const execution = JSON.stringify({
-    job: 'a0000000-0000-4000-8000-000000000001', machine: 'a0000000-0000-4000-8000-000000000002',
-  })
   let project = ''
   let board = ''
 
@@ -137,9 +134,7 @@ describe('the akb the Runner carries (#171)', () => {
   it('builds a card on its picked runtime, and leaves the delivery the Runner reads', async () => {
     const builder = { id: 'rt_builder', name: 'Task runtime', harness: 'claude-code', settings: { model: 'opus' } }
     ok(await onBoard(['raw', 'agent', 'picks', JSON.stringify({ builder })]))
-    const ran = await runAkb(akb, ['task', 'implement', '2', '--board', board, ...follow], {
-      cwd: project, board, env: { AI4KANBAN_EXECUTION: execution, AI4KANBAN_DELIVERY_PHASE: 'implement', COMPAT_IMPLEMENT: '1' },
-    })
+    const ran = await onBoard(['task', 'implement', '2', ...follow])
     ok(ran)
     const answer = answerOf<{ delivery?: { id?: string } }>(ran)
     const id = answer?.delivery?.id
@@ -170,7 +165,7 @@ describe('the akb the Runner carries (#171)', () => {
     const branch = git(project, 'symbolic-ref', '--short', 'HEAD')
     ok(await onBoard(['raw', 'create', '--title', 'Managed build', '--studio', 'coding', '--id', '12', '--json']))
     const ran = await runAkb(akb, ['task', 'implement', '12', '--board', board, ...follow], {
-      cwd: project, board, env: { AI4KANBAN_EXECUTION: execution, AI4KANBAN_DELIVERY_PHASE: 'implement', COMPAT_IMPLEMENT: '1' },
+      cwd: project, board, env: { AI4KANBAN_DELIVERY_PHASE: 'implement', COMPAT_IMPLEMENT: '1' },
     })
     ok(ran)
     const id = answerOf<{ delivery?: { id: string } }>(ran)?.delivery?.id

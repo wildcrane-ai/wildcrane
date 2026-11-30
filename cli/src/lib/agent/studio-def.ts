@@ -81,9 +81,7 @@ export function studioSetup(body: string): string {
   return text.replace(comments, '').trim() ? text : ''
 }
 
-const legacyStudioRules = (body: string) => studioSections(body).length ? '' : body
-export const studioWork = (rules: string): string => (sectionText(rules, 'Work') || legacyStudioRules(rules)).replace(comments, '').trim()
-export const studioLand = (rules: string): string => (sectionText(rules, 'Land') || legacyStudioRules(rules)).replace(comments, '').trim()
+export const studioLand = (rules: string): string => sectionText(rules, 'Land').replace(comments, '').trim()
 
 function checkStudioSections(body: string, previews: PreviewBlock[], fail: (offset: number, path: string, code: string, message: string, hint: string) => void) {
   let visible = '', end = 0

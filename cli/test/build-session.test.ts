@@ -1,4 +1,5 @@
 import { savePin, STUDIO_SNAPSHOT_ENV } from '../src/lib/agent/cloud-studios.ts'
+import { boardCommand } from '../src/lib/agent/command.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -7,7 +8,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { carriedSession, openResume, openRun, patch, readSpec, listRuns, resumeSessionId } from '../src/lib/agent/sessions.ts'
+import { openResume, openRun, patch, readSpec, listRuns } from '../src/lib/agent/sessions.ts'
 import { endDelivery, findDelivery, syncAudit } from '../src/lib/agent/deliveries.ts'
 import { lockDeliveryProject } from '../src/lib/agent/delivery-workspace.ts'
 import { startRun } from '../src/lib/agent/start.ts'
@@ -66,7 +67,6 @@ it('implements Git tasks in parallel and waits for the project lock before Land'
   const base = git('rev-parse', 'HEAD')
   await move(root, ['create', '--title', 'Another task'])
   const landed = path.join(root, 'land-prompt.txt')
-  const landedCwd = path.join(root, 'land-cwd.txt')
   const agent = path.join(root, 'fake-implement.mjs')
   fs.writeFileSync(agent, `
     import { execFileSync } from 'node:child_process'
@@ -81,10 +81,8 @@ it('implements Git tasks in parallel and waits for the project lock before Land'
         git(['add', file])
         git(['commit', '-qm', 'Implement'])
       } else {
-        const prompt = JSON.parse(line).message.content
-        fs.writeFileSync(${JSON.stringify(landed)}, prompt)
-        fs.writeFileSync(${JSON.stringify(landedCwd)}, process.cwd())
-        git(['merge', '--ff-only', prompt.match(/Task branch: (akb\\/\\w+)/)[1]])
+        fs.writeFileSync(${JSON.stringify(landed)}, JSON.parse(line).message.content)
+        git(['merge', '--ff-only', branch], ${JSON.stringify(root)})
       }
       break
     }
@@ -95,11 +93,8 @@ it('implements Git tasks in parallel and waits for the project lock before Land'
   }))
   t.after(() => {
     delete process.env[DELIVERY_PHASE_ENV]
-    delete process.env.AI4KANBAN_EXECUTION
   })
   process.env[DELIVERY_PHASE_ENV] = 'implement'
-  process.env.AI4KANBAN_EXECUTION = JSON.stringify({ job: '13820000-0000-4000-8000-000000000001',
-    machine: '13820000-0000-4000-8000-000000000002', sessionKind: 'implement' })
   const start = (id: number) => {
     const opened = openRun({ action: 'implement', id }, 'Work on the task.', [])
     if ('error' in opened) assert.fail(opened.error)
@@ -125,18 +120,14 @@ it('implements Git tasks in parallel and waits for the project lock before Land'
     assert.equal(git('show', `--format=%s`, '--name-only', secondBranch), `Implement\n\n${second.deliveryId}.txt`)
 
     process.env[DELIVERY_PHASE_ENV] = 'land'
-    const req = { action: 'implement' as const, id: 1, carry: { resumeId: resumeSessionId(readStore().runs.find(r => r.sessionId === first.sessionId)!) } }
-    const opened = openRun(req, 'Land the saved work.', [], undefined, carriedSession(req)?.carried)
-    if ('error' in opened) assert.fail(opened.error)
-    const land = opened.run
-    assert.equal(land.cwd, root)
+    const land = start(1)
+    assert.equal(land.cwd, first.cwd)
     const pending = watchRun(land.sessionId)
     await delay(150)
     assert.equal(fs.existsSync(landed), false)
     release()
     assert.equal(await pending, 0, fs.readFileSync(land.logPath, 'utf8'))
     assert.equal(git('rev-parse', 'main'), firstHead)
-    assert.equal(fs.realpathSync(fs.readFileSync(landedCwd, 'utf8')), fs.realpathSync(root))
     const prompt = fs.readFileSync(landed, 'utf8')
     const shortBase = git('rev-parse', '--short', base)
     assert.match(prompt, new RegExp(`Project folder: ${root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(main@${shortBase}, dirty \\(\\d+ changes?\\)\\)\\. Saved workspace: ${first.cwd!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(clean\\)\\.`))
@@ -224,7 +215,7 @@ it('blocks Land from opening a fresh session or replaying when the original Impl
 })
 
 describe('交付的构建会话续接（#368）', () => {
-  it('carries the bound Land session into the project root (#1280)', async () => {
+  it('carries the bound Land session into the existing delivery workspace (#1280)', async () => {
     const machine = '12800000-0000-4000-8000-000000000002'
     try {
       process.env[DELIVERY_PHASE_ENV] = 'implement'
@@ -238,7 +229,7 @@ describe('交付的构建会话续接（#368）', () => {
       assert.equal(land.sessionKind, 'implement')
       assert.equal(land.deliveryPhase, 'land')
       assert.equal(land.deliveryId, old.deliveryId)
-      assert.equal(land.cwd, root)
+      assert.equal(land.cwd, old.cwd)
       assert.equal(land.continues?.resumeId, 'land-thread')
       assert.ok(land.argv?.includes('land-thread'))
     } finally {
@@ -461,9 +452,7 @@ describe('交付的构建会话续接（#368）', () => {
     if ('error' in opened) throw new Error(opened.error)
     const prompt = readSpec(opened.run.sessionId)!.prompt
     assert.match(prompt, /Check the current state.*Do not repeat an operation/)
-    assert.match(prompt, new RegExp(`Continue delivery ${old.deliveryId}\\.`))
-    assert.match(prompt, /保留已完成的修改$/)
-    assert.doesNotMatch(prompt, /task archive|guide archive/)
+    assert.ok(prompt.endsWith(`Continue delivery ${old.deliveryId}. The delivery has not recorded completion. Finish the delivery and run ${boardCommand()} task archive ${old.cardId}.\n\n保留已完成的修改`))
   })
 
   it('缺失真实会话 ID 时在原交付目录接续', async () => {
@@ -516,8 +505,7 @@ describe('交付的构建会话续接（#368）', () => {
     const skill = /Check v11210\. \(file: (.+)\)$/.exec(input.split('\n').find(line => line.includes('Check v11210.')) ?? '')?.[1]
     assert.ok(skill && path.isAbsolute(skill))
     assert.match(fs.readFileSync(skill, 'utf8'), /Reusable checks/)
-    assert.match(input, /Bound Studio text/)
-    assert.doesNotMatch(input, /Check v11211|guide archive|references\/land.md/)
+    assert.doesNotMatch(input, /Check v11211|Bound Studio text/)
   })
 
   it('原会话不存在时保留交付并提供原任务', async () => {

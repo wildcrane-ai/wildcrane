@@ -113,19 +113,6 @@ describe('the cache (#2147)', () => {
     assert.deepEqual([has('prj_running'), has('prj_paused'), has('prj_unsent')], [false, false, false])
   })
 
-  it('preserves cached and linked projects with saved delivery workspaces', async () => {
-    const cache = cached('prj_delivery', OLD)
-    const project = linked(OLD)
-    for (const dir of [cache, project]) {
-      const work = path.join(dir, '.akb', 'worktrees', 'delivery', 'work')
-      fs.mkdirSync(work, { recursive: true })
-      fs.writeFileSync(path.join(work, 'saved.txt'), 'Saved work')
-      assert.equal(clearAkb(dir), false)
-      assert.ok(!(await sweepCache(MACHINE, NOW)).includes(dir))
-      assert.equal(fs.readFileSync(path.join(work, 'saved.txt'), 'utf8'), 'Saved work')
-    }
-  })
-
   it('keeps legacy board state until the shared initializer can migrate it', async () => {
     const dir = cached('prj_legacy', OLD)
     const file = path.join(dir, '.akb/boards/.akb/kanban/assets/1/saved.txt')

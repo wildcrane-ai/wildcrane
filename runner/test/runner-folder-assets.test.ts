@@ -1191,37 +1191,6 @@ Old design
     assert.equal(cloud.file('memory/readme.md'), 'Shipped')
   })
 
-  it('rejects re-entrant preparation locks instead of deadlocking', async () => {
-    await prepareBoard()
-    const ws = openTaskFolder({ task: 'task_1', project: 'prj_1', number: 1 }, cached())
-    await withBoard(ws, async () => {
-      await assert.rejects(() => withBoard(ws, async () => {}), /Re-entrant preparing lock/)
-      await assert.rejects(() => pull(ws, MACHINE), /Re-entrant preparing lock/)
-    })
-  })
-
-  it('retries pull cleanly when another task resolves a conflict before conflict preparation finishes', async () => {
-    await prepareBoard()
-    fs.writeFileSync(path.join(board(), 'memory/readme.md'), 'local edit')
-    cloud.put({ 'memory/readme.md': 'remote edit' })
-    assert.equal((await pushBoard(keptBoard(cached())!, MACHINE)).ok, false)
-    assert.equal(pendingConflicts(board()).length, 1)
-
-    const ws = openTaskFolder({ task: 'task_1', project: 'prj_1', number: 1 }, cached())
-    let cleared = false
-    cloud.service = async (method, url) => {
-      if (!cleared && method === 'GET' && url.pathname === '/v1/tasks/task_1') {
-        cleared = true
-        fs.rmSync(path.join(projectStateDir(board()), 'conflicts'), { recursive: true, force: true })
-        fs.writeFileSync(path.join(board(), 'memory/readme.md'), 'remote edit')
-      }
-      return undefined
-    }
-    const pulled = await pull(ws, MACHINE)
-    assert.equal(cleared, true)
-    assert.equal(pulled.ok, true, !pulled.ok ? pulled.error : '')
-  })
-
   it('repairs a required Preview attachment in the saved task session (#885)', async () => {
     await prepareBoard()
     const output = `

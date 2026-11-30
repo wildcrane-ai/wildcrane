@@ -1,10 +1,8 @@
 import { hasInPlaceArchiveCommit, landingOf, recordDeliveryArchive } from '../lib/agent/delivery-archive'
-import { cleanupCodingWorkspace } from '../lib/studios/coding-delivery'
-import { isCodingStudio } from '../lib/shared/board-files'
-import { lockDeliveryProject } from '../lib/agent/delivery-workspace'
-import { DELIVERY_ID_ENV, deliveryPhase, insideRun, SAVED_PREVIEW_FILE_ENV } from '../lib/agent/env'
+import { saveDeliveryCleanupReceipt } from '../lib/agent/delivery-cleanup-receipt'
+import { deliveryPhase, insideRun, SAVED_PREVIEW_FILE_ENV } from '../lib/agent/env'
 import { runAgent } from '../lib/agent/project-agent'
-import { activeDelivery, endedDelivery, findDelivery } from '../lib/agent/deliveries'
+import { activeDelivery, endedDelivery } from '../lib/agent/deliveries'
 import { taskChatFile } from '../lib/agent/task-chats'
 import { mergePreviewDefinitions, previewDefinitionsSchema } from '../lib/shared/preview-definitions'
 import { addPreviewsToPlan, agentReview, isFlatReviewPlan, reviewAuthorization, reviewPlanFromOptions, type SavedPreviewInputs, type TaskReview } from '../lib/shared/review-plan'
@@ -36,7 +34,7 @@ import { updateCardQuestions } from './card'
 import { BoardError, say, warn } from '../lib/io'
 import { runnerBoardRoot } from '../lib/machine/project'
 import { cloudError, cloudProblem, hasText, invalidResponse, isRecord, readCloudJson, requireResponse } from '../lib/cloud/response'
-import { ASSETS, die, REPO_ROOT, projectRootOf, setBoardDir, shellWord } from '../lib/paths'
+import { ASSETS, die, projectRootOf, setBoardDir, shellWord } from '../lib/paths'
 import { parsePreviewBlocks } from '../lib/shared/preview-blocks'
 import { parseFrontmatter } from '../lib/frontmatter'
 import { readQuestionOps } from '../lib/questions'
@@ -322,7 +320,7 @@ export async function taskShow(id: string, location: TaskLocation = {}): Promise
     if (files.delivery) {
       say(`- ${files.delivery.id} · ${files.delivery.status}`)
       if (files.delivery.landing) say(`- Landing: ${files.delivery.landing.commit ?? files.delivery.landing.status}`)
-      if (files.delivery.requirements) say(`- Approved requirements: \`${files.delivery.requirements}\``)
+      if (files.delivery.requirements) say(`- Frozen requirements: \`${files.delivery.requirements}\``)
     }
     say(`- Approved inputs: ${files.approved_inputs_file ?? 'no local manifest available'}`)
     if (task.review?.stages.some(stage => stage.snapshot)) say(`- Review snapshots: \`akb task review ${task.key}\``)
@@ -659,46 +657,24 @@ export async function taskArchive(asked: string, location: TaskLocation = {}): P
   const board = linkedBoard(location, true)
   const current = localTaskTarget(location)
   const currentRef = current && (ref === current.task || /^\d+$/.test(ref) && Number(ref) === current.number)
-  const session = insideRun()
-  const run = session ? peekRun(session) : undefined
-  const boundDelivery = deliveryPhase() === 'land'
-    ? run?.deliveryId ?? process.env[DELIVERY_ID_ENV]
-    : undefined
-  const checkDelivery = (number: number) => {
-    if (!boundDelivery) return
-    const saved = findDelivery(boundDelivery)
-    const active = activeDelivery(number)
-    if (!saved || saved.deliveryId !== boundDelivery || saved.cardId !== number ||
-        saved.status !== 'active' && saved.status !== 'finished' ||
-        run && (run.cardId !== number || run.status !== 'running') ||
-        active && active.deliveryId !== boundDelivery) {
-      return refuse('The archive does not match this delivery.', 'conflict')
-    }
-    return saved
-  }
-  if (currentRef && deliveryPhase() === 'implement') return refuse('Archive is unavailable during implementation.', 'conflict')
+  if (currentRef && deliveryPhase() === 'implement') return refuse('Archive this task during Land.', 'conflict')
   if (!workspaceTask() && /^\d+$/.test(ref) && !board) {
     if (linked(location)) return refuse('Select the linked kanban folder with --board before archiving a local card.', 'invalid_link')
     const found = resolveBoard('archive', { board: location.board, dir: location.dir ?? null, cwd: location.cwd ?? process.cwd(), installHint: BOARD_LINK_HINT })
     useBoard(found, !!location.dir)
-    const number = Number(ref)
     return withCreationLock(() => withBoardLock(() => {
-      if (deliveryPhase() === 'implement') return refuse('Archive is unavailable during implementation.', 'conflict')
-      const delivery = checkDelivery(number)
-      if (delivery?.targetBranch && (!hasInPlaceArchiveCommit(number) || !landingOf(delivery))) {
-        return refuse('The saved implementation commit could not be verified on the target branch.', 'conflict')
-      }
+      const number = Number(ref)
       const archived = locateArchived(number)
       if (archived && !locate(number)) {
         const file = archived.kind === 'group' ? path.join(archived.target, 'root.md') : archived.target
         const { meta } = parseFrontmatter(fs.readFileSync(file, 'utf8'))
         if (!meta?.archived || meta.rejected) return refuse('This task is not eligible for archive.', 'conflict')
         const receipt = activeDelivery(number) ? recoveredArchiveHandoff(number) : { archived_to: path.relative(found.root, archived.target) }
-        recordDeliveryArchive(number, session, boundDelivery)
+        recordDeliveryArchive(number)
         return { ...receipt, archive_status: 'archived' }
       }
       const result = cmdRemove(number, 'completed', { archivingTask: true })
-      recordDeliveryArchive(number, session, boundDelivery)
+      recordDeliveryArchive(number)
       return { ...result, archive_status: 'archived' }
     }))
   }
@@ -719,10 +695,9 @@ export async function taskArchive(asked: string, location: TaskLocation = {}): P
   const { prepare, delivery, landing, file, land } = await withSyncLock(board, async () => {
     setBoardDir(board, path.resolve(board, '../..'))
     const own = task.id === workspaceTask()
-    if (own && deliveryPhase() === 'implement') return refuse('Archive is unavailable during implementation.', 'conflict')
+    if (own && deliveryPhase() === 'implement') return refuse('Archive this task during Land.', 'conflict')
     const land = own && deliveryPhase() === 'land'
-    const delivery = (land ? checkDelivery(number) : undefined) ?? activeDelivery(number) ??
-      (land ? endedDelivery(String(number)) : undefined)
+    const delivery = activeDelivery(number) ?? (land ? endedDelivery(String(number)) : undefined)
     const landing = delivery && landingOf(delivery)
     if (land && (!hasInPlaceArchiveCommit(number) || delivery?.targetBranch && !landing)) {
       return refuse('The saved implementation commit could not be verified. Apply it to the target branch and retry from Land.', 'conflict')
@@ -739,24 +714,19 @@ export async function taskArchive(asked: string, location: TaskLocation = {}): P
     ...(landing ? { landing } : {}),
   } : undefined
   const result = await archive(task.id, input)
+  if ((file || land) && activeDelivery(number)?.deliveryId === delivery?.deliveryId) recordDeliveryArchive(number)
   const execution = executionOf()
-  const codingLand = land && boundDelivery && isCodingStudio(delivery?.studio?.id ?? run?.studioPin?.studio ?? run?.studio ?? task.studio?.id)
-  const matchingArchive = result.id === task.id && result.project === project &&
-    (!landing || result.landing?.commit === landing.commit && result.landing.branch === landing.branch)
-  const confirmed = !codingLand || matchingArchive && (!!input || !!execution && result.last_job === execution.job)
-  if (confirmed && (file || land) && activeDelivery(number)?.deliveryId === delivery?.deliveryId) {
-    recordDeliveryArchive(number, session, delivery?.deliveryId)
-  }
-  if (codingLand && !confirmed && delivery?.status === 'active') {
-    warn(`Archive confirmed. Could not verify the archive for delivery ${boundDelivery} at ${delivery.worktree ?? REPO_ROOT}.`)
-  }
-  // During an agent turn the Land watcher holds the lock and cleans up after the turn stops.
-  if (codingLand && matchingArchive && !session && findDelivery(boundDelivery)?.status === 'finished') {
-    const release = await lockDeliveryProject(REPO_ROOT, () => false)
+  if (land && execution && result.last_job === execution.job && input?.card && input.delivery_id &&
+      delivery?.worktree === path.join('.akb', 'worktrees', input.delivery_id, 'work') &&
+      result.id === task.id && result.project === project && typeof result.card_version === 'number' &&
+      (!landing || result.landing?.commit === landing.commit && result.landing.branch === landing.branch)) {
     try {
-      const warning = cleanupCodingWorkspace(boundDelivery, number)
-      if (warning) warn(warning)
-    } finally { release?.() }
+      saveDeliveryCleanupReceipt(path.resolve(board, '../..'), {
+        project, task: task.id, card: number, deliveryId: input.delivery_id, seq: result.card_version,
+      })
+    } catch {
+      warn('Could not save the delivery cleanup receipt. The archive was confirmed.')
+    }
   }
   return archived(result)
 }

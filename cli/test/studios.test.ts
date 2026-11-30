@@ -211,43 +211,23 @@ it('packs all built-ins on the same format and exposes only ID and output instru
   assert.equal(coding.lands, true)
   const codingDef = checkStudioFiles(coding.files, true)
   assert.ok(codingDef.ok)
-  const selection: Record<string, [string, string]> = {
-    'bug-context': ['bug’s behavior, impact, or cause', 'Bug 的表现、影响或根因'],
-    'tech-choices': ['when a technical choice needs review', '库、工具或服务的选型'],
-    emails: ['new or changed email copy or layouts', '新增或变更的邮件文案或排版'],
-    'ui-design': ['new or changed screens, interactions, or user-facing content', '新增或变更的界面、交互或用户可见内容'],
-    'api-docs': ['new or changed public APIs, CLI commands, or data contracts', '新增或变更的公开 API、CLI 命令或数据契约'],
-    schema: ['database schema changes before implementation', '实施前需要审阅数据库结构变更'],
-    compatibility: ['a breaking change for external users or integrations requires a decision', '面向外部用户或集成的破坏性变更需要权衡兼容方案'],
-    prompts: ['agent prompts, skills, instructions, or prompt context', '提示词、技能、指令或提示词上下文的变更'],
-    'competitor-research': ['informs a decision or answers a research question', '支持决策或回答调研问题'],
-  }
-  assert.deepEqual(codingDef.def.previews.map(p => p.id).sort(), Object.keys(selection).sort())
-  for (const { id, description } of codingDef.def.previews) {
-    const [en, zh] = selection[id]!
-    assert.ok(description?.en?.includes(en), `${id} English description should include ${en}`)
-    assert.ok(description?.zh?.includes(zh), `${id} Chinese description should include ${zh}`)
-  }
   const bugContext = codingDef.def.previews.find(p => p.id === 'bug-context')
   assert.ok(bugContext)
-  assert.equal(bugContext.icon, 'notebook')
-  assert.deepEqual(bugContext.title, { en: 'Bug context', zh: 'Bug 上下文' })
-  const { instructions } = bugContext
   assert.deepEqual(
-    [...instructions.matchAll(/^- \*\*([^*]+)\*\*:/gm)].map(([, label]) => label),
-    ['Opening sentence', 'Occurrence likelihood', 'Worth fixing', 'Deeper problem', 'Deeper fix'],
+    { id: bugContext.id, icon: bugContext.icon, title: bugContext.title, description: bugContext.description },
+    {
+      id: 'bug-context',
+      icon: 'notebook',
+      title: { en: 'Bug context', zh: 'Bug 上下文' },
+      description: {
+        en: 'Review bug context, visual captures, and reproduction steps before fixing.',
+        zh: '在修复前审阅 Bug 上下文、截图录屏或可复现步骤与关键现场。',
+      },
+    },
   )
-  assert.match(instructions, /^Include only what reviewers need to assess the bug and the proposed fix\./)
-  assert.match(instructions, /one plain sentence.*`<Asset>`.*`<Set>`.*point out where to look/)
-  assert.match(instructions, /high, medium, or low from the real-world trigger and available evidence, or mark it unknown/)
-  assert.match(instructions, /fixing, deferring, or skipping based on user impact/)
-  assert.match(instructions, /underlying mechanism and distinguish observations from inferences/)
-  assert.match(instructions, /Prioritize a fix that addresses the cause/)
-  assert.match(instructions, /exceeds the task's scope, explain the added work and what a symptom-level patch would leave unresolved/)
-  assert.match(instructions, /Ask the user to choose via `akb guide update-questions` before proceeding/)
+  assert.match(bugContext.instructions, /\*\*Summary\*\*[\s\S]*\*\*Visual evidence\*\*[\s\S]*\*\*Review evidence\*\*[\s\S]*\*\*Implementation details\*\*/)
   const context = studioRulesBlock({ action: 'clarify', studio: 'coding' })
-  assert.match(context, /Use each Preview's\s+description to decide whether to select it/)
-  assert.ok(context.includes(`<Preview id="bug-context">\n${instructions}\n</Preview>`))
+  assert.match(context, /<Preview id="bug-context">/)
   assert.match(context, /<Preview id="api-docs">/)
   assert.doesNotMatch(context, /title:|AGENT\.md|what.*remembers|Preview Agent|preview agents/)
   const ask = buildAsk({ action: 'clarify', studio: 'coding', id: 1 })

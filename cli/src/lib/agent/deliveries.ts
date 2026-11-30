@@ -8,7 +8,6 @@ import { parseFrontmatter } from '../frontmatter'
 import { approvedCardRequirements } from '../shared/delivery-evidence'
 import { DELIVERIES, REPO_ROOT, rel } from '../paths'
 import { candidateBase } from './candidate'
-import { pendingAnswers, requirementsPending } from './answers'
 import { boardCommand } from './command'
 import { newDeliveryId, type DeliveryStart } from './commit-mode'
 import { insideRun } from './env'
@@ -359,7 +358,7 @@ export function pendingDeliveryRun(delivery: DeliveryRecord, runs: RunRecord[], 
   const latest = runs.filter(r => r.deliveryId === delivery.deliveryId && r.action === 'implement'
     && (!execution?.sessionKind || !r.cloudExecution?.sessionKind || r.cloudExecution.sessionKind === execution.sessionKind))
     .reverse().sort((a, b) => b.startedAt - a.startedAt)[0]
-  if (latest && (delivery.worktree === PROJECT_CHECKOUT || requirementsPending(delivery) || !delivery.completions?.some(c =>
+  if (latest && (delivery.worktree === PROJECT_CHECKOUT || !delivery.completions?.some(c =>
     c.sessionId === latest.sessionId || c.resumedSessions?.includes(latest.sessionId)))) return latest
 }
 
@@ -449,18 +448,6 @@ export const cardStatus = (cardId: number): string => cardMeta(cardId)?.status |
  *  none: a missing card holds nothing up. */
 export const openQuestions = (cardId: number): number => (cardMeta(cardId)?.questions.length ?? 0)
 
-export function refreshRequirements(delivery: DeliveryRecord, at: number, recover = false): RunRefusal | undefined {
-  const card = delivery.cardId
-  if (card === null || openQuestions(card)) return
-  const pending = pendingAnswers(delivery)
-  if (recover || pending.some(answer => answer.outcome === 'changed')) {
-    const approved = approvedRequirements(card)
-    if (!approved.trim()) return refusal('deliveryCardGone', 'The updated requirements could not be read from the task card.')
-    delivery.approved = approved
-    delivery.requirementsRevision = (delivery.requirementsRevision ?? 0) + 1
-  }
-  for (const answer of pending) answer.actedAt = at
-}
 // ---- the live row -------------------------------------------------------------
 
 /** The delivery in flight on this card, or nothing when the card is free. */
@@ -539,6 +526,9 @@ export function joinDelivery(
       status: 'active',
       startedAt: run.startedAt,
       sessions: [],
+      // The one read of the card this delivery will ever make for its requirements — or,
+      // with no card, the sentence or the plan's words it was handed, which can never move
+      // under it.
       cloudExecution: executionOf(),
       approved: cardId === null ? direct?.approved ?? '' : approvedRequirements(cardId),
       // …and, where that was a plan, the file it was read from (#481) — the one way back to
@@ -555,7 +545,7 @@ export function joinDelivery(
       priorStatus: cardId === null ? undefined : cardStatus(cardId),
       planned: start?.planned,
       rules: deliveryRules(),
-      studio: frozenStudio(run.studio ?? (cardId === null ? '' : cardStudioId(cardId))),
+      studio: frozenStudio(cardId === null ? run.studio ?? '' : cardStudioId(cardId)),
       targetBranch: start?.targetBranch,
       branch: start?.branch,
       worktree: start?.worktree,
@@ -627,7 +617,9 @@ export async function settleDelivery(run: RunRecord): Promise<void> {
   if (run.deliveryId) syncAudit(run.deliveryId, run)
 }
 
-/** A delivery paused on questions allows the answers to be applied. */
+/** True while the delivery on this card is stopped on questions only the user can answer.
+ *  What the hold lets `resolve` through on: it rewrites questions and never the approved
+ *  copy, so the delivery is building exactly what it was building before. */
 export function deliveryAcceptsAnswers(cardId: number): boolean {
   return !!deliveryStateOf(cardId)?.paused
 }

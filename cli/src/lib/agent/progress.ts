@@ -1,7 +1,7 @@
-import { pendingAnswers, requirementsPending } from './answers'
-import { openQuestions } from './deliveries'
+import { answerOutcome } from './answers'
+import { approvedRequirements, openQuestions, syncAudit } from './deliveries'
 import { PROJECT_CHECKOUT } from './delivery-workspace'
-import { readStore } from './store'
+import { readStore, withStore } from './store'
 import type { AgentRequest } from './types'
 
 /** Advance recorded studio steps and applied answers, without inspecting or changing Git. */
@@ -12,11 +12,38 @@ export function nextDeliveryRun(deliveryId?: string): AgentRequest | undefined {
     if (delivery.status !== 'active' || delivery.cardId === null) continue
     if (openQuestions(delivery.cardId) > 0) continue
     if (store.runs.some((r) => r.deliveryId === delivery.deliveryId && r.status === 'running')) continue
+    if (answerOutcome(delivery) === 'changed') {
+      const superseded = withStore((live) => {
+        const row = live.deliveries.find((d) => d.deliveryId === delivery.deliveryId)
+        if (!row || row.status !== 'active' || answerOutcome(row) !== 'changed' ||
+            live.runs.some((r) => r.deliveryId === row.deliveryId && r.status === 'running')) return false
+        row.status = 'cancelled'
+        row.endedAt = Date.now()
+        row.steps.push({ step: 'superseded', at: row.endedAt })
+        for (const answer of row.answers ?? []) if (!answer.actedAt) answer.actedAt = row.endedAt
+        return true
+      })
+      if (!superseded) continue
+      syncAudit(delivery.deliveryId)
+      return { action: 'implement', id: delivery.cardId, title: delivery.title, session: 'new' }
+    }
     const last = store.runs.filter((r) => r.deliveryId === delivery.deliveryId && r.action === 'implement').pop()
     const registered = delivery.worktree !== PROJECT_CHECKOUT && delivery.completions?.some(c => c.sessionId === last?.sessionId)
-    if (registered || pendingAnswers(delivery).length) {
+    const answered = delivery.answers?.some((a) => !a.actedAt)
+    if (registered || answered) {
+      withStore((live) => {
+        const row = live.deliveries.find((d) => d.deliveryId === delivery.deliveryId)!
+        for (const answer of row.answers ?? []) if (!answer.actedAt) answer.actedAt = Date.now()
+      })
+      syncAudit(delivery.deliveryId)
       return { action: 'implement', id: delivery.cardId, deliveryId: delivery.deliveryId, title: delivery.title,
-        ...(registered && !requirementsPending(delivery) ? { session: 'new' as const } : {}) }
+        ...(registered ? { session: 'new' as const } : {}) }
     }
   }
+  // A failed spawn after superseding still owes the approved card a fresh delivery.
+  const owed = store.deliveries.find((d) => (!deliveryId || d.deliveryId === deliveryId) &&
+    d.cardId !== null && d.steps.some((s) => s.step === 'superseded') &&
+    !d.steps.some((s) => s.step === 'dropped') && !store.deliveries.some((other) => other.cardId === d.cardId && other.deliveryId !== d.deliveryId && other.startedAt >= (d.endedAt ?? 0)) &&
+    !store.runs.some((r) => r.cardId === d.cardId && r.status === 'running') && openQuestions(d.cardId!) === 0 && approvedRequirements(d.cardId!))
+  return owed ? { action: 'implement', id: owed.cardId!, title: owed.title, session: 'new' } : undefined
 }

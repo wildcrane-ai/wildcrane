@@ -18,6 +18,7 @@ import { defaultDeps, folderFor, runJob, type Deps } from './jobs'
 import { accountGeneration, executorRecord } from './settings-control'
 import { VERSION } from './protocol'
 import { captureRunnerOutput, logRunner, logRunnerOutput } from './runner-log'
+import { noteLandArchive, queueDeliveryCleanup } from './delivery-cleanup'
 
 interface Worker {
   id: string
@@ -289,7 +290,16 @@ export async function reclaimFlowWorkers(machine: string, given?: Deps, only?: s
           }
           fs.rmSync(`${file}.stop`, { force: true })
           fs.unlinkSync(file)
-          if (job.state === 'finished' && job.outcome === 'done') clearCheckpoint(job.id)
+          if (job.state === 'finished' && job.outcome === 'done') {
+            if (job.flow?.phase === 'land') {
+              const folder = folderFor(job)
+              if ('cwd' in folder) {
+                noteLandArchive(folder.cwd, job, readCheckpoint(job.id)?.ending?.report)
+                queueDeliveryCleanup(folder.cwd)
+              }
+            }
+            clearCheckpoint(job.id)
+          }
           if (retry) return retry
         } finally { release() }
       } catch { /* Preserve the record for the next sweep. */ }

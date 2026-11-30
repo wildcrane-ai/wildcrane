@@ -128,9 +128,6 @@ describe("a run's cost", () => {
     if ('error' in opened) throw new Error(opened.error)
     assert.equal(opened.run.continues, undefined)
     assert.equal(opened.run.sessionCostFrom, undefined)
-    patch(opened.run.sessionId, run => {
-      run.cloudExecution = { job: 'a0000000-0000-4000-8000-000000000001', machine: 'a0000000-0000-4000-8000-000000000002' }
-    })
     const first = await watch(opened.run, 3)
     near(first.costUsd, 3)
     const next = await resumed(first, 3.5)

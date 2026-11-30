@@ -31,7 +31,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { contextLimit, refreshCatalog } from '../../cli/src/lib/agent/catalog'
-import { confirmLandArchive, protectLandArchive, pullChanges, syncedArchive, taskAssetsSynced } from './task-folder'
+import { confirmLandArchive, protectLandArchive, pullChanges, syncedArchive, withBoard, taskAssetsSynced } from './task-folder'
 import { akbEnv, type Akb } from './akb'
 import { currentAkb } from './akb-version'
 import { turnSubmitted } from '../../cli/src/lib/agent/wire/events'
@@ -44,6 +44,7 @@ import { hold } from './cache'
 import { allowedProjects } from './folders'
 import { readGoals, writeGoals } from './goals'
 import { replySpent, checkpointEvent, checkpointRecovery, clearCheckpoint, readCheckpoint, recoveryBlocked, retryFileOf, saveCheckpoint, stopReply, isReply, replyRecovery, replayable, usesBoardRun, type Checkpoint } from './recovery'
+import { noteLandArchive, queueDeliveryCleanup } from './delivery-cleanup'
 import { runnerHome } from './home'
 import { logChildOutput } from './runner-log'
 import { landArchiveRefusal, landLeaseLost, resumeArchive, retryableSync, staleArchiveReceipt, syncBackoff, syncRefusal, syncStopped, writeBlock, type SyncStep, type Sync } from './sync-retry'
@@ -974,6 +975,8 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     if (sent.ok && sent.value) {
       if (outcome === 'done' && checkpoint.reviewMarks) markReviewed(checkpoint.reviewMarks)
       if (archive && ws) {
+        noteLandArchive(ws.cwd, job, report)
+        queueDeliveryCleanup(ws.cwd)
         await confirmLandArchive(ws, id)
       }
       if (outcome !== 'failed' || !report?.recovery && (!job.task || !report?.failure?.safeToRetry)) clearCheckpoint(id)

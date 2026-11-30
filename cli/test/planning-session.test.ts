@@ -331,12 +331,9 @@ it('passes the delivery manifest and projected review to implementation and resu
   process.env.AI4KANBAN_SAVED_PREVIEW_FILE = manifest
   const first = openRun({ action: 'implement', id: 3 }, 'Build the task.', [])
   if ('error' in first) assert.fail(first.error)
-  patch(first.run.sessionId, run => {
-    run.cloudExecution = { job: 'a0000000-0000-4000-8000-000000000001', machine: 'a0000000-0000-4000-8000-000000000002' }
-  })
   await watchRun(first.run.sessionId)
   const captured = fs.readFileSync(prompt, 'utf8')
-  assert.ok(captured.includes(`Use the task inputs and pinned files listed in \`${manifest}\`.`))
+  assert.ok(captured.includes(`Use the task inputs and pinned files listed in \`${manifest}\`. Follow the task's delivery instructions.`))
   assert.match(captured, /"status":"approved","snapshot":null/)
   assert.doesNotMatch(captured, /"revision":/)
   assert.doesNotMatch(captured, /Frozen content in the manifest/)

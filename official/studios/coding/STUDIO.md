@@ -26,53 +26,52 @@ previews:
   bug-context:
     icon: notebook
     title: {en: Bug context, zh: Bug 上下文}
-    description: {en: "Use for fixes that need a review of the bug’s behavior, impact, or cause.", zh: "修复前需要审阅 Bug 的表现、影响或根因时使用。"}
+    description: {en: "Review bug context, visual captures, and reproduction steps before fixing.", zh: "在修复前审阅 Bug 上下文、截图录屏或可复现步骤与关键现场。"}
   tech-choices:
     icon: stack
     title: {en: Tech choices, zh: 技术选型}
-    description: {en: "Compare libraries, tools, or services when a technical choice needs review.", zh: "需要审阅库、工具或服务的选型时使用。"}
+    description: {en: "Compare libraries, tools, or services before deciding.", zh: "对比候选库、工具或服务方案后再做决定。"}
   emails:
     icon: email
     title: {en: Emails, zh: 邮件}
-    description: {en: "Review new or changed email copy or layouts.", zh: "需要审阅新增或变更的邮件文案或排版时使用。"}
+    description: {en: "Preview email subjects, copy, and mobile/desktop layouts.", zh: "预览邮件主题、正文以及桌面和移动端排版。"}
   ui-design:
     icon: screen
     title: {en: UI design, zh: 界面设计}
-    description: {en: "Review new or changed screens, interactions, or user-facing content.", zh: "需要审阅新增或变更的界面、交互或用户可见内容时使用。"}
+    description: {en: "Review page layouts, interactions, and user flows.", zh: "审阅页面布局、交互和用户流程。"}
   api-docs:
     icon: api
     title: {en: API design, zh: 接口设计}
-    description: {en: "Review new or changed public APIs, CLI commands, or data contracts.", zh: "需要审阅新增或变更的公开 API、CLI 命令或数据契约时使用。"}
+    description: {en: "Review new or updated APIs, CLI commands, and schemas.", zh: "审阅新增或变更的接口签名与数据结构。"}
   schema:
     icon: schema
     title: {en: Schema, zh: 数据库结构}
-    description: {en: "Review database schema changes before implementation.", zh: "实施前需要审阅数据库结构变更时使用。"}
+    description: {en: "Review table changes, migrations, and data risks.", zh: "审阅表结构变更、迁移方案与潜在风险。"}
   compatibility:
     title: {en: Compatibility, zh: 兼容性}
-    description: {en: "Review backward compatibility when a breaking change for external users or integrations requires a decision.", zh: "面向外部用户或集成的破坏性变更需要权衡兼容方案时使用。"}
+    description: {en: "Review external breaking changes that require weighing backward compatibility options.", zh: "审阅需要人工权衡向后兼容方案的外部破坏性变更。"}
   prompts:
     icon: prompt
     title: {en: Prompts, zh: 提示词}
-    description: {en: "Review changes to agent prompts, skills, instructions, or prompt context.", zh: "需要审阅提示词、技能、指令或提示词上下文的变更时使用。"}
+    description: {en: "Review changes to agent prompts, skills, and instructions.", zh: "审阅提示词、技能或指令文件的修改。"}
   competitor-research:
     icon: compare
     title: {en: Competitor research, zh: 竞品研究}
-    description: {en: "Review competitor evidence when it informs a decision or answers a research question.", zh: "需要用竞品证据支持决策或回答调研问题时使用。"}
+    description: {en: "Compare competitor capabilities side by side.", zh: "横向对比竞品能力与我们的设计取舍。"}
 ---
 
 ## Planning
 
-Plan software changes with `akb guide refine` without editing project code. Use each Preview's
-description to decide whether to select it. Read linked references or AKB Guides as needed.
+Plan software changes with `akb guide refine` without editing project code. Choose only the
+Previews the task needs and read linked references or AKB Guides when needed.
 
 ## Work
 
-Follow `akb guide implement` and the project's instructions. Use the
-[implementation requirements](references/implement.md) to prepare the workspace, build and verify.
+Follow `akb guide implement` and the project's instructions. Use the [implementation requirements](references/implement.md) to build and verify changes.
 
 ## Land
 
-Follow the [landing requirements](references/land.md) to land the saved work and clean up the delivery workspace after archive confirmation.
+Follow the [landing requirements](references/land.md) to verify the saved work, apply any pending changes, and archive the task.
 
 ## Previews
 
@@ -83,13 +82,13 @@ Files under `.conflicts/` are unresolved sources, not confirmed rules.
 
 <Preview id="bug-context">
 
-Include only what reviewers need to assess the bug and the proposed fix.
+Use for bug fixes when showing the bug context helps reviewers verify the issue before
+implementation; skip for new features, refactors, and other non-bug work.
 
-- **Opening sentence**: Explain when the bug occurs, what happens, and what should happen in one plain sentence. For visual or interaction bugs, show useful screenshots or a short recording with `<Asset>` (use `<Set>` for multiple captures or states) and point out where to look.
-- **Occurrence likelihood**: Estimate high, medium, or low from the real-world trigger and available evidence, or mark it unknown.
-- **Worth fixing**: Recommend fixing, deferring, or skipping based on user impact.
-- **Deeper problem**: Trace the symptom to the underlying mechanism and distinguish observations from inferences.
-- **Deeper fix**: Prioritize a fix that addresses the cause. If it exceeds the task's scope, explain the added work and what a symptom-level patch would leave unresolved. Ask the user to choose via `akb guide update-questions` before proceeding.
+- **Summary**: Start with the conditions and the shortest steps to reproduce, what happens, and what should happen. Use short sentences and terms users see in the product.
+- **Visual evidence**: For visual or interaction bugs, attach screenshots or a short recording when feasible with `<Asset>` (use `<Set>` for multiple captures or states), and point out where to look.
+- **Review evidence**: Briefly state what was verified and distinguish direct observations from effects inferred from technical checks.
+- **Implementation details**: Put logs, code references, and other technical details needed for the fix in the card's agent half.
 
 </Preview>
 
@@ -147,6 +146,11 @@ Recommended display: Asset for the diff; inline Markdown for the note.
 </Preview>
 
 <Preview id="compatibility">
+
+Use only when a change breaks existing use by external users, clients, or integrations
+and a reviewer needs to weigh backward compatibility options.
+Skip internal database migrations, refactors, and routine fixes that delivery can safely
+handle without user action.
 
 Briefly state what breaks, who is affected, and the recommended migration with its compatibility tradeoff.
 

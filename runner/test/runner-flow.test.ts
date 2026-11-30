@@ -138,9 +138,15 @@ describe('flow jobs (#2020)', () => {
     })
     assert.equal(resolved.code, 0, resolved.out)
     if (verb === 'create') {
-      let entered = false
-      await withBoard(ws, async () => { entered = true })
-      assert.equal(entered, true, 'board preparation lock must not be held across onCard')
+      assert.equal((await pushBoard(keptBoard(cached())!, MACHINE)).ok, false, 'preparation must remain private after resolution')
+      assert.equal((await push({ ...ws, task: 'other', cloudTask: 'other', number: 3 }, { id: 'other', machineId: MACHINE })).ok, false)
+      let cancelled = false, entered = false
+      const queued = withBoard(ws, async () => { entered = true }, () => cancelled)
+      await new Promise(resolve => setTimeout(resolve, 125))
+      cancelled = true
+      await queued
+      assert.equal(entered, false)
+      assert.equal(cloud.file('todo/2-pricing-page.md'), null)
     }
     assert.equal(await withSyncLock(ws.board, async () => 'available'), 'available')
     fs.writeFileSync(gate, '')

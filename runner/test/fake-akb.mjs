@@ -96,7 +96,6 @@ if (a === 'raw' && b === 'init') {
 } else if (a === 'card' || (a === 'task' && ['refine', 'revise', 'implement', 'resolve'].includes(b))) {
   const how = plan[b] ?? {}
   if (how.refuse) fail(how.refuse)
-  if (how.expectedDelivery && how.expectedDelivery !== process.env.AI4KANBAN_DELIVERY_ID) fail('Wrong delivery selected.')
   const id = Number(c)
   const file = cardOf(id)
   if (!file) fail(`no task with id ${id}`)
@@ -190,7 +189,6 @@ if (a === 'raw' && b === 'init') {
     try { return JSON.parse(process.env.AI4KANBAN_EXECUTION_RUNTIMES ?? '').default?.harness } catch { return undefined }
   })()
   const evidence = how.trackExecution && { action: b, status: 'done', deliveryId: how.delivery?.id, resumeId: how.agentSession, cwd: how.cwd,
-    requirementsRevision: how.delivery?.requirementsRevision,
     ...(harness ? { harness } : {}),
     ...(phase === 'land' ? { deliveryPhase: 'land' } : {}),
     cloudExecution: JSON.parse(process.env.AI4KANBAN_EXECUTION), pendingWrites: false }
@@ -217,7 +215,7 @@ if (a === 'raw' && b === 'init') {
     ...(delivery ? { delivery } : {}) }))
 } else if (a === 'delivery' && b === 'reconcile') {
   const id = Number(c)
-  const how = flag('--resume-delivery') ? plan.recoverDelivery : plan.reconcile
+  const how = plan.reconcile
   if (how) {
     const attempt = (read('reconcile-attempts.json', 0) || 0) + 1
     write('reconcile-attempts.json', attempt)

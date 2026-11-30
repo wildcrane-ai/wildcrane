@@ -7,11 +7,11 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import net from 'node:net'
 import { taskArchive } from '../src/commands/task.ts'
-import { DELIVERY_PHASE_ENV, RUN_ENV } from '../src/lib/agent/env.ts'
+import { RUN_ENV } from '../src/lib/agent/env.ts'
 import { markEnv, runMark } from '../src/lib/agent/stop.ts'
 import { afterEach, beforeEach, it } from 'node:test'
 
-import { carriedSession, openRun, patch } from '../src/lib/agent/sessions.ts'
+import { openRun, patch } from '../src/lib/agent/sessions.ts'
 import { startRun } from '../src/lib/agent/start.ts'
 import { readRuns } from '../src/lib/agent/store.ts'
 import { watchRun } from '../src/lib/agent/watch.ts'
@@ -72,13 +72,7 @@ console.log(JSON.stringify({ type: 'result', result: 'ok' }))
   }
 })
 
-for (const background of [true, false]) it(`cleans a completed task with background=${background} without stopping other work (#715)`, { timeout: 30_000 }, async t => {
-  const cwd = process.cwd()
-  process.chdir(root)
-  t.after(() => {
-    process.chdir(cwd)
-    delete process.env[DELIVERY_PHASE_ENV]
-  })
+for (const background of [true, false]) it(`cleans a completed task with background=${background} without stopping other work (#715)`, { timeout: 30_000 }, async () => {
   const info = path.join(root, 'preview.json')
   const done = path.join(root, 'completed')
   const file = path.join(root, 'completed-agent.mjs')
@@ -105,13 +99,7 @@ for (const background of [true, false]) it(`cleans a completed task with backgro
     },50);
   `)
   fs.writeFileSync(uiConfigOf(root, 'docs', 'kanban'), JSON.stringify({runtimes:[{id:'global',name:'Global default',harness:'claude-code',settings:{command:`node ${file}`}}]}))
-  const built = openRun({ action: 'implement', id: 1 }, 'Implement.')
-  if ('error' in built) throw Error(built.error)
-  patch(built.run.sessionId, r => { r.status = 'done'; r.endedAt = Date.now() })
-  process.env[DELIVERY_PHASE_ENV] = 'land'
-  const req = { action: 'implement' as const, id: 1,
-    carry: { resumeId: built.run.sessionId, landFrom: built.run.sessionId } }
-  const started = openRun(req, 'Land.', [], undefined, carriedSession(req)?.carried)
+  const started = await startRun({action:'implement',id:1})
   if ('error' in started) throw Error(started.error)
   const run = started.run
   patch(run.sessionId, r => {r.pid=process.pid})
@@ -143,7 +131,6 @@ for (const background of [true, false]) it(`cleans a completed task with backgro
       await new Promise<void>(resolve=>server.close(()=>resolve()))
     }
   } finally {
-    fs.writeFileSync(done, '')
     for(const pid of [preview.pid,preview.child,...outsiders.map(c=>c.pid)]) if(pid) try{process.kill(pid,'SIGKILL')}catch{}
   }
 })
