@@ -79,14 +79,13 @@ afterEach(() => {
 })
 it('外部会话按会话与项目保存，返回 Cloud 目标 id；后续编辑与开始使用同一讨论', async () => {
   const body = path.join(root, 'body.md'); fs.writeFileSync(body, 'Deliver.\n\n## Done when\n- Done')
-  const reviewFile = path.join(root, 'review.json'); fs.writeFileSync(reviewFile, JSON.stringify([{ id: 'design', after: [], previews: ['ui-design', 'api-docs'] }]))
-  const created = await cloudGoal(['new'], { title: 'Goal', bodyFile: body, studio: 'coding', reviewFile })
+  const created = await cloudGoal(['new'], { title: 'Goal', bodyFile: body, studio: 'coding', previews: 'ui-design,api-docs' })
   assert.equal(created.id, 'idea_1')
   assert.equal(created.url, 'https://app.wildcrane.ai/discussions/dsc_test')
-  assert.deepEqual(goals[0].review_plan, [{ id: 'design', after: [], previews: ['ui-design', 'api-docs'] }])
+  assert.deepEqual(goals[0].review_plan, { rule: '', previews: ['ui-design', 'api-docs'] })
   assert.deepEqual(calls.find((c) => c.url.pathname.endsWith('/external'))?.body, { requestId: 'test-thread', host: 'codex', project: 'prj_test' })
   await cloudGoal(['save'], { id: String(created.id), title: 'Updated' })
-  assert.deepEqual(goals[0].review_plan, [{ id: 'design', after: [], previews: ['ui-design', 'api-docs'] }])
+  assert.deepEqual(goals[0].review_plan, { rule: '', previews: ['ui-design', 'api-docs'] })
   await cloudGoal(['start'], { id: String(created.id) })
   assert.equal(calls.at(-1)?.url.pathname, '/v1/discussions/dsc_test/goals/idea_1/start')
   assert.equal(calls.at(-1)?.body.expectedVersion, version)
@@ -105,27 +104,24 @@ it('保存只提交开放目标，已开始的目标保持关联', async () => {
   assert.deepEqual((calls.find(call => call.url.pathname.endsWith('/draft'))?.body.goals as { id: string }[]).map(g => g.id), ['idea_2'])
   assert.deepEqual(goals[0].task, { id: 'task_1', key: 'W-1' })
 })
-it('目标与任务使用同一套 Preview 名称，输入无效时不提交计划', async () => {
+it('目标与任务使用同一套 Preview ID，输入无效时不保存目标', async () => {
   const bodyFile = path.join(root, 'body.md')
-  fs.writeFileSync(bodyFile, 'Review the design before delivery.')
-  const review = 'UI design + API docs'
-  const { id, review_plan } = await cloudGoal(['new'], { title: 'Goal', bodyFile, review })
-  assert.deepEqual((await taskReview('W-1', { review, revision: '2' })).review, { plan: review_plan, revision: 3 })
-  assert.deepEqual(calls.at(-1)?.body, { operation: 'plan', review_flow: review, review_revision: 2 })
+  fs.writeFileSync(bodyFile, 'Prepare the design.')
+  const previews = 'ui-design,api-docs'
+  const { id, review_plan } = await cloudGoal(['new'], { title: 'Goal', bodyFile, previews })
+  assert.deepEqual((await taskReview('W-1', { previews, revision: '2' })).review, { plan: review_plan, revision: 3 })
+  assert.deepEqual(calls.at(-1)?.body, { operation: 'plan', review_plan, review_revision: 2 })
   assert.deepEqual(goals[0].review_plan, review_plan)
 
   const before = calls.length
-  await assert.rejects(cloudGoal(['save'], { id: String(id), review: 'Unknown' }), /Available Previews/)
-  const reviewFile = path.join(root, 'legacy-review.json')
-  fs.writeFileSync(reviewFile, JSON.stringify([{ id: 'plan-review' }, { id: 'handoff', after: ['plan-review'] }]))
-  await assert.rejects(cloudGoal(['save'], { id: String(id), reviewFile }), /Review node "plan-review".*\(ui-design\).*card body/)
-  await assert.rejects(taskReview('W-1', { review: 'UI design ->', revision: '3' }), /empty Preview/)
-  await assert.rejects(taskReview('W-1', { review: '', file: bodyFile, revision: '3' }), /operations cannot be combined/)
-  assert.deepEqual(calls.slice(before).filter(c => c.url.pathname.endsWith('/draft') || c.url.pathname.endsWith('/review')).map(c => c.body.review_flow), ['UI design ->'])
+  await assert.rejects(cloudGoal(['save'], { id: String(id), previews: 'unknown' }), /Available Previews/)
+  await assert.rejects(taskReview('W-1', { previews, addPreviews: 'other' }), /--previews or --add-previews/)
+  assert.equal(calls.slice(before).some(c => c.url.pathname.endsWith('/draft') || c.url.pathname.endsWith('/review')), false)
 
-  await cloudGoal(['save'], { id: String(id), review: '' })
-  assert.deepEqual((await taskReview('W-1', { review: '', revision: '3' })).review, { plan: [], revision: 3 })
-  assert.deepEqual(goals[0].review_plan, [])
+  await cloudGoal(['save'], { id: String(id), previews: '' })
+  const empty = { rule: '', previews: [] }
+  assert.deepEqual((await taskReview('W-1', { previews: '', revision: '3' })).review, { plan: empty, revision: 4 })
+  assert.deepEqual(goals[0].review_plan, empty)
 })
 it('外部查询包含完整触发条件，错误不继续写入，支持 Claude Code 的同一入口', async () => {
   assert.equal((await cloudGoalStudios()).discussion, 'dsc_test')
@@ -154,18 +150,18 @@ it('混合 Studio 和自定义 Preview 名称，保留定义并拒绝带悬空�
     instructions: 'Check the checkout with Tab and report missing focus.' }
   fs.writeFileSync(bodyFile, 'Check keyboard navigation on checkout.')
   fs.writeFileSync(previewDefinitionsFile, JSON.stringify([definition]))
-  const review = 'UI design + API docs -> 无障碍检查报告'
-  const goal = await cloudGoal(['new'], { title: 'Review checkout', bodyFile, review, previewDefinitionsFile })
+  const previews = 'ui-design,api-docs,accessibility-report'
+  const goal = await cloudGoal(['new'], { title: 'Review checkout', bodyFile, previews, previewDefinitionsFile })
   const id = String(goal.id)
   assert.deepEqual(goals[0].preview_definitions, [definition])
   await cloudGoal(['save'], { id, title: 'Review checkout with Tab' })
   assert.deepEqual(goals[0].preview_definitions, [definition])
-  const task = await taskReview('W-1', { review, previewDefinitionsFile, revision: '2' })
+  const task = await taskReview('W-1', { previews, previewDefinitionsFile, revision: '2' })
   assert.deepEqual((task.review as { plan: unknown }).plan, goals[0].review_plan)
   assert.deepEqual(calls.at(-1)?.body.preview_definitions, [definition])
   fs.writeFileSync(previewDefinitionsFile, '[]')
   await assert.rejects(cloudGoal(['save'], { id, previewDefinitionsFile }), /accessibility-report/)
-  await cloudGoal(['save'], { id, previewDefinitionsFile, review: '' })
+  await cloudGoal(['save'], { id, previewDefinitionsFile, previews: '' })
   assert.deepEqual(goals[0].preview_definitions, [])
 })
 
@@ -177,34 +173,16 @@ it('requires a task receipt before reporting an external goal started', async ()
   assert.equal((await cloudGoal(['start'], { id: 'idea_1' })).task, 'task_2')
 })
 
-it('keeps a flat Goal or Task rule and its Preview IDs independently editable', async () => {
-  const bodyFile = path.join(root, 'goal.md')
-  fs.writeFileSync(bodyFile, 'Prepare the design.')
-  const { id } = await cloudGoal(['new'], { title: 'Design', bodyFile, previews: 'ui-design, ui-design', review: 'Review the direction first.' })
-  await cloudGoal(['new'], { title: 'Another design', bodyFile, previews: 'ui-design', review: 'Review the finished design.' })
-  assert.deepEqual(goals.map(goal => goal.review_plan), [
-    { rule: 'Review the direction first.', previews: ['ui-design'] },
-    { rule: 'Review the finished design.', previews: ['ui-design'] },
-  ])
-  await assert.rejects(cloudGoal(['save'], { id: String(id), previews: 'unknown' }), /Available Previews/)
-  await cloudGoal(['save'], { id: String(id), review: '' })
+it('rewrites a saved legacy Goal plan as a Preview selection', async () => {
+  goals = [{ id: 'idea_1', title: 'Design', studio: 'wf_builtin_coding', task: null,
+    review_plan: { rule: 'Review the direction first.', previews: ['ui-design'] } }]
+  await cloudGoal(['save'], { id: 'idea_1', title: 'Renamed' })
   assert.deepEqual(goals[0].review_plan, { rule: '', previews: ['ui-design'] })
-  await cloudGoal(['save'], { id: String(id), previews: '' })
-  assert.deepEqual(goals[0].review_plan, { rule: '', previews: [] })
-
-  await taskCreate('Prepare the design', { project: 'prj_test', studio: 'coding', previews: 'ui-design', review: 'Review final design.' })
-  assert.deepEqual(calls.at(-1)?.body.review_plan, { rule: 'Review final design.', previews: ['ui-design'] })
-  await taskReview('W-1', { previews: '', revision: '0' })
-  assert.deepEqual(calls.at(-1)?.body.review_plan, { rule: 'Review final design.', previews: [] })
-  await taskReview('W-1', { review: '', revision: '3' })
-  assert.deepEqual(calls.at(-1)?.body.review_plan, { rule: '', previews: [] })
-  await taskReview('W-1', { requestApproval: 'Approve the draft?', preview: 'ui-design', revision: '4' })
-  assert.deepEqual(calls.at(-1)?.body, {
-    operation: 'request_approval', preview: 'ui-design', question: 'Approve the draft?', review_revision: 4,
-  })
+  await taskCreate('Prepare the design', { project: 'prj_test', studio: 'coding', previews: 'ui-design, ui-design' })
+  assert.deepEqual(calls.at(-1)?.body.review_plan, { rule: '', previews: ['ui-design'] })
 })
 
-it('merges Preview definitions and appends stages with --add-previews', async () => {
+it('merges Preview definitions and selects more Previews with --add-previews', async () => {
   const existingDef = { id: 'existing-custom', title: { en: 'Existing', zh: '已有' }, instructions: 'Keep.' }
   const addedDef = { id: 'new-custom', title: { en: 'New', zh: '新增' }, instructions: 'Add.' }
   const defsFile = path.join(root, 'add-defs.json')
@@ -235,11 +213,7 @@ it('merges Preview definitions and appends stages with --add-previews', async ()
     await taskReview('W-1', { addPreviews: 'api-docs, new-custom', previewDefinitionsFile: defsFile, revision: '5' })
     assert.deepEqual(reviewBodies.at(-1), {
       operation: 'plan',
-      review_plan: [
-        { id: 'api-docs', after: [], previews: ['api-docs'] },
-        { id: 'new-custom', after: [], previews: ['new-custom'] },
-        { id: 'delivery-handoff', after: ['api-docs', 'new-custom'], previews: [] },
-      ],
+      review_plan: { rule: '', previews: ['api-docs', 'new-custom'] },
       preview_definitions: [existingDef, addedDef],
       review_revision: 5,
     })

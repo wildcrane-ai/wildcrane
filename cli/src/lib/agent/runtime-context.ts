@@ -36,7 +36,7 @@ export function compactReview(review: AgentReview, assigned?: readonly string[])
     return [
       'Review · flat plan',
       'Selected Previews: ' + (review.plan.previews.join(', ') || 'none'),
-      'Review rule: ' + (review.plan.rule || 'No extra approval.'),
+      ...(review.plan.rule ? ['Review rule: ' + review.plan.rule] : []),
       ...(pending.length ? ['Pending approvals:', ...pending.map(({ preview, stage, question }) =>
         `- ${preview} · ${stage} · ${question}`)] : []),
     ].map(line => line.replace(/[\r\n]+/g, ' ')).join('\n')

@@ -597,6 +597,7 @@ describe('a task’s folder (#2037)', () => {
   })
 
   it('页面的图片和字体随页面上传：共用文件传一次，缺失的引用只记在该页，拉回后还原路径（#458）', async () => {
+    cloud.emulateAssetDedup = true
     const setup = `
       const fs = require('fs')
       fs.mkdirSync('todo/pages', { recursive: true }); fs.mkdirSync('todo/fonts', { recursive: true })
@@ -613,11 +614,14 @@ describe('a task’s folder (#2037)', () => {
     const refs = () => JSON.parse(cloud.file('assets/task_1.json')!)
     const initial = refs()
     const page = cloud.task.artifacts.get(initial['pages/one.html'].artifact)!.at(-1)!.toString()
-    assert.ok(page.includes(`src="${initial['logo.svg'].artifact}"`), page)
+    assert.ok(page.includes('src="../logo.svg"'), page)
+    assert.ok(page.includes('href="deck.css"'), page)
     const sheet = initial['pages/deck.css'].artifact
-    assert.ok(page.includes(`href="${sheet}"`), page)
     const css = cloud.task.artifacts.get(sheet)!.at(-1)!.toString()
-    assert.ok(css.includes(`url("${initial['fonts/a.otf'].artifact}")`), css)
+    assert.ok(css.includes('url("../fonts/a.otf")'), css)
+    const manifest = cloud.assetVersions.get(`${initial['pages/one.html'].artifact}/1`)
+    assert.ok(manifest?.layout === 'manifest')
+    assert.deepEqual(Object.keys(manifest.entries).sort(), ['todo/fonts/a.otf', 'todo/logo.svg', 'todo/pages/deck.css', 'todo/pages/one.html'])
     assert.equal(cloud.task.artifacts.get(sheet)!.length, 1)
     assert.equal(cloud.task.artifacts.get(initial['fonts/a.otf'].artifact)!.length, 1)
     assert.match(initial['pages/bad.html'].error, /gone\.png/)
@@ -962,8 +966,14 @@ Old design
     cloud.types.set('art_page', 'html')
     cloud.types.set('art_detail', 'image')
     cloud.task.artifacts.set('art_2', [Buffer.from('approved image')])
-    cloud.task.artifacts.set('art_page', [Buffer.from('<img src="art_detail">')])
-    cloud.task.artifacts.set('art_detail', [Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><title>Old</title></svg>')])
+    const oldPage = Buffer.from('<img src="detail.svg">')
+    const oldDetail = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><title>Old</title></svg>')
+    cloud.task.artifacts.set('art_page', [oldPage])
+    cloud.task.artifacts.set('art_detail', [oldDetail])
+    cloud.assetVersions.set('art_page/1', { layout: 'manifest', entrypoint: 'page.html', entries: {
+      'page.html': cloud.seedAssetEntry(oldPage, 'text/html'),
+      'detail.svg': cloud.seedAssetEntry(oldDetail, 'image/svg+xml'),
+    } })
     const before = { [screen]: { artifact: 'art_1', version: 1 },
       [page]: { artifact: 'art_page', version: 1, dependencies: [detail] }, [detail]: { artifact: 'art_detail', version: 1 },
       [retained]: { artifact: 'art_2', version: 1 } }

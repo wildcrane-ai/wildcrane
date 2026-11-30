@@ -17,6 +17,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/t
 import { cn } from './ui/utils'
 import { BRAND, MARKS } from './settings-marks'
 import css from './settings.css'
+import installAgentEn from './prompts/install-agent.en.md'
+import installAgentZh from './prompts/install-agent.zh.md'
 
 const words = {
   zh: { updates: '版本更新', alpha: '接受 Alpha 版本更新', hint: 'Alpha 版本风险较高，不建议日常使用。', saving: '保存中…', saved: '已保存', saveFailed: '未能保存，更改未生效。', title: '本机设置', upgrade: '请重新打开插件', upgradeHow: '关闭这台电脑上仍在使用旧版本的 WildCrane 插件，再重新打开设置。', projects: '项目目录', add: '添加项目', new: '＋ 新建项目…', tools: 'AI 工具', recheck: '重新检测', out: '退出登录', connected: '已连接', offline: '云端暂时不可用，请重试。', empty: '还没有项目目录', remove: '解除绑定', removeAsk: '解除后，该项目的新任务将不再使用此文件夹。项目、任务和源文件保留。', cancel: '取消', confirm: '确认解除', bindTitle: '绑定已有项目', newTitle: '新建项目', project: '项目', workspace: '所属空间', chooseWorkspace: '选择空间', name: '项目名称', folder: '项目文件夹', folderHint: '绑定仅指定任务目录，不限制 AI 工具访问其他文件。', choose: '选择文件夹', current: '使用当前会话文件夹', change: '更换', create: '创建项目', bind: '绑定文件夹', signIn: '登录 WildCrane', signing: '等待浏览器完成登录…', signFailed: '登录未完成，请重试。', outTitle: '退出账号？', outAsk: '退出后，这台运行电脑上的任务将停止。', closed: '设置已断开', reopen: '请从 Claude Code、Codex、Cursor、ZCode、Kimi Code 或终端重新打开 WildCrane 设置。', ready: '可用', notInstalled: '未安装', signedOut: '未登录', copyPrompt: '复制安装提示词', copied: '已复制到剪贴板', detecting: '检测中…', retry: '重试', noComputer: '未连接', copy: '复制位置', close: '关闭', errors: { missing: '文件夹不存在，请重新选择。', home: '不能选择主目录或包含主目录的文件夹。', disk: '不能选择整盘。', system: '不能选择系统目录。', folder_taken: '该文件夹已绑定其他项目，请更换。', picker_unavailable: '无法打开系统文件夹选择窗口。可重试或使用当前会话文件夹。', busy: '任务、未同步内容或暂停交付正在占用目录，请稍后重试。', authorization_write: '本机授权保存失败，请重试。', authorization_busy: '其他会话正在保存授权，请重试。', not_found: '项目不可访问，请重新打开设置。', forbidden: '你没有此空间的创建权限。', offline: '云端暂时不可用，请重试。', signed_out: '账号已退出，请重新登录。', stopping: '任务仍在停止，请稍后重试。', failed: '操作失败，请重试。' } as Record<string, string> },
@@ -27,7 +29,7 @@ type Words = (typeof words)[Lang]
 
 interface Project { project: string; name: string; path?: string; workspace?: string; workspace_name?: string; missing?: boolean }
 interface State {
-  machine?: string; upgrade?: boolean; signedIn?: boolean; signing?: { failed?: boolean; url?: string }
+  machine?: string; upgrade?: boolean; signedIn?: boolean; signing?: { failed: string | null; url: string | null }
   account?: { id?: string; name?: string; email?: string }; connected?: boolean; error?: string
   projects?: Project[]; elsewhere?: Project[]; workspaces?: { id: string; name: string; role?: string }[]
   context?: { project?: string; path?: string }; acceptAlphaUpdates?: boolean
@@ -39,9 +41,10 @@ const ABOUT: Record<string, Record<Lang, string>> = { dsh: { zh: '（DeepSeek �
 function installPrompt(lang: Lang, tool: Tool, akb: string): string {
   const check = `${/\s/.test(akb) ? `"${akb}"` : akb} agent check ${tool.name}`
   const about = ABOUT[tool.name]?.[lang] ?? ''
-  return lang === 'zh'
-    ? `在这台电脑上安装 ${tool.label}${about}，让 WildCrane 能调用它。按官方文档安装，装好后运行 \`${check}\`，按输出修正直到显示可用。`
-    : `Install ${tool.label}${about} on this computer so WildCrane can run it. Follow its official docs, then run \`${check}\` and fix what it reports until it says ready.`
+  const template = lang === 'zh' ? installAgentZh : installAgentEn
+  return template.trim()
+    .replaceAll('{{tool}}', () => tool.label + about)
+    .replaceAll('{{check}}', () => check)
 }
 /** After a prompt is copied, its agent is checked this often, for this long. */
 const WAIT_EVERY_MS = 5_000
@@ -147,7 +150,8 @@ function App() {
     // Refresh pauses while a menu, popover or dialog is open so it never redraws one away.
     const timer = setInterval(() => {
       const now = live.current
-      if (document.visibilityState === 'visible' && !now.open && !now.dialog && !busy.current) void refresh()
+      const signing = stateRef.current.signing
+      if ((document.visibilityState === 'visible' || (signing && !signing.failed)) && !now.open && !now.dialog && !busy.current) void refresh()
     }, 3000)
     const visible = () => document.visibilityState === 'visible' && void refresh()
     document.addEventListener('visibilitychange', visible)
@@ -243,15 +247,29 @@ function App() {
   )
 
   if (!state.signedIn) {
+    const signInAction = async (action: 'signIn' | 'cancelSignIn') => {
+      setPageError('')
+      try {
+        const { signing } = await api(action)
+        if (!stateRef.current.signedIn) {
+          stateRef.current = { ...stateRef.current, signing }
+          setState(stateRef.current)
+        }
+        await refresh()
+      } catch { setPageError(t.offline) }
+    }
     return page(<>
       {title}
       <section className="mt-8">
         {state.signing && !state.signing.failed ? <>
-          <p>{t.signing}</p>
-          {state.signing.url && <a className="my-2.5 inline-block underline" href={state.signing.url} rel="noreferrer" target="_blank">{t.signIn}</a>}
+          <p role="status">{t.signing}</p>
+          <div className="mt-2.5 flex items-center gap-3">
+            {state.signing.url && <a className="underline" href={state.signing.url} rel="noreferrer" target="_blank">{t.signIn}</a>}
+            <Button variant="link" size="inline" onClick={() => void signInAction('cancelSignIn')}>{t.cancel}</Button>
+          </div>
         </> : <>
-          {state.signing?.failed && <p className={cn(ERROR, 'mb-3')}>{t.signFailed}</p>}
-          <Button variant="accent" onClick={async () => { try { await api('signIn'); await refresh() } catch { setPageError(t.offline) } }}>{t.signIn}</Button>
+          {state.signing?.failed && state.signing.failed !== 'cancelled' && <p className={cn(ERROR, 'mb-3')}>{t.signFailed}</p>}
+          <Button variant="accent" onClick={() => void signInAction('signIn')}>{t.signIn}</Button>
         </>}
         {pageError && <p className={cn(ERROR, 'mt-3')}>{pageError}</p>}
       </section>

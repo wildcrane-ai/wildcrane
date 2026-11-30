@@ -22,17 +22,3 @@ export function streamFinished(stream: { result(): string | undefined; backgroun
   const turns = stream.turns?.()
   return turns ? !!turns.length && !turns.at(-1)!.background : stream.result() !== undefined
 }
-
-/** Polling does not extend this deadline. A final reply or close disposes it. */
-export function createBackgroundWait(milliseconds: number, expired: () => void) {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  return {
-    pending() {
-      if (!timer && milliseconds > 0) timer = setTimeout(expired, milliseconds)
-    },
-    close() { clearTimeout(timer); timer = undefined },
-  }
-}
-
-export const backgroundWaitMessage = (minutes: number): string =>
-  `the agent's background tasks did not finish within ${minutes / 60} hours, so the run was ended.`

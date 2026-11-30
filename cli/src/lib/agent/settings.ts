@@ -2,9 +2,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { forgetFileMemos } from '../file-memo'
 
-import { AUTO_CADENCE, formatStamp, parseCadence } from '../cadence'
+import { formatStamp } from '../cadence'
 import { ENV_FILE, KANBAN_GITIGNORE, UI_CONFIG } from '../paths'
-import { refusal, type CadenceSchedule, type Saved } from './types'
+import { refusal, type Saved } from './types'
 
 // ---- ui.config.json --------------------------------------------------------
 
@@ -248,19 +248,6 @@ export type ScheduleKey = 'memoryPrune' | 'projectDescription'
 
 const stringIn = (block: Record<string, unknown>, key: string): string =>
   typeof block[key] === 'string' ? (block[key] as string).trim() : ''
-
-/** What the file says about one schedule. A cadence nothing parses, or a file that won't,
- *  reads as the default. */
-function readSchedule(key: ScheduleKey): CadenceSchedule {
-  const block = configBlock(safeConfig()[key])
-  const saved = stringIn(block, 'cadence')
-  return {
-    enabled: block.off !== true,
-    cadence: saved && parseCadence(saved) ? saved : AUTO_CADENCE,
-    lastRun: stringIn(block, 'lastRun'),
-    ...(stringIn(block, 'since') ? { since: stringIn(block, 'since') } : {}),
-  }
-}
 
 function stampSchedule(key: ScheduleKey, when: Date): boolean {
   return writeConfig((cfg) => {

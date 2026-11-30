@@ -1,5 +1,4 @@
 import { zipSync, strToU8 } from 'fflate'
-import { documentPreviewKey, PDF } from '../../artifact-sdk/src/internal/document'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -7,32 +6,16 @@ import { describe, it } from 'node:test'
 import * as api from '../src/api'
 import { readCheckpoint } from '../src/recovery'
 import { runnerHome } from '../src/home'
-import { spentBy } from '../src/flow'
 import { plan as runtimePlan } from '../src/runtimes'
 import { type Deps } from '../src/jobs'
 import { projectStateDir } from '../../cli/src/lib/machine/project'
 import { keptBoard, pushBoard } from '../src/task-folder'
 import { unsent } from '../src/cache'
 import { until } from './fake-cloud'
-import { cloud, setInstalled, MACHINE, cached, fakeAkb, mockOffice, start, flowReport, flowFixture, useCustomStudio } from './runner-harness'
+import { cloud, setInstalled, MACHINE, cached, fakeAkb, start, flowReport, flowFixture, useCustomStudio } from './runner-harness'
 
 describe('flow jobs (#2020)', () => {
   const { board, typed, calls, runtimeFor, cardCalls, flowJob } = flowFixture()
-
-  it('splits a step\'s cost by the runtime each agent ran on (#629)', () => {
-    const pick = { id: 'rt_cx', name: 'Codex', runtime: 'codex', model: null, settings: {}, runner: 'm' }
-    const job = { runtime: 'claude-code' as const, runtimeId: 'rt_cc', agentRuntimes: { reviewer: pick } }
-    const spent = spentBy([
-      { sessionId: 'a', runtime: 'global', costUsd: 0.5 },
-      { sessionId: 'b', runtime: 'rt_cx', costUsd: 0.25 },
-      { sessionId: 'c', costUsd: 0.25 },
-    ], job)
-    assert.equal(spent.costUsd, 1)
-    assert.deepEqual(spent.runtimeCosts, [
-      { runtimeId: 'rt_cc', runtime: 'claude-code', costUsd: 0.75 },
-      { runtimeId: 'rt_cx', runtime: 'codex', costUsd: 0.25 },
-    ])
-  })
 
   it('reports the context window the latest run counting one left (#52)', async () => {
     process.env.FAKE_AKB = JSON.stringify({ refine: { spent: { context: { used: 90000, limit: 200000 } } } })
@@ -43,7 +26,7 @@ describe('flow jobs (#2020)', () => {
   })
 
   it('plans anyway when the review fails, leaving the rejections to learn (#2067)', async () => {
-    cloud.rejections = { tasks: [{ id: 'task_9', number: 9, title: 'Mobile app', request: '', reason: 'never', cancelled_at: '2026-10-20T09:00:00.000Z' }], triage: [] }
+    cloud.rejections = { tasks: [{ id: 'task_9', number: 9, title: 'Mobile app', request: '', reason: 'never', cancelled_at: '2026-10-20T09:00:00.000Z' }] }
     process.env.FAKE_AKB = JSON.stringify({ 'review-dismissals': { failed: 'Claude Code hit its usage limit.' } })
     const job = await flowJob('j1', { verb: 'create' })
     assert.equal(job.outcome, 'done', job.reason)
@@ -173,7 +156,7 @@ describe('flow jobs (#2020)', () => {
     assert.equal(cloud.file(todo), null)
     const attachment = JSON.parse(cloud.file(manifest)!)['asset:result.txt']
     assert.equal(cloud.task.artifacts.get(attachment.artifact)?.[attachment.version - 1]?.toString(), bytes)
-    assert.ok(!fs.existsSync(path.join(board(), '.sync/land-archives/task_a')))
+    await until(() => !fs.existsSync(path.join(board(), '.sync/land-archives/task_a')))
   })
 
   it('scopes single-task writes and isolates unowned archives until Land takes over (#1269)', async () => {
@@ -320,8 +303,7 @@ describe('flow jobs (#2020)', () => {
     assert.deepEqual(resumedRelease.report?.landReady, { deliveryId: 'rel1' })
   })
 
-  it('syncs Office originals before waiting to finish a delivery with a temporarily unavailable PDF (#943)', { skip: process.platform === 'win32' }, async (t) => {
-    await mockOffice(t)
+  it('finishes delivery while the Office PDF waits for a derivation worker', async () => {
     assert.equal((await flowJob('plan-office', { verb: 'create' })).outcome, 'done')
     const asset = '.assets/2/report.docx'
     const target = path.join(projectStateDir(board(), cached()), 'assets/2/report.docx')
@@ -329,22 +311,16 @@ describe('flow jobs (#2020)', () => {
     fs.mkdirSync(path.dirname(target), { recursive: true })
     fs.writeFileSync(target, original)
     fs.appendFileSync(path.join(board(), 'todo/2-pricing-page.md'), '\n<Asset src=".assets/2/report.docx" />\n')
-    cloud.unavailableUploadTypes.add(PDF)
-    const id = 'finish-office'
-    const finished = flowJob(id, { verb: 'implement', card: 2 })
-    await until(() => cloud.jobs.get(id)?.state === 'finished' || !!readCheckpoint(id)?.syncRetries?.publish)
-    const index = () => JSON.parse(cloud.file('assets/task_1.json')!) as api.Assets
-    const pin = index()[asset]!
-    const key = documentPreviewKey(pin.artifact, pin.version!)
+    const done = await flowJob('finish-office', { verb: 'implement', card: 2 })
+    assert.equal(done.outcome, 'done', done.reason)
+    const refs = JSON.parse(cloud.file('assets/task_1.json')!) as api.Assets
+    const pin = refs[asset]!
     assert.match(cloud.file('.archive/2-pricing-page.md')!, /report\.docx/)
     assert.deepEqual(cloud.task.artifacts.get(pin.artifact), [original])
     assert.deepEqual(pin, { artifact: pin.artifact, version: 1 })
-    assert.equal(index()[key], undefined)
-    assert.equal(cloud.jobs.get(id)?.state, 'claimed')
-    cloud.unavailableUploadTypes.clear()
-    assert.equal((await finished).outcome, 'done')
-    assert.deepEqual(index()[asset], { ...pin, dependencies: [key] })
-    assert.equal(index()[key]?.version, 1)
+    const stored = cloud.assetVersions.get(`${pin.artifact}/1`)
+    assert.equal(stored?.layout, 'file')
+    assert.deepEqual(stored.entry.variants.preview, { derivation: { profile: 'office.pdf.v1' }, content_type: 'application/pdf' })
     assert.equal(cloud.log.filter(line => line === 'PUT /v1/uploads/upl_' + pin.artifact).length, 1)
     assert.equal(cardCalls().filter(call => call.startsWith('card implement')).length, 1)
   })

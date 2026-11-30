@@ -63,7 +63,6 @@ export function allowedProjects(): string[] {
 
 export const allow = (dir: string) => { update((list) => [...list, dir]) }
 export const disallow = (dir: string) => update((list) => list.filter((p) => p !== dir))
-export const keepOnly = (dirs: string[]) => update((list) => list.filter((p) => dirs.includes(p)))
 
 export type Refusal = 'home' | 'disk' | 'system' | 'missing'
 

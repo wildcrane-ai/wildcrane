@@ -6,9 +6,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import * as api from '../src/api'
-import { saveCheckpoint } from '../src/recovery'
+import { markReviewed, reviewChats, REVIEW_EVERY_MS, type ReviewMark } from '../src/chats'
+import { readCheckpoint, saveCheckpoint } from '../src/recovery'
 import { runnerHome } from '../src/home'
-import { agentDue, nextHour } from '../src/agents'
+import { agentDue, nextMinute } from '../src/agents'
 import { openAgentFolder, pull } from '../src/task-folder'
 import { until } from './fake-cloud'
 import { cloud, MACHINE, cached, fakeRuntime, start } from './runner-harness'
@@ -18,7 +19,7 @@ describe('periodic agents on the Runner (#2068)', () => {
   const board = () => path.join(project, '.akb', 'kanban')
   const periodic = () => JSON.parse(fs.readFileSync(path.join(board(), '.fake', 'periodic'), 'utf8'))
   const agent = (over: Record<string, unknown>) =>
-    ({ cadence: 'auto', fallback: '1d', since: null, lastSuccess: null, attempts: [], newWork: true, ...over })
+    ({ name: 'test-agent', cadence: 'auto', fallback: '1d', since: null, lastSuccess: null, attempts: [], newWork: true, ...over })
 
   beforeEach(() => {
     project = fs.mkdtempSync(path.join(os.tmpdir(), 'periodic-'))
@@ -41,13 +42,45 @@ describe('periodic agents on the Runner (#2068)', () => {
     assert.equal(agentDue(agent({ name: 'night-auditor', cadence: '1d at 09:30', lastSuccess: at(25), newWork: false }) as never, now), false)
   })
 
-  it('comes round on the hour, whatever minute Cloud stamped the last pass (#291)', () => {
-    const six = (lastSuccess: string, now: string) => agentDue(agent({ name: 'night-auditor', cadence: '6h', lastSuccess }) as never, Date.parse(now))
-    assert.equal(six('2026-10-26T12:00:40', '2026-10-26T18:00:00'), true)
-    assert.equal(six('2026-10-26T12:01:10', '2026-10-26T18:00:00'), true, 'a pass stamped past the hour lost an hour')
-    assert.equal(six('2026-10-26T11:59:50', '2026-10-26T17:00:00'), false, 'a pass stamped before the hour came round early')
-    assert.equal(new Date(nextHour(Date.parse('2026-10-26T12:00:00'))).getHours(), 13)
-    assert.equal(new Date(nextHour(Date.parse('2026-10-26T12:59:59'))).getHours(), 13)
+  it('honors minute and wall-clock boundaries without rounding attempts to the hour', () => {
+    const lastSuccess = '2026-10-26T12:00:40'
+    for (const [cadence, due] of [
+      ['30m', '2026-10-26T12:30:40'], ['1h', '2026-10-26T13:00:40'],
+      ['3h', '2026-10-26T15:00:40'], ['6h', '2026-10-26T18:00:40'],
+      ['1d', '2026-10-27T12:00:40'], ['7d', '2026-11-02T12:00:40'],
+      ['1d at 09:30', '2026-10-27T09:30:00'],
+    ]) {
+      const at = Date.parse(due!)
+      const configured = agent({ cadence, lastSuccess })
+      assert.equal(agentDue(configured, at - 1), false, cadence)
+      assert.equal(agentDue(configured, at), true, cadence)
+    }
+    assert.equal(nextMinute(Date.parse('2026-10-26T12:00:00')), Date.parse('2026-10-26T12:01:00'))
+    assert.equal(nextMinute(Date.parse('2026-10-26T12:00:59')), Date.parse('2026-10-26T12:01:00'))
+  })
+
+  it('uses the configured reflection cadence for pending archives', () => {
+    const reflect = agent({ name: 'reflect', reads: 'archived-cards', fallback: '6h', lastSuccess: '2026-10-26T12:00:00' })
+    const sixHours = Date.parse('2026-10-26T18:00:00')
+    assert.equal(agentDue(reflect as never, sixHours - 1), false)
+    assert.equal(agentDue(reflect as never, sixHours), true)
+    assert.equal(agentDue({ ...reflect, cadence: '12h' } as never, sixHours), false)
+    assert.equal(agentDue({ ...reflect, cadence: '12h' } as never, sixHours + 6 * 3_600_000), true)
+  })
+
+  it('honors project description schedule for auto, fixed, custom, and first-run cases', () => {
+    const base = agent({ name: 'describe-project', reads: 'archived-cards', fallback: '1d', lastSuccess: '2026-10-26T12:00:00' })
+    const sixHours = Date.parse('2026-10-26T18:00:00')
+    assert.equal(agentDue({ ...base, lastSuccess: null, cadence: '7d' } as never, sixHours), true, 'missing description should run immediately')
+    assert.equal(agentDue(base as never, sixHours - 1), false)
+    assert.equal(agentDue(base as never, sixHours), false)
+    assert.equal(agentDue({ ...base, newWork: false } as never, sixHours), false)
+    assert.equal(agentDue({ ...base, cadence: '1d' } as never, sixHours), false)
+    assert.equal(agentDue({ ...base, cadence: '1d' } as never, Date.parse('2026-10-27T12:00:00')), true)
+    assert.equal(agentDue({ ...base, cadence: '7d' } as never, Date.parse('2026-10-27T12:00:00')), false)
+    assert.equal(agentDue({ ...base, cadence: '7d' } as never, Date.parse('2026-11-02T12:00:00')), true)
+    assert.equal(agentDue({ ...base, cadence: '1d at 09:30' } as never, Date.parse('2026-10-27T09:00:00')), false)
+    assert.equal(agentDue({ ...base, cadence: '1d at 09:30' } as never, Date.parse('2026-10-27T10:00:00')), true)
   })
 
   it('publishes a scheduled agent result after its lease lapses and honors a pending stop', async () => {
@@ -97,20 +130,12 @@ describe('periodic agents on the Runner (#2068)', () => {
     assert.equal(conflictList(board()).length, 0)
   })
 
-  it('looks only when the hour comes: not on connecting, nor on a heartbeat (#291)', async () => {
+  it('checks schedules after connecting when a minute tick was missed offline', async () => {
+    cloud.registrationUnavailable = 1
     cloud.periodic = [agent({ name: 'prune-memory', fallback: '7d' })]
-    start(undefined, {}, MACHINE, (now) => now + 600)
-    await until(() => cloud.registrations >= 3)
-    assert.equal(cloud.asked.length, 0)
+    start(undefined, {}, MACHINE, (now) => now + 60_000)
     await until(() => cloud.asked.length > 0)
     assert.equal(cloud.asked[0]!.agent, 'prune-memory')
-  })
-
-  it('skips an hour it slept past (#291)', async () => {
-    cloud.periodic = [agent({ name: 'prune-memory', fallback: '7d' })]
-    start(undefined, {}, MACHINE, (now) => now - 60_001)
-    await new Promise((r) => setTimeout(r, 200))
-    assert.equal(cloud.asked.length, 0)
   })
 
   it('asks for what is due, runs it on the project\'s board, and sends the memory back', async () => {
@@ -129,15 +154,30 @@ describe('periodic agents on the Runner (#2068)', () => {
     assert.equal(cloud.file('memory/prune-memory.md'), 'prune-memory ran.\n')
   })
 
-  it('reflects on the tasks it was handed, proposing from the first', async () => {
-    process.env.FAKE_AKB = JSON.stringify({ reflect: { propose: 'Add a pricing FAQ' } })
+  it('reflects on the tasks it was handed', async () => {
     cloud.put({ '.archive/7-task-7.md': '---\ntitle: Pricing\n---\n\nTiers.\n' })
     const job = cloud.dispatch({ id: 'r1', project: 'prj_1', projectDir: project, agent: { name: 'reflect', tasks: [{ id: 'task_7', number: 7 }, { id: 'task_8', number: 8 }] } })
     start()
     await until(() => job.state === 'finished')
     assert.equal(job.outcome, 'done', job.reason)
     assert.deepEqual(periodic(), { args: [...periodic().args.slice(0, 1), '--cards', '7', '8', ...periodic().args.slice(4)], task: 'task_7' })
-    assert.match(cloud.file('triage/proposed.md')!, /title: Add a pricing FAQ\n[\s\S]*source_task: task_7\n/)
+  })
+
+  it('marks only the saved rejection batch after synchronizing its notes on recovery', async () => {
+    const notes = 'memory/agents/planner/rejected.md'
+    fs.mkdirSync(path.dirname(path.join(board(), notes)), { recursive: true })
+    fs.writeFileSync(path.join(board(), notes), '- **No mobile app**: not our audience (#9)\n')
+    cloud.rejections = { tasks: [{ id: 'task_10', number: 10, title: 'New request', request: '', reason: 'later' }] }
+    const job = cloud.dispatch({ id: 'recover-rejections', project: 'prj_1', projectDir: project, agent: { name: 'review-dismissals' } })
+    saveCheckpoint(job.id, { pending: [], started: true, reviewedRejections: { tasks: ['task_9'] },
+      completed: { outcome: 'done', report: {} } })
+    start()
+    await until(() => job.state === 'finished')
+    assert.equal(job.outcome, 'done', job.reason)
+    assert.equal(cloud.file(notes), '- **No mobile app**: not our audience (#9)\n')
+    assert.deepEqual(cloud.reviewed, [{ tasks: ['task_9'] }])
+    assert.ok(cloud.log.indexOf('POST /v1/rejections/reviewed') > cloud.log.indexOf('POST /v1/projects/prj_1/board/commits'))
+    assert.equal(fs.existsSync(path.join(board(), '.fake/learned')), false)
   })
 
   it('refuses an old Studio job without dispatching a local run', async () => {
@@ -180,7 +220,14 @@ describe('chat memory reviewed on the Runner (#2065)', () => {
   const board = () => path.join(cached(), '.akb', 'kanban')
   const record = (task = 'task_1') => path.join(runnerHome(), 'chats', `${task}.jsonl`)
   const lines = (task = 'task_1') => fs.readFileSync(record(task), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
-  const reviewed = () => JSON.parse(fs.readFileSync(path.join(runnerHome(), 'chats', 'reviewed.json'), 'utf8'))
+  const reviewedFile = () => path.join(runnerHome(), 'chats', 'reviewed.json')
+  const reviewed = () => JSON.parse(fs.readFileSync(reviewedFile(), 'utf8'))
+  const waitForScan = () => until(() => fs.existsSync(reviewedFile()) && reviewed().checkedAt > 0)
+  const archived = (number: number, archivedAt = ARCHIVED) => ({ task: `task_${number}`, project: 'prj_1', number, archivedAt })
+  const savedReview = (id: string, marks: Record<string, ReviewMark>, outcome: 'done' | 'failed' | 'stopped' = 'done') => {
+    cloud.dispatch({ id, project: 'prj_1', review: { tasks: Object.keys(marks) }, state: 'finished', outcome })
+    saveCheckpoint(id, { pending: [], started: true, reviewMarks: marks, completed: { outcome: 'done', report: {} } })
+  }
   const said = (task: string, ...messages: [string, string, number?][]) => {
     fs.mkdirSync(path.dirname(record(task)), { recursive: true })
     fs.appendFileSync(record(task), messages.map(([id, text, at]) =>
@@ -198,6 +245,7 @@ describe('chat memory reviewed on the Runner (#2065)', () => {
     start()
     await until(() => job.state === 'finished' && other.state === 'finished')
     assert.equal(job.outcome, 'done', job.reason)
+    await until(() => fs.existsSync(record()))
     assert.deepEqual(lines().map(({ at, ...l }) => l), [
       { id: 'msg_1', role: 'user', text: 'Why tiers?' },
       { id: 'j1', role: 'agent', text: 'Two tiers.', runtime: 'codex', model: 'gpt-5' },
@@ -213,6 +261,140 @@ describe('chat memory reviewed on the Runner (#2065)', () => {
     await until(() => cloud.runner?.live === true)
     assert.deepEqual(lines().map((l) => l.text), ['New'])
     assert.ok(!fs.existsSync(record('task_2')))
+  })
+
+  it('scans every six hours, batching unreviewed archives by project up to 100', async () => {
+    const registration = await api.register({ machineId: MACHINE, machineName: 'studio', version: '0.0.0-test', runtimes: [] })
+    assert.ok(registration.ok)
+    const now = Date.parse(ARCHIVED)
+    await reviewChats(MACHINE, [], now)
+
+    cloud.chats = Array.from({ length: 102 }, (_, i) => ({
+      task: `task_${i + 1}`, project: i === 101 ? 'prj_2' : 'prj_1', number: i + 1, archivedAt: ARCHIVED,
+    }))
+    const due = now + 6 * 3_600_000
+    await reviewChats(MACHINE, [], due - 1)
+    assert.equal(cloud.reviews.length, 0)
+    await reviewChats(MACHINE, [], due)
+    const first = cloud.chats.slice(0, 100).map(c => c.task)
+    assert.deepEqual(cloud.reviews.map(({ project, tasks }) => ({ project, tasks })), [
+      { project: 'prj_1', tasks: first }, { project: 'prj_2', tasks: ['task_102'] },
+    ])
+    markReviewed(Object.fromEntries([...first, 'task_102'].map(task => [task, { archivedAt: ARCHIVED }])))
+    await reviewChats(MACHINE, [], due + 6 * 3_600_000)
+    assert.deepEqual(cloud.reviews.slice(2).map(r => r.tasks), [['task_101']])
+  })
+
+  it('uses per-project schedules and sends an empty manual response without starting a job', async () => {
+    const now = Date.parse(ARCHIVED)
+    assert.ok((await api.register({ machineId: MACHINE, machineName: 'studio', version: '0.0.0-test', runtimes: [] })).ok)
+    cloud.chats = [archived(1), { ...archived(2), project: 'prj_2' }]
+    const settings = { name: 'review-memory', cadence: '30m', fallback: '6h', since: null, lastSuccess: null,
+      attempts: [{ startedAt: ARCHIVED, status: 'done' as const }], newWork: true, expected: 'default/', on: true, manual: false }
+    cloud.reviewProjects = [
+      { ...settings, project: 'prj_1' },
+      { ...settings, project: 'prj_2', on: false },
+      { ...settings, project: 'prj_empty', on: false, manual: true, expected: 'default/empty' },
+    ]
+    await reviewChats(MACHINE, [], now + 1_800_000 - 1)
+    assert.deepEqual(cloud.reviews.map(r => r.tasks), [[]])
+    assert.equal(cloud.jobs.size, 0)
+    cloud.reviewProjects[2]!.manual = false
+    cloud.reviewProjects[1]!.manual = true
+    await reviewChats(MACHINE, [], now + 1_800_000)
+    assert.deepEqual(cloud.reviews.map(r => [r.project, r.tasks]), [
+      ['prj_empty', []], ['prj_1', ['task_1']], ['prj_2', ['task_2']],
+    ])
+  })
+
+  it('marks a recovered review when its saved result reaches Cloud', async () => {
+    cloud.chats = [{ task: 'task_1', project: 'prj_1', number: 1, archivedAt: ARCHIVED }]
+    const job = cloud.dispatch({ id: 'recover-review', project: 'prj_1', review: { tasks: ['task_1'] } })
+    saveCheckpoint(job.id, { pending: [], started: true, reviewMarks: { task_1: { archivedAt: ARCHIVED } },
+      completed: { outcome: 'done', report: {} } })
+    start()
+    await waitForScan()
+    await until(() => job.state === 'finished' && reviewed().tasks?.task_1?.archivedAt === ARCHIVED)
+    assert.deepEqual(cloud.reviews, [])
+    assert.equal(job.outcome, 'done', job.reason)
+    assert.equal(fs.existsSync(path.join(board(), '.fake/reviewed')), false)
+  })
+
+  it('restores the saved marks of a successful review on startup without dispatching it again', async () => {
+    cloud.chats = [archived(1), archived(2)]
+    said('task_1', ['msg_1', 'Keep the labels short.'])
+    const marks = { task_1: { archivedAt: ARCHIVED, message: 'msg_1' }, task_2: { archivedAt: ARCHIVED } }
+    savedReview('accepted-review', { ...marks, task_3: { archivedAt: ARCHIVED } })
+    start()
+    await waitForScan()
+    assert.deepEqual(cloud.reviews, [])
+    assert.deepEqual(reviewed().tasks, marks)
+    assert.equal(readCheckpoint('accepted-review'), null)
+  })
+
+  it('keeps saved marks when recovery finds that a listed review has already finished', async () => {
+    const now = Date.now()
+    assert.ok((await api.register({ machineId: MACHINE, machineName: 'studio', version: '0.0.0-test', runtimes: [] })).ok)
+    await reviewChats(MACHINE, [], now)
+    cloud.chats = [archived(1)]
+    const marks = { task_1: { archivedAt: ARCHIVED } }
+    const job = cloud.dispatch({ id: 'finishing-review', project: 'prj_1', review: { tasks: ['task_1'] }, state: 'claimed', machine: MACHINE })
+    saveCheckpoint(job.id, { pending: [], started: true, reviewMarks: marks, completed: { outcome: 'done', report: {} } })
+    cloud.beforeReadJob = id => {
+      if (id === job.id) Object.assign(job, { state: 'finished', outcome: 'done' })
+    }
+    start()
+    await until(() => job.state === 'finished' && cloud.jobReads >= 2)
+    assert.deepEqual(readCheckpoint(job.id)?.reviewMarks, marks)
+
+    await reviewChats(MACHINE, [], now + REVIEW_EVERY_MS)
+    assert.deepEqual(cloud.reviews, [])
+    assert.deepEqual(reviewed().tasks, marks)
+    assert.equal(readCheckpoint(job.id), null)
+  })
+
+  it('dispatches tasks with new messages or a new archive date from a successful batch', async () => {
+    cloud.chats = [archived(1), archived(2), archived(3, '2026-10-31T09:00:00.000Z')]
+    said('task_2', ['msg_1', 'Original message.'], ['msg_2', 'New message.'])
+    savedReview('outdated-review', {
+      task_1: { archivedAt: ARCHIVED }, task_2: { archivedAt: ARCHIVED, message: 'msg_1' }, task_3: { archivedAt: ARCHIVED },
+    })
+    start()
+    await waitForScan()
+    assert.deepEqual(cloud.reviews.map(r => r.tasks), [['task_2', 'task_3']])
+    assert.deepEqual(reviewed().tasks.task_1, { archivedAt: ARCHIVED })
+    assert.equal(readCheckpoint('outdated-review'), null)
+  })
+
+  it('dispatches tasks from failed or stopped reviews again', async () => {
+    cloud.chats = [archived(1), archived(2)]
+    savedReview('failed-review', { task_1: { archivedAt: ARCHIVED } }, 'failed')
+    savedReview('stopped-review', { task_2: { archivedAt: ARCHIVED } }, 'stopped')
+    start()
+    await waitForScan()
+    assert.deepEqual(cloud.reviews.map(r => r.tasks), [['task_1', 'task_2']])
+    assert.equal(readCheckpoint('failed-review'), null)
+    assert.equal(readCheckpoint('stopped-review'), null)
+  })
+
+  it('defers the matching versions while a review status is unavailable', async () => {
+    cloud.chats = [archived(1), archived(2, '2026-10-31T09:00:00.000Z')]
+    const id = 'unavailable-review'
+    const marks = { task_1: { archivedAt: ARCHIVED }, task_2: { archivedAt: ARCHIVED } }
+    savedReview(id, marks)
+    cloud.unavailableJobRead = id
+    start()
+    await waitForScan()
+    assert.deepEqual(cloud.reviews.map(r => r.tasks), [['task_2']])
+    assert.equal(reviewed().tasks.task_1, undefined)
+    assert.deepEqual(readCheckpoint(id)?.reviewMarks, marks)
+
+    await until(() => cloud.jobs.get('review-1')?.state === 'finished' && reviewed().tasks.task_2)
+    cloud.unavailableJobRead = null
+    await reviewChats(MACHINE, [], reviewed().checkedAt + REVIEW_EVERY_MS)
+    assert.deepEqual(cloud.reviews.map(r => r.tasks), [['task_2']])
+    assert.deepEqual(reviewed().tasks.task_1, marks.task_1)
+    assert.equal(readCheckpoint(id), null)
   })
 
   const reviewOf = async () => {
@@ -265,5 +447,4 @@ describe('chat memory reviewed on the Runner (#2065)', () => {
     const file = path.join(runnerHome(), 'chats', 'reviewed.json')
     assert.equal(fs.existsSync(file) ? reviewed().tasks.task_1 : undefined, undefined)
   })
-  const hour = (h: number) => `2026-10-30T0${h}:00:00.000Z`
 })

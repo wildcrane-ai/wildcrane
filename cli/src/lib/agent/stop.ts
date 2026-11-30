@@ -4,10 +4,8 @@ import { spawnSync, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
-import path from 'node:path'
 
 import { RUN_ENV, STOP_ENV } from './env'
-import { KANBAN, REPO_ROOT } from '../paths'
 
 export interface Mark {
   name: string
@@ -134,32 +132,6 @@ function watcherProcesses(): { pid: number; command: string; startedAt: number; 
 export function runWatchersStopped(sessions: ReadonlySet<string>): boolean {
   const watchers = watcherProcesses()
   return !!watchers && !watchers.some(proc => sessions.has(proc.session))
-}
-
-/** Retire detached watchers, including ones whose agent run is already marked done. */
-export function stopWatchers(sessions: string[] | undefined, onlyPid?: number, stillOwns = () => true, startedBefore?: number): number[] {
-  if (sessions ? !sessions.length : onlyPid === undefined) return []
-  const known = sessions && new Set(sessions)
-  const stopped: number[] = []
-  for (const proc of watcherProcesses() ?? []) {
-    if (proc.pid === process.pid || onlyPid !== undefined && proc.pid !== onlyPid) continue
-    if (startedBefore !== undefined && (!Number.isFinite(proc.startedAt) || proc.startedAt > startedBefore)) continue
-    const args = `${proc.command} `
-    const names = (flag: string, value: string) => args.includes(` ${flag} ${value} `) || args.includes(` ${flag} "${value}" `)
-    const board = names('--board', KANBAN) || KANBAN === path.join(REPO_ROOT, 'docs', 'kanban') && names('--dir', REPO_ROOT)
-    if ((known && !known.has(proc.session)) || !board || !stillOwns()) continue
-    if (WINDOWS) {
-      if (killTreeOnWindows(proc.pid)) stopped.push(proc.pid)
-    } else {
-      try {
-        process.kill(-proc.pid, 'SIGKILL')
-        stopped.push(proc.pid)
-      } catch {
-        // A watcher that is not a group leader is not ours to kill by pid alone.
-      }
-    }
-  }
-  return stopped
 }
 
 export interface Proc {

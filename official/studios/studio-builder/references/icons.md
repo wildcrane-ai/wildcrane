@@ -8,7 +8,7 @@ An agent's icon is a sticker of its deliverable, not of a character. Pick the gl
 - **Video**: `video` video · `storyboard` storyboard · `template` video template
 - **Software**: `api` API docs · `schema` database changes · `code` code · `stack` tech choices · `plan` plan · `checklist` QA
 - **Studios**: `software` software · `product-video` product video · `social-post` social post · `blog` blog · `deck` slide deck · `video-clone` video clone · `studio-kit` studio
-- **Board**: `studio` studio · `card` task · `proposal` proposals · `inbox` triage · `folder` project description · `compare` research · `squeeze` pruning · `dismissed` rejections · `file` anything else
+- **Board**: `studio` studio · `card` task · `proposal` proposals · `folder` project description · `compare` research · `squeeze` pruning · `dismissed` rejections · `file` anything else
 
 With none close, draw one as a list of 1 to 12 parts `{ d, f?, o?: true, s?, w? }`:
 

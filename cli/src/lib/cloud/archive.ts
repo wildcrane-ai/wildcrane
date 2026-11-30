@@ -13,10 +13,11 @@ const artifactRoute = (artifact: string) => `/v1/artifacts/${q(artifact)}`
 const assetApi: AssetApi = {
   readArtifact: artifact => call('GET', artifactRoute(artifact)),
   createArtifact: (task, name, type, key) => call('POST', `/v1/tasks/${q(task)}/artifacts`, { name, type }, key),
-  createUpload: (artifact, content_type, size) => call('POST', artifactRoute(artifact) + '/uploads', { content_type, size }),
+  createUpload: (artifact, content_type, size, sha256) => call('POST', artifactRoute(artifact) + '/uploads', { content_type, size, sha256 }),
   upload: (url, bytes, type) => call('PUT', url, new Blob([Buffer.from(bytes)], { type })),
   completeUpload: url => call('POST', url),
-  createVersion: (artifact, upload) => call('POST', artifactRoute(artifact) + '/versions', { upload }, `runner-version-${upload}`),
+  publishAsset: (artifact, asset, key) => call('POST', artifactRoute(artifact) + '/versions', { asset }, key),
+  readVersion: (artifact, version) => call('GET', artifactRoute(artifact) + '/versions/' + version),
 }
 
 function readOptional(file: string): string | null {

@@ -8,8 +8,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { boardCommand } from './agent/command'
-import { type SpecAgent } from './agents/parse'
 import { parseYamlBlock, splitFrontmatter, type YamlValue } from './agents/yaml'
 import { RESERVED_MEMORY_DIR, STUDIO_MEMORY_DIR } from './memory'
 import { MEMORY } from './paths'
@@ -77,23 +75,4 @@ export function globalMemories(): GlobalMemory[] {
   }
   return out
 }
-
-/** The global memories an agent keeps, as one line each — rules and index are read on
- *  demand. Empty when it names none that exist. */
-export function globalMemoryBlock(agent: SpecAgent): string {
-  const all = globalMemories()
-  const kept = agent.memory.map((name) => all.find((m) => m.name === name)).filter((m): m is GlobalMemory => !!m)
-  if (!kept.length) return ''
-  return [
-    'Global memories you share with other agents — open one only when the work needs it, and',
-    'follow its rules whenever you change it:',
-    '',
-    ...kept.map((m) => {
-      const rules = m.builtIn ? `\`${boardCommand()} memory file ${m.name}\`` : `\`${GLOBAL_MEMORY_FILE}\` in that folder`
-      return `- \`${m.name}\` — ${m.description.replace(/[.。]$/, '')}: \`${m.dir}/\`; rules: ${rules}`
-    }),
-  ].join('\n')
-}
-
-// ---- writing one ------------------------------------------------------------
 

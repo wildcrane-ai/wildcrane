@@ -111,7 +111,7 @@ export async function move(root: string, argv: string[]): Promise<Record<string,
   onlyTempBoards(root, argv)
   let answered: Record<string, unknown> = {}
   if (argv[0] === 'create' && !argv.includes('--id') && !process.env.AI4KANBAN_TASK) argv = [...argv, '--id', String(cloudNumber(root))]
-  if (argv[0] === 'create' && !argv.some((a) => ['--studio', '--triage'].includes(a) || a.startsWith('--studio='))) argv = [...argv, '--studio', 'coding']
+  if (argv[0] === 'create' && !argv.some((a) => a === '--studio' || a.startsWith('--studio='))) argv = [...argv, '--studio', 'coding']
   await refusalOf(argv, () =>
     runBoard(argv, {
       program: 'kanban',

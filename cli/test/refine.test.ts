@@ -8,7 +8,7 @@ import path from 'node:path'
 import { after, beforeEach, describe, it } from 'node:test'
 
 import { findCard } from '../src/lib/view/read.ts'
-import { canImplement, canRefine } from '../src/lib/view/rules.ts'
+import { canRefine } from '../src/lib/view/rules.ts'
 import { refineRunsAfter } from '../src/lib/agent/follow.ts'
 import {
   claimChanges,
@@ -172,6 +172,24 @@ describe('entering refinement', () => {
       notes: undefined,
       refineRound: 1,
     })
+  })
+
+  it('waits for a Preview confirmation before refining a flat Cloud plan', (t) => {
+    const previous = process.env.AI4KANBAN_TASK_REVIEW
+    t.after(() => {
+      if (previous === undefined) delete process.env.AI4KANBAN_TASK_REVIEW
+      else process.env.AI4KANBAN_TASK_REVIEW = previous
+    })
+    process.env.AI4KANBAN_TASK_REVIEW = JSON.stringify({
+      plan: { previews: ['api-docs', 'schema'], rule: '' }, stages: [],
+    })
+
+    writeCard({ questions: ['question: Confirm the API design and continue to the schema?\n    mode: confirm'] })
+    const request = refinementRequest({ action: 'refine', id: 7 })
+    assert.match('error' in request ? request.error : '', /waiting for the user to answer its open questions/)
+
+    writeCard()
+    assert.ok(!('error' in refinementRequest({ action: 'refine', id: 7 })))
   })
 
   it('starts the same QA session on an old question with no choices', () => {
@@ -513,7 +531,6 @@ describe('refining an existing group (#688)', () => {
     const result = closing(run('clarify', 1), before)
     assert.deepEqual(result.runs, [])
     assert.equal(result.stalled, undefined)
-    assert.equal(canImplement(findCard(7)!), false)
     assert.deepEqual([parent, child].map((file) => fs.readFileSync(file, 'utf8')), original)
   })
 
@@ -539,7 +556,6 @@ describe('refining an existing group (#688)', () => {
     assert.equal(canRefine(card), true)
     assert.equal(canRefine({ ...card, todos: { total: 2, done: 2 } }), false)
     assert.equal(canRefine({ ...card, status: 'implementing' }), false)
-    assert.equal(canRefine({ ...card, deliversIn: 'plan', todos: { total: 2, done: 2 } }), false)
     assert.equal(canRefine({ ...card, questions: [{ text: 'Choose?', options: ['A', 'B'] }] }), false)
   })
 

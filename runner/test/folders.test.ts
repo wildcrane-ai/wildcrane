@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
-import { beforeEach, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 
-import { allow, allowedProjects, keepOnly, refusal, type Where } from '../src/folders'
-import { runnerHome, useRunnerHome } from '../src/home'
+import { refusal, type Where } from '../src/folders'
+import { runnerHome } from '../src/home'
 
 const mac = (home = '/Users/lin'): Where => ({ platform: 'darwin', home, resolve: (p) => p })
 const win = (home = 'C:\\Users\\lin'): Where => ({ platform: 'win32', home, resolve: (p) => p })
@@ -44,22 +42,6 @@ describe('a folder picked as a project', () => {
 
   it('is refused when it is not there', () => {
     assert.equal(refusal('/Users/lin/gone', { ...mac(), resolve: () => null }), 'missing')
-  })
-})
-
-describe('the allow list', () => {
-  beforeEach(() => {
-    useRunnerHome()
-    fs.rmSync(runnerHome(), { recursive: true, force: true })
-  })
-
-  it('only ever loses a folder to Cloud', () => {
-    const a = fs.mkdtempSync(path.join(os.tmpdir(), 'a-'))
-    const b = fs.mkdtempSync(path.join(os.tmpdir(), 'b-'))
-    allow(a)
-    allow(b)
-    keepOnly([a, '/somewhere/else'])
-    assert.deepEqual(allowedProjects(), [fs.realpathSync(a)])
   })
 })
 

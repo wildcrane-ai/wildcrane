@@ -1,5 +1,3 @@
-// A Runner's board is approved as the web approves it (#59): Cloud decides, nothing runs here.
-
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -20,18 +18,13 @@ const realFetch = globalThis.fetch
 let home = ''
 let sent: { route: string; method: string; body: Record<string, unknown> | null }[] = []
 
-function serve(refuse?: { status: number; code: string; message: string }): void {
+function serve(): void {
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     if (!String(url).startsWith(API)) return Response.json({})
     const route = String(url).slice(API.length)
-    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null
+    const body = init?.body ? JSON.parse(String(init.body)) : null
     sent.push({ route, method: init?.method ?? 'GET', body })
     if (route === '/v1/projects/prj_1') return Response.json({ id: 'prj_1', prefix: 'WC' })
-    if (route === '/v1/tasks/WC-3' && !body) return Response.json({ id: 'task_3', key: 'WC-3', review: { revision: 4 } })
-    if (route === '/v1/tasks/WC-3/decisions') {
-      if (refuse) return Response.json({ error: { code: refuse.code, message: refuse.message } }, { status: refuse.status })
-      return Response.json({ id: 'dec_1', decision: 'approve' }, { status: 201 })
-    }
     throw new Error(`unexpected ${init?.method ?? 'GET'} ${route}`)
   }) as typeof fetch
 }
@@ -72,8 +65,8 @@ afterEach(() => {
 after(() => fs.rmSync(root, { recursive: true, force: true }))
 
 describe('card approve on a Runner board', () => {
-  it('requires an explicit reviewed revision and starts no run', async () => {
-    await assert.rejects(() => run(root, ['raw', 'card', 'approve', '3', '--board', board]), /Use akb task approve to approve the reviewed snapshot/)
+  it('refuses retired approval and starts no run', async () => {
+    await assert.rejects(() => run(root, ['raw', 'card', 'approve', '3', '--board', board]), /Preview approval has been retired/)
     assert.equal(sent.some(s => s.method === 'POST'), false)
     assert.equal(readRuns().length, 0)
   })

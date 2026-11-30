@@ -24,7 +24,7 @@ import type { AgentAction, CommandAction } from './types'
 
 /** The nouns the commands are grouped under. A flow acts on one of these, or on nothing
  *  yet — see `Flow.group`. */
-export type FlowGroup = 'card' | 'delivery' | 'triage' | 'memory'
+export type FlowGroup = 'card' | 'delivery' | 'memory'
 
 /** One option a flow takes, as its command declares it. `flags` is Commander's own
  *  notation, so `--studio <id>` takes a value and `--discard` does not. */
@@ -158,10 +158,7 @@ export const FLOWS: Flow[] = [
     command: 'review-dismissals',
     action: 'review-dismissals',
     argument: '',
-    gloss: 'learn what the user does not want from their rejection and dismissal reasons',
-    more: [
-      'Reads the reasons Cloud has not had learned, and withdraws what rested on an item since restored.',
-    ],
+    gloss: 'learn what the user does not want from their reasons for removing tasks',
   },
   // The project writer's one flow (#1268). Typed bare: it acts on the project.
   {
@@ -181,13 +178,6 @@ export const FLOWS: Flow[] = [
     argument: '',
     gloss: 'propose the work that should follow some finished cards',
     options: [{ flags: '--cards <id...>', description: 'the archived cards to reflect on' }],
-  },
-  {
-    command: 'triage-sort',
-    action: 'triage-sort',
-    argument: '<file>',
-    argumentNote: 'the claimed batch file',
-    gloss: 'decide the suggestions in a Runner batch',
   },
   { command: 'archive', group: 'card', action: 'archive', argument: '<id>', gloss: 'finish the card', internal: true },
 ]

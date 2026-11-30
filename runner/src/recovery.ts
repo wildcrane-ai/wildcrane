@@ -26,6 +26,8 @@ export interface BoardRunSpend extends Pick<JobReport, 'usage' | 'costUsd' | 'co
 }
 
 export interface Checkpoint {
+  executionTimingClaim?: string
+  executionTimings?: api.ExecutionTiming[]
   studioSnapshot?: import('../../cli/src/lib/agent/cloud-studios').StudioPin
   retryRound?: string
   syncRetries?: Partial<Record<SyncStep, { attempt: number; at: number; record?: RetryRecord }>>
@@ -38,11 +40,8 @@ export interface Checkpoint {
   flowRun?: { id: string; finished: boolean; freshSession?: boolean; card?: number; agentSession?: string; deliveryId?: string; from?: string; failure?: ExecutionFailure; retryPause?: RetryPause; resumeDiagnostic?: string | null; priorSpend?: BoardRunSpend[] }
   forkSource?: string
   reviewMarks?: ReturnType<typeof import('./chats').reviewMarks>
-  reviewedRejections?: import('./triage').Laid
-  boardContinuation?: { report: JobReport; facts: string; prompt: string; validation?: boolean; sessionTotal?: number | null }
-  approvalRequested?: boolean
-  approvalCancelled?: boolean
-  replyApprovalTargets?: import('./reply-approval').ReplyApprovalTarget[]
+  reviewedRejections?: import('./rejections').Laid
+  boardContinuation?: { report: JobReport; facts: string; prompt: string; validation?: boolean; sessionTotal?: number | null; freshSession?: boolean }
   replyInitializing?: boolean
   replyReviewRevision?: number
   replyContext?: ReplyContext
@@ -74,14 +73,21 @@ export interface Checkpoint {
   completed?: { outcome: 'done' | 'failed'; reason?: string; report: JobReport }
 }
 
-export const retryFileOf = (id: string) => path.join(runnerHome(), 'checkpoints', `${encodeURIComponent(id)}.retry`)
+const checkpointDir = () => path.join(runnerHome(), 'checkpoints')
 
-const fileOf = (id: string) => path.join(runnerHome(), 'checkpoints', `${encodeURIComponent(id)}.json`)
+export const retryFileOf = (id: string) => path.join(checkpointDir(), `${encodeURIComponent(id)}.retry`)
+
+const fileOf = (id: string) => path.join(checkpointDir(), `${encodeURIComponent(id)}.json`)
+
+function readCheckpointFile(file: string) {
+  const held = JSON.parse(fs.readFileSync(file, 'utf8')) as Checkpoint & { syncRetry?: { step: SyncStep; attempt: number; at: number } }
+  if (!held || !Array.isArray(held.pending) || !held.pending.every((id) => typeof id === 'string')) throw new Error('进度格式错误')
+  return held
+}
 
 export function readCheckpoint(id: string): Checkpoint | null {
   try {
-    const held = JSON.parse(fs.readFileSync(fileOf(id), 'utf8')) as Checkpoint & { syncRetry?: { step: SyncStep; attempt: number; at: number } }
-    if (!held || !Array.isArray(held.pending) || !held.pending.every((id) => typeof id === 'string')) throw new Error('进度格式错误')
+    const held = readCheckpointFile(fileOf(id))
     const pending = held.syncRetry
     if (pending && Number.isSafeInteger(pending.attempt) && pending.attempt >= 1 && Number.isFinite(pending.at)) {
       held.syncRetries ??= {}
@@ -114,8 +120,28 @@ export function saveCheckpoint(id: string, checkpoint: Checkpoint): void {
   fs.renameSync(`${file}.tmp`, file)
 }
 
-export function clearCheckpoint(id: string): void {
+export function reviewCheckpoints(): { id: string; marks: NonNullable<Checkpoint['reviewMarks']> }[] {
+  const dir = checkpointDir()
+  let files: string[]
+  try {
+    files = fs.readdirSync(dir)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw e
+  }
+  return files.filter(file => file.endsWith('.json')).flatMap(file => {
+    try {
+      const marks = readCheckpointFile(path.join(dir, file)).reviewMarks
+      return marks ? [{ id: decodeURIComponent(path.basename(file, '.json')), marks }] : []
+    } catch {
+      return []
+    }
+  })
+}
+
+export function clearCheckpoint(id: string, { keepReviewMarks = false } = {}): void {
   const checkpoint = readCheckpoint(id)
+  if (keepReviewMarks && checkpoint?.reviewMarks) return
   fs.rmSync(fileOf(id), { force: true })
   if (checkpoint) fs.rmSync(retryFileOf(checkpoint.retryRound ?? id), { force: true })
 }
@@ -236,7 +262,7 @@ export async function recoverInterruptedJob(machine: string, job: Job, checkpoin
     const prepared = await api.finishJob(machine, job.id, 'update_prepare', '', report)
     if (!valid() || !prepared.ok) return
     if (prepared.value.finished) {
-      clearCheckpoint(job.id)
+      clearCheckpoint(job.id, { keepReviewMarks: true })
       return prepared.value
     }
     if (!prepared.value.prepared) return
@@ -246,7 +272,7 @@ export async function recoverInterruptedJob(machine: string, job: Job, checkpoin
     saveCheckpoint(job.id, checkpoint)
     const resumed = await api.finishJob(machine, job.id, 'update_resume', '', report && { ...report, session: undefined })
     if (!valid() || !resumed.ok) return
-    if (resumed.value.finished) clearCheckpoint(job.id)
+    if (resumed.value.finished) clearCheckpoint(job.id, { keepReviewMarks: true })
     return resumed.value
   }
   // A failed renewal can still allow Cloud to settle a lapsed claim with proof of exit.

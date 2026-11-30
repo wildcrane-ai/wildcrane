@@ -1,10 +1,12 @@
 import { parseFrontmatter } from '../frontmatter.ts'
+import { maskPreviewLines, scanCardLines } from './card-lines.ts'
 
 // What a delivery is approved to build. Everything else on the card — `## Todo` and its
 // ticks, status, questions, the notes a delivery leaves as it works — sits
 // outside, so a delivery writing to its own card is never a change to its requirements.
 const APPROVED = [
   /^##\s+Worth noting\s*$/i,
+  /^##\s+Done when\s*$/i,
   /^##\s+Scope\s*$/i,
   /^##\s+Scope out\s*$/i,
   // `skill` is the word a spec section carries now; `agent` is the word it carried before
@@ -24,14 +26,18 @@ export function approvedCardRequirements(text: string): string {
   const sections: string[] = []
   let keeping = false
   let started = false
-  for (const line of body.split('\n')) {
-    if (/^##(?!#)\s/.test(line)) {
+  const lines = body.split('\n')
+  const { visible } = scanCardLines(lines)
+  maskPreviewLines(body, visible)
+  for (const [index, line] of lines.entries()) {
+    const heading = visible[index]!
+    if (/^ {0,3}##\s/.test(heading)) {
       started = true
-      keeping = isApproved(line)
+      keeping = isApproved(heading.trim().replace(/\s*#+$/, ''))
       if (keeping) sections.push('', line)
       continue
     }
-    if (line.trim() === '<!-- agent -->') continue
+    if (/^\s*<!--\s*agent\s*-->\s*$/.test(heading)) continue
     if (!started) opening.push(line)
     else if (keeping) sections.push(line)
   }

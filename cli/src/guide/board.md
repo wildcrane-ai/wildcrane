@@ -14,12 +14,6 @@ docs/kanban/
 ├── rules/          `config.md` — project defaults; `studios/<studio>/config.md` — Studio configuration
 │                   `<agent>.md` — project background-task instructions, set with
 │                   `akb studio instructions`
-├── triage/         items waiting to be sorted, one file each — not cards. Only
-│   │               Cloud's sort or Refine idea on the web's Triage page turns one
-│   │               into a card; `akb triage check <source-id>` finds an existing one
-│   ├── archived/   items a card was made of
-│   ├── dismissed/  items ignored, with the reason
-│   └── files/      dropped-in files
 └── modules.md      one line per module — `akb guide module-map` writes it
 ```
 

@@ -21,6 +21,39 @@ import { ACP_AGENT, cloud, runner, clearRunner, planned, MACHINE, fakeAkb, fakeR
 
 describe('the Runner', () => {
 
+  it('reports a silent task reply at process start and settles the same timing before finishing', async () => {
+    const { script, release } = gatedScript('', 'console.log("complete")')
+    const timings: api.ExecutionTiming[] = []
+    const claim = new Date().toISOString()
+    const job = cloud.dispatch({ id: 'timed-reply', task: 'task_1', number: 1, project: 'prj_1',
+      chat: { message: 'm1', body: 'One request' } })
+    start('', { plan: fakeRuntime(script), api: { ...api,
+      claimJob: async (...args) => {
+        const result = await api.claimJob(...args)
+        if (result.ok && result.value.claimed) result.value.job.claim = claim
+        return result
+      },
+      renewJob: async (...args) => {
+        const progress = args[2]
+        if (progress && 'executionTimings' in progress) {
+          assert.equal(progress.claim, claim)
+          assert.equal(job.state, 'claimed')
+          timings.push(...progress.executionTimings)
+        }
+        return api.renewJob(...args)
+      },
+    } })
+    await until(() => timings.length === 1)
+    assert.equal(timings[0]?.endedAt, undefined)
+    release()
+    await until(() => job.state === 'finished')
+    assert.equal(job.outcome, 'done', job.reason)
+    assert.equal(timings.length, 2)
+    assert.equal(timings[1]?.id, timings[0]?.id)
+    assert.equal(timings[1]?.startedAt, timings[0]?.startedAt)
+    assert.ok(timings[1]!.endedAt! >= timings[0]!.startedAt)
+  })
+
   it('does not reread the queue in a loop when a waiting job is refused', async () => {
     const stale = cloud.dispatch({ id: 'stale-authorization' })
     let refused = 0
@@ -804,14 +837,19 @@ process.stdin.on('data', () => { if (read) return; read = true;
     const job = cloud.dispatch({ id: 'j1' })
     const pidFile = path.join(runnerHome(), 'lease-child.pid')
     let renewals = 0
+    let finishes = 0
     let release!: (value: Awaited<ReturnType<typeof api.renewJob>>) => void
     const pending = new Promise<Awaited<ReturnType<typeof api.renewJob>>>((resolve) => { release = resolve })
     start(`require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 20)`, {
       leaseMs: 300,
-      api: { ...api, renewJob: async () => { renewals++; return pending } },
+      api: { ...api,
+        renewJob: async () => { renewals++; return pending },
+        finishJob: async (...args) => { finishes++; return api.finishJob(...args) },
+      },
     })
     try {
-      await until(() => fs.existsSync(pidFile))
+      await until(() => fs.existsSync(pidFile) && renewals > 0)
+      job.leaseLost = true
       const pid = Number(fs.readFileSync(pidFile, 'utf8'))
       await until(() => {
         try { process.kill(pid, 0); return false } catch { return true }
@@ -819,7 +857,7 @@ process.stdin.on('data', () => { if (read) return; read = true;
       assert.equal(renewals, 1)
       release({ ok: true, value: { renewed: true } })
       await new Promise((resolve) => setTimeout(resolve, 100))
-      assert.equal(job.state, 'claimed', '迟到的续租不得恢复已失效执行或回写结果')
+      assert.equal(finishes, 0, '迟到的续租不得恢复已失效执行或回写结果')
       assert.equal(renewals, 1)
     } finally {
       release({ ok: true, value: { renewed: false } })

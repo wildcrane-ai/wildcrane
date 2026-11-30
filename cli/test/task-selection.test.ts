@@ -21,8 +21,8 @@ let root: string
 let a: string
 let b: string
 let empty: string
-let calls: { url: URL; method: string; body: any }[]
-let serve: (url: URL) => Response
+let calls: { url: URL; method: string; body: any; headers: Headers }[]
+let serve: (url: URL) => Response | Promise<Response>
 let socket: net.Server | undefined
 const card = '---\ntitle: Current\npriority: med\nstatus: todo\nquestions: []\n---\n\nCard body.\n'
 
@@ -66,7 +66,7 @@ beforeEach(() => {
   }
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input))
-    calls.push({ url, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null })
+    calls.push({ url, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null, headers: new Headers(init?.headers) })
     return serve(url)
   }) as typeof fetch
 })
@@ -167,7 +167,7 @@ it('selects directories and board ownership from shared options without touching
 
 it('resolves numeric references for every task entry point, including chat follow', async () => {
   for (const args of [
-    ['show', '12'], ['approve', '12', '--revision', '1'], ['update-questions', '12', '--clear'],
+    ['show', '12'], ['update-questions', '12', '--clear'],
     ['chat', '12', 'Hello'], ['chat', '12'], ['chat', '12', '--stop'], ['chat', '12', '--follow'],
     ['remove', '12', 'Done'], ['resume', '12'], ['stop', '12'], ['comment', '12', 'Note'],
   ]) {
@@ -242,8 +242,8 @@ it('edits only the current Runner task locally, using the selected board and tas
 
   for (const [ref, args] of [
     ['task_a', ['--append', 'New?', '--option', 'One', '--recommended-option', 'Two', '--agent', 'new-agent',
-      '--drop', '2', '--update', '2', 'Rewritten?', '--option', 'A', '--option', 'B']],
-    ['A-12', ['--append', 'Temporary?', '--option', 'A', '--option', 'B', '--drop', '3']],
+      '--drop', '2', '--update', '2', 'Rewritten?', '--mode', 'confirm']],
+    ['A-12', ['--append', 'Temporary?', '--mode', 'confirm', '--drop', '3']],
     ['12', ['--append', 'Temporary?', '--option', 'A', '--option', 'B', '--drop', '3']],
   ] as const) {
     const out = await run(['task', 'update-questions', ref, ...args])
@@ -258,7 +258,7 @@ it('edits only the current Runner task locally, using the selected board and tas
   assert.match(saved, /Local answer already saved\./)
   assert.deepEqual(parseFrontmatter(saved).meta?.questions, [
     { text: 'Plain?' },
-    { text: 'Rewritten?', options: ['A', 'B'], mode: 'single', recommend: [], agent: 'new-agent' },
+    { text: 'Rewritten?', mode: 'confirm', agent: 'new-agent' },
   ])
   assert.notEqual((await run(['task', 'update-questions', 'task_a', '--clear', '--drop', '1'])).code, 0)
   assert.equal(fs.readFileSync(file, 'utf8'), saved)
@@ -281,7 +281,7 @@ it('edits only the current Runner task locally, using the selected board and tas
   assert.equal(fs.readFileSync(path.join(board, 'todo', '13-other.md'), 'utf8'), card)
 })
 
-it('refuses offline edits before backfilling cards, renaming, indexing, or adding to the inbox', async () => {
+it('refuses offline edits before backfilling cards, renaming, indexing,', async () => {
   const board = localBoard()
   const before = boardSnapshot(board)
   for (const argv of [
@@ -289,7 +289,6 @@ it('refuses offline edits before backfilling cards, renaming, indexing, or addin
     ['raw', 'update', '12', '--title', 'Changed'],
     ['raw', 'update-questions', '12', '--clear'],
     ['raw', 'reject', '12', '--discard'],
-    ['triage', 'add', '--title', 'Suggestion', '--text', 'Add this.'],
   ]) await runnerRefusal([...argv, '--board', board], 'runner-offline')
   assert.deepEqual(boardSnapshot(board), before)
   assert.equal(fs.existsSync(projectStateDir(board)), false)
@@ -380,8 +379,6 @@ it('checks the selected Runner board and accepts legacy grants and project recor
   fs.symlinkSync(board, alias, process.platform === 'win32' ? 'junction' : 'dir')
   assert.equal((await run(['task', 'update', '12', '--title', 'Alias', '--board', alias, '--dir', b])).code, 0)
   assert.match(fs.readFileSync(path.join(board, 'todo', '12-card.md'), 'utf8'), /title: Alias/)
-  assert.equal((await run(['triage', 'add', '--title', 'Suggestion', '--text', 'Add this.', '--board', alias])).code, 0)
-  assert.ok(boardSnapshot(board).some(([file]) => file?.startsWith('triage/')))
 
   const standalone = localBoard(path.join(a, 'docs', 'kanban'))
   calls = []
@@ -390,7 +387,7 @@ it('checks the selected Runner board and accepts legacy grants and project recor
   assert.deepEqual(calls, [])
 })
 
-it('uses the Runner discussion board for goal drafts and preserves the direct triage job routes', async () => {
+it('uses the Runner discussion board for goal drafts', async () => {
   const board = localBoard(undefined, card.replace('priority: med', 'studio: coding\npriority: med'))
   process.env.AI4KANBAN_BOARD = board
   const file = path.join(root, 'goals.json')
@@ -414,17 +411,6 @@ it('uses the Runner discussion board for goal drafts and preserves the direct tr
 
   process.env.AI4KANBAN_TASK = 'task_a'
   process.env.AI4KANBAN_EXECUTION = execution
-  const normal = serve
-  serve = url => url.pathname.endsWith('/triage') ? Response.json({ file: 'triage/1-suggestion.md' }) : normal(url)
-  for (const [args, action] of [
-    [['triage', 'add', '--title', 'Follow-up', '--text', 'Body', '--source', '#12', '--studio', 'coding', '--decision', 'review'], 'add'],
-    [['triage', 'decide', 'source', '--decision', 'skip', '--reason', 'Handled'], 'decide'],
-  ] as const) {
-    const out = await run([...args])
-    assert.equal(out.code, 0, out.stderr || out.stdout)
-    assert.match(calls.at(-1)!.url.pathname, /^\/v1\/runner\/jobs\/[^/]+\/triage$/)
-    assert.equal(calls.at(-1)!.body.action, action)
-  }
   assert.equal(calls.filter(({ url }) => url.pathname === '/v1/runner/folders').length, 0)
   boundRunner()
   await online()
@@ -444,6 +430,8 @@ it('validates the entire question batch before a write and reports a stale Cloud
     ['--append', 'New?', ...Array.from({ length: 21 }, (_, i) => ['--option', String(i)]).flat()],
     ['--append', 'New?', '--option', 'A', '--option', 'A'],
     ['--append', 'New?', '--mode', 'multi', '--recommended-option', 'A', '--recommended-option', 'B'],
+    ['--append', 'New?', '--mode', 'multi', '--option', 'A'],
+    ['--append', 'New?', '--mode', 'confirm', '--recommended-option', 'A'],
     ['--append', 'New?', '--option', 'A', '--option', 'B', '--agent', 'Invalid Name'],
     ['--clear', '--option', 'A'],
   ]) assert.notEqual((await run([...edit, ...args])).code, 0)
@@ -453,7 +441,7 @@ it('validates the entire question batch before a write and reports a stale Cloud
   serve = url => url.pathname.endsWith('/questions')
     ? Response.json({ error: { code: 'version_conflict', message: 'The card changed.' } }, { status: 409 })
     : normal(url)
-  const out = await run([...edit, '--append', 'New?', '--option', 'A', '--option', 'B', '--drop', '1'])
+  const out = await run([...edit, '--append', 'New?', '--mode', 'confirm', '--update', '1', 'Continue?', '--mode', 'confirm', '--drop', '1'])
   assert.notEqual(out.code, 0)
   assert.equal(out.value.error?.code, 'version_conflict')
   assert.deepEqual(calls.map(call => [call.method, call.url.pathname]), [
@@ -461,7 +449,7 @@ it('validates the entire question batch before a write and reports a stale Cloud
   ])
   assert.deepEqual(calls.at(-1)!.body, {
     base_version: 1,
-    ops: [{ append: { text: 'New?', options: ['A', 'B'], recommend: [], mode: 'single' } }, { drop: [1] }],
+    ops: [{ append: { text: 'New?', mode: 'confirm' } }, { update: 1, question: { text: 'Continue?', mode: 'confirm' } }, { drop: [1] }],
   })
 })
 
@@ -506,35 +494,58 @@ it('removes only the current task locally and sends any other removal to Cloud',
   assert.match(fs.readFileSync(path.join(current, 'todo', '13-blocked.md'), 'utf8'), /blocked_by: \[12\]/)
   assert.equal((await run(['task', 'remove', '12', 'Keep why', '--discard'])).value.remove_status, 'pending_sync')
   assert.equal(JSON.parse(fs.readFileSync(receipt, 'utf8')).reason, 'Superseded')
+
+  // Verify status check runs outside board-sync.lock and respects concurrent receipt updates.
+  const { taskRemove } = await import('../src/commands/task')
+  fs.writeFileSync(receipt, JSON.stringify({ status: 'rejected', reason: 'Old', discard: true, code: 'conflict', message: 'Old error' }) + '\n')
+  let checkStarted!: () => void
+  let releaseCheck!: () => void
+  const started = new Promise<void>(r => { checkStarted = r })
+  const gate = new Promise<void>(r => { releaseCheck = r })
+  const prevServe = serve
+  serve = async url => {
+    if (url.pathname === '/v1/tasks/task_a') {
+      checkStarted()
+      await gate
+      return Response.json({ id: 'task_a', key: 'A-12', title: 'Current', status: 'running', studio: null })
+    }
+    return prevServe(url)
+  }
+  const removing = taskRemove('12', 'New reason', { board: current })
+  await started
+  const unlock = tryLock(path.join(projectStateDir(current), 'board-sync.lock'))
+  assert.ok(unlock, 'board-sync.lock should not be held during taskRemove Cloud status check')
+  fs.writeFileSync(receipt, JSON.stringify({ status: 'pending', reason: 'Concurrent reason', discard: true }) + '\n')
+  unlock()
+  releaseCheck()
+  const removed = await removing
+  assert.equal(removed.remove_status, 'pending_sync')
+  assert.equal(JSON.parse(fs.readFileSync(receipt, 'utf8')).reason, 'Concurrent reason')
 })
 
-it('resolves numeric approvals before handing them to the reply approval bridge', async () => {
-  process.env.AI4KANBAN_REPLY_APPROVAL = JSON.stringify({ url: 'http://127.0.0.1:12345/', token: 'a'.repeat(64) })
-  const normal = serve
-  serve = (url) => url.pathname === '/'
-    ? Response.json({ ok: true, value: { id: 'approval', status: 'pending', task: 'B-12' } })
-    : normal(url)
-  const out = await run(['task', 'approve', '12', '--stage', 'script', '--dir', '../b'])
-  assert.equal(out.code, 0)
-  assert.equal(out.value.pending, true)
-  assert.deepEqual(calls.at(-1)!.body, { task: 'B-12', stage: 'script' })
+it('rejects retired Preview approval commands without writing to Cloud', async () => {
+  for (const args of [
+    ['task', 'approve', '12'],
+    ['task', 'review', '12', '--request-approval', 'Confirm?', '--preview', 'saved'],
+    ['task', 'review', '12', '--stage', 'saved', '--status', 'done'],
+    ['goal', 'new', '--review', 'Saved'],
+  ]) {
+    assert.notEqual((await run(args)).code, 0, args.join(' '))
+  }
+  assert.equal(calls.length, 0)
 })
 
-it('uses one review snapshot for a conditional merge and reads again only after Preview synchronization', async () => {
+it('uses one review snapshot for a conditional Preview merge', async () => {
   process.env.AI4KANBAN_TASK = 'task_b'
   const saved = { id: 'saved', title: { en: 'Saved', zh: '已保存' }, instructions: 'Keep it.' }
   const incoming = { id: 'new', title: { en: 'New', zh: '新增' }, instructions: 'Add it.' }
   const definitions = path.join(root, 'definitions.json')
   fs.writeFileSync(definitions, JSON.stringify([incoming]))
-  let revision = 4
+  const revision = 4
   const plan = { rule: 'Ask before delivery.', previews: ['saved'] }
   const review = () => ({ revision, plan, stages: [], preview_definitions: [saved] })
   let conflict = false
   serve = url => {
-    if (url.pathname === '/') {
-      revision++
-      return Response.json({ ok: true })
-    }
     if (url.pathname.endsWith('/review') && conflict) {
       return Response.json({ error: { code: 'review_outdated', message: 'Review changed.' } }, { status: 409 })
     }
@@ -546,27 +557,19 @@ it('uses one review snapshot for a conditional merge and reads again only after 
   assert.equal(added.value.review.revision, undefined)
   assert.deepEqual(calls.map(c => c.method), ['GET', 'POST'])
   assert.deepEqual(calls.at(-1)!.body, {
-    operation: 'plan', review_revision: 4, review_plan: { rule: plan.rule, previews: ['saved', 'new'] }, preview_definitions: [saved, incoming],
+    operation: 'plan', review_revision: 4, review_plan: { rule: '', previews: ['saved', 'new'] }, preview_definitions: [saved, incoming],
   })
-
-  process.env.AI4KANBAN_REVIEW_SYNC = JSON.stringify({ url: 'http://127.0.0.1:12345/', token: 'a'.repeat(64) })
-  calls = []
-  const submitted = await runReview(['--request-approval', 'Approve this?', '--preview', 'saved'])
-  assert.equal(submitted.code, 0, submitted.stderr)
-  assert.deepEqual(calls.map(c => c.url.pathname), ['/v1/tasks/B-12', '/', '/v1/tasks/B-12', '/v1/tasks/B-12/review'])
-  assert.deepEqual(calls[1]!.body, { task: 'task_b' })
-  assert.deepEqual(calls[3]!.body, { operation: 'request_approval', question: 'Approve this?', preview: 'saved', review_revision: 5 })
 
   conflict = true
   calls = []
-  const failed = await runReview(['--stage', 'saved', '--status', 'done'])
+  const failed = await runReview(['--previews', 'saved'])
   assert.equal(failed.value.error.code, 'review_outdated')
   assert.match(failed.value.error.message, /Read the task and retry/)
   assert.deepEqual(calls.map(c => c.method), ['GET', 'POST'])
-  assert.deepEqual(calls[1]!.body, { operation: 'status', stage: 'saved', status: 'done', review_revision: 5 })
+  assert.deepEqual(calls[1]!.body, { operation: 'plan', review_plan: { rule: '', previews: ['saved'] }, review_revision: 4 })
 })
 
-it('projects every Agent Task receipt and keeps the standalone approval input explicit', async () => {
+it('projects every Agent Task receipt and retains historical approval data', async () => {
   const normal = serve
   const snapshot = { evidence: { assets: { 'draft.txt': { version: 55 } } } }
   const review = { revision: 21, plan: { rule: 'Ask for approval.', previews: ['copy'] },
@@ -584,12 +587,7 @@ it('projects every Agent Task receipt and keeps the standalone approval input ex
     }
     return Response.json(operation === 'tasks' && calls.at(-1)?.method === 'GET' ? { data: [task], next: null } : task)
   }
-  const denied = await run(['task', 'approve', 'B-12'])
-  assert.match(denied.value.error.message, /--revision/)
-  assert.equal(calls.length, 0)
   assert.equal((await run(['task', 'review', 'B-12'])).value.review.revision, 21)
-  assert.equal((await run(['task', 'approve', 'B-12', '--stage', 'approval-19', '--revision', '20'])).code, 0)
-  assert.deepEqual(calls.at(-1)!.body, { decision: 'approve', stage: 'approval-19', review_revision: 20 })
 
   process.env.AI4KANBAN_TASK = 'task_b'
   for (const args of [
@@ -740,40 +738,20 @@ it('does not create without a studio or resend on refusal or a lost creation rec
   }
 })
 
-it('passes --review, --review-file, and --preview-definitions-file on request creation and rejects invalid combinations', async () => {
-  const reviewFile = path.join(a, 'review.json')
+it('sends selected Previews and definitions when creating a Cloud task', async () => {
   const defsFile = path.join(a, 'defs.json')
-  const plan = [{ id: 'ui-design', after: [], previews: ['ui-design'] }]
   const defs = [{ id: 'accessibility-report', title: { en: 'Accessibility report', zh: '无障碍检查报告' }, instructions: 'Check contrast.' }]
-  fs.writeFileSync(reviewFile, JSON.stringify(plan))
   fs.writeFileSync(defsFile, JSON.stringify(defs))
-
-  calls = []
-  serve = () => Response.json({ id: 'task_new', key: 'B-14', title: 'Review task', status: 'queued' })
-  let out = await run(['task', 'create', 'Review task', '--studio', 'coding', '--review', 'UI design -> Accessibility report', '--preview-definitions-file', defsFile], true, a)
+  serve = () => Response.json({ id: 'task_new', key: 'B-14', title: 'Preview task', status: 'queued' })
+  const out = await run(['task', 'create', 'Preview task', '--studio', 'coding', '--previews', 'ui-design,accessibility-report', '--preview-definitions-file', defsFile], true, a)
   assert.equal(out.code, 0)
   assert.deepEqual(calls[0]!.body, {
-    title: 'Review task', request: 'Review task', project: 'prj_a', studio: 'wf_builtin_coding',
-    source: 'api', run: true, review_flow: 'UI design -> Accessibility report', preview_definitions: defs,
+    title: 'Preview task', request: 'Preview task', project: 'prj_a', studio: 'wf_builtin_coding',
+    source: 'api', run: true, review_plan: { rule: '', previews: ['ui-design', 'accessibility-report'] }, preview_definitions: defs,
   })
-
-  calls = []
-  out = await run(['task', 'create', 'File plan', '--studio', 'coding', '--review-file', reviewFile], true, a)
-  assert.equal(out.code, 0)
-  assert.deepEqual(calls[0]!.body, {
-    title: 'File plan', request: 'File plan', project: 'prj_a', studio: 'wf_builtin_coding',
-    source: 'api', run: true, review_plan: plan,
-  })
-
-  for (const args of [
-    ['task', 'create', 'Both', '--studio', 'coding', '--review', 'UI design', '--review-file', reviewFile],
-    ['task', 'create', '--title', 'Local', '--review', 'UI design'],
-    ['task', 'create', '--title', 'Local', '--review-file', reviewFile],
-    ['task', 'create', '--title', 'Local', '--preview-definitions-file', defsFile],
-  ]) {
+  for (const flag of ['--review', '--review-file']) {
     calls = []
-    const bad = await run(args, true, a)
-    assert.equal(bad.code, 1, args.join(' '))
+    assert.notEqual((await run(['task', 'create', 'Old task', '--studio', 'coding', flag, defsFile], true, a)).code, 0)
     assert.equal(calls.length, 0)
   }
 })
@@ -830,7 +808,7 @@ it('resumes with a runtime ID or a name from the operation options', async () =>
 it('uses the same Cloud error and reason for terminal and JSON, and requires mutation receipts', async () => {
   const commands = [
     ['archive', 'B-12'], ['remove', 'B-12'], ['restore', 'B-12'], ['resume', 'B-12'], ['resume', 'B-12', '--runtime', 'rt_kimi'], ['stop', 'B-12'],
-    ['approve', 'B-12', '--revision', '0'], ['chat', 'B-12', 'Hello'], ['comment', 'B-12', 'Hello'],
+    ['chat', 'B-12', 'Hello'], ['comment', 'B-12', 'Hello'],
   ]
   for (const args of commands) {
     serve = () => Response.json({})
@@ -960,4 +938,45 @@ it('shows the readable card, current review, approved pins and chat together', a
   const otherTerminal = await run(otherArgs, false)
   assert.equal(otherTerminal.code, 0, otherTerminal.stderr)
   assert.doesNotMatch(otherTerminal.stdout, /^Asset folder:/m)
+})
+
+it('submits follow-ups from the current task or an archived Reflect source using a stable receipt', async () => {
+  const board = localBoard()
+  process.env.AI4KANBAN_BOARD = board
+  const regular = serve
+  serve = url => {
+    if (url.pathname === '/v1/tasks/task_active') return Response.json({ id: 'task_active', key: 'A-12', project: 'prj_a', status: 'running' })
+    if (url.pathname === '/v1/tasks/A-8') return Response.json({ id: 'task_archived', key: 'A-8', project: 'prj_a', status: 'done' })
+    if (url.pathname === '/v1/tasks') return Response.json({ id: 'task_new', key: 'A-30', project: 'prj_a', title: 'Fix a regression', status: 'queued' }, { status: 201 })
+    return regular(url)
+  }
+  const args = (number: number) => ['task', 'create', '--source', `#${number}`, '--slug', 'fix-regression', 'Fix a regression\n\nEvidence and acceptance.']
+  assert.notEqual((await run(args(12))).code, 0)
+  process.env.AI4KANBAN_TASK = 'task_active'
+  process.env.AI4KANBAN_EXECUTION = JSON.stringify({ ...JSON.parse(execution), card: 12 })
+  assert.equal((await run(args(12))).value.id, 'task_new')
+  assert.equal((await run(args(12))).value.id, 'task_new')
+  delete process.env.AI4KANBAN_TASK
+  process.env.AI4KANBAN_EXECUTION = execution
+  assert.equal((await run(args(8))).value.id, 'task_new')
+  const posted = calls.filter(call => call.method === 'POST')
+  assert.deepEqual(posted.map(call => call.body.source_context), [
+    { agent: 'proposer', task: 'task_active' },
+    { agent: 'proposer', task: 'task_active' },
+    { agent: 'proposer', task: 'task_archived' },
+  ])
+  assert.deepEqual(posted[0]!.body, {
+    title: 'Fix a regression', request: 'Fix a regression\n\nEvidence and acceptance.',
+    source: 'api', source_context: { agent: 'proposer', task: 'task_active' }, run: true,
+  })
+  assert.equal(posted[2]!.headers.get('x-wildcrane-execution'), execution)
+  assert.ok(posted[0]!.headers.get('idempotency-key'))
+  assert.equal(posted[0]!.headers.get('idempotency-key'), posted[1]!.headers.get('idempotency-key'))
+  assert.notEqual(posted[0]!.headers.get('idempotency-key'), posted[2]!.headers.get('idempotency-key'))
+})
+
+it('rejects the retired entry points before accessing Cloud', async () => {
+  assert.notEqual((await run(['triage', 'check', 'old'])).code, 0)
+  assert.notEqual((await run(['task', 'create', '--title', 'Old', '--triage', 'old'])).code, 0)
+  assert.deepEqual(calls, [])
 })

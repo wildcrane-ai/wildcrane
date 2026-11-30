@@ -9,13 +9,17 @@ export interface CardQuestion {
   position: number
 }
 
-/** On review when it waits on the user: `planned`, `implementing`, or an open question; the first
- *  open one with options is what the review asks, as `runner/src/flow.ts` does. Null when a
- *  refine comes first. */
-export function reviewOf(meta: Meta): true | CardQuestion | null {
-  const questions = meta.questions ?? []
+/** The first open question with a review control. */
+export function reviewQuestion(questions: Meta['questions']): CardQuestion | null {
   for (const [i, q] of questions.entries()) {
+    if (q.mode === 'confirm') return { question: q.text, options: [], position: i + 1 }
     if (q.options?.length) return { question: q.text, options: q.options.slice(0, 8), position: i + 1 }
   }
-  return questions.length || meta.status === 'planned' || meta.status === 'implementing' ? true : null
+  return null
+}
+
+export function reviewOf(meta: Meta): true | CardQuestion | null {
+  const questions = meta.questions ?? []
+  return reviewQuestion(questions)
+    ?? (questions.length || meta.status === 'planned' || meta.status === 'implementing' ? true : null)
 }

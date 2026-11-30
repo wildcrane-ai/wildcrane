@@ -119,27 +119,17 @@ it('uses the Studio instructions for adopted Preview IDs while keeping other tas
   assert.match(prompt, /<Preview id="custom">\nTask instructions\.\nAllowed Preview Components: Set\./)
 })
 
-it('appends Previews to flat, legacy, and empty plans without dropping existing stages or definitions', () => {
+it('adds Previews to a current selection from any saved plan', () => {
   assert.deepEqual(
     addPreviewsToPlan({ rule: 'Ask before landing.', previews: ['ui-design'] }, ['api-docs', 'ui-design']),
-    { rule: 'Ask before landing.', previews: ['ui-design', 'api-docs'] },
+    { rule: '', previews: ['ui-design', 'api-docs'] },
   )
-  assert.deepEqual(
-    addPreviewsToPlan(null, ['api-docs']),
-    [{ id: 'api-docs', after: [], previews: ['api-docs'] }, { id: 'delivery-handoff', after: ['api-docs'], previews: [] }],
-  )
+  assert.deepEqual(addPreviewsToPlan(null, ['api-docs']), { rule: '', previews: ['api-docs'] })
   const legacy = parseReviewPlan([
     { id: 'api-docs', after: [], previews: ['api-docs'] },
     { id: 'delivery-handoff', after: ['api-docs'], previews: [] },
-  ])!
-  assert.deepEqual(
-    addPreviewsToPlan(legacy, ['api-docs', 'schema']),
-    [
-      { id: 'api-docs', after: [], previews: ['api-docs'] },
-      { id: 'schema', after: [], previews: ['schema'] },
-      { id: 'delivery-handoff', after: ['api-docs', 'schema'], previews: [] },
-    ],
-  )
+  ])
+  assert.deepEqual(addPreviewsToPlan(legacy, ['api-docs', 'schema']), { rule: '', previews: ['api-docs', 'schema'] })
   const existing: PreviewDefinition[] = [
     { id: 'a', title: { en: 'A', zh: '甲' }, instructions: 'Keep A.' },
     { id: 'b', title: { en: 'B', zh: '乙' }, instructions: 'Old B.' },
@@ -189,7 +179,7 @@ it('keeps flat review rules visible in Card Chat while background work waits for
   ].join('\n'))
   assert.equal(compactReview({
     plan: { previews: [], rule: '' }, stages: [],
-  }), 'Review · flat plan\nSelected Previews: none\nReview rule: No extra approval.')
+  }), 'Review · flat plan\nSelected Previews: none')
   const summary = compactReview(review)
   const { sent } = contextUpdate(undefined, [reviewBlock(summary, reviewFingerprint(review))])
   assert.deepEqual(contextUpdate(sent, [reviewBlock(summary, reviewFingerprint(review), sent)]).parts, [])
@@ -199,17 +189,32 @@ it('keeps flat review rules visible in Card Chat while background work waits for
   assert.equal(reviewAllows(reviewAuthorization(review), 'implement'), false)
 })
 
-it('only gives Preview approval instructions before implementation', () => {
-  const review = { plan: { previews: ['api-docs'], rule: 'Approve the API before execution.' }, stages: [] }
+it('guides Preview selection and open questions before execution', () => {
+  const undecided: TaskReview = { revision: 0, plan: null, stages: [] }
+  const review: TaskReview = {
+    ...undecided,
+    plan: { previews: ['api-docs', 'schema'], rule: 'Use --request-approval before drafting the schema.' },
+  }
   for (const boundary of [
-    (phase: string) => taskReviewBoundary(review, undefined, { phase }),
-    (phase: string) => reviewBoundary(review, undefined, [], { phase }),
+    (task: TaskReview, phase: string) => taskReviewBoundary(task, undefined, { phase }),
+    (task: TaskReview, phase: string) => reviewBoundary(task, undefined, [], { phase }),
   ]) {
-    assert.match(boundary('refine'), /--request-approval <question> --preview <id>/)
+    const planning = boundary(undecided, 'refine')
+    assert.match(planning, /Planning only.*--previews \(use "" when none is needed\)/)
+    assert.doesNotMatch(planning, /--request-approval|Review rule:|Only stage approval/)
+
+    const refine = boundary(review, 'refine')
+    assert.match(refine, /Selected Previews: api-docs, schema/)
+    assert.match(refine, /Prepare the selected Previews for review/)
+    assert.match(refine, /akb guide update-questions for material decisions or when a later Preview depends on confirming an earlier one/)
+    assert.match(refine, /Never ask just to confirm starting execution/)
+    assert.doesNotMatch(refine, /--request-approval|Review rule:/)
+
     for (const phase of ['implement', 'land']) {
-      const prompt = boundary(phase)
-      assert.match(prompt, /Selected Previews: api-docs/)
-      assert.doesNotMatch(prompt, /--request-approval|End this run|Approve the API before execution/)
+      const prompt = boundary(review, phase)
+      assert.match(prompt, /Selected Previews: api-docs, schema/)
+      assert.match(prompt, /Complete the authorized work and follow Studio delivery checks/)
+      assert.doesNotMatch(prompt, /--request-approval|Review rule:|update-questions/)
     }
   }
 })

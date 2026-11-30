@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import { captureConflict, conflictList, conflictRecords, conflictShow, resolveConflict, withSyncLock, type BoardFile, type BoardWrite, type ConflictFile, type ConflictTransport } from '../src/lib/shared/board-conflicts'
+import { tryLock } from '../src/lib/lock'
 import { projectStateDir } from '../src/lib/machine/project'
 import { move } from './helpers/board'
 
@@ -115,6 +116,21 @@ describe('explicit board conflict resolution (#806)', () => {
     assert.equal(JSON.parse(fs.readFileSync(path.join(root, '.akb/base.json'), 'utf8')).files[facts[0]!.remotePath].content, 'monthly first')
   })
 
+  it('keeps the new board binding when an old project commit returns', async () => {
+    const baseFile = path.join(root, '.akb/base.json')
+    const rebound = JSON.stringify({ head_seq: 1, files: { 'projects/prj_other/memory/readme.md': { content: 'other project', seq: 1 } } })
+    const commit = transport.commit
+    transport.commit = async (...args) => {
+      const sent = await commit(...args)
+      await withSyncLock(board, async () => fs.writeFileSync(baseFile, rebound))
+      return sent
+    }
+    await assert.rejects(resolve(), /project binding does not match/)
+    assert.equal(fs.readFileSync(baseFile, 'utf8'), rebound)
+    assert.equal(at('memory/readme.md'), 'yearly first')
+    assert.equal(conflictShow(board, id).state, 'unconfirmed')
+  })
+
   it('recovers an accepted but unacknowledged commit without sending another', async () => {
     const commit = transport.commit
     transport.commit = async (...args) => { await commit(...args); return { ok: false, error: 'connection closed' } }
@@ -199,5 +215,71 @@ describe('explicit board conflict resolution (#806)', () => {
       withSyncLock(board, async () => { order.push('second') }),
     ])
     assert.deepEqual(order, ['first', 'first done', 'second'])
+  })
+
+  it('releases the board sync lock across held, read and commit calls and preserves concurrent edits', async () => {
+    const lockFile = path.join(projectStateDir(board), 'board-sync.lock')
+    const assertUnlocked = () => {
+      const release = tryLock(lockFile)
+      assert.ok(release, 'board-sync.lock should not be held during remote transport calls')
+      release()
+    }
+    const baseTransport = transport
+    const seen: string[] = []
+    transport = {
+      held: async () => {
+        seen.push('held')
+        assertUnlocked()
+        return baseTransport.held()
+      },
+      read: async (prj) => {
+        seen.push('read')
+        assertUnlocked()
+        return baseTransport.read(prj)
+      },
+      commit: async (prj, files) => {
+        seen.push('commit')
+        let edited = false
+        await withSyncLock(board, async () => {
+          put('memory/readme.md', 'edited by another writer during commit')
+          edited = true
+        })
+        assert.equal(edited, true)
+        return baseTransport.commit(prj, files)
+      },
+    }
+    const sent = await resolve()
+    assert.equal(sent.state, 'resolved')
+    assert.deepEqual(seen, ['held', 'read', 'held', 'commit'])
+    assert.equal(at('memory/readme.md'), 'edited by another writer during commit')
+    assert.equal(JSON.parse(fs.readFileSync(path.join(root, '.akb/base.json'), 'utf8')).files[facts[0]!.remotePath].content, 'monthly first')
+  })
+
+  it('does not clobber a newer resolved conflict when an out-of-order commit fails late', async () => {
+    const revision = conflictShow(board, id).revision
+    const commit = transport.commit
+    let releaseSlow!: () => void
+    let startedSlow!: () => void
+    const slowStarted = new Promise<void>(resolve => { startedSlow = resolve })
+    const slowGate = new Promise<void>(resolve => { releaseSlow = resolve })
+    let calls = 0
+    transport.commit = async (prj, files) => {
+      calls++
+      if (calls === 1) {
+        const res = await commit(prj, files)
+        startedSlow()
+        await slowGate
+        return { ok: false, error: 'late timeout after peer confirmed' }
+      }
+      return commit(prj, files)
+    }
+    const first = resolve(revision)
+    await slowStarted
+    const second = await resolve(revision)
+    assert.equal(second.state, 'resolved')
+    releaseSlow()
+    assert.deepEqual(await first, second)
+    assert.equal(conflictShow(board, id).state, 'resolved')
+    assert.equal(writes.length, 1)
   })
 })

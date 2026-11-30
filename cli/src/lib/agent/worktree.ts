@@ -32,19 +32,6 @@ export function git(args: string[], cwd = REPO_ROOT, input?: string): string | n
   }
 }
 
-/** Run one git diff and hand back what it printed. Unlike `git`, exit 1 is not a failure:
- *  `diff --no-index` answers 1 for "the two differ", which is the ordinary case. */
-export function gitDiff(args: string[], cwd = REPO_ROOT): string | null {
-  try {
-    const out = spawnGit(args, { cwd, encoding: 'utf8', maxBuffer: MAX_OUTPUT, windowsHide: true })
-    if (out.error || (out.status !== 0 && out.status !== 1)) return null
-    return out.stdout
-  } catch (error) {
-    if (error instanceof GitTimeoutError) throw error
-    return null
-  }
-}
-
 export function boardManagedPaths(): string[] {
   return [posix(rel(KANBAN)), posix(rel(AKB_DIR))]
 }

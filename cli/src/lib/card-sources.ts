@@ -3,14 +3,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { locate, locateArchived } from './cards'
-import { memoByFiles } from './file-memo'
 import { parseFrontmatter } from './frontmatter'
-import { TRIAGE } from './paths'
 import { planHeading, readPlan, type PlanFile } from './plans'
-import { readAllDismissed, readArchived, readInbox } from './signals/inbox'
 import { parseSourceRef, type SourceRef } from './source'
 import type { Meta } from './types'
-import type { Signal, SourceLink } from './view/types'
+import type { SourceLink } from './view/types'
 
 // A plan by its id, in `plans/` or `plans/archive/`: `readPlan` follows the id, not the name.
 function planById(id: number): PlanFile | null {
@@ -46,28 +43,14 @@ function urlLink(url: string): SourceLink {
   return { kind: 'url', ref: url, title: host }
 }
 
-// Every item triage holds, wherever it sits — not the 30-day window History draws.
-const everyItem = memoByFiles((): string[] => [TRIAGE], (): Signal[] => [...readInbox(), ...readArchived(), ...readAllDismissed()])
-
-// One link per item: its original link, else the card that prompted it, else the item.
-function itemLink(item: Signal): SourceLink {
-  if (item.url) return urlLink(item.url)
-  const said = item.meta.find((pair) => pair.key === 'source')?.value.trim() ?? ''
-  const named = /^#(\d+)$/.exec(said)
-  const card = named ? cardLink(Number(named[1])) : null
-  return card ?? { kind: 'triage', ref: item.sourceId, title: item.title }
-}
-
 function link(ref: SourceRef): SourceLink | null {
   if (ref.kind === 'plan') return planLink(ref.id)
   if (ref.kind === 'card') return cardLink(ref.id)
   return urlLink(ref.url)
 }
 
-/** Resolve only the card's stored `source` and `triage` relationships. */
-export function cardSources(meta: Pick<Meta, 'source' | 'triage'>, body: string): SourceLink[] {
-  let held: Signal[] | null = null
-  const items = () => (held ??= everyItem())
+/** Resolve only the card's stored sources. */
+export function cardSources(meta: Pick<Meta, 'source'>): SourceLink[] {
   const out: SourceLink[] = []
   const put = (found: SourceLink | null) => {
     if (found && !out.some((have) => have.kind === found.kind && have.ref === found.ref)) out.push(found)
@@ -75,10 +58,6 @@ export function cardSources(meta: Pick<Meta, 'source' | 'triage'>, body: string)
   for (const raw of meta.source) {
     const ref = parseSourceRef(raw)
     if (ref) put(link(ref))
-  }
-  if (meta.triage) {
-    const item = items().find((signal) => signal.sourceId === meta.triage)
-    if (item) put(itemLink(item))
   }
   return out
 }

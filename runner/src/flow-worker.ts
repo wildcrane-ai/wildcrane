@@ -46,7 +46,7 @@ const stopFile = (id: string) => `${fileOf(id)}.stop`
 const freshFlow = (job: api.Job) => !job.flow?.session_from && !job.flow?.sync_recovery_of && !job.syncRecoveryOf && !job.recoveryOf && !job.manualRecovery
 export const flowWorkerEntry = fileURLToPath(new URL('./flow-worker-main.mjs', import.meta.url))
 export const canKeepFlow = (job: api.Job): boolean => !!job.task && !!job.flow
-  && ['create', 'refine', 'implement', 'preview'].includes(job.flow.verb)
+  && ['create', 'refine', 'implement'].includes(job.flow.verb)
   && !job.agent && !job.review && !job.discussion && !job.test && !job.secret
 
 function read(id: string): Worker | null {

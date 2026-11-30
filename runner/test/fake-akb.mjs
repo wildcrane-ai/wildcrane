@@ -107,7 +107,8 @@ if (a === 'raw' && b === 'init') {
   if (how.missingSession && flag('--session')) {
     const sessionId = `missing-${b}-${runs.length + 1}`
     const summary = 'Session not found.'
-    runs.push({ sessionId, cardId: id, action: b, status: 'error', cloudExecution, deliveryId: how.delivery?.id,
+    runs.push({ sessionId, cardId: id, action: b, status: 'error', startedAt: Date.now(), endedAt: Date.now(), cloudExecution,
+      deliveryId: how.delivery?.id ?? process.env.AI4KANBAN_DELIVERY_ID,
       failure: { code: 'session_not_found', source: 'runtime', summary } })
     write('runs.json', runs)
     console.log(JSON.stringify({ ok: false, error: { kind: 'run-failed', sessionId, message: summary } }))
@@ -152,11 +153,6 @@ if (a === 'raw' && b === 'init') {
   if (how.status) card = card.replace('questions:', `status: ${how.status}\nquestions:`)
   if (how.question) card = card.replace('questions: []', `questions:\n  - Which tone?\n  - question: "${how.question}"\n    mode: single\n    options:\n      - Monthly\n      - Yearly\n    recommend: [1]`)
   fs.writeFileSync(file, `${card}\n${b} ${text}`.trimEnd() + '\n')
-  // A follow-up proposed as `akb triage add` writes it.
-  if (how.propose) {
-    fs.mkdirSync(path.join(board, 'triage'), { recursive: true })
-    fs.writeFileSync(path.join(board, 'triage', 'proposed.md'), `---\nsource_id: derived-1\ntitle: ${how.propose}\n${how.studio === '' ? '' : `studio: ${how.studio ?? 'coding'}\n`}collected_at: 2026-10-26 09:00\nimported_at: 2026-10-26 09:00\n---\n\nWhy ${how.propose}.\n`)
-  }
   // A build's last word is its review's, a later run than the one that started it.
   const last = !phase && b === 'implement' && how.delivery?.status !== 'active'
     ? `run-review-${runs.length + 2}` : sessionId
@@ -188,7 +184,12 @@ if (a === 'raw' && b === 'init') {
     }
   }
   if (how.gates?.length) runs.pop()
+  const harness = how.harness ?? (() => {
+    try { return JSON.parse(process.env.AI4KANBAN_EXECUTION_RUNTIMES ?? '').default?.harness } catch { return undefined }
+  })()
   const evidence = how.trackExecution && { action: b, status: 'done', deliveryId: how.delivery?.id, resumeId: how.agentSession, cwd: how.cwd,
+    ...(harness ? { harness } : {}),
+    ...(phase === 'land' ? { deliveryPhase: 'land' } : {}),
     cloudExecution: JSON.parse(process.env.AI4KANBAN_EXECUTION), pendingWrites: false }
   runs.push({ sessionId, cardId: id, status: 'done', cloudExecution, result: how.result, ...spent, ...evidence },
     ...(last !== sessionId ? [{ sessionId: last, cardId: id, status: 'done', cloudExecution, result: how.landed ?? 'Landed it.', ...spent }] : []))
@@ -365,7 +366,7 @@ if (a === 'raw' && b === 'init') {
   const how = plan['review-dismissals'] ?? {}
   const input = process.env.AI4KANBAN_REJECTION_INPUT ?? board
   const list = (dir) => (fs.existsSync(path.join(input, dir)) ? fs.readdirSync(path.join(input, dir)).filter((n) => n.endsWith('.md')).map((n) => `${dir}/${n}`) : [])
-  const seen = [...list('.archive/.sync'), ...list('triage/dismissed'), ...list('triage/archived')]
+  const seen = list('.archive/.sync')
   fs.writeFileSync(path.join(state, 'learned'), JSON.stringify({ args: words, seen: Object.fromEntries(seen.map((f) => [f, fs.readFileSync(path.join(input, f), 'utf8')])) }))
   if (how.failed) {
     console.log(JSON.stringify({ ok: false, error: { kind: 'run-failed', message: how.failed } }))
@@ -400,10 +401,6 @@ if (a === 'raw' && b === 'init') {
     for (const agent of fs.readdirSync(kept)) {
       if (!['planner', 'proposer'].includes(agent) && !fs.existsSync(path.join(board, 'agents', agent, 'AGENT.md'))) fs.rmSync(path.join(kept, agent), { recursive: true })
     }
-  }
-  if (how.propose) {
-    fs.mkdirSync(path.join(board, 'triage'), { recursive: true })
-    fs.writeFileSync(path.join(board, 'triage', 'proposed.md'), `---\nsource_id: derived-1\ntitle: ${how.propose}\n${how.studio === '' ? '' : `studio: ${how.studio ?? 'coding'}\n`}collected_at: 2026-10-26 09:00\nimported_at: 2026-10-26 09:00\n---\n\nWhy ${how.propose}.\n`)
   }
   const runs = read('runs.json', [])
   runs.push({ sessionId: `run-${name}`, cardId: null, startedAt: Date.now(), ...how.spent })

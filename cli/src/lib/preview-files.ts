@@ -1,7 +1,9 @@
+import path from 'node:path'
+import { explicitBundle } from './cloud/asset-bundle'
 // 卡片预览引用的文件：与 Runner 上传共用 SDK 的依赖收集，在会话结束前报出缺失、越界和不符合声明的内容。
 
 import fs from 'node:fs'
-import { collectSources } from '../../../artifact-sdk/src/internal/collect'
+import { collectSources, MissingAssetFile } from '../../../artifact-sdk/src/internal/collect'
 import { splitFileReference } from '../../../artifact-sdk/src/internal/file-references'
 import { isLegacyAssetRef, isTaskAssetRef } from '../../../artifact-sdk/src/internal/task-assets'
 import { bodyReferences } from '../../../artifact-sdk/src/internal/references'
@@ -20,6 +22,7 @@ export async function validatePreviewFiles(card: string, id: number, text: strin
     if (!lines.has(file)) lines.set(file, new Set())
     lines.get(file)!.add(line)
   })
+  const bundles = new Map(sources.flatMap(source => source.bundle ? [[source.src, source.bundle] as const] : []))
   const warnings = new Set<string>()
   const fileLines = new Map<string, string[]>()
   const lineOf = (file: string, source: string) => {
@@ -31,12 +34,20 @@ export async function validatePreviewFiles(card: string, id: number, text: strin
     return Math.max(1, content.findIndex(line => line.includes(source)) + 1)
   }
   const graph = await collectSources(sources, card, {
+    nativeBundle: src => bundles.has(src),
     resolve: (src, owner) => {
       const dependency = owner !== card
       try {
-        const file = resolveBoardAsset(KANBAN, BOARD_STATE, id, src, owner, dependency)
+        const bundle = !dependency ? bundles.get(src) : undefined
+        const resolved = src === bundle ? null : resolveBoardAsset(KANBAN, BOARD_STATE, id, src, owner, dependency)
+        const file = bundle ? (() => {
+          const root = fs.realpathSync(path.join(BOARD_STATE,'assets',String(id)))
+          if (src !== bundle && !resolved) throw Error('The bundle entrypoint must be a task Asset')
+          const manifest = explicitBundle(root,bundle,resolved)
+          return manifest.files.get(manifest.entrypoint)!
+        })() : resolved
         if (!file) return null
-        if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error('no such file')
+        if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) throw new MissingAssetFile('no such file')
         if (warn && isLegacyAssetRef(src)) {
           const locations = dependency
             ? [lineOf(owner, src)]
@@ -68,7 +79,10 @@ export async function validatePreviewFiles(card: string, id: number, text: strin
   const kinds = new Map(graph.map((n) => [n.key, n.kind]))
   for (const node of graph) {
     for (const p of node.problems) {
-      errors.push({ file: rel(node.file ?? card), line: p.line ?? (p.at && node.file ? lineOf(node.file, JSON.stringify(p.src)) : 1), rule: 'preview-file', message: `${p.at ? `${p.at}: ` : ''}${p.src}: ${p.message}. Fix the reference or add the file.` })
+      const file = rel(node.file ?? card)
+      const line = p.line ?? (p.at && node.file ? lineOf(node.file, JSON.stringify(p.src)) : 1)
+      if (p.optional) warn?.(`${file}:${line} [preview-file] ${p.src}: ${p.message}. The overlay audio segment will be skipped.`)
+      else errors.push({ file, line, rule: 'preview-file', message: `${p.at ? `${p.at}: ` : ''}${p.src}: ${p.message}. Fix the reference or add the file.` })
     }
     // A storyboard or compare holds files, never another compare, nor a storyboard in a storyboard (#526).
     if (node.kind !== 'storyboard' && node.kind !== 'compare') continue

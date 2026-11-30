@@ -11,6 +11,7 @@ import { buildPrompt } from '../src/lib/agent/prompts'
 import { startRun } from '../src/lib/agent/start'
 import { studioFor } from '../src/lib/agent/studios'
 import { taskPreviewProblems } from '../src/lib/shared/task-preview-validation'
+import { findGuide } from '../src/lib/guide'
 import { setBoardRoot } from '../src/lib/paths'
 import { startCollecting, stopCollecting } from '../src/lib/io'
 import { restoreMachineHome } from './helpers/board'
@@ -32,8 +33,9 @@ test('planning, edits and delivery share the bound instructions without role fil
     assert.match(prompt, /<Preview id="api-docs">/)
     assert.match(prompt, /Selected Preview IDs: \["api-docs"\]/)
     assert.doesNotMatch(prompt, /you, the .* agent|AGENT\.md|memory\/agents|memory\/studios|title: \{en:/)
-    assert.match(prompt, /Prepare only the outputs requested/)
+    assert.match(prompt, /Follow `akb guide writing` for task Previews\./)
   }
+  assert.match(findGuide('writing')!.text, /Update only the requested Preview outputs\. Keep unrelated outputs intact\./)
   assert.equal(studioFor('coding')!.previews.length, 9)
   assert.match(String(cmdStudioFile('coding', 'scripts/render.mjs').text), /react-email/i)
 })

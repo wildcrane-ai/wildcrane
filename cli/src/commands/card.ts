@@ -11,7 +11,6 @@ import { say } from '../lib/io'
 import { countBoardEvent, type BoardCount } from '../lib/machine/usage'
 import { slugify, validModules, parseIdList, dependencyCycle } from '../lib/validate'
 import { knownStudio, noStudioMessage, studioById, studioFor, studios } from '../lib/agent/studios'
-import { readAllDismissed, readArchived, readInbox } from '../lib/signals/inbox'
 import { collectQuestions, readQuestionOps, type QuestionOpsInput } from '../lib/questions'
 import { applyQuestionOps, QuestionOpError, type QuestionOp, type QuestionOpsResult } from '../lib/question-ops'
 import { serializeFrontmatter, parseFrontmatter } from '../lib/frontmatter'
@@ -22,12 +21,11 @@ import { switchStudio } from '../lib/agent/studio-cards'
 import { workspaceTask } from '../lib/cloud/tasks'
 import { activeDelivery } from '../lib/agent/deliveries'
 import { findSpecAgent } from '../lib/agents'
-import { findCard } from '../lib/view/read'
 import { creationRefusal } from '../lib/view/rules'
 import { TASKS_HEADING, addReadmeRef, stripReadmeRefs, repointReadmeLink } from '../lib/readme'
-import { scanCardLines } from '../lib/spec-contract'
+import { cardHeading, maskPreviewLines, scanCardLines } from '../lib/shared/card-lines'
 import { reconcileBoard } from '../lib/reconcile'
-import type { Meta, MoveResult, Question } from '../lib/types'
+import type { Meta, MoveResult } from '../lib/types'
 
 export type { QuestionOpsInput }
 
@@ -43,11 +41,8 @@ function defaultBody(summary = '<用一小段话先讲发生了什么、用户�
     '',
     '<!-- agent -->',
     '',
-    '## Scope',
-    '- <the concrete steps>',
-    '',
     '## Todo',
-    '- [ ] every task must have todos — replace this line with the real steps.',
+    '- [ ] <short action>',
     '',
     '## Decided by the agent',
     '',
@@ -71,8 +66,6 @@ export interface CreateOptions {
   studio?: string
   /** `--previews`: the Preview IDs the card chose; `""` chooses none. */
   previews?: string[]
-  /** `--triage`: the source id of the triage item this card is made of. */
-  triage?: string
   /** `--source`, repeatable: a plan, a card or an address the card came from (#1306). */
   source?: string[]
   /** `--question` and the choices that qualify it, in the order they were typed. */
@@ -105,6 +98,7 @@ function normalizeBody(text: string) {
     return lines
   }
   const { visible } = scanCardLines(rows)
+  maskPreviewLines(rows.join('\n'), visible)
   const sections = visible.flatMap((line, index) => {
     const heading = line.match(/^ {0,3}(#{1,3})\s+(.+?)\s*#*\s*$/)
     return heading ? [{ index, level: heading[1]!.length, title: heading[2]! }] : []
@@ -112,21 +106,28 @@ function normalizeBody(text: string) {
   const acceptance = sections.filter((h) => h.title === 'Done when' && h.level >= 2)
   if (acceptance.length > 1 || sections.some((h) => h.level === 2 && h.title === 'Source')) return trim(rows).join('\n') + '\n'
   const boundary = (line: string) => /^\s*<!--\s*agent\s*-->\s*$/.test(line)
-  const sectionEnd = (line: string) => /^ {0,3}#{1,2}\s/.test(line) || boundary(line)
-  const formal = sections.some((h) => h.level <= 2 && h.title !== 'Done when') || visible.some(boundary)
-  const done = acceptance.find((h) => h.level === 2)
+  const sectionEnd = (line: string) => cardHeading.test(line) || boundary(line) || /^\s*<Preview\b/.test(line)
+  const hasBoundary = visible.some(boundary)
+  const formal = hasBoundary || sections.some((h) => h.level <= 2 && h.title !== 'Done when')
+  const done = acceptance[0]
   let checklist: string[] = []
-  if (done) {
+  if (done?.level === 2 && (!formal || hasBoundary)) {
     const end = visible.findIndex((line, i) => i > done.index && sectionEnd(line))
     checklist = trim(rows.splice(done.index, (end < 0 ? rows.length : end) - done.index))
-    checklist[0] = '### Done when'
+    checklist[0] = '## Done when'
   }
   if (!formal) rows = [...trim(rows), ...defaultBody('').split('\n').slice(1)]
   if (checklist.length) {
     const scan = scanCardLines(rows).visible
-    const scope = scan.findIndex((line) => /^ {0,3}##\s+Scope\s*#*\s*$/.test(line))
-    const next = scope < 0 ? -1 : scan.findIndex((line, i) => i > scope && sectionEnd(line))
-    rows.splice(next < 0 ? rows.length : next, 0, ...checklist, '')
+    maskPreviewLines(rows.join('\n'), scan)
+    const agent = scan.findIndex(boundary)
+    const scope = scan.findIndex((line, i) => i > agent && /^ {0,3}##\s+Scope\s*#*\s*$/.test(line))
+    const next = scope < 0
+      ? rows.findIndex((line, i) => i > agent && line.trim())
+      : scan.findIndex((line, i) => i > scope && sectionEnd(line))
+    const insert = next < 0 ? rows.length : next
+    if (rows[insert - 1]?.trim()) checklist.unshift('')
+    rows.splice(insert, 0, ...checklist, '')
   }
   return trim(rows).join('\n') + '\n'
 }
@@ -139,8 +140,7 @@ export function validateCreate(opts: CreateOptions) {
   const blocked_by = parseIdList(opts.blockedBy ?? [], 'blocked-by')
   const related = parseIdList(opts.related ?? [], 'related')
   const modules = validModules(opts.modules ?? [])
-  const triage = (opts.triage ?? '').trim()
-  const studio = studioFlag(opts.studio ?? (triage ? itemStudio(triage) : undefined))
+  const studio = studioFlag(opts.studio)
   const flow = studioFor(studio)
   const previews = opts.previews === undefined ? undefined : previewsFlag(opts.previews, flow)
   const source = sourceFlag(opts.source ?? [], 'source')
@@ -148,11 +148,11 @@ export function validateCreate(opts: CreateOptions) {
   const questions = collectQuestions(opts.asked ?? [])
   const draft = bodyFromFile(opts)
   const written = draft ? normalizeBody(draft) : null
-  return { title, blocked_by, related, modules, triage, studio, previews, source, questions, written }
+  return { title, blocked_by, related, modules, studio, previews, source, questions, written }
 }
 
 export function cmdCreate(opts: CreateOptions): MoveResult {
-  const { title, blocked_by, related, modules, triage, studio, previews, source, questions, written } = validateCreate(opts)
+  const { title, blocked_by, related, modules, studio, previews, source, questions, written } = validateCreate(opts)
   if (opts.id === undefined) die('请通过 `akb task create --title "<title>"` 创建卡片，由 Cloud 分配编号', { kind: 'needs-cloud' })
   const start = opts.id
   const slug = slugify(opts.slug !== undefined ? opts.slug : title)
@@ -169,8 +169,8 @@ export function cmdCreate(opts: CreateOptions): MoveResult {
   if (fs.existsSync(file)) die(`${rel(file)} already exists — pick a different --slug`)
 
   // validation passed → write
-  countBoardEvent(triage ? 'cards_created_proposed' : 'cards_created_asked')
-  const meta: Partial<Meta> = { title, status: 'todo', blocked_by, related, modules, studio, previews, triage, source, questions }
+  countBoardEvent('cards_created_asked')
+  const meta: Partial<Meta> = { title, status: 'todo', blocked_by, related, modules, studio, previews, source, questions }
   const scaffolded = !written && opts.body !== false
   const body = written ?? (scaffolded ? defaultBody() : '')
   fs.writeFileSync(file, serializeFrontmatter(meta) + '\n\n' + body)
@@ -228,12 +228,6 @@ function studioFlag(asked: string | undefined): string {
     die(`--studio is required on a board with several studios. Pick one: ${all.map((w) => w.id).join(', ')}`, { kind: 'needs-input' })
   }
   return all[0]!.id
-}
-
-// The studio a triage item named, when this board still has it: the card made of it runs on it.
-function itemStudio(sourceId: string): string | undefined {
-  const item = [...readInbox(), ...readArchived(), ...readAllDismissed()].find((signal) => signal.sourceId === sourceId)
-  return item?.studio && studioById(item.studio) ? item.studio : undefined
 }
 
 // `--previews`: the chosen Preview IDs, in their Studio's order; `""` chooses none.

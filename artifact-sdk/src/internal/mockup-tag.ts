@@ -1,6 +1,8 @@
+import type { AssetAccess } from './asset-store';
 // Asset 与旧 Mockup 标签共用卡片资源清单和延迟加载视图。
 
 import type { Cue } from "./format/captions";
+import type { HyperframeSize } from "./hyperframe-document";
 import { type Shot } from "./format/compare";
 import type { Context as BridgeContext } from "../index";
 import type { StoryboardView } from "./storyboard";
@@ -23,10 +25,15 @@ export type Drawn = {
   src: string;
   /** A whole HTML document, for the frame's iframe. */
   doc?: string;
+  page?: string;
   scripts?: boolean;
   /** A `.hf.html` composition, played rather than laid out on a device. */
   hyperframe?: boolean;
+  hyperframeSize?: HyperframeSize;
+  bundleBase?: string;
   image?: string;
+  imageAccess?: () => Promise<AssetAccess>;
+  mediaAccess?: { kind: "audio" | "video"; load: () => Promise<AssetAccess> };
   media?: { kind: "video" | "audio"; href: string };
   file?: { name: string; load: () => Promise<string> };
   article?: ArticleFile;

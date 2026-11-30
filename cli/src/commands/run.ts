@@ -22,7 +22,7 @@ import { insideRun, printFlow } from '../lib/agent/flow'
 import { deliveryPhase, SESSION_COST_ENV, TASK_REQUEST_ENV } from '../lib/agent/env'
 import { taskChatsToReview } from '../lib/agent/memory-review'
 import { readLogTail, splitLog } from '../lib/agent/log'
-import { advancePhase, approvalRequest } from '../lib/agent/approve'
+import { approvalRequest } from '../lib/agent/approve'
 import { refinementRequest, startRefinement } from '../lib/agent/refine'
 import {
   askForRefine,
@@ -57,9 +57,8 @@ import path from 'node:path'
 import { say } from '../lib/io'
 import { pidAlive } from '../lib/lock'
 import { die, KANBAN } from '../lib/paths'
-import { REPLY_APPROVAL_ENV } from '../lib/cloud/reply-approval'
 import { executionOf, WRONG_TASK } from '../lib/cloud/execution'
-import { approveTask, runnerProject, workspaceTask } from '../lib/cloud/tasks'
+import { runnerProject, workspaceTask } from '../lib/cloud/tasks'
 import { findCard } from '../lib/view/read'
 import { creationRefusal } from '../lib/view/rules'
 import type { MoveResult } from '../lib/types'
@@ -83,9 +82,6 @@ export async function cmdStartRun(
   program = 'akb',
 ): Promise<MoveResult> {
   const { req, follow, print } = readRequest(action, args, opts)
-  if (!print && (action === 'approve' || action === 'implement')) {
-    if (process.env[REPLY_APPROVAL_ENV]) die('Use akb task approve to approve the reviewed snapshot.')
-  }
   // A card its creator has not finished writing takes no flow (#564) — printed here, or
   // started below. `cardCreation` lets the creating run itself through, which is what keeps
   // a create that goes on to refine its own card working.
@@ -95,10 +91,9 @@ export async function cmdStartRun(
   }
   const inside = insideRun()
   if (inside && action === 'approve') die('only the user can approve a review stage — stop here and leave the card for them.', { kind: 'run-refused', action })
-  // Runner 步骤已由 Cloud 批准；用户的本地命令仍交给 Cloud (#59)。
-  const runnerApprove = action === 'approve' && workspaceTask() !== null
-  const project = action === 'approve' && !runnerApprove ? runnerProject(KANBAN) : null
-  if (project) return await approveInCloud(project, req.id as number)
+  if (action === 'approve' && workspaceTask() === null && runnerProject(KANBAN)) {
+    die('Preview approval has been retired. Open the task to continue.', { kind: 'refused' })
+  }
   if (action === 'approve') sayIfHeld(req, program)
   const runnable = action === 'refine' ? refinementRequest(req) : action === 'approve' ? approvalRequest(req) : (req as AgentRequest)
   if ('error' in runnable) die(runnable.error, { kind: 'run-refused', action })
@@ -151,13 +146,6 @@ export async function cmdStartRun(
   say(`  stop it:   ${boardCommand()} run stop ${short(run.sessionId)}`)
   if (follow) return await followStarted(run.sessionId, program, opts.events === true)
   return { sessionId: run.sessionId, action, cardId: run.cardId }
-}
-
-async function approveInCloud(project: string, id: number): Promise<MoveResult> {
-  const approved = await approveTask(project, id)
-  if (!approved.ok) die(`Cloud did not approve #${id}: ${approved.error}`, { kind: 'refused', ...(approved.code ? { code: approved.code } : {}) })
-  say(`approved #${id} in Cloud`)
-  return { id, task: approved.value.key, approved: true }
 }
 
 // Handing a card to a refinement from inside a run. Nothing spawns here — a run never
@@ -285,11 +273,6 @@ function readRequest(
     return { req: { action, tasks: opts.task }, follow, print }
   }
   if (action === 'review-dismissals') return { req: { action }, follow, print }
-  if (action === 'triage-sort') {
-    const file = typeof args[0] === 'string' ? args[0] : ''
-    if (!executionOf() || !file) die('A claimed Runner triage batch is required.', { kind: 'run-refused', action })
-    return { req: { action, notes: file }, follow, print }
-  }
   if (action === 'reflect') {
     const cards = (opts.cards ?? []).map(Number)
     if (!cards.length || !cards.every((n) => Number.isInteger(n) && n > 0)) {
@@ -313,7 +296,7 @@ function readRequest(
   // nothing else can be given one.
   if (action === 'implement') req.runtime = opts.runtime
   if (opts.newSession) req.session = 'new'
-  if (action === 'implement' && !executionOf()?.sessionKind) {
+  if (action === 'implement' && !executionOf()?.sessionKind && deliveryPhase() !== 'land') {
     if (opts.transcript) req.carry = { transcript: opts.transcript }
   } else if (opts.session || opts.transcript) {
     // Set by the Runner (#627): an env var, so an older akb ignores it.
@@ -570,7 +553,6 @@ export async function cmdLog(
     result: view.result,
     note: view.note,
     error: view.error,
-    triage: view.triage,
     model: view.model,
     costUsd: view.costUsd,
     run: view,
@@ -678,6 +660,16 @@ async function followOne(view: RunView, already: number, events: boolean): Promi
   // A close clears the record's pid, so the watcher is remembered from before it.
   let watcher = view.pid
   let context = ''
+  let timing = ''
+  const reportTiming = events && !!executionOf() && !view.parentId
+  const emitTiming = (run: RunView) => {
+    if (!reportTiming || run.agentStartedAt === undefined) return
+    const data = { id: run.sessionId, startedAt: run.agentStartedAt, endedAt: run.agentEndedAt ?? run.endedAt }
+    const line = JSON.stringify({ kind: 'execution_timing', data })
+    if (line === timing) return
+    timing = line
+    process.stdout.write(`${line}\n`)
+  }
   const drain = (logPath: string) => {
     if (events) {
       // Whole lines only: the watcher may be halfway through one.
@@ -704,11 +696,13 @@ async function followOne(view: RunView, already: number, events: boolean): Promi
     }
   }
   for (;;) {
+    emitTiming(known)
     drain(known.logPath)
     const now = await getRun(view.sessionId)
     if (now) known = now
     watcher = now?.pid ?? watcher
     if ((!now || now.status !== 'running') && !pidAlive(watcher)) {
+      emitTiming(known)
       drain(known.logPath)
       // A resume drops the record it took over from; it is the successor, not an ending.
       return now ?? { ...known, status: known.status === 'running' ? 'interrupted' : known.status }
@@ -813,7 +807,6 @@ function runLine(r: RunView, program = 'akb', indent = ''): string {
     r.input && firstLine(r.input),
     r.note && `! ${firstLine(r.note)}`,
     r.error && `! ${firstLine(r.error)}`,
-    r.triage && `triage: ${r.triage}`,
   ].filter(Boolean)
   const pad = ' '.repeat(indent.length + 4)
   return under.length ? [line, ...under.map((s) => `${pad}${s}`)].join('\n') : line

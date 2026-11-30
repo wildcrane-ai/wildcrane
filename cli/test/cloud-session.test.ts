@@ -16,6 +16,7 @@ import { restoreMachineHome } from './helpers/board.ts'
 import {
   accessToken,
   clearSession,
+  installSession,
   readSession,
   sessionFile,
   writeSession,
@@ -100,6 +101,13 @@ describe('the session file', () => {
     clearSession()
 
     assert.equal(readSession(), null)
+  })
+
+  it('keeps the first account when two sign-ins complete together', async () => {
+    const first = session()
+    const second = session({ subject: 'another-account' })
+    assert.deepEqual(await Promise.all([installSession(first, () => true), installSession(second, () => true)]), [true, false])
+    assert.equal(readSession()?.subject, first.subject)
   })
 })
 

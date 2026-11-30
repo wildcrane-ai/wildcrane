@@ -67,12 +67,6 @@ edits here do not last.
 `,
 }
 
-/** Whether a memory file says nothing beyond the header it was seeded with. */
-export const onlyStarter = (name: string, text: string): boolean => !text.trim() || normalizeStarter(text) === normalizeStarter(STARTERS[name] ?? '')
-
-const normalizeStarter = (text: string): string =>
-  text.trim().replace(/`akb (?:raw )?describe-project`/, '`akb memory describe-project`')
-
 const setOf = (names: readonly string[]): Record<string, string> =>
   Object.fromEntries(names.map((name) => [name, STARTERS[name]!]))
 
@@ -104,13 +98,6 @@ export const RESERVED_MEMORY_DIR = 'agents'
 /** Where each studio's memory lives (#656), `memory/studios/<studio>/`. */
 export const STUDIO_MEMORY_DIR = 'studios'
 
-/** One file in an agent's folder: its name, where it is, and what it says. */
-export interface AgentMemory {
-  name: string
-  file: string
-  text: string
-}
-
 export const agentMemoryDir = (agent: string): string =>
   path.join(AGENT_MEMORY, agent)
 
@@ -136,18 +123,6 @@ export const memoryNamesOf = (agent: string): readonly string[] =>
 /** Those files' paths — what a roster lists and a delete removes. */
 export const agentMemoryFiles = (agent: string): string[] =>
   memoryNamesOf(agent).map((name) => agentMemoryFile(agent, name))
-
-/** What one spec agent remembers: every `.md` in its folder, as written. */
-export function readAgentMemory(agent: string): AgentMemory[] {
-  return writtenMemoryNames(agent).flatMap((name) => {
-    const file = agentMemoryFile(agent, name)
-    try {
-      return [{ name, file, text: fs.readFileSync(file, 'utf8').trim() }]
-    } catch {
-      return []
-    }
-  })
-}
 
 // ---- a module's planning memory (#1484) -------------------------------------
 

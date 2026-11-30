@@ -7,19 +7,12 @@ import type { Meta } from '../types'
 import { heldStudioName } from './cloud-studios'
 import { translating } from './language'
 import { boardStudioDefs, builtinDefs, type StudioDef } from './studio-file'
-import { refusal, type FrozenStudio, type RunRefusal } from './types'
+import type { FrozenStudio } from './types'
 export interface Studio extends StudioDef { builtIn: boolean }
 export const studios = (): Studio[] => [...builtinDefs().map(def => ({ ...def, builtIn: true })), ...boardStudioDefs().defs.map(def => ({ ...def, builtIn: false }))]
 export const studioById = (id: string) => studios().find(s => s.id === id)
 export const studioFor = (id: string | undefined) => studioById(id ?? '')
-export const isBuiltinStudio = (id: string) => builtinDefs().some(s => s.id === id)
-export const builtinDescription = (id: string) => builtinDefs().find(s => s.id === id)?.description
-export const studioPurpose = (flow: Studio) => flow.description || flow.name
-export const studioWhen = (flow: Studio) => flow.description
 export const studioFileProblems = () => boardStudioDefs().problems
-export const archivesOnApproval = (_flow: Studio | undefined) => false
-export const studioIssues = (id: string): RunRefusal[] => studioById(id) ? [] : [refusal('studioNotFound', `No Studio ${id}`, { id })]
-export const studioProblems = (id: string) => studioIssues(id).map(i => i.error)
 export function noStudioMessage(id: string | undefined): string {
   const name = heldStudioName(id ?? '') || id
   return !id || !studios().length ? (translating() ? '先安装一个工作台' : 'Install a studio first.') : translating() ? `此任务的工作台「${name}」未安装` : `This task's studio "${name}" is not installed.`

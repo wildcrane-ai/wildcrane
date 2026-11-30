@@ -39,6 +39,7 @@ export type StoryboardFrameView = {
   href: string | null;
   ratio: number | null;
   page?: true;
+  pageUrl?: string;
   doc?: string;
   /** The picture's or page's original file, to download. */
   file?: { name: string; load: () => Promise<string> };

@@ -10,7 +10,7 @@ import { SESSIONS_FILE, projectStateDir } from '../../cli/src/lib/machine/projec
 import { loadPublishedStudio, readVersion, savePin, saveVersion } from '../../cli/src/lib/agent/cloud-studios'
 import { captureConflict } from '../../cli/src/lib/shared/board-conflicts'
 import { IDLE_MS, cacheDir, clearAkb, hold, markUnsent, markUsed, removeLegacy, sweepCache, sweepStudios } from '../src/cache'
-import { keepOnly } from '../src/folders'
+import { disallow } from '../src/folders'
 import { runnerHome, useRunnerHome } from '../src/home'
 import { FakeCloud, writeFakeSession } from './fake-cloud'
 
@@ -157,7 +157,7 @@ describe('the cache (#2147)', () => {
   it('empties the .akb/ of a folder taken off this computer, unless a job holds it', () => {
     const dir = linked()
     const release = hold(dir)
-    for (const gone of keepOnly([])) assert.equal(clearAkb(gone), false)
+    for (const gone of disallow(dir)) assert.equal(clearAkb(gone), false)
     assert.ok(fs.existsSync(path.join(dir, '.akb', 'base.json')))
     release()
     assert.equal(clearAkb(dir), true)

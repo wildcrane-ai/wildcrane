@@ -1,7 +1,6 @@
 import { isMap, parseDocument, Scalar } from 'yaml'
 import { parseStudioFile, type StudioDef } from '../agent/studio-def.ts'
 import { withoutCode, sourcePosition, type SourceProblem } from './preview-blocks.ts'
-import type { StudioDiagram } from '../agent/studio-diagram.ts'
 import { GUIDE_TOPICS } from './guide-topics.ts'
 import { isStudioScreenshot } from './studio-screenshots.ts'
 
@@ -44,17 +43,6 @@ export type Checked =
 /** What Cloud's approval reads of a studio: whether a card's last approval lands it or archives
  *  it. How many approvals there are is the card's own `stages` (#2154). */
 export const landsOf = (_def: StudioDef) => ({ lands: true })
-
-export function stagesFrom(_files: StudioFiles, chosen: string[]): string[][] { return [chosen] }
-
-/** Its `icon` (#461), or null when unset or unreadable. */
-export function iconFrom(files: StudioFiles) {
-  const read = parseStudioFile('studio', files[STUDIO_FILE] ?? '', STUDIO_FILE)
-  return 'def' in read ? read.def.icon ?? null : null
-}
-
-/** The studio drawn for its detail page (#451), as akb draws a card's; null when unreadable. */
-export function diagramFrom(_files: StudioFiles): StudioDiagram | null { return null }
 
 const encoder = new TextEncoder()
 export const safeStudioPath = (file: string) =>

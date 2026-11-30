@@ -1,17 +1,17 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { call, workspaceTask, type CloudCall } from '../lib/cloud/tasks'
+import { call, workspaceTask } from '../lib/cloud/tasks'
+import { audioCloudCall, uploadAudio } from '../lib/cloud/audio-assets'
 import { requireResponse } from '../lib/cloud/response'
 import { BoardError } from '../lib/io'
-import { MAX_TRANSCRIPTION_BYTES, transcriptionLanguage, type Transcript, type TranscriptionJob } from '../lib/shared/transcription'
+import { TRANSCRIPTION_TIMEOUT_MS, transcriptionLanguage, type Transcript, type TranscriptionJob } from '../lib/shared/transcription'
 
 const exec = promisify(execFile)
-const pcmType = 'audio/wav'
 
 interface Options {
   language?: string
@@ -24,7 +24,7 @@ const fail = (message: string, code?: string) => new BoardError(message, { code,
 async function extractAudio(input: string, wav: string): Promise<void> {
   try {
     await exec('ffmpeg', ['-nostdin', '-v', 'error', '-i', input, '-map', '0:a:0', '-ac', '1', '-ar', '16000',
-      '-c:a', 'pcm_s16le', '-fs', String(MAX_TRANSCRIPTION_BYTES + 1), '-f', 'wav', wav])
+      '-c:a', 'pcm_s16le', '-f', 'wav', wav])
   } catch (error) {
     const cause = error as { code?: string; stderr?: string }
     if (cause.code === 'ENOENT') throw fail('Install ffmpeg and make it available on PATH.')
@@ -34,39 +34,22 @@ async function extractAudio(input: string, wav: string): Promise<void> {
   }
 }
 
-async function cloud<T>(send: () => Promise<CloudCall<T>>, retries = 0): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    const answer = await send()
-    if (answer.ok) return answer.value
-    if (!answer.retryable || attempt >= retries) throw fail(answer.error, answer.code)
-    await delay(answer.code === 'idempotency_in_progress' ? 5_000 : 1_000 * (attempt + 1))
-  }
-}
-
-async function uploadAudio(task: string, name: string, wav: Blob, key: string) {
-  const artifact = requireResponse(await cloud(() => call<{ id: string }>('POST',
-    `/v1/tasks/${encodeURIComponent(task)}/artifacts`, { type: 'asset', name }, `transcribe-artifact-${key}`), 3),
-  'an audio artifact id', value => /^art_[0-9a-z_]+$/.test(value.id))
-  const routes = `/v1/artifacts/${artifact.id}`
-  const upload = requireResponse(await cloud(() => call<{ id: string }>('POST', `${routes}/uploads`,
-    { content_type: pcmType, size: wav.size })),
-  'an audio upload id', value => /^upl_[0-9a-z_]+$/.test(value.id))
-  await cloud(() => call('PUT', `/v1/uploads/${upload.id}`, wav))
-  const version = requireResponse(await cloud(() => call<{ version: number }>('POST', `${routes}/versions`,
-    { upload: upload.id }, `transcribe-version-${key}`), 3),
-  'an audio artifact version', value => Number.isSafeInteger(value.version) && value.version > 0)
-  return { artifact: artifact.id, version: version.version }
-}
-
 async function poll(id: string): Promise<Transcript> {
-  const deadline = Date.now() + 15 * 60_000
+  const deadline = Date.now() + TRANSCRIPTION_TIMEOUT_MS + 10 * 60_000
+  let interval = 1_000
   do {
-    const pending = await cloud(() => call<TranscriptionJob>('GET', `/v1/transcriptions/${id}`, undefined, undefined,
-      { allowResultError: true }), 3)
-    if (pending.status === 'done' && pending.result && Array.isArray(pending.result.segments)) return pending.result
-    if (pending.status === 'failed') throw fail(pending.error?.message || 'The audio could not be transcribed.', 'transcription_failed')
-    if (pending.status !== 'running' && pending.status !== 'queued') throw fail('Cloud did not return a valid transcription job.')
-    await delay(1_000)
+    const answer = await call<TranscriptionJob>('GET', `/v1/transcriptions/${id}`, undefined, undefined, { allowResultError: true })
+    if (answer.ok) {
+      const pending = answer.value
+      if (pending.status === 'done' && pending.result && Array.isArray(pending.result.segments)) return pending.result
+      if (pending.status === 'failed') throw fail(pending.error?.message || 'The audio could not be transcribed.', 'transcription_failed')
+      if (pending.status !== 'running' && pending.status !== 'queued') throw fail('Cloud did not return a valid transcription job.')
+    } else if (!answer.retryable) {
+      throw fail(answer.error, answer.code)
+    }
+    const cap = answer.ok ? 5_000 : 30_000
+    await delay(Math.max(0, Math.min(interval, cap, deadline - Date.now())))
+    interval = Math.min(interval * 2, cap)
   } while (Date.now() < deadline)
   throw fail(`Transcription ${id} did not finish in time.`)
 }
@@ -90,7 +73,7 @@ async function outputPath(cwd: string, file: string): Promise<string> {
 
 export async function cmdTranscribe(media: string, options: Options, cwd: string) {
   const task = workspaceTask()
-  if (!task) throw fail('Run akb transcribe inside a WildCrane Runner task.')
+  if (!task) throw fail('Run akb tool transcribe inside a WildCrane Runner task.')
   const language = options.language ?? 'auto'
   if (!transcriptionLanguage(language)) throw fail('Use auto or a supported language code.')
 
@@ -113,10 +96,8 @@ export async function cmdTranscribe(media: string, options: Options, cwd: string
       const wav = path.join(scratch, 'audio.wav')
       await extractAudio(input, wav)
       const { size } = await stat(wav)
-      if (size > MAX_TRANSCRIPTION_BYTES) throw fail(`The extracted WAV exceeds ${MAX_TRANSCRIPTION_BYTES / 1048576} MiB.`)
-
-      const audio = await uploadAudio(task, `Transcription ${key}.wav`, new Blob([await readFile(wav)], { type: pcmType }), key)
-      const { id } = requireResponse(await cloud(() => call<{ id: string }>('POST', '/v1/transcriptions',
+      const audio = await uploadAudio(task, wav, size, 'transcribe', key, 'audio/wav')
+      const { id } = requireResponse(await audioCloudCall(() => call<{ id: string }>('POST', '/v1/transcriptions',
         { audio, language }, `transcribe-${key}`), 3),
       'a transcription job id', value => /^trn_[0-9a-z_]+$/.test(value.id))
       const transcript = await poll(id)

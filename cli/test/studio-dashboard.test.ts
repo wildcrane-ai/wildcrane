@@ -1,4 +1,4 @@
-import { afterEach, describe, it } from 'node:test'
+import { afterEach, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -6,6 +6,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { cmdStudioDashboardPublish, packDashboardDir } from '../src/commands/studio'
 import { writeSession } from '../src/lib/cloud/session'
+import { startCollecting, stopCollecting } from '../src/lib/io'
 
 const tmpDirs: string[] = []
 const dashboardFiles = {
@@ -42,28 +43,27 @@ afterEach(() => {
   while (tmpDirs.length) fs.rmSync(tmpDirs.pop()!, { recursive: true, force: true })
 })
 
+it('validates index.html presence and packs directory into .tar.gz', () => {
+  const missingIndex = makeDir({ 'app.js': 'console.log(1)' })
+  assert.throws(() => packDashboardDir(missingIndex), /index\.html/)
+
+  const valid = makeDir(dashboardFiles)
+  const packed = packDashboardDir(valid)
+  assert.equal(packed.fileCount, Object.keys(dashboardFiles).length)
+  assert.ok(packed.sizeBytes > 0)
+  assert.deepEqual(unpackDashboard(packed.gzip), dashboardFiles)
+})
+
 describe('studio dashboard publish (#1131)', () => {
-  it('validates index.html presence and packs directory into .tar.gz', () => {
-    const missingIndex = makeDir({ 'app.js': 'console.log(1)' })
-    assert.throws(() => packDashboardDir(missingIndex), /index\.html/)
-
-    const valid = makeDir(dashboardFiles)
-    const packed = packDashboardDir(valid)
-    assert.equal(packed.fileCount, Object.keys(dashboardFiles).length)
-    assert.ok(packed.sizeBytes > 0)
-    assert.deepEqual(unpackDashboard(packed.gzip), dashboardFiles)
-  })
-
-  it('creates and publishes a new dashboard when studio has none, and updates existing one', async () => {
-    const dir = makeDir(dashboardFiles)
-    const home = makeDir({})
-    const requests: string[] = []
-    const bundleUrl = 'https://d-0123456789abcdef.wildcraneusercontent.com/'
-    const realFetch = globalThis.fetch
-    const prevEnv = { ...process.env }
-    process.env.AI4KANBAN_HOME = home
-    process.env.AI4KANBAN_SUPABASE_URL = 'https://project.supabase.co'
-    process.env.AI4KANBAN_CLOUD_URL = 'https://api.example.com'
+  let prevEnv: NodeJS.ProcessEnv
+  beforeEach(() => {
+    prevEnv = process.env
+    process.env = {
+      ...prevEnv,
+      AI4KANBAN_HOME: makeDir({}),
+      AI4KANBAN_SUPABASE_URL: 'https://project.supabase.co',
+      AI4KANBAN_CLOUD_URL: 'https://api.example.com',
+    }
     writeSession({
       version: 1,
       supabaseUrl: 'https://project.supabase.co',
@@ -72,9 +72,15 @@ describe('studio dashboard publish (#1131)', () => {
       expiresAt: Date.now() + 3600_000,
       subject: '11111111-1111-4111-8111-111111111111',
     })
+  })
+  afterEach(() => { process.env = prevEnv })
 
+  it('creates and publishes a new dashboard when studio has none, and updates existing one', async (t) => {
+    const dir = makeDir(dashboardFiles)
+    const requests: string[] = []
+    const bundleUrl = 'https://d-0123456789abcdef.wildcraneusercontent.com/'
     let created = false
-    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       const method = init?.method ?? 'GET'
       const { pathname, searchParams } = new URL(url)
@@ -104,22 +110,45 @@ describe('studio dashboard publish (#1131)', () => {
         return new Response(JSON.stringify({ id: 'dash_1', studio: 'wf_demo', url: bundleUrl, access: 'public', fileCount: 3, sizeBytes: 11 }), { status: 200 })
       }
       return new Response('Not found', { status: 404 })
-    }) as typeof fetch
+    })
 
-    try {
-      const first = await cmdStudioDashboardPublish('wf_demo', dir, { workspace: 'ws_1', access: 'public', name: 'Demo' })
-      assert.equal(first.id, 'dash_1')
-      assert.equal(first.access, 'public')
-      assert.equal(first.studio, 'wf_demo')
-      assert.equal(first.url, bundleUrl)
-      assert.deepEqual(requests, ['GET /v1/dashboards', 'POST /v1/dashboards', 'PUT /v1/dashboards/dash_1/bundle'])
+    const first = await cmdStudioDashboardPublish('wf_demo', dir, { workspace: 'ws_1', access: 'public', name: 'Demo' })
+    assert.equal(first.id, 'dash_1')
+    assert.equal(first.access, 'public')
+    assert.equal(first.studio, 'wf_demo')
+    assert.equal(first.url, bundleUrl)
+    assert.deepEqual(requests, ['GET /v1/dashboards', 'POST /v1/dashboards', 'PUT /v1/dashboards/dash_1/bundle'])
 
-      requests.length = 0
-      await cmdStudioDashboardPublish('wf_demo', dir, { workspace: 'ws_1', access: 'private' })
-      assert.deepEqual(requests, ['GET /v1/dashboards', 'PATCH /v1/dashboards/dash_1', 'PUT /v1/dashboards/dash_1/bundle'])
-    } finally {
-      globalThis.fetch = realFetch
-      process.env = prevEnv
-    }
+    requests.length = 0
+    await cmdStudioDashboardPublish('wf_demo', dir, { workspace: 'ws_1', access: 'private' })
+    assert.deepEqual(requests, ['GET /v1/dashboards', 'PATCH /v1/dashboards/dash_1', 'PUT /v1/dashboards/dash_1/bundle'])
+  })
+
+  it('stops before uploading or printing a URL when the Studio was deleted', async (t) => {
+    const dir = makeDir(dashboardFiles)
+    const requests: string[] = []
+    const output = startCollecting()
+    t.after(stopCollecting)
+    t.mock.method(globalThis, 'fetch', async (input: string, init?: RequestInit) => {
+      const { pathname, searchParams } = new URL(input)
+      const request = `${init?.method ?? 'GET'} ${pathname}`
+      requests.push(request)
+      if (request === 'GET /v1/dashboards') {
+        assert.equal(searchParams.get('studio'), 'wf_deleted')
+        return Response.json({ data: [] })
+      }
+      if (request === 'POST /v1/dashboards') {
+        assert.equal(JSON.parse(String(init?.body)).studio, 'wf_deleted')
+        return Response.json({ error: { code: 'not_found', message: 'No studio has this id.' } }, { status: 404 })
+      }
+      assert.fail(`Unexpected dashboard request: ${request}`)
+    })
+
+    await assert.rejects(cmdStudioDashboardPublish('wf_deleted', dir, { workspace: 'ws_1' }), {
+      kind: 'not_found',
+      message: 'No studio has this id.',
+    })
+    assert.deepEqual(requests, ['GET /v1/dashboards', 'POST /v1/dashboards'])
+    assert.deepEqual(output.out, [])
   })
 })

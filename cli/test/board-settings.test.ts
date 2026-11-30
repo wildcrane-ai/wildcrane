@@ -36,8 +36,8 @@ describe('where the board settings live', () => {
   it('ignores and preserves a file in the old location', () => {
     writeLegacy({ proposer: false })
     assert.deepEqual(readConfigRaw(), {})
-    assert.equal(writeConfig(cfg => { cfg.autoTriage = false }).ok, true)
-    assert.deepEqual(JSON.parse(fs.readFileSync(UI_CONFIG, 'utf8')), { autoTriage: false })
+    assert.equal(writeConfig(cfg => { cfg.checkLinks = false }).ok, true)
+    assert.deepEqual(JSON.parse(fs.readFileSync(UI_CONFIG, 'utf8')), { checkLinks: false })
     assert.deepEqual(JSON.parse(fs.readFileSync(LEGACY_UI_CONFIG, 'utf8')), { proposer: false })
   })
 

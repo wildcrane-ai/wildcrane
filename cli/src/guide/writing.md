@@ -19,14 +19,13 @@ Use this order and keep the English section titles and empty scaffold sections:
 
 <!-- agent -->               <- folded content starts here
 
-## Scope                     <- requirements, not rationale
-### Done when                <- acceptance checklist, when supplied
+## Done when                 <- acceptance checklist, when supplied; omit when empty
 - [ ] <observable result>
 
-## Todo                      <- implementation only; finish planning before writing steps
-- [ ] <one build step>
+## Todo                      <- short build actions; finish planning before writing steps
+- [ ] <short action>
 
-## Decided by the agent      <- other decisions and non-obvious findings the build needs
+## Decided by the agent      <- non-obvious assumptions only; empty by default
 - **<decision>**: <answer and required action>
 ### Overruled by the user    <- superseded decisions, always last
 ```
@@ -36,6 +35,7 @@ Use this order and keep the English section titles and empty scaffold sections:
 - **Delivery boundary**: Worth noting after implementation never changes approved scope or
   blocks an ongoing delivery; the build must fix deviations or refer them to the user.
 - **Preview sections**: use matching Preview tags and a stable Studio ID; keep the ID when revising.
+  Update only the requested Preview outputs. Keep unrelated outputs intact.
   The app supplies localized titles and icons. Group files of one deliverable with Set.
 - **Previews**: follow "Task context" in `akb guide board` before preparing or revising a Preview.
 - **Preview presentation**: before submitting a Preview, check that it shows the deliverable directly
@@ -45,7 +45,9 @@ Use this order and keep the English section titles and empty scaffold sections:
   until the card leaves no room to repeat them.
 - **Writing**: write clear behavior and necessary tradeoffs for a fresh reader, keep the human
   half self-contained, and state each fact once.
-- **Agent half**: keep only implementation-critical information not stated elsewhere; omit
-  process logs and routine implementation planning, and leave unneeded sections empty.
+- **Agent half**: follow this guide, not long past cards. Keep `Done when` only for supplied
+  acceptance checklists, `Todo` to short actions without restating the body or Previews, and
+  `Decided by the agent` empty except for non-obvious assumptions that prevent mistakes; omit
+  process logs.
 - **Frontmatter**: never edit frontmatter by hand; use `akb task update` or `akb task update-questions`.
 - **Validate**: run `akb task validate <id>` after edits and fix every reported file and line.

@@ -4,7 +4,7 @@ import { collect } from '../../artifact-sdk/src/internal/collect'
 import { manifestOf, mapReferences } from '../../artifact-sdk/src/internal/manifest'
 import { bodyReferences, captionsPath, overlayPath } from '../../artifact-sdk/src/internal/references'
 import { mockupTags } from '../../artifact-sdk/src/internal/tags'
-import { documentPreviewKey, OFFICE_TYPES, PDF } from '../../artifact-sdk/src/internal/document'
+import { OFFICE_TYPES, PDF } from '../../artifact-sdk/src/internal/document'
 import { groupFrames } from '../../artifact-sdk/src/internal/format/spritesheet'
 import { Previews, type Artifact, type ArtifactVersion, type Services } from '../../artifact-sdk/src/internal/previews'
 import { connect, type Context } from '../../artifact-sdk/src/index'
@@ -80,6 +80,30 @@ describe('SDK 资源声明与依赖图', () => {
       ['/c/film.mp4', undefined], ['/c/fonts/title.woff2', undefined], ['/c/titles/style.css', undefined],
       ['/c/star.svg', undefined], ['/c/titles/en.html', undefined], ['titles/zh.htm', 'file not found'],
     ])
+  })
+
+  it('loads only pinned overlay audio on demand and shares a reader for repeated resources', async () => {
+    const audio = (src: string) => `<audio src="${src}" data-overlay-start="0" data-overlay-end="2"></audio>`
+    const html = '<div>Subtitle</div>' + ['../takes/line%20one.wav', 'take', 'other', '../takes/gone.wav', 'https://example.test/remote.wav'].map(audio).join('')
+    const reads: string[] = []
+    const service = preview([
+      art('overlay', 'html', [version(1, html)], 'asset:overlays/en.html'),
+      art('take', 'video', [version(1, null, 'audio/wav'), version(2, null, 'audio/wav')]),
+      art('other', 'video', [version(3, null, 'audio/wav')]),
+    ], {
+      'asset:overlays/en.html': { artifact: 'overlay', version: 1 },
+      'asset:takes/line%20one.wav': { artifact: 'take', version: 1 },
+    }, {
+      readFile: async url => { reads.push(url); return new Blob(['take']); },
+    })
+    const overlay = (await service.videoOverlayOfSrc('asset:overlays/en.html')!())!
+    assert.equal(overlay.html, html)
+    assert.deepEqual(reads, [])
+    const read = overlay.audioOfSrc('../takes/line%20one.wav')!
+    assert.equal(read, overlay.audioOfSrc('take'))
+    for (const src of ['other', '../takes/gone.wav', 'https://example.test/remote.wav']) assert.equal(overlay.audioOfSrc(src), undefined)
+    assert.equal((await read(new AbortController().signal)).byteLength, 4)
+    assert.deepEqual(reads, ['file-1-audio/wav'])
   })
 
   it('collects a caption for each exact media variant and leaves invalid pairings unbound', () => {
@@ -288,13 +312,16 @@ describe('SDK 内置预览运行时', () => {
     const files = [
       art('csv', 'asset', [version(1, null, 'text/csv')], 'revenue.CSV'),
       art('tsv', 'asset', [version(1, null, 'application/octet-stream')], 'old-file'),
-      art('doc', 'asset', [version(1, null, OFFICE_TYPES['.docx'])], 'report.docx'),
+      art('doc', 'asset', [{ ...version(1, null, OFFICE_TYPES['.docx']), asset: {
+        layout: 'file', entry: { source: { sha256: 'a'.repeat(64), size: 9, content_type: OFFICE_TYPES['.docx'], local_available: false },
+          default_variant: 'pdf', variants: { pdf: { state: 'ready', content_type: PDF } } },
+      } }], 'report.docx'),
       art('pdf', 'asset', [version(1, null, PDF)], 'report.pdf'),
       art('blend', 'asset', [version(1, null, 'application/octet-stream')], 'model.BLEND'),
       art('zip', 'asset', [version(1, null, 'application/zip')], 'source.zip'),
     ]
     const pins = { 'costs.tsv': { artifact: 'tsv', version: 1 }, 'report.csv': { artifact: 'doc', version: 1 } }
-    const p = preview(files, { ...pins, [documentPreviewKey('doc', 1)]: { artifact: 'pdf', version: 1 } }, {
+    const p = preview(files, pins, {
       readFile: async url => new Blob([url.endsWith('text/csv') ? csv : url.endsWith('octet-stream') ? Buffer.from('\uFEFF' + tsv, 'utf16le') : '%PDF-']),
     })
     const csvView = p.viewOfArtifact('csv')
@@ -307,7 +334,7 @@ describe('SDK 内置预览运行时', () => {
     const docView = p.viewOfSrc('report.csv')
     assert.equal(await (await docView.document?.load?.())?.text(), '%PDF-')
     assert.equal(docView.download?.name, 'report.docx')
-    assert.equal(preview(files, pins).viewOfSrc('report.csv').document?.load, null)
+    assert.equal(await (await p.viewOfArtifact('pdf').document?.load?.())?.text(), '%PDF-')
     assert.equal(p.viewOfArtifact('blend').model?.format, 'blend')
     const zip = p.viewOfArtifact('zip')
     assert.equal(zip.file?.name, 'source.zip')

@@ -1,26 +1,28 @@
+import type { AccessRequest, AssetAccess, AssetInfo } from './asset-store';
 import type { Context } from '../index';
 import { delimitedOf, documentExtension, isHyperframe, isTileset, modelOf, textLang, TEXT_LIMIT, workbookExtension } from './asset-formats';
-import { documentPreviewKey, isDocumentPreview, OFFICE_TYPES, PDF } from './document';
-import { fileManifest, fileNameOf, relativeFileReference, splitFileReference } from './file-references';
-import { manifestOf, mapReferences, referencesOf, type Manifest } from './manifest';
-import { hyperframeDocument } from './hyperframe-document';
+import { OFFICE_TYPES, PDF } from './document';
+import { fileNameOf, relativeFileReference, splitFileReference } from './file-references';
+import { manifestOf, mapReferences, referencesOf, type Found, type Manifest } from './manifest';
+import { bundleBaseTag, hyperframeSize, prependToHead, previewBundleUrl } from './hyperframe-document';
 import { parseCues } from './format/captions';
 import { parseReview } from './format/studio';
 import { schemaProblem } from './schema';
 import { parseShots, shotsProblem, storyboardShots, type Shot } from './format/compare';
 import type { CaptionFile, CompareSides, CompareSpec, ComponentSpec, Drawn, MockupView, SpriteFiles, TiledMapFiles } from './mockup-tag';
-import { assetRef, isAssetRef, isLegacyAssetRef, isTaskAssetRef, relativeAssetRef, taskAssetPath } from './task-assets';
+import { assetRef, decodeFilePath, isAssetRef, isLegacyAssetRef, isTaskAssetRef, relativeAssetRef, taskAssetPath } from './task-assets';
 import { GLB, spriteSheet } from './references';
 import { parseSpriteSheet } from './format/spritesheet';
 import { imageSize, parseStoryboard, type StoryboardFrame, type StoryboardFrameView, type StoryboardView } from './storyboard';
 
-export type ArtifactVersion = { version: number; content: unknown; file: { url: string; content_type: string } | null; component?: { name: string; version: string } | null };
+export type ArtifactVersion = { version: number; content: unknown; file: { url: string; content_type: string } | null; component?: { name: string; version: string } | null; asset?: AssetInfo };
 export type Artifact = { id: string; type: string; name: string; latest_version: number | null; versions: ArtifactVersion[] };
 export type SharedComponent = { schema: unknown; url: string; references?: Manifest['references'] };
 export type Shared = { artifacts: Artifact[]; card: { assets: Record<string, { artifact: string; version?: number; error?: string }> } | null };
 export type FileCacheKey = { scope: string; artifactId: string; version: number };
 export type Services = {
-  readFile: (url: string, cacheKey?: FileCacheKey) => Promise<Blob>;
+  accessAsset?: (url: string, options: AccessRequest) => Promise<AssetAccess>;
+  readFile: (url: string, cacheKey?: FileCacheKey, signal?: AbortSignal) => Promise<Blob>;
   saveVersion: (id: string, content: unknown) => Promise<{ version: number }>;
   errorCode: (error: unknown) => string;
   locale: Context['locale'];
@@ -28,8 +30,9 @@ export type Services = {
 };
 
 type Ref = { art: Artifact; version: ArtifactVersion };
-type PageFile = Blob | { css: string; references: PageReference[] };
-type PageReference = [source: string, file: PageFile, fragment: string];
+export type OverlayAudioRead = (signal: AbortSignal) => Promise<ArrayBuffer>;
+export type VideoOverlayFile = { html: string; audioOfSrc: (src: string) => OverlayAudioRead | undefined };
+export type LoadVideoOverlay = () => Promise<VideoOverlayFile | null>;
 
 const urls = new WeakMap<Blob, string>();
 const urlOf = (blob: Blob) => {
@@ -65,7 +68,6 @@ export class Previews {
   }
 
   private blobs = new Map<string, Promise<Blob>>();
-  private pageFiles = new PageFiles();
   private blobOf(art: Artifact, version: ArtifactVersion): Promise<Blob> {
     const file = version.file!;
     const scope = this.host.cacheScope;
@@ -105,8 +107,26 @@ export class Previews {
     const art = [...this.byId.values()].find(a => a.versions.includes(v))!;
     return this.resource(art, v).text(field);
   }
+  private accessOf(v: ArtifactVersion, options: AccessRequest) {
+    if (v.asset && v.file && this.services.accessAsset) return () => this.services.accessAsset!(v.file!.url, options);
+  }
+
+  private async bundlePage(version: ArtifactVersion) {
+    if (version.asset?.layout !== 'manifest') return;
+    const access = this.accessOf(version, { mode: 'bundle' });
+    const url = (await access?.())?.candidates.find(c => c.state === 'ready')?.url;
+    return previewBundleUrl(url)?.href;
+  }
+
   private fileOf(art: Artifact, v: ArtifactVersion, name = withExt(isTaskAssetRef(art.name) ? fileNameOf(art.name) : art.name, v.file?.content_type ?? 'application/json')) {
-    return { name, load: async () => urlOf(await this.resource(art, v).blob()) };
+    const asset = v.asset;
+    const entry = asset?.layout === 'file' ? asset.entry : asset?.entries[asset.entrypoint];
+    return { name, load: async () => {
+      if (entry?.variants.original?.state === 'ready' && entry.default_variant && entry.default_variant !== 'original' && v.file) {
+        return urlOf(await this.services.readFile(v.file.url + '?variant=original'));
+      }
+      return urlOf(await this.resource(art, v).blob());
+    } };
   }
 
   protected relative(src: string, owner: string): string {
@@ -173,7 +193,7 @@ export class Previews {
   unreferenced(srcs: string[]): Artifact[] {
     const used = this.referenced(srcs);
     const inner = new Set(this.shared.artifacts.flatMap((a) => (used.has(a.id) ? [] : innerIdsOf(this.ref(a.id)))));
-    return this.shared.artifacts.filter((a) => !isDocumentPreview(a.name) && !used.has(a.id) && !inner.has(a.id));
+    return this.shared.artifacts.filter((a) => !used.has(a.id) && !inner.has(a.id));
   }
 
   missing(src: string, label?: string): MockupView {
@@ -207,19 +227,41 @@ export class Previews {
     });
   }
 
-  private overlays = new Map<string, () => Promise<string | null>>();
+  private overlays = new Map<string, LoadVideoOverlay>();
 
-  videoOverlayOfSrc(src: string | undefined): (() => Promise<string | null>) | undefined {
+  videoOverlayOfSrc(src: string | undefined): LoadVideoOverlay | undefined {
     if (!src || this.pinOfSrc(src)?.error) return;
     const ref = this.refOfSrc(src);
     if (ref?.art.type !== 'html') return;
     let load = this.overlays.get(src);
     if (!load) {
       const { art, version } = ref;
-      let page: Promise<string | null> | undefined;
+      let page: Promise<VideoOverlayFile | null> | undefined;
       load = () => page ??= (async () => {
         const text = await this.resource(art, version).text('html');
-        return text === null ? null : await this.withFiles(text, art, version, true);
+        if (text === null) return null;
+        const base = previewBundleUrl(await this.bundlePage(version));
+        const html = base ? prependToHead(text, bundleBaseTag(base)) : text;
+        const readers = new Map<string, OverlayAudioRead>();
+        const audio = new Map<string, OverlayAudioRead>();
+        const assets = this.shared.card?.assets ?? {};
+        for (const { src, overlayAudio } of this.fileReferences(manifestOf('html'), text, art, version)) {
+          if (!overlayAudio || audio.has(src)) continue;
+          const path = splitFileReference(src)[0];
+          const key = this.byId.has(path) || isTaskAssetRef(art.name) ? this.relative(path, art.name)
+            : relativeFileReference(decodeFilePath(path), art.name);
+          const pin = Object.hasOwn(assets, key) ? assets[key] : Object.values(assets).find(ref => ref.artifact === key);
+          if (!pin || pin.error) continue;
+          const file = this.ref(pin.artifact, pin.version)?.version.file;
+          if (!file?.content_type.startsWith('audio/')) continue;
+          let read = readers.get(file.url);
+          if (!read) {
+            read = async signal => (await this.services.readFile(file.url, undefined, signal)).arrayBuffer();
+            readers.set(file.url, read);
+          }
+          audio.set(src, read);
+        }
+        return { html, audioOfSrc: (source: string) => audio.get(source) };
       })().catch(() => null);
       this.overlays.set(src, load);
     }
@@ -265,17 +307,25 @@ export class Previews {
             screen: !hyperframe,
             hyperframe,
             load: guard(async () => {
+              const page = await this.bundlePage(v);
+              if (v.asset?.layout === 'manifest' && !page) return failed();
+              if (page && !hyperframe) return { src, page, scripts: true };
               const text = await resource.text("html");
               if (text === null) return failed();
-              const doc = await this.withFiles(text, art, v);
-              return hyperframe ? { src, doc: hyperframeDocument(doc), hyperframe } : { src, doc, scripts: true };
+              return hyperframe ? { src, doc: text, hyperframe, hyperframeSize: hyperframeSize(text), bundleBase: page } : { src, doc: text, scripts: true };
             }),
           },
         };
       }
       case "image":
-      case "video":
+      case "video": {
         if (!v.file) return this.missing(src, art.name);
+        const mediaAccess = this.accessOf(v, { sources: ['local','cloud'] });
+        const kind = v.file.content_type.startsWith('audio/') ? 'audio' : 'video';
+        if (mediaAccess) return {
+          src, deferred: { screen: false, load: async () => art.type === 'image'
+            ? { src, imageAccess: mediaAccess } : { src, mediaAccess: { kind, load: mediaAccess } } },
+        };
         return {
           src,
           deferred: {
@@ -287,6 +337,7 @@ export class Previews {
             }),
           },
         };
+      }
       case "markdown":
         return {
           src,
@@ -355,12 +406,20 @@ export class Previews {
         const documentName = [art.name, src].find(documentExtension);
         const mime = file?.content_type.split(';')[0]!.trim().toLowerCase();
         if (file && (documentName || mime === PDF || Object.values(OFFICE_TYPES).some(type => type === mime))) {
-          const key = documentPreviewKey(art.id, v.version);
-          const pin = this.shared.card?.assets[key];
           const native = mime === PDF || documentExtension(documentName ?? '') === ".pdf";
-          const pdf = native ? { art, version: v } : pin?.version ? this.refOfSrc(key) : null;
           const name = fileNameOf(documentName ?? withExt(art.name, mime!));
-          return { src, document: { file: this.fileOf(art, v, name), load: pdf?.version.file ? () => this.blobOf(pdf.art, pdf.version) : null } };
+          const entry = v.asset?.layout === 'file' ? v.asset.entry : undefined;
+          const converted = !native && entry?.default_variant && entry.variants[entry.default_variant]?.content_type === PDF;
+          const load = converted ? async () => {
+            for (;;) {
+              try { return await this.services.readFile(v.file!.url); }
+              catch (error) {
+                if (this.services.errorCode(error) !== 'asset_preparing') throw error;
+                await new Promise(resolve => setTimeout(resolve, 3000));
+              }
+            }
+          } : native ? () => this.blobOf(art, v) : null;
+          return { src, document: { file: this.fileOf(art, v, name), load } };
         }
         const model = modelOf(src) ?? modelOf(art.name);
         if (file && (model || mime === GLB)) {
@@ -461,7 +520,15 @@ export class Previews {
     if (!ref) return { src: id, error: this.services.copy.card.mockup.missing(id) };
     const view = this.viewOf(ref, ref.art.name);
     if (view.storyboard) return view.storyboard();
-    if (view.deferred) return view.deferred.load();
+    if (view.deferred) {
+      const drawn = await view.deferred.load();
+      if (!drawn.mediaAccess && !drawn.imageAccess) return drawn;
+      const access = this.accessOf(ref.version, { sources: ['cloud'] });
+      const ready = (await access?.())?.candidates.find(c => c.state === 'ready');
+      if (ready?.state !== 'ready') return drawn;
+      return drawn.mediaAccess ? { src: drawn.src, media: { kind: drawn.mediaAccess.kind, href: ready.url } }
+        : { src: drawn.src, image: ready.url };
+    }
     return view;
   }
 
@@ -495,7 +562,8 @@ export class Previews {
         const sides = (): { sides: [MockupView, MockupView] } => ({ sides: [this.arranged(idOf(t.a), ["compare"]), this.arranged(idOf(t.b), ["compare"])] });
         if (!(ta && tb && (ta === tb ? ta === "image" || ta === "video" : ta === "video" && tb === "storyboard"))) return sides();
         const [a, b] = await Promise.all([this.side(idOf(t.a)), this.side(idOf(t.b))]);
-        if ("storyboard" in b && b.slides) return sides();
+        if ("storyboard" in b ? b.slides : b.mediaAccess || b.imageAccess) return sides();
+        if (!("storyboard" in a) && (a.mediaAccess || a.imageAccess)) return sides();
         const out: CompareSides = { a: "storyboard" in a ? { src: t.a, error: this.services.copy.card.mockup.previewFailed } : a, b };
         if (Array.isArray(t.shots)) {
           if (!shotsProblem(t.shots)) out.shots = t.shots as Shot[];
@@ -548,9 +616,11 @@ export class Previews {
   }
 
   /** The files `content` names, as its manifest declares, each by the reference written there. */
-  private filesOf(manifest: Manifest | undefined, content: unknown, art: Artifact, version: ArtifactVersion): Map<string, Ref> {
+  private filesOf(manifest: Manifest | undefined, content: unknown, art: Artifact, version: ArtifactVersion, filter?: (found: Found) => boolean): Map<string, Ref> {
     const files = new Map<string, Ref>();
-    for (const { src, text } of this.fileReferences(manifest, content, art, version)) {
+    for (const found of this.fileReferences(manifest, content, art, version)) {
+      if (filter && !filter(found)) continue;
+      const { src, text } = found;
       const ref = this.ref(this.relative(text ? splitFileReference(src)[0] : src, art.name));
       if (ref?.version.file && !files.has(src)) files.set(src, ref);
     }
@@ -561,46 +631,6 @@ export class Previews {
     const out: Record<string, { data: ArrayBuffer; contentType: string }> = {};
     await Promise.all([...files].map(async ([src, ref]) => { out[src] = { data: await (await this.blobOf(ref.art, ref.version)).arrayBuffer(), contentType: ref.version.file!.content_type }; }));
     return out;
-  }
-
-  private async withFiles(doc: string, art: Artifact, version: ArtifactVersion, localUrls = false): Promise<string> {
-    if (!localUrls && typeof window === 'undefined') return doc;
-
-    const pageReference = async (src: string, ref: Ref, parents: ReadonlySet<string>): Promise<PageReference> => {
-      const blob = await this.resource(ref.art, ref.version).blob();
-      const manifest = fileManifest(ref.art.type, ref.art.name);
-      const fragment = src.match(/#.*$/)?.[0] ?? '';
-      if (manifest?.name !== 'css') return [src, blob, fragment];
-
-      const text = await blob.text();
-      const children = this.filesOf(manifest, text, ref.art, ref.version);
-      const visited = new Set([...parents, ref.art.id]);
-      const references = await Promise.all(
-        [...children].filter(([, child]) => !visited.has(child.art.id))
-          .map(([source, child]) => pageReference(source, child, visited)),
-      );
-      let prefix = '__wildcrane_css_';
-      while (text.includes(prefix)) prefix += '_';
-      const tokens = new Map(references.map(([source], index) => [source, `${prefix}${index}_`]));
-      const css = mapReferences(manifest, text, source => tokens.get(source) ?? source) as string;
-      return [src, { css, references: references.map(([source, file, hash]) => [tokens.get(source)!, file, hash]) }, fragment];
-    };
-
-    const manifest = manifestOf(art.type);
-    const parents = new Set([art.id]);
-    const files = [...this.filesOf(manifest, doc, art, version)].filter(([, ref]) => !parents.has(ref.art.id));
-    if (!files.length) return doc;
-    if (localUrls) {
-      const refs = await Promise.all(files.map(([src, ref]) => pageReference(src, ref, parents)));
-      const url = (file: PageFile): string => file instanceof Blob ? urlOf(file) : urlOf(new Blob([
-        file.references.reduce((css, [token, child, hash]) => css.replaceAll(token, url(child) + hash), file.css),
-      ], { type: 'text/css' }));
-      const urls = new Map(refs.map(([src, file, hash]) => [src, url(file) + hash]));
-      return mapReferences(manifest, doc, src => urls.get(src) ?? src) as string;
-    }
-
-    // Request linked files from the sandbox as it draws the page.
-    return this.pageFiles.inject(doc, manifest, files.map(([src, ref]) => [src, () => pageReference(src, ref, parents)]));
   }
 
   /** A document with the pictures it names swapped for blob URLs; one it cannot reach keeps its path. */
@@ -625,8 +655,10 @@ export class Previews {
       if (ref.art.type !== "image" && !(slide && ref.art.type === "html")) return { ...none, view: this.arranged(this.relative(f.src, art.name), ["compare", "storyboard"]) };
       try {
         if (slide && ref.art.type === "html") {
-          const text = await this.textOf(ref.version, "html");
-          return text === null ? none : { src: f.src, alt: f.alt, href: ref.art.id, ratio: parsed!.size.width / parsed!.size.height, page: true, doc: await this.withFiles(text, ref.art, ref.version), file };
+          const pageUrl = await this.bundlePage(ref.version);
+          const doc = pageUrl ? undefined : await this.textOf(ref.version, "html");
+          if (doc === null || ref.version.asset?.layout === 'manifest' && !pageUrl) return none;
+          return { src: f.src, alt: f.alt, href: ref.art.id, ratio: parsed!.size.width / parsed!.size.height, page: true, pageUrl, doc, file };
         }
         if (!ref.version.file) return none;
         const blob = await this.resource(ref.art, ref.version).blob();
@@ -649,117 +681,6 @@ function innerIds({ art, version }: Ref): string[] {
 }
 
 const innerIdsOf = (ref: Ref | null) => (ref ? innerIds(ref) : []);
-
-type PageLoader = () => Promise<PageReference>;
-const pages = new Map<string, WeakRef<readonly PageLoader[]>>();
-const pageCleanup = new FinalizationRegistry<string>(token => pages.delete(token));
-
-class PageFiles {
-  private loaders: PageLoader[][] = [];
-
-  inject(doc: string, manifest: Manifest | undefined, files: [string, PageLoader][]): string {
-    if (!pages.size) window.addEventListener('message', openPageFiles);
-    const token = crypto.randomUUID();
-    const prefix = `about:blank#akb-${token}-`;
-    const loaders = files.map(([, load]) => load);
-    this.loaders.push(loaders);
-    pages.set(token, new WeakRef(loaders));
-    pageCleanup.register(loaders, token);
-    const placeholders = new Map(files.map(([src], index) => [src, prefix + index + '_']));
-    doc = mapReferences(manifest, doc, src => placeholders.get(src) ?? src) as string;
-    const script = `<script>(() => {
-      const token = ${JSON.stringify(token)};
-      const prefix = ${JSON.stringify(prefix)};
-      const channel = new MessageChannel();
-      const requested = new Set();
-      const targets = new Map();
-      const collect = (node, text, apply, lazy, media) => {
-        for (const match of text.matchAll(new RegExp(prefix + "([0-9]+)_", "g"))) {
-          const id = Number(match[1]);
-          if (!targets.has(id)) targets.set(id, []);
-          targets.get(id).push(apply);
-          if (media) media.add(id);
-          if (!lazy) request(id);
-          else {
-            const ids = lazyNodes.get(node) || new Set();
-            ids.add(id);
-            lazyNodes.set(node, ids);
-            observer.observe(node);
-          }
-        }
-      };
-      const request = id => {
-        if (requested.has(id)) return;
-        requested.add(id);
-        channel.port1.postMessage(id);
-      };
-      const lazyNodes = new WeakMap();
-      const observer = new IntersectionObserver(entries => {
-        for (const { target, isIntersecting } of entries) {
-          if (!isIntersecting) continue;
-          observer.unobserve(target);
-          lazyNodes.get(target)?.forEach(request);
-        }
-      }, { rootMargin: "100px" });
-      const fileUrl = file => URL.createObjectURL(file instanceof Blob ? file : new Blob([
-        file.references.reduce((css, [name, child, hash]) => css.replaceAll(name, fileUrl(child) + hash), file.css)
-      ], { type: "text/css" }));
-      const mediaSources = new Map();
-      channel.port1.onmessage = ({ data: { id, ref } }) => {
-        if (!targets.has(id)) return;
-        if (ref) {
-          const url = fileUrl(ref[1]) + ref[2];
-          for (const apply of targets.get(id)) apply(prefix + id + "_", url);
-        }
-        targets.delete(id);
-        for (const [media, pending] of mediaSources) {
-          if (!pending.delete(id) || pending.size) continue;
-          mediaSources.delete(media);
-          if (!media.hasAttribute("src")) media.load();
-        }
-      };
-      const connect = () => {
-        for (const node of document.querySelectorAll("*")) {
-          const lazyNode = node.matches("source") ? node.closest("picture")?.querySelector("img") : node;
-          const lazy = lazyNode?.getAttribute("loading") === "lazy";
-          const media = node.matches("audio > source, video > source") ? node.parentElement : null;
-          for (const { name, value } of [...node.attributes]) {
-            const pending = media && name === "src" ? mediaSources.get(media) ?? new Set() : null;
-            collect(lazyNode, value, (from, to) => {
-              const current = node.getAttribute(name);
-              if (current?.includes(from)) node.setAttribute(name, current.replaceAll(from, to));
-            }, lazy, pending);
-            if (pending?.size) mediaSources.set(media, pending);
-          }
-          if (node.tagName === "STYLE") {
-            collect(node, node.textContent, (from, to) => {
-              if (node.textContent.includes(from)) node.textContent = node.textContent.replaceAll(from, to);
-            }, false);
-          }
-        }
-        parent.postMessage({ wildcraneFiles: token }, "*", [channel.port2]);
-      };
-      document.readyState === "loading" ? addEventListener("DOMContentLoaded", connect, { once: true }) : connect();
-    })()</script>`;
-    const head = /<head\b[^>]*>/i.exec(doc);
-    const at = head ? head.index + head[0].length : 0;
-    return doc.slice(0, at) + script + doc.slice(at);
-  }
-}
-
-function openPageFiles(event: MessageEvent) {
-  const token = event.data?.wildcraneFiles;
-  const loaders = typeof token === 'string' ? pages.get(token)?.deref() : undefined;
-  const port = event.ports[0];
-  if (!loaders || !port || event.origin !== 'null') return;
-  port.onmessage = ({ data: id }) => {
-    if (!Number.isInteger(id) || !loaders[id]) return;
-    void loaders[id]!().then(
-      ref => port.postMessage({ id, ref }),
-      () => port.postMessage({ id, ref: null }),
-    );
-  };
-}
 
 const EXTS: Record<string, string> = {
   "application/json": "json",

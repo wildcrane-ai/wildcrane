@@ -6,19 +6,17 @@ import { locate, locateArchived } from '../cards'
 import { parseFrontmatter } from '../frontmatter'
 import { say } from '../io'
 import { findGuide } from '../guide'
-import { PLANNER, agentMemoryDir, memoryFile } from '../memory'
+import { PLANNER, agentMemoryDir } from '../memory'
 import { die, rel, ARCHIVE, MEMORY, PROJECT_MD, REPO_ROOT } from '../paths'
-import { studioRefusal } from './start'
 import type { Meta, MoveResult } from '../types'
 import { deliveryPhase } from './env'
 import { boardCommand } from './command'
 import { activeDelivery, deliveryFor, withStudio } from './deliveries'
 import { field, metaLine, numbered } from './facts'
 import { taskChatsToReview, type ChatToReview } from './memory-review'
-import { dismissalsToReview, rejectionsToReview, withdrawnSources } from './dismissal-review'
+import { rejectionsToReview } from './dismissal-review'
 import { buildAsk, frozenRules, reflectedCards, settingsBlock, studioRulesBlock } from './prompts'
 import { ruleFor, ruleOwner, ruleOwnerSays } from './rules'
-import { studioFor } from './studios'
 import { isRetired, type AgentRequest, type DeliveryRecord, type StartableAction } from './types'
 
 // The run id an agent works under. It lives in agent/env.ts, which imports nothing, so
@@ -122,14 +120,6 @@ function readTodo(body: string): { steps: string[]; ticked: number } {
   return { steps, ticked }
 }
 
-function memoryLines(modules: string[], name: string): string[] {
-  const file = rel(memoryFile(name))
-  if (name === 'readme.md') return modules.length ? [`${file} — under \`## ${modules.join('\`, \`## ')}\``] : [file]
-  const own = modules.filter((m) => memoryFile(name, m) !== memoryFile(name))
-  if (!own.length) return [file]
-  return [...own.map((m) => `${rel(memoryFile(name, m))} — the card's module \`${m}\``), `${file} — what spans modules`]
-}
-
 // ---- laying one out --------------------------------------------------------
 
 // A flow is built as sections, then printed. Keeping it as data until the end is what lets
@@ -204,10 +194,6 @@ function workspaceField(delivery: DeliveryRecord | undefined): string[] {
     ] : []),
   ])
 }
-
-// What to do with the body a card was created with.
-const bodyScaffoldClose = (lead = 'fill the existing'): string[] =>
-  [`${lead} body scaffold; do not rename or translate its section titles, and leave empty scaffold sections in place`]
 
 function answeringField(delivery: DeliveryRecord, self: string): string[] {
   const approved = delivery.approved.trim()
@@ -314,7 +300,6 @@ const GUIDES_FOR: Record<StartableAction, string[]> = {
   'review-memory': ['board', 'review-memory'],
   'review-dismissals': ['review-rejections'],
   'describe-project': ['describe-project'],
-  'triage-sort': ['triage-sort'],
   reflect: ['reflect'],
 }
 
@@ -406,7 +391,6 @@ function buildFlow(req: AgentRequest, program: string): Flow {
     case 'clarify': {
       facts.push(...stepsField(card!), ...questionsField(card!.meta))
       close.push(
-        'settle and write the card as `akb guide refine` says',
         `${self} task update ${req.id} --status planned — once planning is complete and the card validates`,
       )
       break
@@ -441,14 +425,12 @@ function buildFlow(req: AgentRequest, program: string): Flow {
       )
       close.push(
         `${self} task update --help — see the available card fields and edit the body separately`,
-        ...bodyScaffoldClose(),
       )
       break
     }
     case 'archive': {
       facts.push(...stepsCount(card!))
       close.push(
-        'record the delivered outcome and verification on the task',
         `${self} task archive ${req.id} — follow the archive result`,
       )
       break
@@ -458,11 +440,6 @@ function buildFlow(req: AgentRequest, program: string): Flow {
     case 'prune-memory': {
       // The whole internal memory tree, without a file index.
       facts.push(...field('memory', [`${rel(MEMORY)}/ — all internal project and workspace memory`]))
-      close.push(
-        'rewrite the files above in place — that is the whole job',
-        'raise nothing for anyone: there is no card to question, so what you cannot settle stays in the file',
-        'change nothing else — not a card, not the project description, not the code',
-      )
       break
     }
     // Reading back over a Runner's archived tasks (#748, #2065, #165). The facts are the cards'
@@ -484,19 +461,11 @@ function buildFlow(req: AgentRequest, program: string): Flow {
         ]),
       )
       for (const chat of chats) facts.push('', ...conversationBlock(chat))
-      close.push(
-        'write project notes to the folders above and Preview notes only as each conversation’s Studio policy directs',
-        'rewrite or delete a note an earlier review wrote that a conversation has since overturned, rather than adding a second one',
-        'writing nothing at all is a complete result, and most conversations earn it',
-        'change nothing else — not a card, not the project description, not the code',
-      )
       break
     }
     // The rejection review (#929, #1497): the lists are the job, decided before any run starts.
     case 'review-dismissals': {
       const rejections = rejectionsToReview()
-      const dismissals = dismissalsToReview()
-      const withdrawn = withdrawnSources()
       facts.push(
         ...field(
           'rejections',
@@ -505,40 +474,20 @@ function buildFlow(req: AgentRequest, program: string): Flow {
             : rejections.flatMap((r) => [`  #${r.id} — ${r.title || '(untitled)'}`, `    file: ${r.file}`, `    reason: ${r.reason}`]),
         ),
       )
-      facts.push(
-        ...field(
-          'dismissals',
-          dismissals.length === 0
-            ? '(none)'
-            : dismissals.flatMap((d) => [`  ${d.sourceId} — ${d.title || '(untitled)'}`, `    file: ${d.file}`, `    reason: ${d.reason}`]),
-        ),
-      )
-      facts.push(...field('withdrawn', withdrawn.length === 0 ? '(none)' : withdrawn.join(', ')))
-      close.push(
-        `write those rejected.md files and nothing else — writing nothing is a complete result`,
-        'raise nothing for anyone: there is no card to question',
-      )
       break
     }
     // The project description (#1268): the file is the whole job, and the one thing it writes.
     case 'describe-project': {
       facts.push(...field('project', rel(PROJECT_MD)))
-      close.push(`rewrite ${rel(PROJECT_MD)} and nothing else`, 'raise nothing for anyone: there is no card to question')
       break
     }
     // Reflecting on a card that has just completed (#534). The cards, and the scheduled agents
     // it leaves work to, are in the ask; the guide names the memory it reads (#1498).
-    case 'triage-sort': {
-      facts.push(...field('batch', req.notes ?? ''))
-      close.push('Record one decision for each item in the claimed batch.')
-      break
-    }
     case 'reflect': {
       for (const id of reflectedCards(req)) readCard(id, 'archive')
       close.push(
-        `${self} triage add --title ".." --slug <short-english-slug> --source "#<id>" --studio <studio-id> --decision <plan|review> --text ".." — one call per proposal, each naming the archived file of the card it traces to`,
-        'propose nothing at all when nothing follows: that is a complete result, and most batches are it',
-        'Use triage for new proposals and revise existing cards only as described in the guide.',
+        `${self} task create --source "#<id>" --slug <short-english-slug> "<title and request>" — one call per proposal, each naming the archived file of the card it traces to`,
+        'Create tasks for new proposals and revise existing cards only as described in the guide.',
       )
       break
     }
@@ -566,9 +515,6 @@ function leadLine(req: AgentRequest, program: string): string {
 /** Print the flow for one action and start nothing. The result is the same flow as data, so
  *  a caller reading `--json` gets what the terminal was shown. */
 export function printFlow(rawReq: AgentRequest, program = 'akb'): MoveResult {
-  // A card finishing in planning is archived, never built (#1057) — printed or not.
-  const unbuilt = rawReq.action === 'implement' ? studioRefusal(rawReq) : null
-  if (unbuilt?.reason === 'planDelivered') die(unbuilt.error, { kind: 'plan-delivered' })
   const req = withStudio(rawReq)
   const flow = buildFlow(req, program)
   // The ask WITHOUT this board's own rule for the action (#306). A printed flow gets the
@@ -579,7 +525,7 @@ export function printFlow(rawReq: AgentRequest, program = 'akb'): MoveResult {
     { head: 'the ask — the same words a run would have been given:', lines: [prompt] },
   ]
   if (flow.facts.length) sections.push({ head: 'this board:', lines: flow.facts })
-  sections.push({
+  if (flow.close.length) sections.push({
     head: 'closing it — no run is watching this one finish, so the bookkeeping is yours:',
     lines: numbered(flow.close),
   })

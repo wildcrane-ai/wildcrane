@@ -1,10 +1,4 @@
-// The proposer (#534): what a completed card starts, and where its proposals land.
-//
-// The reflection itself is an agent's judgment and cannot be asserted here. What can, and
-// what this covers, is the machinery around it: completed cards wait in a queue and one run
-// covers a batch of them (#1467), only a run that passed takes its cards off, the flow reads its cards out of `.archive/` where the ordinary card
-// read no longer finds them, and `akb raw triage add` puts one proposal in the inbox carrying
-// the card that prompted it.
+// Reflection queues, prompt context, and submission guidance.
 
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -21,9 +15,7 @@ import { closeRun, openRun } from '../src/lib/agent/sessions.ts'
 import { reflectQueue } from '../src/lib/agent/settings.ts'
 import { logPathOf, withStore } from '../src/lib/agent/store.ts'
 import { setBoardRoot } from '../src/lib/paths.ts'
-import { cmdTriageAdd, type TriageAddOptions } from '../src/commands/triage.ts'
 import { editStudio, resetOfficial } from './helpers/official.ts'
-import { readSignals } from '../src/lib/signals/index.ts'
 
 let root = ''
 
@@ -198,25 +190,6 @@ describe('what archiving hands over', () => {
   })
 })
 
-describe('a reflection run', () => {
-  it('requires a decision and a held Runner job before submitting a proposal', async () => {
-    open(1)
-    complete(1)
-    const opened = openRun({ action: 'reflect', cards: [1] }, 'prompt', [])
-    assert.ok(!('error' in opened))
-    process.env.KANBAN_RUN = opened.run.sessionId
-    const proposal = { title: 'Follow it up', text: 'More.', source: '#1', studio: 'coding' }
-    try {
-      await assert.rejects(cmdTriageAdd(proposal), /--decision/)
-      await assert.rejects(cmdTriageAdd({ ...proposal, decision: 'review' }), /held Runner job/)
-    } finally {
-      delete process.env.KANBAN_RUN
-    }
-    assert.equal(readSignals().signals.length, 0)
-  })
-
-})
-
 describe('the flow', () => {
   it('sends the run to the card the archive holds, which the board no longer has', () => {
     open(1)
@@ -242,7 +215,7 @@ describe('the flow', () => {
     complete(1)
     const printed = await said(() => printFlow({ action: 'reflect', cards: [1] }))
     assert.match(printed, /docs\/kanban\/\.archive\/1-card\.md/)
-    assert.match(printed, /triage add/)
+    assert.match(printed, /task create --source/)
     assert.match(printed, /akb guide reflect/)
     assert.doesNotMatch(printed, /evaluate-task|# Evaluate a task|# Add tasks/)
     // And it is told outright that proposing nothing is a finished job.
@@ -256,8 +229,9 @@ describe('the flow', () => {
     assert.doesNotMatch(await printed(), /Your settings on this board|settings below/)
     writeConfig((cfg) => void (cfg.specAgents = { proposer: { 'small-fixes': 'auto' } }))
     const auto = await printed()
-    assert.match(auto, /Your settings on this board:\n- A small fix .*plan decision/)
-    assert.doesNotMatch(auto, /task create/)
+    assert.match(auto, /Your settings on this board:\n- A small fix .*propose a task/)
+    writeConfig((cfg) => void (cfg.specAgents = { proposer: { 'small-fixes': 'skip' } }))
+    assert.match(await printed(), /Do not propose small fixes; list them in your report\./)
   })
 
   const ended = (extra: Record<string, unknown>): void => {
@@ -306,50 +280,5 @@ describe('the flow', () => {
   it('refuses a card that never reached the archive', () => {
     open(1)
     assert.throws(() => printFlow({ action: 'reflect', cards: [1] }), /\.archive/)
-  })
-})
-
-describe('a proposal in the inbox', () => {
-  const add = (opts: TriageAddOptions) => cmdTriageAdd({ studio: 'coding', ...opts })
-
-  it('lands as an ordinary item carrying the card that prompted it', async () => {
-    await said(() =>
-      add({
-        title: 'Let a delivery say what it skipped',
-        source: '#1',
-        text: 'Card #1 left its second half undone — docs/kanban/.archive/1-card.md.',
-      }),
-    )
-    const [item] = readSignals().signals
-    assert.equal(item!.title, 'Let a delivery say what it skipped')
-    // `#1` names no source the board knows, so it is kept as it was written (#560).
-    assert.equal(item!.sourceType, '')
-    assert.deepEqual(item!.meta, [{ key: 'source', value: '#1' }])
-    assert.match(item!.summary, /1-card\.md/)
-  })
-
-  it('refuses the same proposal twice', async () => {
-    const twice = () =>
-      said(() => add({ title: 'The same idea', source: '#1', text: 'The same words.' }))
-    await twice()
-    await assert.rejects(twice, /already waiting in triage — docs\/kanban\/triage\//)
-    assert.equal(readSignals().signals.length, 1)
-  })
-
-  it('carries the studio that does it (#2139)', async () => {
-    await said(() => add({ title: 'Cut the video shorter', source: '#1', text: 'It runs long.', studio: 'hyperframes-video' }))
-    assert.equal(readSignals().signals[0]!.studio, 'hyperframes-video')
-  })
-
-  it('accepts an unbound suggestion and refuses an unknown Studio', async () => {
-    const item = await cmdTriageAdd({ title: 'An idea', text: 'Words.' })
-    assert.equal(readSignals().signals.find(s => s.sourceId === item.source_id)?.studio, undefined)
-    await assert.rejects(() => add({ title: 'An idea', text: 'Words.', studio: 'nope' }), /no studio called "nope"/)
-    assert.equal(readSignals().signals.length, 1)
-  })
-
-  it('refuses one with nothing written in it', async () => {
-    await assert.rejects(() => add({ title: 'A title alone' }), /has to say something/)
-    await assert.rejects(() => add({ text: 'Words with no title.' }), /--title/)
   })
 })

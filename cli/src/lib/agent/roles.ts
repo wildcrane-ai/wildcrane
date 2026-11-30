@@ -18,7 +18,6 @@ import { specAgentCatalog } from '../agents/catalog'
 import { agentLines } from '../agents'
 import { PLANNER, agentMemoryDir, agentMemoryFile, agentMemoryFiles, memoryNamesOf, plannerCopies } from '../memory'
 import { KANBAN, rel } from '../paths'
-import { FLOWS } from './flows'
 import { agentForFlow, contractProblems, flowsOfAgent } from './stages'
 import type { SpecAgentSetting } from './types'
 
@@ -83,12 +82,10 @@ const MEMORY_REVIEWER: AgentRole = {
   memory: [],
 }
 
-// The role that learns what the user does not want from their rejection and dismissal
-// reasons (#929, #1497), on its cadence (./settings.ts). It writes the planner's `rejected.md`
-// and nothing else.
+// Learns from task removals and writes the planner's `rejected.md`.
 const DISMISSAL_REVIEWER: AgentRole = {
   name: 'dismissal-reviewer',
-  gloss: 'learns what you do not want from the reasons you give for rejecting cards and dismissing items',
+  gloss: 'learns what you do not want from the reasons you give when removing tasks',
   memory: [PLANNER_REJECTED],
 }
 
@@ -96,12 +93,12 @@ const DISMISSAL_REVIEWER: AgentRole = {
 // cadence (./settings.ts). It writes that file and nothing else.
 const PROJECT_WRITER: AgentRole = {
   name: 'project-writer',
-  gloss: 'describes what the project is today, for planning and triage to follow',
+  gloss: 'describes what the project is today, for planning to follow',
   memory: ['memory/project.md'],
 }
 
 // The role that looks back at finished work (#534), one run per completion. What it
-// proposes goes into the inbox to be triaged. It owns no memory.
+// proposes becomes a task for planning. It owns no memory.
 //
 // `reflect` is an event entry rather than a stage (./stages.ts): no flow a person types, and
 // the role's work all the same — a card reaching the archive is what starts one.
@@ -122,7 +119,7 @@ const PROPOSER: AgentRole = {
           value: 'auto',
           label: 'Just do them',
           cost: 'For speed over quality',
-          prompt: `${SMALL_FIX} For eligible small fixes, submit a plan decision when the shared triage rules support it.`,
+          prompt: `${SMALL_FIX} For eligible small fixes, propose a task when the follow-up rules support it.`,
         },
         { value: 'propose', label: 'Ask me first', cost: 'For balancing speed and quality' },
         {
@@ -182,13 +179,6 @@ export const roleNamed = (name: string): AgentRole | undefined => roles().find((
 
 /** Whether a name is a role the board runs without listing — it reads no runtime pick and no rule. */
 export const hiddenRole = (name: string): boolean => roleNamed(name)?.hidden === true
-
-/** The flows an agent runs, in the order the board declares them (./flows.ts). What the
- *  one-time rule migration concatenates in. */
-export function roleFlowsInOrder(name: string): string[] {
-  const order = FLOWS.map((flow) => flow.command)
-  return flowsOfAgent(name).sort((a, b) => order.indexOf(a) - order.indexOf(b))
-}
 
 /** Every reason one of this board's contracts names an agent it does not have (./stages.ts).
  *  Read beside the agents' own problems, so a lead nobody answers to is said out loud rather

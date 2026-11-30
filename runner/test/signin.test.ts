@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { once } from 'node:events'
 import fs from 'node:fs'
-import http from 'node:http'
-import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
@@ -11,161 +8,78 @@ import { describe, it, type TestContext } from 'node:test'
 import { readSession } from '../../cli/src/lib/cloud/session'
 import { signIn } from '../src/signin'
 
-const SUPABASE = 'https://supabase.example'
+const SITE = 'https://app.wildcrane.example'
+const API = 'https://api.wildcrane.example'
+const ATTEMPT = 'c46b1de3-3941-487e-b71f-7dcc7fed1384'
 const TOKEN = { access_token: 'access', refresh_token: 'refresh', expires_at: 2_000_000_000, user: { id: 'test-user' } }
+type Request = { action: string; computer?: string; attempt?: string; challenge?: string; verifier?: string }
 
-async function startSignIn(t: TestContext) {
-  const exchanges: { method: string | undefined; url: string | undefined; body: string }[] = []
-  const relay = http.createServer(async (req, res) => {
-    req.setEncoding('utf8')
-    let body = ''
-    for await (const chunk of req) body += chunk
-    exchanges.push({ method: req.method, url: req.url, body })
-    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(TOKEN))
-  })
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(r => { resolve = r })
+  return { promise, resolve }
+}
+
+function setup(t: TestContext, poll: (request: Request) => Response | Promise<Response>) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wildcrane-signin-'))
   const env = process.env
+  process.env = { ...env, WILDCRANE_HOME: home, AI4KANBAN_HOME: home, AI4KANBAN_CLOUD_URL: API, WILDCRANE_WEB_URL: SITE }
+  t.after(() => { process.env = env; fs.rmSync(home, { recursive: true, force: true }) })
+
+  const requests: Request[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(url, `${API}/auth/computer`)
+    assert.equal(init.method, 'POST')
+    const request = JSON.parse(init.body as string) as Request
+    requests.push(request)
+    if (request.action === 'start') {
+      assert.ok(request.computer)
+      assert.ok(request.challenge)
+      assert.equal(request.verifier, undefined)
+      return Response.json({ attempt: ATTEMPT }, { status: 201 })
+    }
+    assert.equal(request.attempt, ATTEMPT)
+    assert.equal(createHash('sha256').update(request.verifier!).digest('base64url'), requests[0]!.challenge)
+    return request.action === 'cancel' ? Response.json({ status: 'cancelled' }) : poll(request)
+  })
+
   const controller = new AbortController()
-  t.after(() => {
+  const url = deferred<string>()
+  const done = signIn({ noBrowser: true, signal: controller.signal, onUrl: url.resolve })
+  return { url: url.promise, done, requests, controller, home }
+}
+
+describe('website computer sign-in', () => {
+  it('opens the website and waits for confirmation before writing the session', async (t) => {
+    let polls = 0
+    const { url, done, requests } = setup(t, () => {
+      assert.equal(readSession(), null)
+      return Response.json(++polls === 1 ? { status: 'pending' } : { status: 'connected', session: TOKEN })
+    })
+    assert.equal(await url, `${SITE}/connect-computer?attempt=${ATTEMPT}`)
+    assert.equal(await done, null)
+    assert.deepEqual(requests.map(r => r.action), ['start', 'poll', 'poll'])
+    assert.equal(readSession()?.subject, TOKEN.user.id)
+    assert.equal(readSession()?.refreshToken, TOKEN.refresh_token)
+  })
+
+  for (const [answer, failure] of [['cancelled', 'cancelled'], ['expired', 'timeout']] as const) {
+    it(`leaves the machine signed out when the website reports ${answer}`, async (t) => {
+      const { done } = setup(t, () => Response.json({ status: answer }))
+      assert.equal((await done)?.why, failure)
+      assert.equal(readSession(), null)
+    })
+  }
+
+  it('ignores a session arriving after local cancellation', async (t) => {
+    const polling = deferred<void>()
+    const release = deferred<Response>()
+    const { done, requests, controller } = setup(t, () => { polling.resolve(); return release.promise })
+    await polling.promise
     controller.abort()
-    relay.close()
-    process.env = env
-    fs.rmSync(home, { recursive: true, force: true })
+    release.resolve(Response.json({ status: 'connected', session: TOKEN }))
+    assert.equal((await done)?.why, 'cancelled')
+    assert.equal(readSession(), null)
+    assert.deepEqual(requests.map(r => r.action), ['start', 'poll', 'cancel'])
   })
-  relay.listen(0, '127.0.0.1')
-  await once(relay, 'listening')
-  const { port } = relay.address() as AddressInfo
-  process.env = {
-    ...env,
-    WILDCRANE_HOME: home,
-    AI4KANBAN_HOME: home,
-    AI4KANBAN_SUPABASE_URL: SUPABASE,
-    AI4KANBAN_CLOUD_URL: `http://127.0.0.1:${port}`,
-  }
-
-  let onUrl!: (url: string) => void
-  const url = new Promise<string>((resolve) => { onUrl = resolve })
-  const wait = signIn({ noBrowser: true, signal: controller.signal, onUrl })
-  const baseUrl = await url
-  const page = await fetch(baseUrl)
-  assert.equal(page.status, 200)
-  const links = Array.from((await page.text()).matchAll(/<a href="([^"]+)"/g), ([, href]) => new URL(href!.replaceAll('&amp;', '&')))
-  assert.deepEqual(links.map((link) => link.searchParams.get('provider')).sort(), ['github', 'google'])
-  const authorize = (provider: 'github' | 'google') => links.find((link) => link.searchParams.get('provider') === provider)!
-  const callback = (provider: 'github' | 'google') => new URL(authorize(provider).searchParams.get('redirect_to')!)
-  const assertNoSession = () => {
-    assert.deepEqual(exchanges, [])
-    assert.equal(fs.existsSync(path.join(home, 'session.json')), false)
-  }
-  return { baseUrl, authorize, callback, wait, exchanges, assertNoSession }
-}
-
-function rawRequest(url: string, headers: Record<string, string>): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const req = http.request(url, { headers }, (res) => {
-      res.resume()
-      resolve(res.statusCode ?? 0)
-    })
-    req.on('error', reject)
-    req.end()
-  })
-}
-
-describe('local sign-in server', () => {
-  for (const provider of ['github', 'google'] as const) {
-    it(`exchanges the ${provider} callback with its PKCE verifier and saves the session`, async (t) => {
-      const { baseUrl, authorize, callback, wait, exchanges } = await startSignIn(t)
-      const link = authorize(provider)
-      const redirect = callback(provider)
-      const code = `${provider}-auth-code`
-      redirect.searchParams.set('code', code)
-      const res = await fetch(redirect, { headers: { 'sec-fetch-site': 'cross-site' } })
-      assert.equal(res.status, 200)
-      assert.equal(await wait, null)
-      assert.match(await res.text(), /Signed in to WildCrane/)
-
-      assert.equal(link.origin + link.pathname, `${SUPABASE}/auth/v1/authorize`)
-      assert.equal(link.searchParams.get('scopes'), provider === 'github' ? 'user:email' : null)
-      assert.equal(link.searchParams.get('code_challenge_method'), 's256')
-      assert.equal(link.searchParams.has('state'), false)
-      assert.equal(redirect.origin, new URL(baseUrl).origin)
-      assert.equal(redirect.pathname, '/signed-in')
-      assert.match(redirect.searchParams.get('state') ?? '', /^[\w-]{32}$/)
-
-      assert.equal(exchanges.length, 1)
-      const [exchange] = exchanges
-      assert.ok(exchange)
-      assert.equal(exchange.method, 'POST')
-      assert.equal(exchange.url, '/auth/v1/token?grant_type=pkce')
-      const { auth_code, code_verifier } = JSON.parse(exchange.body)
-      assert.equal(auth_code, code)
-      assert.equal(createHash('sha256').update(code_verifier).digest('base64url'), link.searchParams.get('code_challenge'))
-      assert.equal(readSession()?.subject, TOKEN.user.id)
-      assert.equal(readSession()?.accessToken, TOKEN.access_token)
-      assert.equal(readSession()?.refreshToken, TOKEN.refresh_token)
-    })
-  }
-
-  for (const [language, copy] of [['en', 'Access was cancelled'], ['zh', '你取消了授权']] as const) {
-    it(`shows the ${language} cancellation page when the provider returns access_denied`, async (t) => {
-      const { callback, wait, assertNoSession } = await startSignIn(t)
-      const redirect = callback('github')
-      redirect.searchParams.set('error', 'access_denied')
-      redirect.searchParams.set('error_description', 'Consent was declined')
-      const res = await fetch(redirect, { headers: { 'accept-language': language, 'sec-fetch-site': 'cross-site' } })
-      assert.equal(res.status, 200)
-      assert.ok((await res.text()).includes(copy))
-      assert.deepEqual(await wait, { why: 'denied', detail: 'Consent was declined' })
-      assertNoSession()
-    })
-  }
-
-  it('shows a failure when Supabase returns an error_code with access_denied', async (t) => {
-    const { callback, wait, assertNoSession } = await startSignIn(t)
-    const redirect = callback('google')
-    redirect.searchParams.set('error', 'access_denied')
-    redirect.searchParams.set('error_code', 'signup_disabled')
-    const res = await fetch(redirect)
-    assert.equal(res.status, 200)
-    assert.match(await res.text(), /Something went wrong while signing in/)
-    assert.deepEqual(await wait, { why: 'other', detail: 'signup_disabled' })
-    assertNoSession()
-  })
-
-  it('rejects untrusted Host, Origin and Sec-Fetch-Site before exchanging a code', async (t) => {
-    const { baseUrl, callback, assertNoSession } = await startSignIn(t)
-
-    assert.equal(await rawRequest(baseUrl, { host: 'evil.example:1234' }), 403)
-    assert.equal(await rawRequest(baseUrl, { origin: 'https://evil.example' }), 403)
-    assert.equal(await rawRequest(baseUrl, { 'sec-fetch-site': 'cross-site' }), 403)
-
-    const badPostOrigin = await fetch(`${baseUrl}send`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email: 'a@example.com' }),
-    })
-    assert.equal(badPostOrigin.status, 403)
-
-    const redirect = callback('github')
-    redirect.searchParams.set('code', 'unused')
-    assert.equal(await rawRequest(redirect.href, { host: 'evil.example:1234' }), 403)
-    assert.equal(await rawRequest(redirect.href, { origin: 'https://evil.example' }), 403)
-    assert.equal(await rawRequest(redirect.href, { 'sec-fetch-site': 'same-site' }), 403)
-    assertNoSession()
-  })
-
-  for (const [name, state] of [['missing', null], ['wrong', '0'.repeat(32)], ['multibyte', '中'.repeat(32)]] as const) {
-    it(`rejects a callback with ${name} state`, async (t) => {
-      const { callback, wait, assertNoSession } = await startSignIn(t)
-      const redirect = callback('github')
-      redirect.searchParams.set('code', 'unused')
-      if (state === null) redirect.searchParams.delete('state')
-      else redirect.searchParams.set('state', state)
-      const res = await fetch(redirect)
-      assert.equal(res.status, 200)
-      assert.match(await res.text(), /Something went wrong while signing in/)
-      assert.deepEqual(await wait, { why: 'other', detail: 'invalid oauth state' })
-      assertNoSession()
-    })
-  }
 })

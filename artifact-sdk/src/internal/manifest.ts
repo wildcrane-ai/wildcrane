@@ -31,6 +31,7 @@ export interface Found {
   text: boolean;
   line?: number;
   at?: string;
+  overlayAudio?: true;
 }
 
 const BUILTINS = builtins as Manifest[];
@@ -72,7 +73,7 @@ function* regexDestinations(text: string, pattern: string, inCode?: (offset: num
   }
 }
 
-function mapText(text: string, rule: TextReference, skipped: [number, number][], visit: (src: string, line: number) => string, includeRemote: boolean, markdown: boolean): string {
+function mapText(text: string, rule: TextReference, skipped: [number, number][], visit: (src: string, line: number, overlayAudio?: true) => string, includeRemote: boolean, markdown: boolean): string {
   const code = markdown ? markdownCodeRanges(text) : undefined;
   let range = code?.next().value;
   const inCode = (offset: number) => {
@@ -90,7 +91,7 @@ function mapText(text: string, rule: TextReference, skipped: [number, number][],
     if (skipped.some(([a, b]) => start >= a && start < b)) continue;
     if (remote(src) && !includeRemote && !list) continue;
     const line = text.slice(0, 'offset' in destination && typeof destination.offset === 'number' ? destination.offset : start).split('\n').length;
-    const one = (source: string) => (remote(source) && !includeRemote ? source : visit(source, line));
+    const one = (source: string) => (remote(source) && !includeRemote ? source : visit(source, line, 'overlayAudio' in destination ? destination.overlayAudio : undefined));
     const value = list
       ? src.split(list).map(part => part.replace(/^(\s*)(\S+)/, (_, space: string, source: string) => space + one(source))).join(list)
       : one(src);
@@ -109,7 +110,7 @@ export function mapReferences(manifest: Manifest | undefined, content: unknown, 
     if ('json' in rule) {
       if (typeof content !== 'string') content = mapJson(content, rule.json.split('/').filter(Boolean), '', (src, at) => map(src, { src, types, text: false, at: at || '/' }));
     } else if (typeof content === 'string') {
-      content = mapText(content, rule, skipped(content), (src, line) => map(src, { src, types, text: true, line }), includeRemote, manifest?.name === 'markdown');
+      content = mapText(content, rule, skipped(content), (src, line, overlayAudio) => map(src, { src, types, text: true, line, ...(overlayAudio && { overlayAudio }) }), includeRemote, manifest?.name === 'markdown');
     }
   }
   return content;

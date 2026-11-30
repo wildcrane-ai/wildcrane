@@ -106,12 +106,24 @@ const start = (run: RunRecord): string =>
 
 describe('the approved requirements', () => {
   it('copies the title, the opening, Worth noting, Scope and a spec agent section', async () => {
+    fs.writeFileSync(file, CARD.replace('## Todo', '### Done when\n- A legacy result.\n\n## Todo'))
     const approved = approvedRequirements(5)
     assert.match(approved, /^# A card/)
     assert.match(approved, /What this card is for/)
     assert.match(approved, /## Worth noting/)
     assert.match(approved, /## Scope\n/)
+    assert.match(approved, /### Done when\n- A legacy result\./)
     assert.match(approved, /## By `security` agent/)
+  })
+
+  it('freezes standalone acceptance from the card without picking up examples', () => {
+    fs.writeFileSync(file, CARD
+      .replace('## Scope\n- **A requirement**: one line.', '## Done when\n- An observable result.')
+      .replace('## Decided by the agent', '```md\n## Done when\n- An example.\n```\n\n## Decided by the agent'))
+    start(session())
+    const approved = activeDelivery(5)!.approved
+    assert.match(approved, /## Done when\n- An observable result\./)
+    assert.doesNotMatch(approved, /## Scope|An example\./)
   })
 
   it('leaves out Todo, Today, Decided by the agent and the boundary', async () => {

@@ -29,14 +29,14 @@ previews:
 
 ## Planning
 
-- **Review**: propose checkpoints suited to this request, normally reviewing the breakdown and clone draft before template production; follow the task’s saved review plan, referencing `clone-storyboard` and `video-template` as outputs rather than stages.
+- **Select Previews** with `akb task review <task> --previews <ids>` and prepare independent outputs directly.
+- **Confirm prerequisites** when a template needs a confirmed breakdown and clone storyboard. Save both drafts and their assets in `clone-storyboard`, then ask for confirmation using `--mode confirm` (see `akb guide update-questions`). After confirmation, use the current confirmed drafts for `video-template`, including paid generation and rendering.
+- **Start execution** through the existing task entry point.
 
 ## Work
 
 - **Request**: make only the requested breakdown, clone draft, template or revision; reuse existing files and feedback instead of restarting the whole production.
-- **Cost**: wait for valid approval of every required prerequisite before downstream music, speech, image or video generation and rendering; stopping, resuming or answering a question never grants approval.
-- **Revision**: when an approved draft changes, use the task’s review mechanism to return affected work for review before dependent production; preserve unaffected drafts and cached clips.
-- **Existing tasks**: keep pinned files and review evidence readable; when switching definitions, revise affected Preview references through the saved review plan, without transferring approval to renamed outputs.
+- **On resume**, preserve pinned files, review evidence, and unaffected drafts and cached clips. Save and reconfirm changes to a confirmed prerequisite before resuming dependent production.
 
 ### Terms
 
@@ -80,7 +80,7 @@ Break down the source and draft a clone that tells the user's story with its cra
 
 <Preview id="video-template">
 
-Build or revise the requested template from the current `clone-storyboard` drafts, within the task's approved review boundaries; reproduce the source's craft with the user's content.
+Build or revise the template from the current breakdown and clone storyboard. Prepare missing working drafts and music cues when starting from supplied materials. Reproduce the source's craft with the user's content.
 
 ## Steps
 

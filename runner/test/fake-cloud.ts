@@ -1,3 +1,4 @@
+import type { AssetInput } from '../../artifact-sdk/src/internal/asset-store'
 import type { ArchiveCompletionReceipt } from '../../cli/src/lib/shared/delivery-evidence'
 import type { SourceProblem } from '../../cli/src/lib/shared/preview-blocks'
 // A stand-in for Cloud's /v1/runner routes, holding the migration's rules in memory: one
@@ -91,19 +92,6 @@ export interface FakeTask {
   context?: { studio?: string }
 }
 
-export interface FakeTriage {
-  id: string
-  project: string
-  title: string
-  text: string
-  source_task: string | null
-  studio?: string | null
-  state: 'open' | 'dismissed' | 'carded'
-  dismissed_reason: string | null
-  dismissed_at: string | null
-  created_at: string
-}
-
 export class FakeCloud {
   multipartSize: number | null = null
   multipartUploads = new Map<string, Buffer[]>()
@@ -115,8 +103,8 @@ export class FakeCloud {
   /** The workspace's own studios' files, by id (#2004). */
   studios: Record<string, Record<string, string>> = {}
   /** What the workspace's rejection review has not learned, and each batch marked learned. */
-  rejections: { tasks: Record<string, unknown>[]; triage: FakeTriage[] } = { tasks: [], triage: [] }
-  reviewed: { tasks: string[]; triage: string[] }[] = []
+  rejections: { tasks: Record<string, unknown>[] } = { tasks: [] }
+  reviewed: { tasks: string[] }[] = []
   /** The workspace's board (#2114): each file with the `seq` it was last written at; null once
    *  deleted. `prj_1`'s files under `projects/prj_1/`, the shared memory under `memory/`. */
   board = new Map<string, { content: string | null; seq: number }>()
@@ -147,7 +135,7 @@ export class FakeCloud {
   taskCancelReasons: Record<string, string> = {}
   completeArchives?: (body: any) => { receipts?: ArchiveCompletionReceipt[] } | null
   loseVersionReply = false
-  private lostVersion?: { upload: string; version: number }
+  private lostVersion?: { key: string; version: number }
   /** The type each artifact was made with. */
   types = new Map<string, string>()
   jobs = new Map<string, FakeJob>()
@@ -173,12 +161,24 @@ export class FakeCloud {
   stops: string[] = []
   /** The archived tasks this computer reviews, chat or none (#2065, #165). */
   chats: { task: string; project: string; number: number; archivedAt: string }[] = []
+  reviewProjects?: import('../src/api').ReviewProject[]
   /** Each task's chat as Cloud keeps it (#2110); a task with none answers 404. */
   taskChats: Record<string, { id: string; role: 'user' | 'agent'; body: string; created_at: string }[]> = {}
   /** Each task's decisions, oldest first, two a page (#212). */
   taskDecisions: Record<string, { id: string; comment: string; created_at: string }[]> = {}
   failArtifactRead: string | null = null
   versionContent = new Map<string, unknown>()
+  assetVersions = new Map<string, AssetInput>()
+  private assetBlobData = new Map<string, Buffer>()
+
+  seedAssetEntry(bytes: Buffer, content_type: string) {
+    const sha256 = crypto.createHash('sha256').update(bytes).digest('hex')
+    this.assetBlobData.set(sha256, bytes)
+    return { source: { sha256, size: bytes.length, content_type }, variants: { original: { upload: 'upl_seed' } } }
+  }
+  private uploadDigests = new Map<string, string>()
+  private pendingAssetUploads = new Map<string, number>()
+  emulateAssetDedup = false
   failDecisions = false
   failAgents = false
   /** Every review asked for. */
@@ -363,11 +363,12 @@ export class FakeCloud {
       this.stops.push(`${stop[2]} ${stop[1]}`)
       return send(200, {})
     }
-    if (/^\/v1\/(tasks|projects|artifacts|uploads)\b|^\/v1\/studios\/[^/]+$/.test(route)) return this.handleTask(req.method!, url, body, raw, send, refuse)
+    if (/^\/v1\/(tasks|projects|artifacts|uploads)\b|^\/v1\/studios\/[^/]+$/.test(route)) return this.handleTask(req.method!, url, body, raw, String(req.headers['idempotency-key'] ?? ''), send, refuse)
     if (route === '/v1/rejections') return send(200, this.rejections)
     if (route === '/v1/rejections/reviewed') {
+      this.log.push(`${req.method} ${route}`)
       this.reviewed.push(body)
-      return send(200, { tasks: body.tasks.length, triage: body.triage.length })
+      return send(200, { tasks: body.tasks.length })
     }
     if (route === '/v1/studios') {
       const own = Object.keys(this.studios).map((id) => ({ id, name: id }))
@@ -456,9 +457,10 @@ export class FakeCloud {
     }
     const mine = (machine: string) => this.runner?.live && this.runner.machineId === machine
     if (route === '/v1/runner/tasks') return send(200, { tasks: this.machineTasks })
-    if (route === '/v1/runner/chats') return send(200, { chats: mine(url.searchParams.get('machine')!) ? this.chats : [] })
+    if (route === '/v1/runner/chats') return send(200, { chats: mine(url.searchParams.get('machine')!) ? this.chats : [], projects: this.reviewProjects })
     if (route === '/v1/runner/reviews') {
       this.reviews.push({ project: body.project, tasks: body.tasks, runtime: body.runtime, model: body.model })
+      if (!body.tasks.length) return send(200, { job: null })
       const job = this.dispatch({ id: `review-${this.reviews.length}`, project: body.project, runtime: body.runtime, review: { tasks: body.tasks } })
       return send(200, { job })
     }
@@ -540,7 +542,7 @@ export class FakeCloud {
     }
   }
 
-  private handleTask(method: string, url: URL, body: any, raw: Buffer, send: Send, refuse: (status: number, code: string, message: string) => void): void {
+  private handleTask(method: string, url: URL, body: any, raw: Buffer, key: string, send: Send, refuse: (status: number, code: string, message: string) => void): void {
     const task = this.task
     const route = url.pathname
     this.log.push(`${method} ${route}`)
@@ -633,9 +635,31 @@ export class FakeCloud {
     m = /^\/v1\/artifacts\/([^/]+)\/versions\/(\d+)(\/file)?$/.exec(route)
     if (m) {
       if (!m[3] && this.versionContent.has(`${m[1]}/${m[2]}`)) return send(200, { content: this.versionContent.get(`${m[1]}/${m[2]}`), file: null })
+      const saved = this.assetVersions.get(`${m[1]}/${m[2]}`)
+      if (saved) {
+        const info = (entry: import('../../artifact-sdk/src/internal/asset-store').AssetEntryInput) => ({
+          source: { ...entry.source, local_available: !!entry.source.local_handle },
+          default_variant: entry.default_variant,
+          variants: Object.fromEntries(Object.entries(entry.variants).map(([name,variant]) =>
+            [name, 'upload' in variant ? { state: 'ready', content_type: variant.content_type ?? entry.source.content_type }
+              : { state: 'preparing', content_type: variant.content_type }])),
+        })
+        const asset = saved.layout === 'file' ? { layout: 'file', entry: info(saved.entry) }
+          : { layout: 'manifest', entrypoint: saved.entrypoint, entries: Object.fromEntries(Object.entries(saved.entries).map(([name,entry]) => [name,info(entry)])) }
+        if (!m[3]) return send(200, { content:null, file:{ url:`${route}/file` }, asset })
+        const entry = saved.layout === 'file' ? saved.entry : saved.entries[url.searchParams.get('path') ?? saved.entrypoint]
+        const bytes = entry && this.assetBlobData.get(entry.source.sha256)
+        if (bytes) return send(200, { [BYTES]:bytes })
+      }
       const bytes = task.artifacts.get(m[1]!)?.[Number(m[2]) - 1]
       if (!bytes) return refuse(404, 'not_found', 'no')
-      if (!m[3]) return send(200, { content: null, file: { url: `${route}/file` } })
+      if (!m[3]) return send(200, {
+        content: null, file: { url: `${route}/file` },
+        asset: { layout: 'file', entry: {
+          source: { sha256: crypto.createHash('sha256').update(bytes).digest('hex'), size: bytes.length, content_type: 'application/octet-stream' },
+          variants: { original: { state: 'ready' } },
+        } },
+      })
       return send(200, { [BYTES]: bytes })
     }
     m = /^\/v1\/tasks\/[^/]+\/artifacts$/.exec(route)
@@ -655,12 +679,21 @@ export class FakeCloud {
         this.uploadFailure = null
         return refuse(code === 'storage_limit' ? 402 : 503, code, '上传被中断')
       }
-      if (this.multipartSize && body.size > this.multipartSize) {
-        this.multipartUploads.set(m[1]!, [])
-        return send(201, { id: `upl_${m[1]}`, url: `/v1/uploads/upl_${m[1]}/complete`,
-          parts: { count: Math.ceil(body.size / this.multipartSize), size: this.multipartSize, url: `/v1/uploads/upl_${m[1]}/parts/{part}` } })
+      const artifact = m[1]!
+      const count = this.pendingAssetUploads.get(artifact) ?? 0
+      const upload = count ? `${artifact}_${count}` : artifact
+      this.pendingAssetUploads.set(artifact,count+1)
+      if (body.sha256) this.uploadDigests.set(upload,body.sha256)
+      if (body.sha256 && this.emulateAssetDedup && this.assetBlobData.has(body.sha256)) {
+        this.uploads.set(upload,this.assetBlobData.get(body.sha256)!)
+        return send(201,{ id:`upl_${upload}`, reused:true })
       }
-      return send(201, { id: `upl_${m[1]}` })
+      if (this.multipartSize && body.size > this.multipartSize) {
+        this.multipartUploads.set(upload, [])
+        return send(201, { id: `upl_${upload}`, url: `/v1/uploads/upl_${upload}/complete`,
+          parts: { count: Math.ceil(body.size / this.multipartSize), size: this.multipartSize, url: `/v1/uploads/upl_${upload}/parts/{part}` } })
+      }
+      return send(201, { id: `upl_${upload}` })
     }
     m = /^\/v1\/uploads\/upl_([^/]+)\/parts\/(\d+)$/.exec(route)
     if (m) {
@@ -669,7 +702,10 @@ export class FakeCloud {
     }
     m = /^\/v1\/uploads\/upl_([^/]+)\/complete$/.exec(route)
     if (m) {
-      this.uploads.set(m[1]!, Buffer.concat(this.multipartUploads.get(m[1]!)!))
+      const bytes = Buffer.concat(this.multipartUploads.get(m[1]!)!)
+      this.uploads.set(m[1]!,bytes)
+      const digest = this.uploadDigests.get(m[1]!)
+      if (digest) this.assetBlobData.set(digest,bytes)
       return send(200, { uploaded: true })
     }
     m = /^\/v1\/uploads\/upl_(.+)$/.exec(route)
@@ -678,16 +714,24 @@ export class FakeCloud {
       this.beforeNextUpload = null
       before?.()
       this.uploads.set(m[1]!, raw)
+      const digest = this.uploadDigests.get(m[1]!)
+      if (digest) this.assetBlobData.set(digest,raw)
       return send(200, { uploaded: true })
     }
     m = /^\/v1\/artifacts\/([^/]+)\/versions$/.exec(route)
     if (m) {
-      if (this.lostVersion?.upload === body.upload) return send(201, { version: this.lostVersion!.version })
+      if (this.lostVersion && this.lostVersion.key === key) return send(201, { version: this.lostVersion.version })
       const versions = task.artifacts.get(m[1]!)!
-      versions.push(this.uploads.get(m[1]!)!)
+      this.pendingAssetUploads.delete(m[1]!)
+      const asset = body.asset as AssetInput | undefined
+      if (!asset) return refuse(400, 'bad_request', 'An Asset is required.')
+      this.assetVersions.set(`${m[1]}/${versions.length + 1}`, asset)
+      const entry = asset.layout === 'file' ? asset.entry : asset.entries[asset.entrypoint]
+      const original = entry?.variants.original
+      versions.push(original && 'upload' in original ? this.uploads.get(original.upload.replace(/^upl_/, ''))! : Buffer.alloc(0))
       if (this.loseVersionReply) {
         this.loseVersionReply = false
-        this.lostVersion = { upload: body.upload, version: versions.length }
+        this.lostVersion = { key, version: versions.length }
         return refuse(503, 'service_unavailable', 'The version was saved, but its response was lost.')
       }
       return send(201, { version: versions.length })

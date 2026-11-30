@@ -1,8 +1,7 @@
 import { clearStudioSnapshots } from './goals'
 // Staying connected: register, keep a Realtime topic open for hints, re-register on a timer
 // to stay the account's Runner, keep a presence connection so Cloud sees it go (#2163), and
-// read the waiting jobs on every connect and hint. The chats it answered are reviewed for
-// memory once a day (#2065), the projects' periodic agents are looked at on the hour (#291),
+// read the waiting jobs on every connect and hint. Project schedules are checked every minute,
 // the cache is cleaned at the start and once a day (#2147), and the boards kept here go back to
 // Cloud as they change (#59) and come down as Cloud's change (#103).
 
@@ -13,7 +12,7 @@ import path from 'node:path'
 import { runnerHome } from './home'
 import { accountGeneration, executorRecord } from './settings-control'
 import { readSession } from '../../cli/src/lib/cloud/session'
-import { askDueAgents, askTriage, nextHour } from './agents'
+import { askDueAgents, nextMinute } from './agents'
 import { followAkb, sweepAkb } from './akb-version'
 import * as api from './api'
 import { SWEEP_MS, removeLegacy, sweepCache, sweepStudios } from './cache'
@@ -41,8 +40,6 @@ const HEARTBEAT_MS = 10 * 60_000
 /** How often to read the jobs when no Realtime hint can arrive. */
 const POLL_MS = 60_000
 const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000]
-/** A look later than this has slept past its hour, and waits for the next. */
-const LOOK_LATE_MS = 60_000
 
 /** Why the Runner stopped for good. */
 export type Stop = { reason: 'elsewhere'; machine: string } | { reason: 'outdated' } | { reason: 'already-running' } | { reason: 'refused'; message: string }
@@ -164,40 +161,37 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
   }
 
   let looking = false
+  let lookAgain = false
   const agentsDue = async () => {
-    if (looking || closed || !connected || !registration) return
+    if (closed || !connected || !registration || !validAccount()) return
+    if (looking) { lookAgain = true; return }
     looking = true
     try {
-      if (await askDueAgents(registration.machineId)) void readJobs()
+      const { machineId, runtimes } = registration
+      const results = await Promise.allSettled([askDueAgents(machineId), reviewChats(machineId, runtimes)])
+      for (const result of results) {
+        if (result.status === 'rejected') console.error('runner: scheduled runs could not be checked', result.reason)
+      }
+      if (results.some(result => result.status === 'fulfilled' && result.value)) void readJobs()
     } catch (e) {
       console.error(`runner: the periodic agents were not looked at: ${e instanceof Error ? e.message : String(e)}`)
     } finally {
       looking = false
-    }
-  }
-  let triageChecked = 0
-  let checkingTriage = false
-  const triageDue = async () => {
-    if (checkingTriage || closed || !connected || !registration || Date.now() - triageChecked < POLL_MS) return
-    checkingTriage = true
-    triageChecked = Date.now()
-    try {
-      if (await askTriage(registration.machineId)) void readJobs()
-    } catch (error) {
-      console.error('runner: triage scheduling failed', error)
-    } finally {
-      checkingTriage = false
+      if (lookAgain) {
+        lookAgain = false
+        void agentsDue()
+      }
     }
   }
   let agentsTimer: ReturnType<typeof setTimeout> | null = null
   const lookNext = () => {
     if (closed) return
-    const at = (options.nextLook ?? nextHour)(Date.now())
+    const now = Date.now()
+    const at = (options.nextLook ?? nextMinute)(now)
     agentsTimer = setTimeout(() => {
-      const late = Date.now() - at
-      if (late >= 0 && late < LOOK_LATE_MS) void agentsDue()
+      void agentsDue()
       lookNext()
-    }, at - Date.now())
+    }, Math.max(10, at - now))
     agentsTimer.unref?.()
   }
   lookNext()
@@ -260,7 +254,6 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
     attempts = 0
     if (!connected) {
       connected = true
-      triageChecked = 0
       logRunner('runner', 'connected', { ...logFields(), stage: 'registration' })
       status(idle())
       options.onConnected?.()
@@ -272,14 +265,9 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
       if (watchMs !== null) boards ??= watchBoards(registration.machineId, watchMs)
       // Detection also refreshes install and login state.
       void deps().runtimes()
-    }
-    try {
-      await reviewChats(registration.machineId, registration.runtimes)
-    } catch (error) {
-      console.error('runner: conversation memory review could not be scheduled', error)
+      void agentsDue()
     }
     await readJobs()
-    void triageDue()
     if (!live?.joined()) boards?.pullAll()
 
     schedule(live?.joined() ? options.heartbeatMs ?? HEARTBEAT_MS : Math.min(options.pollMs ?? POLL_MS, options.heartbeatMs ?? HEARTBEAT_MS))
@@ -292,13 +280,16 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
     live = connectCloudLive({
       topic: `runner:${subject}`,
       onHint: (payload) => {
+        if (payload.schedule === true) {
+          void agentsDue()
+          return
+        }
         if (payload.diff) {
           if (registration) void answerHint(registration.machineId, payload)
           return
         }
         if (typeof payload.board === 'string') {
           if (typeof payload.head_seq === 'number') boards?.hint(payload.board, payload.head_seq, payload.machine as string | undefined)
-          void triageDue()
           return
         }
         if (payload.reply === true && typeof payload.jobId === 'string' && /^[0-9a-f-]{36}$/i.test(payload.jobId)) {
@@ -310,7 +301,8 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
           void readJobs('realtime')
         }
       },
-      onReady: () => {
+      onReady: (firstTime) => {
+        if (!firstTime) void agentsDue()
         void sweep()
         void readJobs('reconnected')
         boards?.pullAll()
@@ -391,7 +383,7 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
           if (!current.ok || current.value.job.id !== job.id) continue
           const original = current.value.job
           if (original.state === 'finished' && (original.outcome === 'done' || original.outcome === 'stopped')) {
-            clearCheckpoint(job.id)
+            clearCheckpoint(job.id, { keepReviewMarks: original.outcome === 'done' })
           }
           if (original.state !== 'claimed' && original.state !== 'interrupted') continue
           const step = deps()

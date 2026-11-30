@@ -81,4 +81,4 @@ Once no question is left and no delivery is building the card, refine it in this
 `akb guide refine`, which decides readiness:
 
 - **Partial**: when the card was refined before, revisit only what the answers changed.
-- **Full**: when the answers reshape the card or its `## Scope` is still the creation scaffold.
+- **Full**: when the answers reshape the card or it is still on the creation scaffold.

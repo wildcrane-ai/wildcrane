@@ -16,10 +16,6 @@
 // Times are the server's own local time — the board is a local tool, and there
 // is no other clock to pick.
 
-/** The accepted forms, in the words the error messages use. */
-export const CADENCE_FORMS =
-  '<N>m (minutes), <N>h (hours), <N>d (days), or <N>d at HH:MM (whole days, at that time of day) — e.g. 30m, 6h, 1d at 09:30'
-
 /** The setting that leaves the timing to the board (#1475): no cadence of its own. */
 export const AUTO_CADENCE = 'auto'
 
@@ -106,8 +102,13 @@ export function nextDue(lastRun: string, cadence: string | Cadence | null): Date
   if (!c) return null
   const last = parseStamp(lastRun)
   if (!last) return new Date(0)
+  return nextCadenceAt(last, c)
+}
+
+/** The next occurrence from an actual timestamp, on the computer's local clock. */
+export function nextCadenceAt(last: Date, c: Cadence): Date {
   if (c.unit === 'm') return new Date(last.getTime() + c.n * 60_000)
   if (c.unit === 'h') return new Date(last.getTime() + c.n * 3_600_000)
   const [hour, minute] = c.at ? c.at.split(':').map(Number) : [last.getHours(), last.getMinutes()]
-  return new Date(last.getFullYear(), last.getMonth(), last.getDate() + c.n, hour, minute, 0, 0)
+  return new Date(last.getFullYear(), last.getMonth(), last.getDate() + c.n, hour, minute, c.at ? 0 : last.getSeconds(), c.at ? 0 : last.getMilliseconds())
 }

@@ -27,40 +27,6 @@ export function hasOptions(q: Question): q is OptionsQuestion {
   return Array.isArray(q.options) && q.options.length > 0
 }
 
-// ---- a card that finishes in planning (#1057) -------------------------------
-//
-// A product video, slide deck (#1075), carousel post (#1117) or blog post (#1126) is made while
-// the card is planned: the user approves each stage (#1790, #2154), and approving the last one
-// archives the card. Nothing is built.
-
-/** The finished files a card finishing in planning delivers: a video, a PowerPoint deck or an
- *  article. */
-export const PLAN_DELIVERABLE = /\.(mp4|webm|mov|m4v|pptx|md|mdx)$/i
-
-/** A carousel's rendered pages, one storyboard per ratio: `pages-3x4.json`. */
-const PAGES_STORYBOARD = /(^|\/)pages-[^/]*\.json$/i
-
-/** What a card finishing in planning still lacks before it can be archived, or null when it
- *  is done: nothing left to answer, a deliverable in its body, a ticked todo recording where
- *  it went or the command that rebuilds it, and every todo ticked. */
-export function planDeliveryGap(card: Pick<Card, 'questions' | 'todos' | 'body'>): 'questions' | 'deliverable' | 'command' | 'todos' | null {
-  if (card.questions.length > 0) return 'questions'
-  if (!planDeliverables(card.body).length) return 'deliverable'
-  if (!/^[ \t]*[-*]\s+\[[xX]\].*`[^`]+`/m.test(card.body)) return 'command'
-  const { total, done } = card.todos
-  return total > 0 && done === total ? null : 'todos'
-}
-
-/** The `src` of every deliverable in a card's body: a finished file's `<Asset>`, or a
- *  `<Storyboard>` of carousel pages. */
-export const planDeliverables = (body: string): string[] => [
-  ...[...body.matchAll(/<Asset\s[^>]*src="([^"]+)"/gi)].map((m) => m[1]!).filter((src) => PLAN_DELIVERABLE.test(src)),
-  ...[...body.matchAll(/<Storyboard\s[^>]*src="([^"]+)"/gi)].map((m) => m[1]!).filter((src) => PAGES_STORYBOARD.test(src)),
-]
-
-/** A card finishing in planning with more to do before it is archived. */
-const planUnfinished = (card: Card): boolean => card.deliversIn === 'plan' && planDeliveryGap(card) !== null
-
 // ---- pick order ------------------------------------------------------------
 //
 export function byDispatchOrder(a: Card, b: Card): number {
@@ -71,31 +37,9 @@ export function byDispatchOrder(a: Card, b: Card): number {
 
 // Blocked cards may be refined explicitly but are not followed automatically.
 export function canRefine(card: Card): boolean {
-  const unfinished = !card.isGroup && planUnfinished(card)
-  if (card.status !== 'todo' && !unfinished) return false
+  if (card.status !== 'todo') return false
   const { total, done } = card.todos
-  if (total > 0 && done === total && !unfinished) return false
-  if (card.questions.length > 0 && card.questions.every(hasOptions)) return false
+  if (total > 0 && done === total) return false
+  if (card.questions.length > 0 && card.questions.every(q => q.mode === 'confirm' || hasOptions(q))) return false
   return true
-}
-
-// ---- would an implement move this card? ------------------------------------
-
-/**
- * True when building this card is a move that fits it.
- *
- * A group root is built by finishing its subtasks, so there is nothing on the root itself to
- * do. And a card whose every box is ticked is finished: what it is waiting for is an
- * archive, not another build.
- *
- * A card whose studio lands nothing is never built (#1057): approving it archives it.
- *
- * Being blocked is not part of this, the same as with `canRefine`: it is a judgment about
- * when to spend a turn, not a fact about the card.
- */
-export function canImplement(card: Card): boolean {
-  if (card.isGroup) return false
-  if (card.deliversIn === 'plan') return false
-  const { total, done } = card.todos
-  return !(total > 0 && done === total)
 }

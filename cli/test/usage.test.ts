@@ -327,10 +327,7 @@ describe("a board's own counts", () => {
 
   it('counts cards, questions and decisions, and sends them once', async () => {
     await akb('create', '--title', 'asked')
-    const triage = path.join(project, 'docs', 'kanban', 'triage')
-    fs.mkdirSync(triage, { recursive: true })
-    fs.writeFileSync(path.join(triage, 'proposed.md'), '---\nsource_id: derived-1\ntitle: proposed\ncollected_at: 2026-11-02\nimported_at: 2026-11-02\n---\n\n需求。\n')
-    await akb('create', '--title', 'proposed', '--triage', 'derived-1', '--studio', 'coding')
+    await akb('create', '--title', 'second')
     const body = path.join(project, 'body.md')
     fs.writeFileSync(
       body,
@@ -344,7 +341,7 @@ describe("a board's own counts", () => {
     await akb('update-questions', '1', '--clear')
     await akb('update-questions', '2', ...ask('Keep the old one?'))
     withStore((store) => {
-      store.deliveries.push({ deliveryId: 'd2', cardId: 2, title: 'proposed', status: 'active', startedAt: 1, sessions: [], approved: '', steps: [] } as never)
+      store.deliveries.push({ deliveryId: 'd2', cardId: 2, title: 'second', status: 'active', startedAt: 1, sessions: [], approved: '', steps: [] } as never)
     })
     await akb('update-questions', '2', '--drop', '1')
 
@@ -352,8 +349,7 @@ describe("a board's own counts", () => {
     await akb('reject', '1')
 
     assert.deepEqual(board().counts, {
-      cards_created_asked: 2,
-      cards_created_proposed: 1,
+      cards_created_asked: 3,
       questions_closed_user: 3,
       questions_closed_verify: 1,
       cards_completed: 1,
@@ -369,8 +365,7 @@ describe("a board's own counts", () => {
     assert.deepEqual(fields, {
       board: board().id,
       cards_created: 3,
-      cards_created_asked: 2,
-      cards_created_proposed: 1,
+      cards_created_asked: 3,
       cards_completed: 1,
       cards_rejected: 1,
       questions_closed: 4,

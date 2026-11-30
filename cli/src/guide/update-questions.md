@@ -1,8 +1,7 @@
 # Decide what to ask the user
 
-A decision is a choice the work needs made. A question is a decision handed to the user:
-project evidence cannot settle it, it materially affects what the user gets, and it has at
-least two coherent options.
+A decision needs the user's input when project evidence cannot settle it, it materially
+affects what the user gets, and it has at least two coherent options.
 
 ### The material-decision test
 
@@ -17,12 +16,20 @@ cannot proceed and offer ways forward.
 - **Options**: exclusive unless they genuinely combine (`--mode multi`); never write an
   "other" option, the user always gets one.
 - **Not a question**: where a fix goes (`akb guide follow-up`).
+- **Dependent Preview confirmation**: when a later Preview depends on confirming an earlier one,
+  save the prerequisite Preview and ask what to confirm with `--mode confirm`. Wait for the answer
+  before preparing the dependent Preview. The task shows one Confirm button; users request revisions
+  in chat. Never use a confirmation question just to ask whether to start execution.
 
 ```text
 akb task update-questions <task> \
   --append "Which behavior should apply?" \
   --recommended-option "A — outcome and cost" \
   --option "B — outcome and cost"
+
+akb task update-questions <task> \
+  --append "Confirm the API design and continue to the schema?" \
+  --mode confirm
 ```
 
 Use the current task's key, ID, or project number. Runner saves the current card locally

@@ -57,11 +57,11 @@ describe('canonical command discovery and legacy routes', () => {
   it('lists the public command groups and keeps explicit raw help available', async () => {
     const top = await captured(() => runAgent(['help'], { program: 'akb', cwd }))
     assert.deepEqual(words(top.out).sort(), [
-      'account', 'agent', 'board', 'components', 'delivery', 'goal', 'guide', 'help', 'image', 'memory', 'music',
-      'project', 'run', 'runner', 'studio', 'task', 'telemetry', 'template', 'transcribe', 'triage', 'tts', 'update', 'workspace',
+      'account', 'agent', 'board', 'components', 'delivery', 'goal', 'guide', 'help', 'memory',
+      'project', 'run', 'runner', 'studio', 'task', 'telemetry', 'template', 'tool', 'update', 'workspace',
     ])
     const raw = words((await captured(() => runAgent(['raw', 'help'], { program: 'akb', cwd }))).out)
-    for (const word of ['card', 'delivery', 'run', 'triage', 'memory', 'previews', 'components', 'agent', 'studio', 'create']) {
+    for (const word of ['card', 'delivery', 'run', 'memory', 'previews', 'components', 'agent', 'studio', 'create']) {
       assert.ok(raw.includes(word), word)
     }
   })
@@ -86,7 +86,7 @@ describe('canonical command discovery and legacy routes', () => {
       [['create'], '`akb create` is now `akb task create`.'],
       [['resume'], '`akb resume` is now `akb run resume`.'],
       [['studio', 'diagram', 'coding', '1'], 'Freeze a Studio draft with `akb studio preview <card> --folder <draft> --base <baseline>`.'],
-      [['cloud', 'image'], '`akb cloud` is gone: use `akb account`, `akb image`, `akb tts`, `akb music` or `akb template`.'],
+      [['cloud', 'image'], '`akb cloud` is gone: use `akb account`, `akb tool` or `akb template`.'],
     ] as const) {
       const { code, err } = await captured(() => runAgent([...argv], { program: 'akb', cwd }))
       assert.equal(code, 1, argv.join(' '))

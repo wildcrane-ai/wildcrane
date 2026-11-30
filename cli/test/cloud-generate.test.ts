@@ -107,7 +107,7 @@ describe('akb image / tts / music', () => {
     answer(() => assert.fail('nothing is sent while signed out'))
     const { code, err } = await akb(['tts', '--voice', 'Ava', '--out', 'a.wav', 'hi'])
     assert.equal(code, 1)
-    assert.match(err, /^Not signed in to WildCrane Cloud\. Sign in from Configuration → Cloud[^\n]+$/)
+    assert.match(err, /^Not signed in to WildCrane Cloud\. Open WildCrane Local Settings and sign in[^\n]+$/)
   })
 
   it('reports the same single Pro refusal under either language and preserves the error fields', async () => {

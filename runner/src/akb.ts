@@ -1,4 +1,3 @@
-import { REVIEW_SYNC_ENV } from '../../cli/src/lib/cloud/review-sync'
 import { STUDIO_SNAPSHOT_ENV } from '../../cli/src/lib/agent/cloud-studios'
 // The akb the Runner carries (#2020), built beside it into `akb/` (scripts/build.mjs), or one
 // Cloud named (#171, akb-version.ts): run by path with this Node. An `akb` shim leads the PATH of
@@ -75,7 +74,7 @@ export function shimDir(akb: Akb): string {
 /** 清除上游运行标记，并向子 CLI 传递 Cloud 语言代码；空值禁止本机回退。 */
 export function akbEnv(akb: Akb, board?: string, task?: string, language?: 'zh' | 'en' | null, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}
-  const dropped = [DELIVERY_PHASE_ENV, REVIEW_SYNC_ENV, 'AI4KANBAN_PREVIEW_BRIDGE', 'AI4KANBAN_REPLY_APPROVAL',
+  const dropped = [DELIVERY_PHASE_ENV, 'AI4KANBAN_REVIEW_SYNC', 'AI4KANBAN_PREVIEW_BRIDGE', 'AI4KANBAN_REPLY_APPROVAL',
     'AI4KANBAN_BOARD', 'AI4KANBAN_TASK', 'AI4KANBAN_TASK_REVIEW', 'AI4KANBAN_REVIEW_STAGES', REVIEW_FINGERPRINT_ENV,
     'AI4KANBAN_EXECUTION', 'AI4KANBAN_SCHEDULED_AGENTS', STUDIO_SNAPSHOT_ENV, LANGUAGE_ENV, SESSION_COST_ENV, EXECUTION_RUNTIMES_ENV]
   for (const [k, v] of Object.entries({ ...proxyEnv(), ...base })) if (!k.startsWith('KANBAN_') && !dropped.includes(k)) env[k] = v

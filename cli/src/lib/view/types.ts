@@ -11,20 +11,15 @@
 /** The planning and implementation state saved on an open card. */
 export type CardStatus = 'todo' | 'planned' | 'implementing'
 
-/** How many options a question lets the user tick. */
-export type QuestionMode = 'single' | 'multi'
+export type QuestionMode = 'single' | 'multi' | 'confirm'
 
-/** One open question on a card.
- *
- *  A PLAIN question is text only — answered in a box. An OPTIONS question carries choices
- *  to tick instead of choices buried in a sentence. */
+/** One open question on a card, including older text-only questions. */
 export interface Question {
   /** The question itself. */
   text: string
   /** Absent on a plain question. */
   mode?: QuestionMode
-  /** Each option is one short line, with its reason inside that line. Absent or empty on a
-   *  plain question. */
+  /** Choices for single or multi mode. */
   options?: string[]
   /** 1-based positions into `options` — the ones a question opens already ticked.
    *  Empty means nothing is recommended, so the list opens with nothing ticked. */
@@ -35,7 +30,7 @@ export interface Question {
 }
 
 /** A question with options, once `hasOptions` has said so — the three fields are there. */
-export type OptionsQuestion = Question & Required<Pick<Question, 'mode' | 'options' | 'recommend'>>
+export type OptionsQuestion = Question & { mode: 'single' | 'multi'; options: string[]; recommend: number[] }
 
 /** A pointer to another card — just enough to draw a link. */
 export interface CardRef {
@@ -216,7 +211,7 @@ export interface CardCreation {
 
 /** One place a card came from, as the card page links it (#1306). No path is ever here. */
 export interface SourceLink {
-  kind: 'plan' | 'triage' | 'card' | 'url'
+  kind: 'plan' | 'card' | 'url'
   /** What it opens: the plan's id, the item's source id, the card's id, or the address. */
   ref: string
   /** Hover text: the plan's, item's or card's title, or the address's host. */
@@ -242,8 +237,6 @@ export interface Card {
    *  Empty on a card that names none and on a board that picks no studios, and both read
    *  as the default studio. */
   studio: string
-  /** Its studio lands nothing (#1057, #2152): its last approval archives the card. */
-  deliversIn?: 'plan'
   /** The parts of the product this card touches (names from `docs/kanban/modules.md`). */
   modules: string[]
   /** The card body below the frontmatter (markdown). */
@@ -321,7 +314,7 @@ export interface WriteResult {
 export interface RecurringMigration {
   /** The cards that became agents. */
   agents: { card: string; agent: string; studio: string; on: boolean; cadence: string }[]
-  /** The cards deleted with no agent made — "Fetch triage items". */
+  /** Cards removed without a run. */
   removed: string[]
   /** The cards left where they were, each with why. The next pass tries them again. */
   failed: { card: string; why: string }[]
@@ -356,124 +349,3 @@ export interface ArchiveList {
    *  first and it survives a fresh clone. Empty on a board that has archived nothing. */
   cards: ArchivedCard[]
 }
-
-// ---- the daily numbers -----------------------------------------------------
-
-// ---- the inbox: anything that might become work (#453, #499) ---------------
-
-/** One thing an item's source said about it (#560): the key it was written under and its
- *  value. Free key-value pairs — the board neither validates, translates nor fills them in,
- *  and the page draws the values alone. */
-export interface SignalMeta {
-  key: string
-  value: string
-}
-
-/** One item in the inbox — something worth turning into a card, and not yet a card. */
-export interface Signal {
-  /** Its identity: two pulls of the same post carry the same one, and that is what every
-   *  duplicate check across triage is keyed on. Derived when nothing supplies one. */
-  sourceId: string
-  title: string
-  /** Its own words — the post, the pasted text, or what the dropped file is. */
-  summary: string
-  /** Which source it came from (#560): a key from the board's source list, or a key an
-   *  endpoint sent that the list has not got. Empty when nothing said what it is — and an
-   *  empty one is left empty rather than filled in from a domain or a file name. */
-  sourceType: string
-  /** Whatever else its source said about it, in the order the file writes it. */
-  meta: SignalMeta[]
-  /** The agent whose run added it (#1475), or absent when no run did. */
-  agent?: string
-  /** The studio that does its work, as `akb raw triage add` named it (#2139). Absent on an older item. */
-  studio?: string
-  /** The thing itself, when there is one to open. Empty otherwise. */
-  url: string
-  /** When it was collected, `YYYY-MM-DD HH:MM` local. What the list sorts on. */
-  collectedAt: string
-  /** When this board wrote it into the inbox, same form. */
-  importedAt: string
-  /** When it was ignored, same form, for an item read out of `triage/dismissed/`. Empty on
-   *  one still waiting, and on a record migrated from a board that never wrote one. */
-  dismissedAt: string
-  /** Who ignored it: `user` from the page, `agent` from a run. Empty when the record does
-   *  not say — a migrated one never did. */
-  dismissedBy: 'user' | 'agent' | ''
-  /** Why it was ignored, in the judge's own words. Empty on an ignore from before #894. */
-  dismissedReason: string
-  /** The card it became, on an item read out of `triage/archived/` — or out of `dismissed/`,
-   *  when a card was made of it after it was ignored. Null otherwise. */
-  cardId: number | null
-  /** When it was archived onto that card, `YYYY-MM-DD HH:MM` local. Empty otherwise. */
-  archivedAt: string
-  /** False on a record carried over from the old handled list, which held a source id and a
-   *  time and nothing else. The page draws such an item as the stub it is rather than as an
-   *  item with an empty title. */
-  contentKept: boolean
-  /** The path from the repo root, forward slashes. */
-  relPath: string
-}
-
-/** A card triage points at: its title, and whether it has left the board. */
-export interface SignalCardRef {
-  title: string
-  archived: boolean
-}
-
-/** A setting a fetch needs and the board hasn't got, and the file it is filled in. */
-export interface SignalConfigGap {
-  what: 'endpoint' | 'token'
-  /** The file to fill it in, from the repo root. */
-  file: string
-}
-
-/** What the inbox holds. */
-export interface SignalInbox {
-  /** The folder, from the repo root — what the heading names. */
-  relPath: string
-  /** Everything waiting, newest collected first. */
-  signals: Signal[]
-  /** What has been ignored and is still inside the window below, newest judged first. The
-   *  files are kept for good; this is only what is drawn. */
-  dismissed: Signal[]
-  /** What a card was made of inside the same window, newest archived first. */
-  archived: Signal[]
-  /** How far back History reaches, in days — what its label says. */
-  dismissedDays: number
-  /** The title of every card an item names as its source (`meta.source: "#706"`) or became,
-   *  open or archived, by id — what a group heading and a History link are drawn with. */
-  cards: Record<number, SignalCardRef>
-  /** The board's source list in its own order (#560): what orders the groups, and the keys
-   *  the page's icon table is keyed on. */
-  sourceTypes: string[]
-  /** The newest import stamp among them, or empty when the inbox is. Read off the signals,
-   *  so dismissing the newest one moves it back rather than forward. */
-  latestImport: string
-  /** What is still to be filled in before a fetch can run. Empty when both are set. */
-  missing: SignalConfigGap[]
-}
-
-/** What **Add to inbox** was handed: what was pasted, a dropped file, or both. One of the
- *  two has to carry something — an add with neither is refused. */
-export interface InboxDrop {
-  /** Pasted text, or a link on its own. */
-  text?: string
-  /** A dropped file: its name, what the browser called it, and its bytes. */
-  file?: { name: string; type: string; data: Uint8Array }
-  /** The item's title, when the caller knows it rather than leaving it to be read off the
-   *  first line (#534) — what `akb raw triage add` passes. */
-  title?: string
-  /** And where it came from, for the same reason: a proposal names the card that prompted
-   *  it. Empty or absent leaves whatever the input itself gave. */
-  source?: string
-  /** A short English name for the item's file (#1263). Absent, the title names it. */
-  slug?: string
-  /** The agent whose run is adding it (#1475). */
-  agent?: string
-  /** The studio that does its work (#2139). */
-  studio?: string
-}
-
-/** What one add did. The failure carries the one sentence the page shows. */
-export type InboxAddResult = { ok: true; signal: Signal } | { ok: false; error: string }
-

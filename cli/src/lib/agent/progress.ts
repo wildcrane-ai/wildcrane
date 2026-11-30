@@ -2,14 +2,7 @@ import { answerOutcome } from './answers'
 import { approvedRequirements, openQuestions, syncAudit } from './deliveries'
 import { PROJECT_CHECKOUT } from './delivery-workspace'
 import { readStore, withStore } from './store'
-import type { AgentRequest, DeliveryRecord } from './types'
-
-export function deliveryStep(delivery: DeliveryRecord): number {
-  const count = delivery.completions?.length ?? 0
-  const last = delivery.completions?.[count - 1]
-  const end = 1
-  return last && !last.finished && last.step + 1 >= end ? last.step : count
-}
+import type { AgentRequest } from './types'
 
 /** Advance recorded studio steps and applied answers, without inspecting or changing Git. */
 export function nextDeliveryRun(deliveryId?: string): AgentRequest | undefined {

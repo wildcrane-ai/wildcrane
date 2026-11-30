@@ -2,7 +2,7 @@
 
 Prune Wild Crane memory under `docs/kanban/memory/`, including module and Studio Preview
 folders (for both built-in and user Studios), while leaving external memory untouched.
-Project records remain relevant even when no Preview uses memory.
+Project records remain relevant even when no Preview uses memory. Change only the memory files; create no card and ask no questions. Keep unresolved items in those files.
 
 - **Keep**: retain useful user preferences, habits, explicit corrections and project-specific decisions that current sources cannot supply.
 - **Drop**: remove common knowledge, generic procedures, obsolete model workarounds, duplicates and superseded notes; check current sources when validity is unclear.

@@ -21,7 +21,7 @@ const EVENTS = {
   worker: ['starting', 'exited'],
   task: ['exited'],
   board: ['failed'],
-  preview: ['failed'],
+  preview: ['failed', 'optional_asset_missing'],
 } as const
 
 const SOURCES = new Set(['terminal', 'codex', 'claude-code', 'cursor', 'dsh', 'zcode', 'kimi', 'grok', 'opencode', 'antigravity'])

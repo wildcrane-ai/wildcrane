@@ -17,8 +17,3 @@ export function approvalRequest(req: CommandRequest): AgentRequest | { error: st
   const ask = { id: card.id, title: card.title, notes: req.notes }
   return { action: 'implement', ...ask }
 }
-
-/** Retired stage entry point. */
-export function advancePhase(_id: number): { error: string } | null {
-  return { error: 'Task review has one approval. Continue the approved delivery.' }
-}

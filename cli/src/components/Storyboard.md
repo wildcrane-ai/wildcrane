@@ -1,6 +1,7 @@
 # Storyboard
 
-Show a sequence with `<Storyboard src="asset:storyboard.json" label="..." />` alone in a paragraph; `label` is optional. Inline and fenced examples remain text.
+`<Storyboard src="asset:storyboard.json" label="..." />`
 
-- **Frames**: a shot frame or slide preview may be anything an Asset shows, but not a storyboard or compare.
-- **Data contract**: follow the producing agent's storyboard contract and validator for its shots or slides, keeping stable IDs and reachable preview files.
+Follow the producing Studio's contract and validator for shots or slides. Keep IDs stable and reference files with `frames[].src` for shots or `preview.src` for slides. Use Asset previews for frames. Put Compare, Storyboard and Studio reviews in separate blocks.
+
+Use `size` with `width` and `height` to set the HTML slide canvas. The default is 1920 × 1080. The tag's `label` is optional.

@@ -3,7 +3,7 @@
 PUT /v1/discussions/{id}/draft：输入 expectedVersion 与 goals；成功返回讨论，冲突返回 409/version_conflict 和最新 discussion。
 POST /v1/discussions/{id}/goals/{goal}/start 接收 `expectedVersion`、`action?`（`start` 或 `refine`）、`project?`、`machine?` 和 `runtime?`。`runtime` 指定首个操作的运行环境。已确定且没有审阅点的目标直接实施，显式 `refine` 先细化。成功返回任务，外部讨论重复调用返回原任务。
 wildcrane_draft_save({discussionId, expectedVersion, goals})：传开放目标数组；成功返回 saved:true，冲突返回 saved:false、最新 version/goals/url，参数错误保持 isError:true。
-akb goal <new|save|drop|start> [--id <goal>] [--title <title>] [--body-file <file>] [--studio <id>] [--review <flow> | --review-file <path>]：编辑目标及审核安排，成功结果包含 review_plan，校验失败以非零状态退出。
+akb goal <new|save|drop|start> [--id <goal>] [--title <title>] [--body-file <file>] [--studio <id>] [--previews <ids>]：编辑目标及所选 Preview，成功结果包含 review_plan，校验失败以非零状态退出。
 
 `akb raw previews --triggers [--studio <id>] [--workspace <id>] [--json]` 查询已启用要点；[完整接口](goal-previews.md)。
 

@@ -2,13 +2,15 @@ import { stampLeavingIn } from '../../cli/src/lib/leaving'
 import { conflictList } from '../../cli/src/lib/shared/board-conflicts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, it } from 'node:test'
-import { readCheckpoint } from '../src/recovery'
+import { readCheckpoint, saveCheckpoint } from '../src/recovery'
 import { runnerHome } from '../src/home'
+import { openTaskFolder, pullChanges } from '../src/task-folder'
 import { until } from './fake-cloud'
-import { cloud, cached, start, flowFixture, useCustomStudio } from './runner-harness'
+import { cloud, cached, fakeRuntime, planned, start, flowFixture, useCustomStudio } from './runner-harness'
 
 describe('flow jobs (#2020)', () => {
   const { board, typed, calls, runtimeFor, cardCalls, flowJob } = flowFixture()
@@ -27,7 +29,7 @@ describe('flow jobs (#2020)', () => {
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '--allow-empty', '-qm', 'Task result')
     const commit = git('rev-parse', 'HEAD')
     const flow = { verb: 'implement', card: 2 }
-    process.env.FAKE_AKB = JSON.stringify({ implement: { trackExecution: true, cwd: project,
+    process.env.FAKE_AKB = JSON.stringify({ implement: { trackExecution: true, cwd: project, agentSession: 'impl-in-place-sess',
       result: 'Passed pricing checks.', delivery: { id: 'd1', status: 'active' } } })
     const built = await flowJob('implement-in-place', { ...flow, phase: 'implement' })
     assert.deepEqual(built.report?.landReady, { deliveryId: 'd1' })
@@ -36,7 +38,7 @@ describe('flow jobs (#2020)', () => {
     const saved = { kind: 'resumable', deliveryId: 'd1', status: 'active', worktree: '.', branch: 'main' }
     process.env.FAKE_AKB = JSON.stringify({ reconcile: saved })
     git('switch', '-qc', 'another-branch')
-    const wrong = await flowJob('land-wrong-branch', land)
+    const wrong = await flowJob('land-wrong-branch', land, { resume: 'impl-in-place-sess' })
     assert.equal(wrong.outcome, 'failed')
     assert.match(wrong.reason ?? '', /could not be verified/)
     assert.equal(cardCalls().length, 1)
@@ -44,12 +46,12 @@ describe('flow jobs (#2020)', () => {
 
     fs.rmSync(path.join(board(), '.fake/reconcile-attempts.json'))
     process.env.FAKE_AKB = JSON.stringify({ reconcile: [saved, { kind: 'completed', deliveryId: 'd1', commit, branch: 'main' }],
-      implement: { trackExecution: true, delivery: { id: 'd1', status: 'finished' } } })
-    const landed = await flowJob('land-in-place', land)
+      implement: { trackExecution: true, agentSession: 'impl-in-place-sess', delivery: { id: 'd1', status: 'finished' } } })
+    const landed = await flowJob('land-in-place', land, { resume: 'impl-in-place-sess' })
     assert.equal(landed.outcome, 'done', landed.reason)
     assert.deepEqual(landed.report?.landing, { commit, branch: 'main' })
     assert.equal(git('rev-parse', 'HEAD'), commit)
-    assert.equal(fs.readFileSync(path.join(board(), '.fake/land-implement-run'), 'utf8'), 'run-implement-1')
+    assert.ok(cardCalls().some(call => call.includes('implement 2 --session impl-in-place-sess')))
   })
 
   it('hands off saved implementation even if a Preview approval is attached to its job', async () => {
@@ -118,10 +120,11 @@ describe('flow jobs (#2020)', () => {
     const gate = path.join(runnerHome(), 'direct-land-gate')
     process.env.FAKE_AKB = JSON.stringify({
       reconcile: [{ kind: 'resumable', deliveryId: 'direct', status: 'active', worktree }, { kind: 'completed', deliveryId: 'direct' }],
-      implement: { gates: [gate], trackExecution: true, agentSession: 'direct-land-session',
+      implement: { gates: [gate], trackExecution: true, agentSession: 'direct-implementation',
         keep: {}, delivery: { id: 'direct', status: 'active' } },
     })
-    const pending = flowJob('direct-land', { ...flow, phase: 'land', land_from: built.id, delivery_id: 'direct' }, { taskReview: review, sessionKind: 'land' })
+    const pending = flowJob('direct-land', { ...flow, phase: 'land', land_from: built.id, delivery_id: 'direct' },
+      { taskReview: review, sessionKind: 'implement', resume: 'direct-implementation' })
     const landJob = cloud.jobs.get('direct-land')!
     await until(() => landJob.state === 'finished' ||
       landJob.events.some(event => event.kind === 'message' && event.data?.text === `Waiting for ${path.basename(gate)}.`), 15_000)
@@ -168,12 +171,12 @@ describe('flow jobs (#2020)', () => {
     const resumable = { kind: 'resumable', deliveryId: 'd1', status: 'active', worktree }
     process.env.FAKE_AKB = JSON.stringify({
       reconcile: [resumable, { kind: 'completed', deliveryId: 'd1' }],
-      implement: { trackExecution: true, agentSession: 'land-session', delivery: { id: 'd1', status: 'active' } },
+      implement: { trackExecution: true, agentSession: 'implementation-session', delivery: { id: 'd1', status: 'active' } },
       resume: { keep: {}, spent: { costUsd: 0.5 } },
     })
     cloud.boardWritesUnavailable = true
     const landing = flowJob('land', { ...flow, phase: 'land', land_from: built.id, delivery_id: 'd1' },
-      { taskReview: review, sessionKind: 'land', resume: 'land-session' })
+      { taskReview: review, sessionKind: 'implement', resume: 'implementation-session' })
     await until(() => !!readCheckpoint('land')?.syncRetries?.publish || cloud.jobs.get('land')?.state === 'finished', 15_000)
     assert.equal(cloud.jobs.get('land')?.state, 'claimed', cloud.jobs.get('land')?.reason)
     assert.ok(fs.existsSync(path.join(board(), '.archive/2-pricing-page.md')))
@@ -203,14 +206,13 @@ describe('flow jobs (#2020)', () => {
     assert.match(fs.readFileSync(path.join(board(), archive), 'utf8'), /Cloud edit/)
     assert.equal(cloud.file('todo/2-pricing-page.md'), null)
     const resumed = JSON.parse(fs.readFileSync(path.join(board(), '.fake/land-resume.json'), 'utf8'))
-    assert.equal(resumed.session, 'land-session')
-    assert.equal(resumed.implementationRun, implementationRun)
-    assert.ok(cardCalls().some(call => call.includes('implement 2 --session land-session')))
+    assert.equal(resumed.session, 'implementation-session')
+    assert.ok(cardCalls().some(call => call.includes('implement 2 --session implementation-session')))
     assert.match(resumed.diagnostic, /before task #2 was archived/)
 
     const callsBefore = cardCalls().length
     process.env.FAKE_AKB = JSON.stringify({ reconcile: { kind: 'completed', deliveryId: 'd1' } })
-    const recovered = await flowJob('land-writeback', { ...flow, phase: 'land', land_from: built.id, delivery_id: 'd1', session_from: landed.id }, { taskReview: review, sessionKind: 'land' })
+    const recovered = await flowJob('land-writeback', { ...flow, phase: 'land', land_from: built.id, delivery_id: 'd1', session_from: landed.id }, { taskReview: review, sessionKind: 'implement', resume: 'implementation-session' })
     assert.equal(recovered.outcome, 'done', recovered.reason)
     assert.deepEqual(recovered.report?.archive, landed.report?.archive)
     assert.equal(recovered.report?.costUsd, undefined)
@@ -219,12 +221,194 @@ describe('flow jobs (#2020)', () => {
     const authorizationChanged = 'Land no longer has review authorization.'
     cloud.refuseJobFinish = (id, report) => id === 'land-review-refused' && report?.archive ? authorizationChanged : undefined
     const refused = await flowJob('land-review-refused', { ...flow, phase: 'land', land_from: built.id, delivery_id: 'd1' },
-      { taskReview: review, language: 'en', sessionKind: 'land' })
+      { taskReview: review, language: 'en', sessionKind: 'implement', resume: 'implementation-session' })
     assert.equal(refused.outcome, 'failed')
     const action = 'Land review authorization changed. Confirm the current review and resume the task.'
     assert.equal(refused.reason, action)
     assert.ok(refused.events.some(e => e.kind === 'error' && JSON.stringify(e).includes(action)))
     assert.ok(!refused.events.some(e => JSON.stringify(e).includes(authorizationChanged)))
     assert.equal(cardCalls().length, callsBefore)
+  })
+
+  it('recovers Implement by delivery and continues Land on its original native session', async () => {
+    useCustomStudio()
+    await flowJob('prepare-strict-land', { verb: 'create', studio: 'wf_custom' })
+    const review = { revision: 1, plan: [], stages: [] }
+    cloud.task.review = review
+    const flow = { verb: 'implement', studio: 'wf_custom', card: 2, review_revision: 1, review_stages: [] }
+    const worktree = '.akb/worktrees/d-strict/work'
+    fs.mkdirSync(path.join(cached(), worktree), { recursive: true })
+    fs.mkdirSync(path.join(cached(), worktree, '../base'))
+    process.env.FAKE_AKB = JSON.stringify({
+      implement: {
+        trackExecution: true,
+        harness: 'claude-code',
+        agentSession: 'strict-impl-session',
+        spent: { usage: { input: 500, cacheCreation: 0, cacheRead: 100, output: 120 }, costUsd: 0.8 },
+        delivery: { id: 'd-strict', status: 'active' },
+      },
+    })
+    const built = await flowJob('impl-strict', { ...flow, phase: 'implement' },
+      { taskReview: review, sessionKind: 'implement', runtime: 'claude-code' })
+    assert.equal(built.outcome, 'done', built.reason)
+    assert.equal(built.report?.usage?.input, 500)
+    assert.equal(built.report?.costUsd, 0.8)
+
+    const runsFile = path.join(board(), '.fake/runs.json')
+    const buildRuns = JSON.parse(fs.readFileSync(runsFile, 'utf8'))
+    const original = buildRuns.find((run: { cloudExecution?: { job: string } }) => run.cloudExecution?.job === built.id)
+    assert.ok(original)
+    const resumable = { kind: 'resumable', deliveryId: 'd-strict', status: 'active', worktree, sessionId: original.sessionId }
+    const launchesBefore = cardCalls().length
+    const implFlow = { ...flow, phase: 'implement' as const, resume: true, delivery_id: 'd-strict' }
+    const pinned = { taskReview: review, sessionKind: 'implement' as const, runtime: 'claude-code' as const }
+    process.env.FAKE_AKB = JSON.stringify({ reconcile: resumable })
+    const recovered = await flowJob('impl-recover', { ...implFlow, session_from: built.id }, pinned)
+    assert.equal(recovered.outcome, 'done', recovered.reason)
+    assert.equal(recovered.report?.session, 'strict-impl-session')
+    assert.deepEqual(recovered.report?.landReady, { deliveryId: 'd-strict' })
+    process.env.FAKE_AKB = JSON.stringify({ reconcile: { kind: 'completed', deliveryId: 'd-strict', sessionId: original.sessionId } })
+    const synced = await flowJob('impl-sync-recover', { ...implFlow, session_from: recovered.id }, pinned)
+    assert.equal(synced.outcome, 'done', synced.reason)
+    assert.equal(synced.report?.session, 'strict-impl-session')
+    assert.deepEqual(synced.report?.landReady, { deliveryId: 'd-strict' })
+
+    saveCheckpoint('impl-replay-writeback', { pending: [], started: false,
+      completed: { outcome: 'done', report: { card: 2, landReady: { deliveryId: 'd-strict' } } } })
+    const replayed = await flowJob('impl-replay-writeback', implFlow, pinned)
+    assert.equal(replayed.outcome, 'done', replayed.reason)
+    assert.equal(replayed.report?.session, 'strict-impl-session')
+    assert.equal(cardCalls().length, launchesBefore)
+
+    const landFlow = { ...flow, phase: 'land' as const, land_from: replayed.id, delivery_id: 'd-strict' }
+    process.env.FAKE_AKB = JSON.stringify({ reconcile: resumable })
+    const wrongRuntime = await flowJob('land-wrong-runtime', landFlow,
+      { taskReview: review, sessionKind: 'implement', runtime: 'codex', resume: 'strict-impl-session' })
+    assert.equal(wrongRuntime.outcome, 'failed')
+    assert.match(wrongRuntime.reason ?? '', /original Implement runtime does not match/)
+    assert.equal(cardCalls().length, launchesBefore)
+
+    const wrongSession = await flowJob('land-wrong-session', landFlow,
+      { ...pinned, resume: 'different-session' })
+    assert.equal(wrongSession.outcome, 'failed')
+    assert.match(wrongSession.reason ?? '', /does not match the original Implement session/)
+    assert.equal(cardCalls().length, launchesBefore)
+
+    process.env.FAKE_AKB = JSON.stringify({ reconcile: resumable, implement: { missingSession: true } })
+    const missingNative = await flowJob('land-missing-native', landFlow, pinned)
+    assert.equal(missingNative.outcome, 'failed')
+    assert.match(missingNative.reason ?? '', /original Implement session is unavailable/)
+    assert.equal(missingNative.report?.sessionReset, undefined)
+    assert.ok(cardCalls().slice(launchesBefore).some(call => call.includes('implement 2 --session strict-impl-session')))
+    assert.ok(!cardCalls().slice(launchesBefore).some(call => call.includes('--fresh') || call.includes('--new-session')))
+
+    fs.rmSync(path.join(board(), '.fake/reconcile-attempts.json'), { force: true })
+    process.env.FAKE_AKB = JSON.stringify({
+      reconcile: [resumable, { kind: 'completed', deliveryId: 'd-strict' }],
+      implement: {
+        trackExecution: true,
+        harness: 'claude-code',
+        agentSession: 'strict-impl-session',
+        spent: { usage: { input: 90, cacheCreation: 0, cacheRead: 400, output: 35 }, costUsd: 0.15 },
+        delivery: { id: 'd-strict', status: 'finished' },
+      },
+    })
+    const retried = await flowJob('land-retry-strict', { ...landFlow, land_from: undefined, session_from: missingNative.id },
+      { ...pinned, resumeCostUsd: 0.8 })
+    assert.equal(retried.outcome, 'done', retried.reason)
+    assert.equal(retried.report?.usage?.input, 90)
+    assert.equal(retried.report?.costUsd, 0.15)
+    assert.equal(fs.readFileSync(path.join(board(), '.fake/session-cost'), 'utf8'), '0.8')
+
+    fs.renameSync(path.join(board(), '.archive/2-pricing-page.md'), path.join(board(), 'todo/2-pricing-page.md'))
+    cloud.put({ 'todo/2-pricing-page.md': fs.readFileSync(path.join(board(), 'todo/2-pricing-page.md'), 'utf8'), '.archive/2-pricing-page.md': null })
+    process.env.FAKE_AKB = JSON.stringify({ reconcile: { ...resumable, sessionId: undefined } })
+    const launchesBeforeForeign = cardCalls().length
+    fs.writeFileSync(runsFile, JSON.stringify([...buildRuns, { ...original, sessionId: 'ambiguous', resumeId: 'other-session' }]))
+    const ambiguous = await flowJob('land-ambiguous-session', landFlow, pinned)
+    assert.equal(ambiguous.outcome, 'failed')
+    assert.match(ambiguous.reason ?? '', /could not be verified/)
+    assert.equal(cardCalls().length, launchesBeforeForeign)
+
+    original.cloudExecution.machine = 'other-machine-id'
+    fs.writeFileSync(runsFile, JSON.stringify(buildRuns))
+    const foreign = await flowJob('land-foreign-machine', landFlow, { ...pinned, resume: 'strict-impl-session' })
+    assert.equal(foreign.outcome, 'failed')
+    assert.match(foreign.reason ?? '', /could not be verified/)
+    assert.equal(cardCalls().length, launchesBeforeForeign)
+  })
+
+  it('resolves writeback board conflicts in a fresh project-root session without resuming an isolated worktree session (#1396)', async () => {
+    const todo = 'todo/2-pricing.md'
+    const other = 'todo/1-archived.md'
+    const otherBase = '---\ntitle: Archived\nstatus: implementing\nquestions: []\n---\n\nOriginal.\n'
+    cloud.put({
+      'config.md': '# Board\n',
+      [todo]: '---\ntitle: Pricing\nstatus: planned\nstudio: coding\nquestions: []\n---\n',
+      [other]: otherBase,
+    })
+    const worktree = '.akb/worktrees/d-conflict/work'
+    const work = path.join(cached(), worktree)
+    fs.mkdirSync(work, { recursive: true })
+    const review = { revision: 1, plan: [], stages: [] }
+    cloud.task.review = review
+
+    const resolveScript = `
+      const fs = require('fs'), cp = require('child_process'), path = require('path'), assert = require('assert/strict')
+      const board = process.env.AI4KANBAN_BOARD
+      const cli = ${JSON.stringify(path.join(process.env.RUNNER_DIST!, 'akb/bin/ai4kanban.mjs'))}
+      const run = (...args) => cp.spawnSync(process.execPath, [cli, '--board', board, 'raw', 'conflict', ...args, '--json'], { encoding: 'utf8' })
+      const id = JSON.parse(run('list').stdout).conflicts[0].id
+      const shown = JSON.parse(run('show', id).stdout).conflict
+      const draft = path.join(board, '.sync/resolve-1396.json')
+      fs.writeFileSync(draft, JSON.stringify({ files: [{ path: ${JSON.stringify(other)}, content: null }] }))
+      const sent = run('resolve', id, '--expect', shown.revision, '--file', draft)
+      assert.equal(sent.status, 0, sent.stdout + sent.stderr)
+    `
+    start('', {
+      plan: (runtime, prompt, cwd, resume) => {
+        const plan = fakeRuntime(resolveScript)(runtime, prompt, cwd, resume)
+        return { ...plan, session: () => 'fresh-conflict-session', renderer: { ...plan.renderer!, costUsd: () => 0.1 } }
+      },
+    })
+
+    const gate = path.join(runnerHome(), 'conflict-1396-gate')
+    process.env.FAKE_AKB = JSON.stringify({
+      implement: {
+        gates: [gate],
+        trackExecution: true,
+        cwd: work,
+        agentSession: 'impl-worktree-session',
+        result: 'Saved worktree commit.',
+        spent: { costUsd: 0.4, usage: { input: 100, cacheCreation: 0, cacheRead: 0, output: 20 } },
+        delivery: { id: 'd-conflict', status: 'active' },
+      },
+    })
+    const job = cloud.dispatch({
+      id: crypto.randomUUID(),
+      task: 'task_1',
+      project: 'prj_1',
+      number: 2,
+      runtime: 'codex',
+      sessionKind: 'implement',
+      taskReview: review,
+      flow: { verb: 'implement', phase: 'implement', studio: 'wf_builtin_coding', review_revision: 1, review_stages: [] },
+    })
+    await until(() => fs.existsSync(path.join(board(), '.fake/agent-board')))
+    // Trigger an edit-delete board conflict on another archived card before Implement pushes its board changes.
+    fs.writeFileSync(path.join(board(), other), otherBase.replace('status: implementing', 'status: planned'))
+    cloud.put({ [other]: null, '.archive/1-archived.md': otherBase.replace('questions:', 'archived: 2026-11-29\nquestions:') })
+    assert.equal((await pullChanges(openTaskFolder({ task: 'task_1', project: 'prj_1', number: 2 }, cached()))).ok, false)
+    fs.writeFileSync(gate, '')
+
+    await until(() => job.state === 'finished', 15_000)
+    assert.equal(job.outcome, 'done', [job.reason, ...job.events.map(e => e.text)].join('\n'))
+    assert.equal(planned.length, 1)
+    assert.equal(planned[0]!.resume, null)
+    assert.equal(planned[0]!.cwd, cached())
+    assert.match(planned[0]!.prompt, /Board content conflicts require explicit resolution/)
+    assert.equal(job.report?.session, 'impl-worktree-session')
+    assert.deepEqual(job.report?.landReady, { deliveryId: 'd-conflict' })
+    assert.equal(conflictList(board()).length, 0)
   })
 })

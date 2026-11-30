@@ -62,7 +62,6 @@ const BOARD_STAGES: StageContract[] = [
 // stage reaching them: a card finishing, a cadence coming
 // round, a day passing over conversations that said something new.
 const BOARD_NODES: FlowNode[] = [
-  { flow: 'triage-sort', kind: 'event', agent: 'discussion-helper' },
   { flow: 'reflect', kind: 'event', agent: 'proposer' },
   { flow: 'prune-memory', kind: 'event', agent: 'memory-pruner' },
   { flow: 'review-memory', kind: 'event', agent: 'chat-reviewer' },
@@ -80,17 +79,12 @@ export const flowNodes = (): FlowNode[] => BOARD_NODES
 export const stageOfFlow = (flow: string): Stage | undefined =>
   flow ? BOARD_STAGES.find((c) => c.flows.includes(flow))?.stage : undefined
 
-/** The shared node a flow is, or undefined when it belongs to a stage or to this board not
- *  at all. */
-export const nodeOfFlow = (flow: string): FlowNode | undefined =>
-  flow ? flowNodes().find((n) => n.flow === flow) : undefined
-
 /** The agent that runs one flow — the one mapping from a flow to who does it. A stage's
  *  flow resolves to its lead; a shared node's to the agent on the node. */
 export const agentForFlow = (flow: string): string | undefined => {
   if (!flow) return undefined
   const stage = BOARD_STAGES.find((c) => c.flows.includes(flow))
-  return stage ? stage.lead || undefined : nodeOfFlow(flow)?.agent
+  return stage ? stage.lead || undefined : flowNodes().find((n) => n.flow === flow)?.agent
 }
 
 /** The flows one agent runs here, stages first and then its nodes. */

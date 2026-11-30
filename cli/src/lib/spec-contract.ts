@@ -142,15 +142,15 @@ export async function validateSpec(file: string, text: string, id?: number, cont
   }
   if (fence) add(fence.line, 'code-fence', `Unclosed code block. Close it with ${fence.char.repeat(fence.length)} on its own line.`)
   if (comment) add(lines.length, 'comment', 'Unclosed HTML comment. Add --> so the rest of the card remains visible.')
-  const required = ['Worth noting', 'Scope', 'Todo', 'Decided by the agent']
+  const required = ['Worth noting', 'Todo', 'Decided by the agent']
   const human = ['Worth noting', 'Worth noting after implementation']
-  const agent = ['Scope', 'Todo', 'Decided by the agent']
+  const agent = ['Scope', 'Done when', 'Todo', 'Decided by the agent']
   const allowed = [...human, ...agent]
   const seen = new Set<string>()
   let lastOrder = -1
   for (const heading of headings) {
     const specialist = false
-    if (seen.has(heading.title)) add(heading.line, 'duplicate-section', `Duplicate ## ${heading.title}. Merge the content into one section.`)
+    if (seen.has(heading.title) && heading.title !== 'Done when') add(heading.line, 'duplicate-section', `Duplicate ## ${heading.title}. Merge the content into one section.`)
     seen.add(heading.title)
     if (!allowed.includes(heading.title) && !specialist) add(heading.line, 'section-name', `Unknown ## ${heading.title}. Use ${allowed.map((s) => `## ${s}`).join(', ')}. Use Preview blocks for task outputs and ### for a subheading.`)
     if (markers.length === 1) {
@@ -162,9 +162,13 @@ export async function validateSpec(file: string, text: string, id?: number, cont
     }
   }
   for (const [index, done] of acceptance.entries()) {
-    if (index) add(done.line, 'duplicate-section', 'Duplicate Done when. Keep one ### Done when under ## Scope.')
+    if (index) add(done.line, 'duplicate-section', 'Duplicate Done when. Keep one acceptance list.')
+    const insidePreview = inPreview(done.line)
+    if (done.level === 2 && !insidePreview) continue
     const parent = headings.filter((h) => h.line < done.line).at(-1)
-    if (done.level !== 3 || parent?.title !== 'Scope') add(done.line, 'acceptance-section', 'Move the acceptance list to ### Done when under ## Scope.')
+    if (done.level !== 3 || parent?.title !== 'Scope' || insidePreview || (markers.length === 1 && done.line < markers[0]!)) {
+      add(done.line, 'acceptance-section', 'Put the acceptance list in ## Done when below <!-- agent --> and before ## Todo.')
+    }
   }
   for (const title of required) if (!seen.has(title)) add(end + 2, 'missing-section', `Missing ## ${title}. Restore that section; keep its title in English.`)
   if (markers.length !== 1) add(markers[1] ?? end + 2, 'boundary', `Found ${markers.length} <!-- agent --> boundaries; expected exactly one, between the human and agent sections.`)
@@ -290,11 +294,3 @@ export function validateStoryboards(file: string, id: number, text: string): Con
 export function formatContractErrors(errors: readonly ContractError[]): string {
   return ['Spec format validation failed. Fix these errors without changing the planned behavior:', ...errors.map((e) => `${e.file}:${e.line} [${e.rule}] ${e.message}`)].join('\n')
 }
-
-/** What a run's end-of-run board check hands the agent to fix. */
-export const boardCheckErrors = (errors: readonly ContractError[]): string =>
-  ['Board check failed. Fix these errors without changing the planned behavior:', ...errors.map((e) => `${e.file}:${e.line} [${e.rule}] ${e.message}`)].join('\n')
-
-/** The same errors as the task page shows them. */
-export const boardProblems = (errors: readonly ContractError[]): string =>
-  ['Board problems:', ...errors.map((e) => `- ${e.message}`)].join('\n')

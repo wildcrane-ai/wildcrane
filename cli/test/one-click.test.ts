@@ -191,7 +191,7 @@ describe('a stopped delivery built again', () => {
     await end(first, 'error')
     withStore((store) => {
       const live = store.deliveries.find((d) => d.deliveryId === id)!
-      live.review = { rounds: [], stopped: { reason: 'uncommitted', why: 'the commit was refused', at: 1 } }
+      live.review = { stopped: { reason: 'uncommitted', why: 'the commit was refused', at: 1 } }
     })
     assert.equal(deliveryState(activeDelivery(1)!, 0).stage, 'stopped')
 

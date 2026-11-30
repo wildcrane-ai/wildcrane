@@ -127,8 +127,8 @@ function setupFakeFlow(fakePlan: Record<string, unknown>, taskOverrides: Partial
           review: job.taskReview,
         },
       }),
-      readRejections: async () => ({ ok: true as const, value: { tasks: [], triage: [] } }),
-      markReviewed: async () => ({ ok: true as const, value: { tasks: 0, triage: 0 } }),
+      readRejections: async () => ({ ok: true as const, value: { tasks: [] } }),
+      markReviewed: async () => ({ ok: true as const, value: { tasks: 0 } }),
     },
     stopMs: 1000,
   }
@@ -680,5 +680,85 @@ test('re-verifies real Codex stop state on #1258/#1263 manual resume, chained re
       await new Promise<void>((resolve) => server.close(() => resolve()))
       fs.rmSync(sockDir, { recursive: true, force: true })
     }
+  }
+})
+
+test('Land flowRunEvidence allows mixed worktree + project-root historical Codex sessions and rejects foreign/root-only sessions (#1396)', async () => {
+  const codexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'wildcrane-codex-1396-'))
+  const prevCodexHome = process.env.CODEX_HOME
+  process.env.CODEX_HOME = codexHome
+  const writeRollout = (threadId: string, lines: Record<string, unknown>[]) => {
+    const now = new Date()
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const dir = path.join(codexHome, 'sessions', String(now.getFullYear()), pad(now.getMonth() + 1), pad(now.getDate()))
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, `rollout-2026-11-29T15-42-45-${threadId}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+  }
+  const threadId = '01a22641-a4cb-7e22-8e6a-94b065fc1396'
+  const ctx = setupFakeFlow({}, {
+    id: 'job_land_1393',
+    number: 1393,
+    task: 'task_1393',
+    sessionKind: 'implement',
+    resume: threadId,
+    flow: { verb: 'implement', phase: 'land', studio: 'coding', delivery_id: 'gw68874a', land_from: 'job_impl_1393' },
+  })
+  ctx.ws.number = 1393
+  ctx.ws.task = ctx.ws.cloudTask = 'task_1393'
+  const worktree = path.join(ctx.ws.cwd, '.akb', 'worktrees', 'gw68874a', 'work')
+  fs.mkdirSync(worktree, { recursive: true })
+  fs.writeFileSync(path.join(ctx.board, '.fake', 'runs.json'), JSON.stringify([{
+    sessionId: 'impl-run-1393',
+    cardId: 1393,
+    harness: 'codex',
+    cwd: worktree,
+    action: 'implement',
+    status: 'done',
+    endedAt: Date.now() - 2000,
+    startedAt: Date.now() - 5000,
+    deliveryId: 'gw68874a',
+    resumeId: threadId,
+    managedProcess: true,
+    cleanup: { status: 'confirmed', execution: 'exec-1393', kept: [], items: [] },
+    cloudExecution: { job: 'job_impl_1393', machine: 'm_1', card: 1393, sessionKind: 'implement' },
+  }]))
+
+  try {
+    // Mixed-directory historical session (worktree -> project root from prior board conflict continuation) passes Land check.
+    writeRollout(threadId, [
+      { type: 'session_meta', payload: { id: threadId, cwd: worktree } },
+      { type: 'turn_context', payload: { cwd: worktree } },
+      { type: 'turn_context', payload: { cwd: ctx.ws.cwd } },
+      { type: 'event_msg', payload: { type: 'task_complete' } },
+    ])
+    const allowed = await flowRunEvidence(ctx.ws, ctx.job, ctx.deps, 'job_impl_1393')
+    assert.equal(allowed.stopped, true)
+    assert.equal(allowed.mismatched, false)
+    assert.equal(allowed.run?.agentSession, threadId)
+    assert.equal(allowed.cwd, worktree)
+
+    // Root-only (never ran in worktree), foreign worktree, and unrelated project directory all stay blocked.
+    for (const lines of [
+      [{ type: 'session_meta', payload: { id: threadId, cwd: ctx.ws.cwd } }],
+      [
+        { type: 'session_meta', payload: { id: threadId, cwd: worktree } },
+        { type: 'turn_context', payload: { cwd: path.join(ctx.ws.cwd, '.akb', 'worktrees', 'other999', 'work') } },
+      ],
+      [
+        { type: 'session_meta', payload: { id: threadId, cwd: worktree } },
+        { type: 'turn_context', payload: { cwd: path.join(os.tmpdir(), 'unrelated-repo-1396') } },
+      ],
+    ]) {
+      writeRollout(threadId, [...lines, { type: 'event_msg', payload: { type: 'task_complete' } }])
+      const blocked = await flowRunEvidence(ctx.ws, ctx.job, ctx.deps, 'job_impl_1393')
+      assert.equal(blocked.stopped, true)
+      assert.equal(blocked.mismatched, true)
+      assert.match(blocked.diagnostic ?? '', /归属|belongs to this task/i)
+    }
+  } finally {
+    ctx.cleanup()
+    if (prevCodexHome === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = prevCodexHome
+    fs.rmSync(codexHome, { recursive: true, force: true })
   }
 })

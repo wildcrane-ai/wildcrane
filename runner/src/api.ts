@@ -1,8 +1,13 @@
+import type { AssetInput, DerivationClaim } from '../../artifact-sdk/src/internal/asset-store'
+import { createWriteStream } from 'node:fs'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { machineId } from './home'
 import { readStudioDownload } from '../../cli/src/lib/shared/studio-package'
 import type { ArchiveCompletion, ArchiveCompletionReceipt } from '../../cli/src/lib/shared/delivery-evidence'
 import type { SourceProblem } from '../../cli/src/lib/shared/preview-blocks'
 import type { ReplyPart } from '../../cli/src/lib/shared/reply-parts'
-import { goalRoute, type Goal, type GoalDraft } from '../../cli/src/lib/shared/goal'
+import type { Goal, GoalDraft } from '../../cli/src/lib/shared/goal'
 // The Runner's calls to Cloud (cloud/src/runners.ts), over plain `fetch`.
 //
 // Every call answers rather than throws: `code` is the service's refusal, and a missing
@@ -44,8 +49,6 @@ export interface Job {
   model?: string | null
   /** The runtime's own settings beside the model (#2135), by the harness's keys. Never a key. */
   settings?: Record<string, string> | null
-  /** The workspace's runtime per studio step (#625), by agent; absent from a Cloud before it. */
-  agentRuntimes?: Record<string, AgentRuntime> | null
   /** A runtime's connection test: the prompt is sent as it is, and nothing else happens. */
   test?: boolean
   /** A job handing over the runtime's keys (#2135): `secrets` on its claim, null to clear one. */
@@ -92,16 +95,6 @@ export interface Job {
   attachments: { name: string; content: string }[]
   state: 'waiting' | 'claimed' | 'interrupted' | 'finished'
   outcome?: 'done' | 'failed' | 'conflict' | 'stopped' | null
-}
-
-export interface AgentRuntime {
-  id: string
-  name: string
-  runtime: string
-  model: string | null
-  settings: Record<string, string>
-  /** The computer it runs on. */
-  runner: string | null
 }
 
 export interface AgentJob {
@@ -297,8 +290,16 @@ export const claimJob = (machineId: string, job: string, reply = false) =>
 export const readReplyHistory = (machineId: string, job: string) =>
   request<{ messages: ReplyHistoryMessage[] }>('GET', `/v1/runner/jobs/${q(job)}/history?machine=${q(machineId)}`)
 
+export interface ExecutionTiming {
+  id: string
+  startedAt: number
+  endedAt?: number
+}
+
 /** `stop`: the user stopped the chat reply this job writes (#2133). */
-export const renewJob = (machineId: string, job: string, progress?: ConversationProgress | { taskRecovery: TaskRecovery | null; attempt?: never }) => move<{ renewed: boolean; stop?: boolean; catalog?: StudioCatalog; projectDir?: string }>(job, 'renew', { machineId, ...(progress ? { progress } : {}) })
+export const renewJob = (machineId: string, job: string, progress?: ConversationProgress | { taskRecovery: TaskRecovery | null; attempt?: never } |
+  { claim: string; executionTimings: ExecutionTiming[]; attempt?: never }) =>
+  move<{ renewed: boolean; stop?: boolean; catalog?: StudioCatalog; projectDir?: string }>(job, 'renew', { machineId, ...(progress ? { progress } : {}) })
 
 /** One event as Cloud keeps it (#2059): a `log` carries its text, the rest their data. */
 export interface JobEvent {
@@ -349,7 +350,6 @@ export interface JobReport {
   deliveryId?: string
   archive?: Omit<ArchiveCompletion, 'task'>
   recoveryAttempts?: number
-  replyApprovalSynced?: boolean
   replyWriteSynced?: true
   replyReviewRevision?: number
   replyContext?: ReplyContext
@@ -389,11 +389,6 @@ export interface JobReport {
   retries?: RetryRecord[]
 }
 
-export const cancelReplyApproval = (machineId: string, job: string) => move(job, 'approve', { machineId, cancel: true })
-
-export const approveReply = (machineId: string, job: string, fields: { card_version: number; review_revision: number; stage?: string; comment?: string }) =>
-  move<{ id: string; status: 'pending' | 'committed' | 'cancelled'; task: string; reason?: string }>(job, 'approve', { machineId, fields })
-
 export const finishJob = (
   machineId: string,
   job: string,
@@ -419,9 +414,15 @@ export type DiffAnswer = { files: DiffFile[]; truncated: boolean } | { gone: tru
 export const answerDiff = (machineId: string, id: string, answer: DiffAnswer) =>
   request<{ answered: boolean }>('POST', `/v1/runner/diffs/${encodeURIComponent(id)}`, { machineId, ...answer })
 
-/** The archived tasks this computer reviews, chat or none (#2065, #165). */
+export interface ReviewProject extends PeriodicAgent {
+  project: string
+  on: boolean
+  manual: boolean
+}
+
+/** The archived tasks this computer reviews, and the project schedules on current Cloud. */
 export const listChats = (machineId: string) =>
-  request<{ chats: { task: string; project: string; number: number; archivedAt: string }[] }>('GET', `/v1/runner/chats?machine=${encodeURIComponent(machineId)}`)
+  request<{ chats: { task: string; project: string; number: number; archivedAt: string }[]; projects?: ReviewProject[] }>('GET', `/v1/runner/chats?machine=${encodeURIComponent(machineId)}`)
 
 /** A task's whole chat as Cloud keeps it, whichever computer answered it (#2110). */
 export const readChat = (task: string) =>
@@ -432,8 +433,8 @@ export const readDecisions = (task: string, after?: string | null) =>
   request<{ data: { id: string; comment: string; created_at: string }[]; next: string | null }>('GET', `/v1/tasks/${q(task)}/decisions?limit=100${after ? `&after=${q(after)}` : ''}`)
 
 /** A job reviewing these archived tasks, which only this computer runs. */
-export const dispatchReview = (machineId: string, project: string, tasks: string[], runtime: Job['runtime'], model: string | null) =>
-  request<{ job: Job }>('POST', '/v1/runner/reviews', { machineId, project, tasks, runtime, model })
+export const dispatchReview = (machineId: string, project: string, tasks: string[], runtime: Job['runtime'], model: string | null, expected?: string) =>
+  request<{ job: Job | null }>('POST', '/v1/runner/reviews', { machineId, project, tasks, runtime, model, expected, ...(expected && { timeZone: runnerTimeZone() }) })
 
 /** A project's periodic agents and what Cloud knows of each, to judge them due here (#2068). */
 export interface PeriodicAgent {
@@ -446,23 +447,17 @@ export interface PeriodicAgent {
   lastSuccess: string | null
   attempts: { startedAt: string; status: 'running' | 'done' | 'error' }[]
   newWork: boolean
+  expected?: string
 }
 
 export const readAgents = (machineId: string, project: string) =>
   request<{ agents: PeriodicAgent[] }>('GET', `/v1/runner/agents?machine=${encodeURIComponent(machineId)}&project=${encodeURIComponent(project)}`)
 
 /** A job for an agent judged due; null when one is open, or a pass passed after `seen`. */
-export const requestAgent = (machineId: string, project: string, agent: string, seen: string | null) =>
-  request<{ job: Job | null }>('POST', '/v1/runner/jobs', { machineId, project, agent, studio: null, seen })
+const runnerTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
-export const requestTriage = (machineId: string, project: string) =>
-  request<{ queued: boolean }>('POST', '/v1/runner/triage', { machineId, project })
-
-export const triageBatch = (machineId: string, job: string) =>
-  request<{ items: { source_id: string }[] }>('POST', `/v1/runner/jobs/${q(job)}/triage`, { machineId, action: 'batch' })
-
-export const targetVersion = (machineId: string) =>
-  request<{ version: string | null }>('GET', `/v1/runner/version?machine=${encodeURIComponent(machineId)}`, undefined, false)
+export const requestAgent = (machineId: string, project: string, agent: string, seen: string | null, expected?: string) =>
+  request<{ job: Job | null }>('POST', '/v1/runner/jobs', { machineId, project, agent, studio: null, seen, expected, ...(expected && { timeZone: runnerTimeZone() }) })
 
 // --- 项目与任务 ---------------------------------------------------------------
 
@@ -563,20 +558,6 @@ export async function commitBoard(project: string, job: string | null, machine: 
   }
 }
 
-/** The current published Studio and files for a task. */
-export interface TaskStudio {
-  object?: string
-  deleted?: boolean
-  historicalPreviews?: Record<string, unknown>
-  studio: string
-  version?: number
-  name?: string
-  files: Record<string, string>
-  builtin?: boolean
-}
-
-export const readTaskStudio = (task: string) => request<TaskStudio>('GET', `/v1/tasks/${q(task)}/studio`)
-
 export interface StudioCatalog { account: string; version: string }
 export interface TaskRecovery {
   code: 'recovering' | 'folder' | 'login' | 'storage' | 'allowance' | 'claim'
@@ -619,38 +600,52 @@ export const readProject = (project: string) => request<{ workspace?: string }>(
 export const readArtifact = (artifact: string) => request<{ latest_version: number | null; type: import('../../artifact-sdk/src/internal/references').Kind }>('GET', `/v1/artifacts/${q(artifact)}`)
 
 export const readVersion = (artifact: string, version: number) =>
-  request<{ content: unknown; file: { url: string } | null }>('GET', `/v1/artifacts/${q(artifact)}/versions/${version}`)
+  request<{ content: unknown; file: { url: string } | null; asset?: import('../../artifact-sdk/src/internal/asset-store').AssetInfo }>('GET', `/v1/artifacts/${q(artifact)}/versions/${version}`)
 
 export async function createArtifact(task: string, name: string, type: string, key: string) {
   const sent = await send('POST', `/v1/tasks/${q(task)}/artifacts`, { type, name }, true, TIMEOUT_MS, undefined, { 'idempotency-key': key })
   return sent.ok ? answerOf<{ id: string }>(sent.value) : sent
 }
 
-export const createUpload = (artifact: string, contentType: string, size: number) =>
-  request<{ id: string; url?: string; parts?: { count: number; size: number; url: string } }>('POST', `/v1/artifacts/${q(artifact)}/uploads`, { content_type: contentType, size })
+export const createUpload = (artifact: string, contentType: string, size: number, sha256: string, derivation?: { id: string; lease: string }) =>
+  request<{ id: string; reused?: boolean; url?: string; parts?: { count: number; size: number; url: string } }>(
+    'POST', `/v1/artifacts/${q(artifact)}/uploads`, { content_type: contentType, size, sha256, derivation })
 
-export const completeUpload = (url: string) => request<unknown>('POST', url)
-
-export async function createVersion(artifact: string, upload: string) {
-  const sent = await send('POST', `/v1/artifacts/${q(artifact)}/versions`, { upload }, true, TIMEOUT_MS, undefined, { 'idempotency-key': `runner-version-${upload}` })
+export async function publishAsset(artifact: string, asset: AssetInput, key: string) {
+  const sent = await send('POST', `/v1/artifacts/${q(artifact)}/versions`, { asset }, true, TIMEOUT_MS, undefined,
+    { 'idempotency-key': key, 'x-wildcrane-machine': machineId() })
   return sent.ok ? answerOf<{ version: number }>(sent.value) : sent
 }
 
-// --- triage and the rejection review (#2067) -----------------------------------
-
-export interface Triage {
-  id: string
-  project: string
-  title: string
-  text: string
-  source_task: string | null
-  /** The Cloud studio that does its work; null on an item filed before #2139. */
-  studio: string | null
-  state: 'open' | 'dismissed' | 'carded'
-  dismissed_reason: string | null
-  dismissed_at: string | null
-  created_at: string
+export async function claimAssetDerivation(machine: string, profiles: string[], lease?: string): Promise<Call<DerivationClaim | null>> {
+  const sent = await send('POST', '/v1/runner/asset-derivations/claim', { machine_id: machine, profiles, lease }, true, TIMEOUT_MS)
+  if (!sent.ok) return sent
+  if (sent.value.status === 204) return { ok: true, value: null }
+  return answerOf(sent.value)
 }
+
+export async function finishAssetDerivation(id: string, body: unknown): Promise<Call<null>> {
+  const sent = await send('POST', `/v1/runner/asset-derivations/${q(id)}/finish`, body, true, TIMEOUT_MS)
+  if (!sent.ok) return sent
+  return sent.value.status === 204 ? { ok: true, value: null } : answerOf(sent.value)
+}
+
+export async function downloadAssetSource(url: string, file: string, signal?: AbortSignal) {
+  const source = new URL(url)
+  if (!/^\/v1\/artifacts\/art_[a-z0-9_]+\/versions\/\d+\/file$/.test(source.pathname)) throw new Error('Invalid derivation source.')
+  const sent = await send('GET', source.pathname + source.search, undefined, true, FILE_TIMEOUT_MS)
+  if (!sent.ok || !sent.value.ok || !sent.value.body) throw new Error('Could not read the asset source.')
+  const stream = Readable.fromWeb(sent.value.body as import('node:stream/web').ReadableStream)
+  await pipeline(stream, createWriteStream(file, { flags: 'wx' }), { signal })
+}
+
+export const resolveLocalAsset = (machine: string, handle: string, ticket: string, origin: string) =>
+  request<{ sha256: string; size: number; content_type: string }>('POST', '/v1/runner/asset-tickets/resolve',
+    { machine_id: machine, handle, ticket, origin })
+
+export const completeUpload = (url: string) => request<unknown>('POST', url)
+
+// --- rejection review (#2067) -----------------------------------
 
 export interface Rejection {
   id: string
@@ -663,10 +658,10 @@ export interface Rejection {
 
 /** What the workspace's rejection review has not learned yet. */
 export const readRejections = (workspace: string) =>
-  request<{ tasks: Rejection[]; triage: Triage[] }>('GET', `/v1/rejections?workspace=${q(workspace)}`)
+  request<{ tasks: Rejection[] }>('GET', `/v1/rejections?workspace=${q(workspace)}`)
 
-export const markReviewed = (tasks: string[], triage: string[]) =>
-  request<{ tasks: number; triage: number }>('POST', '/v1/rejections/reviewed', { tasks, triage })
+export const markReviewed = (tasks: string[]) =>
+  request<{ tasks: number }>('POST', '/v1/rejections/reviewed', { tasks })
 
 
 // --- a Claude Code discussion (#2161) ------------------------------------------
@@ -696,13 +691,3 @@ export async function saveDraft(id: string, expectedVersion: number, goals: Goal
   const answer = (await sent.value.json().catch(() => null)) as { error?: { code?: string; message?: string }; discussion?: Discussion } | null
   return { ok: false, error: answer?.error?.message ?? 'Cloud answered 409', code: answer?.error?.code ?? 'refused', discussion: answer?.discussion }
 }
-
-export const setGoalStudio = (id: string, goal: string, studio: string) =>
-  request<Discussion>('PATCH', goalRoute(id, goal), { studio })
-
-export const dropGoal = (id: string, goal: string) =>
-  request<Discussion>('DELETE', goalRoute(id, goal))
-
-/** `project` places a goal from an unassigned discussion. */
-export const startGoal = (id: string, goal: string, expectedVersion: number, project?: string) =>
-  request<{ id: string; key?: string }>('POST', `${goalRoute(id, goal)}/start`, { expectedVersion, ...(project ? { project } : {}) })

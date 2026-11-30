@@ -18,7 +18,6 @@ let next = 20
 
 const kanban = (): string => path.join(root, 'docs', 'kanban')
 const todo = (): string => path.join(kanban(), 'todo')
-const triage = (...parts: string[]): string => path.join(kanban(), 'triage', ...parts)
 
 function quiet<T>(work: () => T): T {
   startCollecting()
@@ -40,14 +39,6 @@ const metaOf = (id: number) => {
 // A card written by hand, the way an old one sits on disk.
 const card = (id: number, frontmatter: string, body: string): void => {
   fs.writeFileSync(path.join(todo(), `${id}-old.md`), `---\ntitle: Old ${id}\n${frontmatter}---\n\n${body}\n`)
-}
-
-const item = (folder: string, name: string, fields: string, words = 'What somebody said.'): void => {
-  fs.mkdirSync(triage(folder), { recursive: true })
-  fs.writeFileSync(
-    triage(folder, name),
-    `---\nsource_id: ${name.replace('.md', '')}\ntitle: Item ${name}\ncollected_at: 2026-01-01 10:00\nimported_at: 2026-01-01 10:00\n${fields}---\n\n${words}\n`,
-  )
 }
 
 const plan = (name: string, text: string, archived = false): void => {
@@ -116,7 +107,7 @@ describe('source: in frontmatter', () => {
 describe('what a card links', () => {
   it('links a plan by id wherever the file went, and drops one that cannot be read', () => {
     plan('12-renamed-since.md', '# One outcome\n\n## Problem\nWords.\n', true)
-    assert.deepEqual(cardSources({ source: ['plan:12', 'plan:99'], triage: '' }, ''), [
+    assert.deepEqual(cardSources({ source: ['plan:12', 'plan:99'] }), [
       { kind: 'plan', ref: '12', title: 'One outcome' },
     ])
   })
@@ -125,35 +116,12 @@ describe('what a card links', () => {
     card(7, '', 'Words.')
     fs.mkdirSync(path.join(kanban(), '.archive'), { recursive: true })
     fs.writeFileSync(path.join(kanban(), '.archive', '5-done.md'), '---\ntitle: Done\n---\n\nWords.\n')
-    assert.deepEqual(cardSources({ source: ['#7', '#5', '#6'], triage: '' }, ''), [
+    assert.deepEqual(cardSources({ source: ['#7', '#5', '#6'] }), [
       { kind: 'card', ref: '7', title: 'Old 7' },
       { kind: 'card', ref: '5', title: 'Done', archived: true },
     ])
   })
 
-  it('links a triage card to its item\'s original link', () => {
-    item('archived', 'linked.md', 'url: https://example.test/post\nmeta:\n  source: "#7"\n')
-    assert.deepEqual(cardSources({ source: [], triage: 'linked' }, ''), [
-      { kind: 'url', ref: 'https://example.test/post', title: 'example.test' },
-    ])
-  })
-
-  it('else to the card that prompted the item', () => {
-    card(7, '', 'Words.')
-    item('dismissed', 'prompted.md', 'meta:\n  source: "#7"\n')
-    assert.deepEqual(cardSources({ source: [], triage: 'prompted' }, ''), [{ kind: 'card', ref: '7', title: 'Old 7' }])
-  })
-
-  it('else to the item itself, however long ago it was filed', () => {
-    item('archived', 'typed.md', 'archived_at: 2020-01-01 10:00\ncard_id: 9\n')
-    assert.deepEqual(cardSources({ source: [], triage: 'typed' }, ''), [
-      { kind: 'triage', ref: 'typed', title: 'Item typed.md' },
-    ])
-  })
-
-  it('shows nothing for a triage item that is not here', () => {
-    assert.deepEqual(cardSources({ source: [], triage: 'elsewhere' }, ''), [])
-  })
 })
 
 describe('the card page', () => {

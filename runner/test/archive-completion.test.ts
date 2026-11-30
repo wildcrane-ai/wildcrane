@@ -9,8 +9,12 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { tryLock } from '../../cli/src/lib/lock'
 import { projectStateDir } from '../../cli/src/lib/machine/project'
+import { withSyncLock } from '../../cli/src/lib/shared/board-conflicts'
+import { landArchiveMarker, readLandArchiveOwner, writeLandArchiveOwner } from '../../cli/src/lib/shared/land-archives'
+import { encodeStudioZip, sha256Bytes, studioFilesSha256 } from '../../cli/src/lib/shared/studio-package'
 import type { ArchiveCompletion, ArchiveCompletionReceipt } from '../../cli/src/lib/shared/delivery-evidence'
 import { readRemoval, writeRemoval } from '../../cli/src/lib/cloud/task-operation'
+import { unsent } from '../src/cache'
 import { runnerHome } from '../src/home'
 import { keptBoard, openTaskFolder, pull, pullChanges, pushBoard, type Pushed } from '../src/task-folder'
 import { FakeCloud, writeFakeSession } from './fake-cloud'
@@ -39,6 +43,18 @@ async function runSync(dir: string, ...steps: Step[]): Promise<Pushed[]> {
   const { stdout } = await promisify(execFile)(process.execPath,
     [fileURLToPath(import.meta.url), '--sync-archives', dir, ...steps], { timeout: 90_000 })
   return JSON.parse(stdout)
+}
+
+async function editUnderLockInChild(board: string, relFile: string, content: string): Promise<void> {
+  await promisify(execFile)(process.execPath,
+    [fileURLToPath(import.meta.url), '--lock-edit', board, relFile, content], { timeout: 15_000 })
+}
+
+function within<T>(promise: Promise<T>, label: string, ms = 10_000): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Timed out waiting for ${label}`)), ms).unref()),
+  ])
 }
 
 async function fixture(t: TestContext) {
@@ -92,6 +108,13 @@ async function fixture(t: TestContext) {
 if (process.argv[2] === '--sync-archives') {
   const [dir, ...steps] = process.argv.slice(3)
   process.stdout.write(JSON.stringify(await syncInProcess(dir!, steps as Step[])))
+} else if (process.argv[2] === '--lock-edit') {
+  const [board, relFile, content] = process.argv.slice(3)
+  await withSyncLock(board!, async () => {
+    const target = path.join(board!, relFile!)
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.writeFileSync(target, content!)
+  })
 } else {
   for (const count of [300, 3000]) {
     it(`skips acknowledged archive versions after restarting with ${count} archived cards (#974)`, async (t) => {
@@ -274,5 +297,306 @@ if (process.argv[2] === '--sync-archives') {
     assert.deepEqual(readRemoval(ws.board, task(1)), { ...same, status: 'rejected', code: 'conflict', message: 'This task has finished.' })
     assert.ok(fs.existsSync(path.join(ws.board, ACTIVE)))
     assert.equal(attempted.length, 3)
+  })
+
+  it('keeps the removal pending locally if the project changes during the Cloud request', async (t) => {
+    const { dir, cloud, ws } = await fixture(t)
+    const pending = { reason: 'Superseded', discard: true, status: 'pending' as const }
+    writeRemoval(ws.board, task(1), pending)
+    cloud.service = async (method, url) => {
+      if (method !== 'POST' || url.pathname !== '/v1/tasks/task_1/cancel') return
+      await withSyncLock(ws.board, async () => {
+        fs.writeFileSync(path.join(dir, '.akb', 'base.json'), JSON.stringify({ layout: 'workspace', project: 'prj_2', head_seq: 1, files: {} }))
+      })
+      return { id: task(1), status: 'cancelled' }
+    }
+    await pushBoard(ws, MACHINE)
+    assert.deepEqual(readRemoval(ws.board, task(1)), pending)
+  })
+
+  it('keeps a newer Land archive owner when the previous status check returns', async (t) => {
+    const { ws, cloud, seed, batches } = await fixture(t)
+    await seed(10, 1)
+    const marker = landArchiveMarker(ws.board, task(10))
+    const newer = { job: 'new-land', number: 10 }
+    writeLandArchiveOwner(marker, { job: 'old-land', number: 10 })
+    cloud.taskStatus[task(10)] = 'done'
+    cloud.service = async (method, url) => {
+      if (method === 'GET' && url.pathname === '/v1/tasks/task_10') {
+        await withSyncLock(ws.board, async () => writeLandArchiveOwner(marker, newer))
+      }
+    }
+    assert.ok((await pushBoard(ws, MACHINE)).ok)
+    assert.deepEqual(readLandArchiveOwner(marker), newer)
+    assert.deepEqual(batches, [])
+  })
+
+  it('skips 300 confirmed archive receipts alongside an old archive deletion across two pulls', async (t) => {
+    const { dir, ws, cloud, base, acked } = await fixture(t)
+    const count = 300
+    const initial: Record<string, string> = {}
+    const bytes = 'Archived attachment'
+    const hash = crypto.createHash('sha256').update(bytes).digest('hex')
+    for (let number = 10; number < 10 + count; number++) {
+      initial[`todo/${number}-done.md`] = `---\ntitle: Done ${number}\nstudio: coding\n---\n\nIn progress.\n`
+      const artifact = `art_${number}`
+      cloud.task.artifacts.set(artifact, [Buffer.from(bytes)])
+      const syncFile = path.join(ws.board, '.sync', `${task(number)}.json`)
+      fs.mkdirSync(path.dirname(syncFile), { recursive: true })
+      fs.writeFileSync(syncFile, JSON.stringify({
+        task: task(number), number, assets: { [preview(number)]: { artifact, version: 1, hash, kind: 'asset' } },
+      }))
+      const asset = path.join(projectStateDir(ws.board), preview(number).slice(1))
+      fs.mkdirSync(path.dirname(asset), { recursive: true })
+      fs.writeFileSync(asset, bytes)
+    }
+    const oldNumber = 10 + count
+    initial[archive(oldNumber)] = body(oldNumber)
+    cloud.put(initial)
+    assert.ok((await pullChanges(ws)).ok)
+    const beforeBatch = base().head_seq
+
+    // Archive all 300 cards and delete the old archive card in the same Cloud batch.
+    const batch: Record<string, string | null> = { [archive(oldNumber)]: null }
+    for (let number = 10; number < 10 + count; number++) {
+      batch[`todo/${number}-done.md`] = null
+      batch[archive(number)] = body(number)
+      batch[manifest(number)] = JSON.stringify({ [preview(number)]: { artifact: `art_${number}`, version: 1 } })
+      cloud.taskStatus[task(number)] = 'done'
+    }
+    cloud.put(batch)
+    assert.ok((await pullChanges(ws)).ok)
+    assert.equal(Object.keys(acked()).length, count)
+
+    // Leave a stale local copy of the deleted old archive and rewind the cursor to replay the whole batch.
+    const stalePath = path.join(ws.board, archive(oldNumber))
+    const staleBytes = body(oldNumber) + '\nStale local notes.\n'
+    fs.writeFileSync(stalePath, staleBytes)
+    fs.writeFileSync(path.join(dir, '.akb', 'base.json'), JSON.stringify({ ...base(), head_seq: beforeBatch }))
+
+    const beforeLog = cloud.log.length
+    assert.ok((await pullChanges(ws)).ok)
+    assert.equal(base().head_seq, cloud.head)
+    assert.equal(fs.existsSync(stalePath), false)
+    const staleHash = crypto.createHash('sha256').update(staleBytes).digest('hex')
+    assert.equal(fs.readFileSync(path.join(ws.board, '.sync', 'retired-archives', String(cloud.head), staleHash, archive(oldNumber)), 'utf8'), staleBytes)
+    assert.equal(cloud.log.slice(beforeLog).filter(line => line.startsWith('GET /v1/tasks/')).length, 0)
+
+    const secondLog = cloud.log.length
+    assert.ok((await pullChanges(ws)).ok)
+    assert.equal(base().head_seq, cloud.head)
+    assert.equal(cloud.log.slice(secondLog).filter(line => line.startsWith('GET /v1/tasks/')).length, 0)
+    assert.deepEqual(cloud.log.slice(secondLog), [`GET /v1/projects/prj_1/board`])
+  })
+
+  it('retains an unconfirmed pulled archive receipt and retries after cursor advancement', async (t) => {
+    const { ws, cloud, base } = await fixture(t)
+    const todo = 'todo/20-done.md'
+    cloud.put({ [todo]: '---\ntitle: Done 20\nstudio: coding\n---\n\nWorking.\n' })
+    assert.ok((await pullChanges(ws)).ok)
+    fs.mkdirSync(path.join(ws.board, '.sync'), { recursive: true })
+    fs.writeFileSync(path.join(ws.board, '.sync', `${task(20)}.json`), JSON.stringify({ task: task(20), number: 20, assets: {} }))
+
+    cloud.taskStatus[task(20)] = 'down'
+    cloud.put({ [todo]: null, [archive(20)]: body(20) })
+    assert.ok((await pullChanges(ws)).ok)
+    assert.equal(base().head_seq, cloud.head)
+    assert.equal(base().pendingArchives?.[task(20)], archive(20))
+    assert.equal(base().archiveReceipts?.[task(20)]?.status, 'pending')
+
+    // Cursor already advanced to cloud.head; a subsequent pull still retries and confirms it.
+    cloud.taskStatus[task(20)] = 'done'
+    const beforeRetry = cloud.log.length
+    assert.ok((await pullChanges(ws)).ok)
+    assert.equal(cloud.log.slice(beforeRetry).filter(line => line === `GET /v1/tasks/${task(20)}`).length, 1)
+    assert.equal(base().archiveReceipts?.[task(20)]?.status, 'confirmed')
+    assert.equal(base().pendingArchives?.[task(20)], undefined)
+
+    const afterConfirmed = cloud.log.length
+    assert.ok((await pullChanges(ws)).ok)
+    assert.equal(cloud.log.slice(afterConfirmed).filter(line => line === `GET /v1/tasks/${task(20)}`).length, 0)
+  })
+
+  it('keeps board-sync.lock free during attachment download, studio download and commit while preserving concurrent edits', async (t) => {
+    const { dir, ws, cloud, base } = await fixture(t)
+    const taskWs = openTaskFolder({ task: 'task_1', project: 'prj_1', number: 1, studio: 'wf_own' }, dir)
+
+    // 1. Slow attachment download during pull
+    cloud.types.set('art_hero', 'image')
+    cloud.task.artifacts.set('art_hero', [Buffer.from('hero-v1'), Buffer.from('hero-v2')])
+    cloud.put({
+      [ACTIVE]: '---\ntitle: Work\n---\n\n<Asset src="hero.png" />\n',
+      [manifest(1)]: JSON.stringify({ 'hero.png': { artifact: 'art_hero', version: 1 } }),
+    })
+    assert.ok((await pull(taskWs, MACHINE)).ok)
+    assert.equal(fs.readFileSync(path.join(ws.board, 'todo/hero.png'), 'utf8'), 'hero-v1')
+
+    cloud.put({ [manifest(1)]: JSON.stringify({ 'hero.png': { artifact: 'art_hero', version: 2 } }) })
+    let hitAsset!: () => void
+    let releaseAsset!: () => void
+    const assetStarted = new Promise<void>(r => { hitAsset = r })
+    const assetGate = new Promise<void>(r => { releaseAsset = r })
+    cloud.service = async (method, url) => {
+      if (method === 'GET' && url.pathname.includes('/v1/artifacts/art_hero/versions/2')) {
+        hitAsset()
+        await assetGate
+      }
+    }
+    const pullingAsset = pull(taskWs, MACHINE)
+    const earlyAsset = await within(Promise.race([assetStarted.then(() => null), pullingAsset]), 'asset download request')
+    assert.equal(earlyAsset, null, `pull finished before asset download: ${JSON.stringify(earlyAsset)} log=${JSON.stringify(cloud.log.slice(-10))}`)
+    const cardEditDuringAsset = '---\ntitle: Work\n---\n\nEdited by second process while downloading asset.\n<Asset src="hero.png" />\n'
+    try {
+      await within(editUnderLockInChild(ws.board, ACTIVE, cardEditDuringAsset), 'child card edit during asset download')
+      await within(editUnderLockInChild(ws.board, 'todo/hero.png', 'local-concurrent-hero'), 'child asset edit during asset download')
+    } finally { releaseAsset() }
+    assert.ok((await within(pullingAsset, 'pullingAsset completion')).ok)
+    assert.equal(fs.readFileSync(path.join(ws.board, ACTIVE), 'utf8'), cardEditDuringAsset)
+    assert.equal(fs.readFileSync(path.join(ws.board, 'todo/hero.png'), 'utf8'), 'local-concurrent-hero')
+
+    // 2. Slow Studio download during pull
+    const studioFiles = { 'STUDIO.md': '---\nname: Coding\n---\n\nFollow rules.\n' }
+    const { zip } = encodeStudioZip(studioFiles)
+    const studioPkg = {
+      version: 2,
+      filesSha256: await studioFilesSha256(studioFiles),
+      zipSha256: await sha256Bytes(zip),
+      zipBytes: zip.length,
+      downloadUrl: '/v1/tasks/task_1/studio/versions/2/package',
+    }
+    let hitStudio!: () => void
+    let releaseStudio!: () => void
+    const studioStarted = new Promise<void>(r => { hitStudio = r })
+    const studioGate = new Promise<void>(r => { releaseStudio = r })
+    cloud.service = async (method, url) => {
+      if (method === 'GET' && url.pathname === '/v1/tasks/task_1/studio') {
+        hitStudio()
+        await studioGate
+        return { studio: 'wf_own', version: 2, package: studioPkg }
+      }
+      if (method === 'GET' && url.pathname === studioPkg.downloadUrl) return Buffer.from(zip)
+    }
+    const studioWs = openTaskFolder({ task: 'task_1', project: 'prj_1', number: 1, studio: 'wf_own' }, dir)
+    const pullingStudio = pull(studioWs, MACHINE)
+    await within(studioStarted, 'studio download request')
+    const cardEditDuringStudio = '---\ntitle: Work\n---\n\nEdited by second process while downloading studio.\n<Asset src="hero.png" />\n'
+    try {
+      await within(editUnderLockInChild(ws.board, ACTIVE, cardEditDuringStudio), 'child card edit during studio download')
+    } finally { releaseStudio() }
+    assert.ok((await within(pullingStudio, 'pullingStudio completion')).ok)
+    assert.equal(fs.readFileSync(path.join(ws.board, ACTIVE), 'utf8'), cardEditDuringStudio)
+    cloud.service = undefined
+
+    // 3. Slow push commit + concurrent local edit + out-of-order base seq protection
+    assert.ok((await pushBoard(ws, MACHINE)).ok)
+    const firstEdit = '---\ntitle: Work\n---\n\nFirst edit.\n<Asset src="hero.png" />\n'
+    const secondEdit = '---\ntitle: Work\n---\n\nSecond edit while commit in flight.\n<Asset src="hero.png" />\n'
+    fs.writeFileSync(path.join(ws.board, ACTIVE), firstEdit)
+    let hitCommit!: () => void
+    let releaseCommit!: () => void
+    const commitStarted = new Promise<void>(r => { hitCommit = r })
+    const commitGate = new Promise<void>(r => { releaseCommit = r })
+    cloud.service = async (method, url) => {
+      if (method === 'POST' && url.pathname.endsWith('/board/commits')) {
+        hitCommit()
+        await commitGate
+      }
+    }
+    const pushing = pushBoard(ws, MACHINE, [ACTIVE])
+    await within(commitStarted, 'commit request')
+    try {
+      await within(editUnderLockInChild(ws.board, ACTIVE, secondEdit), 'child card edit during commit')
+    } finally { releaseCommit() }
+    const pushed = await within(pushing, 'pushing completion')
+    assert.equal(pushed.ok, true)
+    assert.equal(fs.readFileSync(path.join(ws.board, ACTIVE), 'utf8'), secondEdit)
+    assert.equal(unsent(dir), true)
+    cloud.service = undefined
+    assert.ok((await pushBoard(ws, MACHINE, [ACTIVE])).ok)
+    assert.equal(cloud.file(ACTIVE), secondEdit)
+
+    // Out-of-order commit writeback: a newer base.json seq written before a slow commit returns is preserved.
+    const slowEdit = '---\ntitle: Work\n---\n\nSlow commit edit.\n<Asset src="hero.png" />\n'
+    fs.writeFileSync(path.join(ws.board, ACTIVE), slowEdit)
+    let hitSlowCommit!: () => void
+    let releaseSlowCommit!: () => void
+    const slowStarted = new Promise<void>(r => { hitSlowCommit = r })
+    const slowGate = new Promise<void>(r => { releaseSlowCommit = r })
+    cloud.service = async (method, url) => {
+      if (method === 'POST' && url.pathname.endsWith('/board/commits')) {
+        hitSlowCommit()
+        await slowGate
+      }
+    }
+    const slowPush = pushBoard(ws, MACHINE, [ACTIVE])
+    await within(slowStarted, 'slow commit request')
+    const newerSeq = cloud.head + 5
+    const newerContent = '---\ntitle: Work\n---\n\nNewer seq already recorded.\n<Asset src="hero.png" />\n'
+    try {
+      await withSyncLock(ws.board, async () => {
+        const currentBase = JSON.parse(fs.readFileSync(path.join(dir, '.akb', 'base.json'), 'utf8'))
+        currentBase.files[`projects/prj_1/${ACTIVE}`] = { seq: newerSeq, content: newerContent }
+        fs.writeFileSync(path.join(dir, '.akb', 'base.json'), JSON.stringify(currentBase))
+        fs.writeFileSync(path.join(ws.board, ACTIVE), newerContent)
+      })
+    } finally { releaseSlowCommit() }
+    assert.ok((await slowPush).ok)
+    const afterBase = JSON.parse(fs.readFileSync(path.join(dir, '.akb', 'base.json'), 'utf8'))
+    assert.equal(afterBase.files[`projects/prj_1/${ACTIVE}`].seq, newerSeq)
+    assert.equal(afterBase.files[`projects/prj_1/${ACTIVE}`].content, newerContent)
+    assert.equal(fs.readFileSync(path.join(ws.board, ACTIVE), 'utf8'), newerContent)
+    cloud.service = undefined
+  })
+
+  it('keeps board-sync.lock free during orphan lookups and archive completion checks', async (t) => {
+    const { dir, ws, cloud, seed, base } = await fixture(t)
+    fs.mkdirSync(path.join(ws.board, '.sync'), { recursive: true })
+    fs.writeFileSync(path.join(ws.board, '.sync', 'task_999.json'), JSON.stringify({ task: 'task_999', number: 999, assets: {} }))
+    cloud.taskStatus.task_999 = 'gone'
+    let hitOrphan!: () => void
+    let releaseOrphan!: () => void
+    const orphanStarted = new Promise<void>(r => { hitOrphan = r })
+    const orphanGate = new Promise<void>(r => { releaseOrphan = r })
+    cloud.service = async (method, url) => {
+      if (method === 'GET' && url.pathname === '/v1/tasks/task_999') {
+        hitOrphan()
+        await orphanGate
+      }
+    }
+    const pulling = pullChanges(ws)
+    await orphanStarted
+    try {
+      const unlock = tryLock(path.join(projectStateDir(ws.board), 'board-sync.lock'))
+      assert.ok(unlock, 'board-sync.lock should not be held during cleanRecords orphan check')
+      unlock()
+    } finally { releaseOrphan() }
+    assert.ok((await pulling).ok)
+    cloud.service = undefined
+
+    // Archive completion outside lock: stale receipt is ignored if archive seq advanced concurrently.
+    await seed(30, 1)
+    let hitArchive!: () => void
+    let releaseArchive!: () => void
+    const archiveStarted = new Promise<void>(r => { hitArchive = r })
+    const archiveGate = new Promise<void>(r => { releaseArchive = r })
+    cloud.service = async (method, url) => {
+      if (method === 'POST' && url.pathname.endsWith('/archive-completions')) {
+        hitArchive()
+        await archiveGate
+      }
+    }
+    const pushing = pushBoard(ws, MACHINE)
+    await archiveStarted
+    const advancedSeq = cloud.head + 3
+    try {
+      await withSyncLock(ws.board, async () => {
+        const currentBase = JSON.parse(fs.readFileSync(path.join(dir, '.akb', 'base.json'), 'utf8'))
+        currentBase.files[`projects/prj_1/${archive(30)}`].seq = advancedSeq
+        fs.writeFileSync(path.join(dir, '.akb', 'base.json'), JSON.stringify(currentBase))
+      })
+    } finally { releaseArchive() }
+    assert.ok((await pushing).ok)
+    assert.equal(base().archiveReceipts?.[task(30)], undefined)
+    cloud.service = undefined
   })
 }

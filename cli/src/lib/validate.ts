@@ -37,17 +37,16 @@ export function moduleNames(): string[] | null {
 // works. An unknown name is a hard error whose message lists the known names and says how
 // to add one — that message is the whole refresh path, so a new module gets on the map the
 // moment someone tags a card with it.
-export function validModules(mods: string[]): string[] {
-  const known = moduleNames()
+export function validModules(mods: string[], known = moduleNames(), map = rel(MODULES_MD)): string[] {
   if (known === null) {
-    if (mods.length) warn(`no ${rel(MODULES_MD)} yet — skipping --modules ${mods.join(', ')}.`)
+    if (mods.length) warn(`no ${map} yet — skipping --modules ${mods.join(', ')}.`)
     return []
   }
   const unknown = mods.filter((mod) => !known.includes(mod))
   if (unknown.length) {
     die(
       `unknown module(s): ${unknown.join(', ')}. known modules: ${known.join(', ') || '(none)'}. ` +
-        `if this really is a new part of the project, add a line to ${rel(MODULES_MD)} first ` +
+        `if this really is a new part of the project, add a line to ${map} first ` +
         `(\`- **<name>** — <what it is>.\`), then tag the card — that line is how the map grows.`,
       { kind: 'unknown-module', modules: unknown, known },
     )
@@ -55,15 +54,20 @@ export function validModules(mods: string[]): string[] {
   return mods
 }
 
-// Card links name open cards.
-export function parseIdList(raw: string[], name: string): number[] {
+export function parseTaskNumbers(raw: string[], name: string): number[] {
   const parts = raw.map((s) => s.trim().replace(/^#/, '')).filter(Boolean)
   return parts.map((p) => {
     if (!/^\d+$/.test(p)) die(`--${name} takes task ids (numbers), got "${p}"`)
-    const n = Number(p)
-    if (!locate(n)) die(`--${name} points at #${n}, which is not an open card.`)
-    return n
+    return Number(p)
   })
+}
+
+export function parseIdList(raw: string[], name: string): number[] {
+  const numbers = parseTaskNumbers(raw, name)
+  for (const n of numbers) {
+    if (!locate(n)) die(`--${name} points at #${n}, which is not an open card.`)
+  }
+  return numbers
 }
 
 // The path `id → dep → … → id` that making `id` wait on `dep` would close, or null.

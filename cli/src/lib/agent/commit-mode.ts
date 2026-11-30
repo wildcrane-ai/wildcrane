@@ -88,6 +88,3 @@ export function prepareDelivery(cardId: number | null): { start: DeliveryStart }
   fs.cpSync(baseline, work, options)
   return { start }
 }
-
-export const deliveryName = (delivery: Pick<DeliveryRecord, 'cardId' | 'deliveryId'>): string =>
-  delivery.cardId === null ? `delivery ${delivery.deliveryId}` : `#${delivery.cardId}`

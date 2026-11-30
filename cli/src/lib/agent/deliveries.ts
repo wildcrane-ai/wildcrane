@@ -2,7 +2,7 @@ import { executionOf, flowSessionKind, WRONG_TASK, type CloudExecution, type Flo
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { locate, locateArchived } from '../cards'
+import { locate } from '../cards'
 import { cardFile } from '../cards'
 import { parseFrontmatter } from '../frontmatter'
 import { approvedCardRequirements } from '../shared/delivery-evidence'
@@ -134,6 +134,7 @@ function wholeAudit(file: string): DeliveryAudit | null {
     data.sessions = data.sessions.map(session => ({
       ...session,
       sessionKind: flowSessionKind(session.sessionKind) ??
+        ((session.sessionKind as string | undefined) === 'land' ? 'implement' : undefined) ??
         executionOf(session.cloudExecution ?? null)?.sessionKind ?? 'implement',
     }))
     return data
@@ -348,17 +349,6 @@ export function resumeRefusal(delivery: DeliveryRecord, store?: Store): RunRefus
 /** The refusal for a delivery id that names none. */
 export const unknownDelivery = (id: string): RunRefusal =>
   refusal('deliveryNotFound', `no delivery here answers to "${id}"`, { id })
-
-/** Is this card still on the board? `undefined` when the board could not be read — a
- *  folder that would not open is not a card somebody removed, and reading it as one would
- *  delete the checkout of every delivery on the board (#720). */
-function cardOnBoard(cardId: number): boolean | undefined {
-  try {
-    return !!locate(cardId)
-  } catch {
-    return undefined
-  }
-}
 
 /** Whether the card page may offer this ended delivery a **Resume** (#639) — and whether
  *  the board keeps its checkout at all (#720). */

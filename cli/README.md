@@ -184,7 +184,7 @@ akb guide discuss-goal
 
 ### 关联看板的本地编辑
 
-在 Runner 维护的关联看板上，`task update`、当前会话任务的 `task update-questions`、写入本地收件箱的 `triage add`、关联项目会话的 `goal new|save|drop|start`，以及兼容命令 `raw update|update-questions|reject`，写入前会确认本机 Runner 在线、当前账号已授权该目录，且 Cloud 绑定与本地项目一致。直连 Cloud 的提案提交（含 `triage decide`）、独立本地看板和离线排查沿用现有路径。
+在 Runner 维护的关联看板上，`task update`、当前会话任务的 `task update-questions`、关联项目会话的 `goal new|save|drop|start`，以及兼容命令 `raw update|update-questions|reject`，写入前会确认本机 Runner 在线、当前账号已授权该目录，且 Cloud 绑定与本地项目一致。Runner 作业中的 `task create --source "#<任务号>" --slug <slug>`、独立本地看板和离线排查沿用现有路径。
 
 校验失败以 `1` 退出。`--json` 返回 `{ "ok": false, "error": { "kind": "runner-required", "code": "…", "message": "…" } }`，`message` 为英文恢复提示。
 

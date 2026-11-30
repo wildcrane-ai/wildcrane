@@ -1,7 +1,4 @@
-// The task chats this computer answered (#2065): kept here as they are answered and dropped
-// after CHAT_KEEP_DAYS, as Cloud drops its own. Once a day the archived tasks Cloud gives this
-// computer, chat or none (#165), are reviewed for memory unless already reviewed as they stand:
-// one review job per project, which only this computer runs.
+// Chats this computer answered, their review marks, and per-project review scheduling.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -9,12 +6,14 @@ import path from 'node:path'
 import { CHAT_KEEP_DAYS } from '../../cli/src/lib/shared/chats.ts'
 import { readTaskChat, taskChatFile, taskChatsDir, type TaskChatLine } from '../../cli/src/lib/agent/task-chats'
 import * as api from './api'
+import { agentDue } from './agents'
 import type { Job } from './api'
 import { runnerHome } from './home'
+import { clearCheckpoint, reviewCheckpoints } from './recovery'
 
 const DAY_MS = 24 * 60 * 60_000
-/** How often the chats are reviewed; inside the days they are kept, or one could go unread. */
-export const REVIEW_EVERY_MS = DAY_MS
+/** The scan interval on Cloud versions without project schedules. */
+export const REVIEW_EVERY_MS = 6 * 60 * 60_000
 const KEEP_MS = CHAT_KEEP_DAYS * DAY_MS
 
 /** What a review of a task read: the archiving it followed and the chat's last message, if any. */
@@ -42,8 +41,10 @@ function readReviewed(): Reviewed {
 }
 
 function writeReviewed(reviewed: Reviewed): void {
-  fs.mkdirSync(path.dirname(reviewedFile()), { recursive: true })
-  fs.writeFileSync(reviewedFile(), `${JSON.stringify(reviewed, null, 2)}\n`)
+  const file = reviewedFile()
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(reviewed, null, 2)}\n`)
+  fs.renameSync(`${file}.tmp`, file)
 }
 
 /** A chat's reply, kept beside the message it answers. */
@@ -122,32 +123,74 @@ export function markReviewed(marks: { [task: string]: ReviewMark }): void {
   writeReviewed({ ...reviewed, tasks: { ...reviewed.tasks, ...marks } })
 }
 
-/** Once a day: a review job for each project holding archived tasks of this computer's, new or
- *  with a message since their review. Not reached, it tries again on the next call. */
-export async function reviewChats(machineId: string, runtimes: api.RuntimeReport[], now = Date.now()): Promise<void> {
-  const reviewed = readReviewed()
-  if (now - reviewed.checkedAt < REVIEW_EVERY_MS) return
-  pruneChats(now)
+async function reconcileReviews(chats: { task: string; archivedAt: string }[]): Promise<Set<string>> {
+  const checked = await Promise.all(reviewCheckpoints().map(async saved => ({ ...saved, status: await api.readJob(saved.id) })))
+  const archives = new Map(chats.map(({ task, archivedAt }) => [task, archivedAt]))
+  const deferred = new Set<string>()
+  for (const { id, marks, status } of checked) {
+    const finished = status.ok && status.value.job.id === id && status.value.job.state === 'finished'
+    if (finished && status.value.job.outcome !== 'done') {
+      clearCheckpoint(id)
+      continue
+    }
+    const matching = Object.entries(marks).filter(([task, mark]) =>
+      archives.get(task) === mark.archivedAt && lastOf(task)?.id === mark.message)
+    if (!finished) {
+      for (const [task] of matching) deferred.add(task)
+      continue
+    }
+    if (matching.length) markReviewed(Object.fromEntries(matching))
+    clearCheckpoint(id)
+  }
+  return deferred
+}
+
+/** Form batches for this computer from the same candidates for scheduled and manual runs. */
+export async function reviewChats(machineId: string, runtimes: api.RuntimeReport[], now = Date.now()): Promise<boolean> {
   const owned = await api.listChats(machineId)
-  if (!owned.ok) return
+  if (!owned.ok) return false
+  const settings = owned.value.projects
+  const checkedAt = readReviewed().checkedAt
+  if (!settings && now - checkedAt < REVIEW_EVERY_MS) return false
+  const swept = now - checkedAt >= REVIEW_EVERY_MS
+  if (swept) pruneChats(now)
+  const deferred = await reconcileReviews(owned.value.chats)
+  const reviewed = readReviewed()
   const byProject = new Map<string, string[]>()
+  const unresolved = new Set<string>()
   for (const { task, project, archivedAt } of owned.value.chats) {
+    if (deferred.has(task)) {
+      unresolved.add(project)
+      continue
+    }
     const mark = reviewed.tasks[task]
     const last = lastOf(task)
     if (mark?.archivedAt === archivedAt && (!last || last.id === mark.message)) continue
-    byProject.set(project, [...(byProject.get(project) ?? []), task])
+    const tasks = byProject.get(project) ?? []
+    if (tasks.length < 100) tasks.push(task)
+    byProject.set(project, tasks)
   }
   const signedIn = runtimes.find((r) => r.installed && r.loggedIn !== false)?.name
-  // Cloud takes 100 a review; the rest wait for the next day.
-  for (const [project, tasks] of [...byProject].map(([p, t]) => [p, t.slice(0, 100)] as const)) {
+  const candidates = settings
+    ? settings.filter(s => s.manual || (s.on && byProject.has(s.project) && agentDue(s, now)))
+    : [...byProject.keys()].map(project => ({ project, manual: false, expected: undefined }))
+  let queued = false
+  for (const { project, manual, expected } of candidates) {
+    const tasks = byProject.get(project) ?? []
+    if (!tasks.length && (!manual || unresolved.has(project))) continue
     // On what replied last, and with no reply on this computer's first.
     const replied = tasks.flatMap((t) => readTaskChat(t, home())).filter((l) => l.runtime).sort((a, b) => a.at - b.at).at(-1)
     const runtime = (replied?.runtime ?? signedIn ?? 'claude-code') as Job['runtime']
-    const sent = await api.dispatchReview(machineId, project, tasks, runtime, replied?.model ?? null)
+    const sent = await api.dispatchReview(machineId, project, tasks, runtime, replied?.model ?? null, expected)
     if (!sent.ok) console.error(`runner: the chats of ${project} were not sent for review: ${sent.error}`)
+    else if (sent.value.job) queued = true
   }
   // Cloud no longer lists a task once it is past the days kept; what was reviewed of it goes then.
   const listed = new Set(owned.value.chats.map((c) => c.task))
   const held = readReviewed()
-  writeReviewed({ checkedAt: now, tasks: Object.fromEntries(Object.entries(held.tasks).filter(([t]) => listed.has(t))) })
+  const kept = Object.entries(held.tasks).filter(([t]) => listed.has(t))
+  if (swept || kept.length !== Object.keys(held.tasks).length) {
+    writeReviewed({ checkedAt: swept ? now : held.checkedAt, tasks: Object.fromEntries(kept) })
+  }
+  return queued
 }

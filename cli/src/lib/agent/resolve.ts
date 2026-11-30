@@ -7,7 +7,6 @@
 // the NEXT run spawns, never this one.
 
 import { randomUUID } from 'node:crypto'
-import fs from 'node:fs'
 
 import { machineName } from '../machine/identity'
 import { REPO_ROOT } from '../paths'
@@ -18,7 +17,6 @@ import {
   type Harness,
   DEFAULT_HARNESS,
   MODEL_KEY,
-  RAW_ARGS_KEY,
   type ImageInput,
   harnessByName,
   namesFlag,
@@ -35,9 +33,7 @@ import { runLanguage } from './language'
 import {
   missingRequired,
   pickedProvider,
-  providerOwned,
   providerSetting,
-  shownForProvider,
 } from './providers'
 import { readEnvFile, safeConfig } from './settings'
 import {

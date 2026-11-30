@@ -31,22 +31,28 @@ export const onSettingsChange = (next: () => void) => { callback = next }
 export const signingState = () => signing
 
 export function startSignIn(): void {
-  if (stopping || signing && !signing.failed) return
+  if (stopping || readSession() || signing && !signing.failed) return
   signing = { url: null, failed: null }
   const held = signing
   signAbort = new AbortController()
   void signIn({ signal: signAbort.signal, onUrl: (url) => { held.url = url } }).then((error) => {
     if (signing !== held) return
+    signAbort = null
     if (error) held.failed = error.why
     else { signing = null; adoptLegacy(); notify() }
   })
 }
 
+export function cancelSignIn(): void {
+  signAbort?.abort()
+  signAbort = null
+  signing = null
+}
+
 export async function signOut() {
   if (await runnerSettingsSupport() === false) return { error: 'upgrade' }
   stopping = true
-  signAbort?.abort()
-  signing = null
+  cancelSignIn()
   clearSession()
   try {
     const stopped = await stopExecutors()
@@ -170,6 +176,7 @@ export async function settingsAction(action: string, body: Record<string, unknow
     catch { return { error: 'preferences_write', acceptAlphaUpdates: acceptAlphaUpdates() } }
   }
   if (action === 'signIn') { startSignIn(); return { signing } }
+  if (action === 'cancelSignIn') { cancelSignIn(); return { signing } }
   if (action === 'signOut') return signOut()
   if (action === 'connections') return connections(body.name)
   if (!readSession()) return { error: 'signed_out' }

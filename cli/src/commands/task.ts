@@ -1,17 +1,15 @@
 import { hasInPlaceArchiveCommit, landingOf, recordDeliveryArchive } from '../lib/agent/delivery-archive'
 import { saveDeliveryCleanupReceipt } from '../lib/agent/delivery-cleanup-receipt'
-import { REVIEW_SYNC_ENV, syncPreviewForApproval } from '../lib/cloud/review-sync'
 import { deliveryPhase, insideRun, SAVED_PREVIEW_FILE_ENV } from '../lib/agent/env'
 import { runAgent } from '../lib/agent/project-agent'
 import { activeDelivery, endedDelivery } from '../lib/agent/deliveries'
 import { taskChatFile } from '../lib/agent/task-chats'
-import { REPLY_APPROVAL_ENV } from '../lib/cloud/reply-approval'
 import { mergePreviewDefinitions, previewDefinitionsSchema } from '../lib/shared/preview-definitions'
-import { addPreviewsToPlan, agentReview, isFlatReviewPlan, parseReviewPlan, reviewAuthorization, reviewPlanFromOptions, reviewPreviewIds, type SavedPreviewInputs, type TaskReview } from '../lib/shared/review-plan'
+import { addPreviewsToPlan, agentReview, isFlatReviewPlan, reviewAuthorization, reviewPlanFromOptions, type SavedPreviewInputs, type TaskReview } from '../lib/shared/review-plan'
 // `akb task`, `workspace`, `project`, `runner` (#550): the signed-in account's WildCrane tasks, read
 // and changed from any chat.
 
-import { approveAfterReply } from '../lib/cloud/reply-approval'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -19,7 +17,7 @@ import path from 'node:path'
 import { cloudEndpoints } from '../lib/cloud/config'
 import { accessToken, CLOUD_ACCESS_HINTS } from '../lib/cloud/session'
 import { confirmRunnerBinding } from '../lib/cloud/runner-binding'
-import { cloudStudio, linkedProject, numberOf, runnerProject, workspaceTask } from '../lib/cloud/tasks'
+import { cloudStudio, linkedProject, numberOf, runnerProject, workspaceTask, type CardFields } from '../lib/cloud/tasks'
 import { executionOf } from '../lib/cloud/execution'
 import { prepareLocalArchiveInput } from '../lib/cloud/archive'
 import { BOARD_LINK_HINT, resolveBoard, useBoard } from '../lib/board-cli'
@@ -30,7 +28,7 @@ import { withBoardLock } from '../lib/lock'
 import { readRemoval, writeRemoval, type TaskOperationResult } from '../lib/cloud/task-operation'
 import type { ArchiveInput } from '../lib/shared/delivery-evidence'
 import { assetsFile, legacyStudioRuleFile, projectConfigFile, studioConfigFile, studioName } from '../lib/shared/board-files'
-import { withSyncLock } from '../lib/shared/board-conflicts'
+import { withSyncLock, type BoardFile } from '../lib/shared/board-conflicts'
 import { cmdRemove, recoveredArchiveHandoff } from './remove'
 import { updateCardQuestions } from './card'
 import { BoardError, say, warn } from '../lib/io'
@@ -43,11 +41,13 @@ import { readQuestionOps } from '../lib/questions'
 import { applyQuestionOps, questionPositions, QuestionOpError } from '../lib/question-ops'
 import type { Typed } from '../lib/cli/shared'
 import type { MoveResult } from '../lib/types'
+import { moduleNamesFrom } from '../lib/board/assemble'
+import { parseTaskNumbers, validModules } from '../lib/validate'
 
 const refuse = (message: string, code: string): never => { throw cloudError({ code, message, retryable: false }) }
 
 /** One Cloud call as the signed-in account; every refusal ends the command with Cloud's words. */
-export async function cloud<T>(method: string, route: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+export async function cloud<T>(method: string, route: string, body?: unknown, signal?: AbortSignal, idempotencyKey?: string): Promise<T> {
   process.env.AI4KANBAN_HOME ??= process.env.WILDCRANE_HOME || path.join(os.homedir(), '.wildcrane')
   const token = await accessToken()
   if (!token.ok) throw cloudError({ code: token.reason.replace('-', '_'), message: ('error' in token ? token.error : undefined) ?? CLOUD_ACCESS_HINTS[token.reason],
@@ -62,7 +62,12 @@ export async function cloud<T>(method: string, route: string, body?: unknown, si
     try {
       response = await fetch(`${cloudEndpoints().api}${route}`, {
         method,
-        headers: { authorization: `Bearer ${token.token}`, ...(process.env.AI4KANBAN_EXECUTION ? { 'x-wildcrane-execution': process.env.AI4KANBAN_EXECUTION } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        headers: {
+          authorization: `Bearer ${token.token}`,
+          ...(process.env.AI4KANBAN_EXECUTION ? { 'x-wildcrane-execution': process.env.AI4KANBAN_EXECUTION } : {}),
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+          ...(idempotencyKey ? { 'idempotency-key': idempotencyKey } : {}),
+        },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: request.signal,
       })
@@ -104,7 +109,7 @@ type Task = {
   preview_definitions?: TaskReview['preview_definitions']
 }
 
-export const agentTaskContext = () => Boolean(insideRun() || executionOf() || workspaceTask() || process.env[REPLY_APPROVAL_ENV])
+export const agentTaskContext = () => Boolean(insideRun() || executionOf() || workspaceTask())
 
 function taskReceipt<T extends Pick<Task, 'review' | 'review_revision'>>(task: T) {
   if (!agentTaskContext()) return task
@@ -254,21 +259,21 @@ function showReview(task: Task, card: string) {
 
   const inputs = task.preview_inputs
   const blocks = parsePreviewBlocks(card).blocks
+  const approved = [...stages.values()].filter(stage => stage.status === 'approved').map(stage => ({
+    stage, previews: stage.previews ?? nodes.get(stage.id)?.previews ?? (stage.preview ? [stage.preview] : []),
+  }))
   const previews = new Set([...blocks.map(block => block.id), ...Object.keys(inputs?.sections ?? {}),
-    ...Object.keys(review?.previews ?? {}), ...reviewPreviewIds(review?.plan)])
+    ...approved.flatMap(stage => stage.previews)])
   if (!previews.size) return
   say('\n## Previews')
   for (const id of previews) {
-    const planned = [...stages.values()].filter(stage => nodes.get(stage.id)?.previews.includes(id))
-    const status = planned.map(stage => `${stage.status} (${stage.id})`).join(', ') ||
-      review?.previews?.[id] || 'saved on the card'
-    say(`- ${id} · ${status}`)
+    say(`- ${id}`)
     for (const source of inputs?.sections?.[id]?.sources ?? []) {
       const pin = inputs?.assets?.[source]
       say(`  - ${source}${pin?.version === undefined ? '' : ` · saved version ${pin.version}`}${pin?.status ? ` · ${pin.status}` : ''}`)
     }
-    for (const stage of planned) {
-      if (stage.status !== 'approved') continue
+    for (const { stage, previews } of approved) {
+      if (!previews.includes(id)) continue
       for (const [source, pin] of Object.entries(approvedPreviewFiles(stage.snapshot, id))) {
         if (isRecord(pin) && typeof pin.version === 'number') say(`  - ${source} · approved version ${pin.version} · ${stage.id}`)
       }
@@ -339,20 +344,60 @@ export async function taskShow(id: string, location: TaskLocation = {}): Promise
 }
 
 export interface TaskCreateOptions {
+  source?: string[]
+  slug?: string
   project?: string
   studio?: string
-  review?: string
   previews?: string
-  reviewFile?: string
   previewDefinitionsFile?: string
+  blockedBy?: string[]
+  related?: string[]
+  modules?: string[]
+}
+
+async function taskCreateMetadata(opts: TaskCreateOptions, target: string, location: TaskLocation): Promise<CardFields> {
+  const blockers = parseTaskNumbers(opts.blockedBy ?? [], 'blocked-by')
+  const related = parseTaskNumbers(opts.related ?? [], 'related')
+  const open = new Set<number>()
+  await Promise.all([...new Set([...blockers, ...related])].map(async number => {
+    const matches = await all<Task>(`/v1/tasks?project=${enc(target)}&q=${enc(`#${number}`)}`)
+    if (matches.some(task => task.project === target && numberOf(task.key) === number
+      && !['done', 'cancelled'].includes(task.status))) open.add(number)
+  }))
+  for (const [flag, numbers] of [['blocked-by', blockers], ['related', related]] as const) {
+    for (const number of numbers) {
+      if (!open.has(number)) die(`--${flag} points at #${number}, which is not an open task in this project.`, 'bad-args')
+    }
+  }
+  let modules: string[] = []
+  if (opts.modules?.length) {
+    const board = linkedBoard(location)
+    const map = board && runnerProject(board) === target ? path.join(board, 'modules.md') : null
+    let contents: string | null
+    if (map && fs.existsSync(map)) {
+      contents = fs.readFileSync(map, 'utf8')
+    } else {
+      const result = await cloud<{ files: BoardFile[] }>('GET', `/v1/projects/${enc(target)}/board`)
+      contents = result.files.find(file => file.path === `projects/${target}/modules.md`)?.content ?? null
+    }
+    modules = validModules(opts.modules, contents === null ? null : moduleNamesFrom(contents), map ?? 'modules.md')
+  }
+  return {
+    ...(blockers.length && { blocked_by: blockers.map(String) }),
+    ...(related.length && { related: related.map(String) }),
+    ...(modules.length && { modules }),
+  }
 }
 
 export async function taskCreate(request: string, opts: TaskCreateOptions, location: TaskLocation = {}): Promise<MoveResult> {
   const text = request.trim()
   if (!text) die('Say what the task is.', { kind: 'bad-args', exitCode: 2 })
-  if (opts.reviewFile !== undefined && (opts.review !== undefined || opts.previews !== undefined)) die('Use --review-file or --review and --previews.')
   const line = text.split('\n')[0]!.trim()
   const title = line.length > 80 ? `${line.slice(0, 79)}…` : line
+  if (opts.source !== undefined || opts.slug !== undefined) {
+    const task = await createFollowUp(title, text, opts, location)
+    return createdTask(task)
+  }
   const target = await project(opts.project, location)
   if (!opts.studio?.trim()) return refuse('Choose --studio from akb studio list.', 'no_studio')
   const from = workspaceTask()
@@ -366,14 +411,38 @@ export async function taskCreate(request: string, opts: TaskCreateOptions, locat
     ...(from || agent ? { source_context: { ...(from ? { task: from } : {}), ...(agent ? { agent } : {}) } } : {}),
     run: true,
   }
-  const flat = reviewPlanFromOptions(opts)
+  const flat = reviewPlanFromOptions(opts.previews)
   if (flat) body.review_plan = flat
-  else if (opts.review !== undefined) body.review_flow = opts.review
-  if (opts.reviewFile !== undefined) body.review_plan = parseReviewPlan(JSON.parse(fs.readFileSync(opts.reviewFile, 'utf8')))
   if (opts.previewDefinitionsFile !== undefined) {
     body.preview_definitions = previewDefinitionsSchema.parse(JSON.parse(fs.readFileSync(opts.previewDefinitionsFile, 'utf8')))
   }
-  const task = await cloud<Task>('POST', '/v1/tasks', body)
+  const metadata = await taskCreateMetadata(opts, target, location)
+  if (Object.keys(metadata).length) body.metadata = metadata
+  return createdTask(await cloud<Task>('POST', '/v1/tasks', body))
+}
+
+async function createFollowUp(title: string, request: string, opts: TaskCreateOptions, location: TaskLocation): Promise<Task> {
+  const execution = executionOf()
+  const number = /^#([1-9]\d{0,8})$/.exec(opts.source?.[0] ?? '')?.[1]
+  if (!execution || opts.source?.length !== 1 || !number || !opts.slug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(opts.slug)) {
+    return refuse('A Runner follow-up needs --source "#<card-number>" and a short English --slug.', 'bad_args')
+  }
+  if ([opts.studio, opts.project, opts.previews, opts.previewDefinitionsFile].some(value => value !== undefined)) {
+    return refuse('A follow-up uses the source project and Studio and starts with planning.', 'bad_args')
+  }
+  const current = execution.card === Number(number) ? workspaceTask() : null
+  const ref = current ?? await taskRef(number, location)
+  const source = requireTask(await cloud<Task>('GET', `/v1/tasks/${enc(ref)}`))
+  if (!source.project) return refuse('The source task has no project.', 'no_project')
+  const metadata = await taskCreateMetadata(opts, source.project, location)
+  const key = `akb-follow-up-${createHash('sha256').update(`${source.id}\n${opts.slug}`).digest('hex')}`
+  return cloud<Task>('POST', '/v1/tasks', {
+    title, request, source: 'api', source_context: { agent: 'proposer', task: source.id }, run: true,
+    ...(Object.keys(metadata).length ? { metadata } : {}),
+  }, undefined, key)
+}
+
+function createdTask(task: Task): MoveResult {
   say(`Created ${task.key}: ${task.title}  ${taskUrl(task.key)}`)
   say(`Status: ${task.status}${task.failure ? ` — ${task.failure}` : ''}`)
   return taskReceipt(task)
@@ -391,7 +460,7 @@ async function act(id: string, route: string, body: unknown, done: (key: string,
   return route === 'cancel' ? taskReceipt(value) : value
 }
 
-export interface ReviewOptions { previewDefinitionsFile?: string; stage?: string; revision?: string; review?: string; previews?: string; addPreviews?: string; requestApproval?: string; preview?: string; file?: string; status?: string; reviseFrom?: string }
+export interface ReviewOptions { previewDefinitionsFile?: string; revision?: string; previews?: string; addPreviews?: string }
 
 function reviewRevision(value?: string): number {
   if (value === undefined || !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) die('--revision must match the review you read.')
@@ -399,45 +468,25 @@ function reviewRevision(value?: string): number {
 }
 
 export async function taskReview(id: string, opts: ReviewOptions = {}, location: TaskLocation = {}): Promise<MoveResult> {
-  const updatingPlan = opts.review !== undefined || opts.previews !== undefined
+  const plan = reviewPlanFromOptions(opts.previews)
   const addingPreviews = opts.addPreviews !== undefined
-  const count = [updatingPlan ? true : undefined, addingPreviews ? true : undefined, opts.file, opts.status, opts.reviseFrom, opts.requestApproval].filter(v => v !== undefined).length
-  if (count > 1 || opts.stage !== undefined && opts.status === undefined) die('Review operations cannot be combined.')
-  if ((opts.preview === undefined) !== (opts.requestApproval === undefined)) die('--request-approval and --preview are required together.')
+  if (plan && addingPreviews) die('Use --previews or --add-previews.')
   const ref = await taskRef(id, location)
-  if (opts.previewDefinitionsFile !== undefined && (opts.status !== undefined || opts.reviseFrom !== undefined || opts.requestApproval !== undefined)) die('Preview definitions can only change with a review plan.')
   const route = `/v1/tasks/${enc(ref)}`
   let task = await cloud<Task>('GET', route)
-  if (count || opts.previewDefinitionsFile !== undefined) {
-    if (opts.requestApproval !== undefined && process.env[REVIEW_SYNC_ENV]) {
-      await syncPreviewForApproval(task.id)
-      task = await cloud<Task>('GET', route)
-    }
+  if (plan || addingPreviews || opts.previewDefinitionsFile !== undefined) {
     const previous = task.review
     if (!previous) return refuse('This task has no review.', 'review_refused')
     const review_revision = !agentTaskContext() && opts.revision !== undefined ? reviewRevision(opts.revision) : previous.revision
-    if ((updatingPlan || addingPreviews) && previous.revision !== review_revision) {
+    if ((plan || addingPreviews) && previous.revision !== review_revision) {
       return refuse('Review changed. Read it again.', 'review_outdated')
     }
-    let fields: Record<string, unknown>
-    if (updatingPlan) {
-      const plan = reviewPlanFromOptions(opts, previous.plan)
-      fields = plan ? { operation: 'plan', review_plan: plan } : { operation: 'plan', review_flow: opts.review }
-    } else if (addingPreviews) {
+    const fields: Record<string, unknown> = { operation: 'plan' }
+    if (plan) fields.review_plan = plan
+    if (addingPreviews) {
       const previewsToAdd = opts.addPreviews!.split(',').map(s => s.trim()).filter(Boolean)
       if (!previewsToAdd.length) die('--add-previews requires at least one Preview ID.')
-      fields = { operation: 'plan', review_plan: addPreviewsToPlan(previous.plan, previewsToAdd) }
-    } else if (opts.requestApproval !== undefined) {
-      fields = { operation: 'request_approval', preview: opts.preview, question: opts.requestApproval }
-    } else if (opts.file !== undefined) {
-      fields = { operation: 'plan', review_plan: parseReviewPlan(JSON.parse(fs.readFileSync(opts.file, 'utf8'))) }
-    } else if (opts.reviseFrom !== undefined) {
-      fields = { operation: 'revise', stage: opts.reviseFrom }
-    } else if (opts.previewDefinitionsFile !== undefined) {
-      fields = { operation: 'plan' }
-    } else {
-      if (!opts.stage || !['running', 'done'].includes(opts.status!)) die('--stage and --status running|done are required.')
-      fields = { operation: 'status', stage: opts.stage, status: opts.status }
+      fields.review_plan = addPreviewsToPlan(previous.plan, previewsToAdd)
     }
     if (opts.previewDefinitionsFile !== undefined) {
       const incoming = previewDefinitionsSchema.parse(JSON.parse(fs.readFileSync(opts.previewDefinitionsFile, 'utf8')))
@@ -455,20 +504,6 @@ export async function taskReview(id: string, opts: ReviewOptions = {}, location:
   const { review } = taskReceipt(task)
   say(JSON.stringify(review, null, 2))
   return { review }
-}
-
-export async function taskApprove(id: string, comment?: string, opts: ReviewOptions = {}, location: TaskLocation = {}): Promise<MoveResult> {
-  if (process.env[REPLY_APPROVAL_ENV]) {
-    const ref = linked(location) ? await taskRef(id, location) : id.trim()
-    return approveAfterReply(ref, comment, opts.stage)
-  }
-  if (agentTaskContext()) return refuse('Only the user approves a review.', 'review_refused')
-  const review_revision = reviewRevision(opts.revision)
-  return act(id, 'decisions', { decision: 'approve', review_revision, ...(opts.stage ? { stage: opts.stage } : {}),
-    ...(comment?.trim() ? { comment: comment.trim() } : {}) }, (key, value) => {
-    requireResponse(value, 'an approval receipt', receipt => hasText(receipt.id) && receipt.decision === 'approve')
-    return `Approved ${key}.`
-  }, location)
 }
 
 export async function taskUpdateQuestions(id: string, typed: Typed[], location: TaskLocation = {}): Promise<MoveResult> {
@@ -706,23 +741,54 @@ export async function taskRemove(asked: string, reason: string, location: TaskLo
   const keyMatch = local && /^[a-z][a-z0-9]{0,9}-[1-9]\d{0,8}$/i.test(ref) && ref.endsWith(`-${local.number}`)
     ? await cloud<Task>('GET', `/v1/tasks/${enc(ref)}`) : null
   if (local && (ref === local.task || numeric && Number(ref) === local.number || keyMatch?.id === local.task)) {
-    return withSyncLock(local.board, async () => {
-      const held = readRemoval(local.board, local.task)
-      if (held?.status === 'confirmed') {
-        const current = requireTask(keyMatch ?? await cloud<Task>('GET', `/v1/tasks/${enc(local.task)}`))
-        if (current.status === 'cancelled') {
-          say('Removal confirmed by Cloud.')
-          return { task: local.task, remove_status: 'removed' }
-        }
-      } else if (held?.status === 'rejected') {
-        const current = requireTask(keyMatch ?? await cloud<Task>('GET', `/v1/tasks/${enc(local.task)}`))
-        if (current.status === 'done' || current.status === 'cancelled') return refuse(held.message ?? 'Cloud rejected the removal.', held.code ?? 'conflict')
-      }
+    const queuePending = (held: ReturnType<typeof readRemoval>) => {
       if (held?.status !== 'pending') writeRemoval(local.board, local.task, { status: 'pending', reason: text, discard: true })
       const pending = held?.status === 'pending' && held.code ? operationStatus(held) : null
       say(`Removal queued for Runner synchronization.${pending && pending.status !== 'confirmed' ? ` [${pending.code}] ${pending.message}` : ''}`)
       return { task: local.task, board: local.board, remove_status: 'pending_sync', ...(pending ? { sync: pending } : {}) }
+    }
+    const checkStatus = (held: NonNullable<ReturnType<typeof readRemoval>>, current: Task): MoveResult | null => {
+      if (held.status === 'confirmed' && current.status === 'cancelled') {
+        say('Removal confirmed by Cloud.')
+        return { task: local.task, remove_status: 'removed' }
+      }
+      if (held.status === 'rejected' && (current.status === 'done' || current.status === 'cancelled')) {
+        return refuse(held.message ?? 'Cloud rejected the removal.', held.code ?? 'conflict')
+      }
+      return null
+    }
+    const sameRemoval = (a: ReturnType<typeof readRemoval>, b: ReturnType<typeof readRemoval>) =>
+      JSON.stringify(a) === JSON.stringify(b)
+
+    type RemovalStep = { kind: 'done'; result: MoveResult } | { kind: 'check'; held: NonNullable<ReturnType<typeof readRemoval>> }
+
+    let inspected: RemovalStep = await withSyncLock<RemovalStep>(local.board, async () => {
+      const held = readRemoval(local.board, local.task)
+      if (!held || held.status === 'pending') return { kind: 'done', result: queuePending(held) }
+      if (keyMatch) {
+        const matched = checkStatus(held, requireTask(keyMatch))
+        return { kind: 'done', result: matched ?? queuePending(held) }
+      }
+      return { kind: 'check', held }
     })
+    if (inspected.kind === 'done') return inspected.result
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const current = requireTask(await cloud<Task>('GET', `/v1/tasks/${enc(local.task)}`))
+      const expected = inspected.held
+      const next: RemovalStep = await withSyncLock<RemovalStep>(local.board, async () => {
+        const latest = readRemoval(local.board, local.task)
+        if (!latest || latest.status === 'pending') return { kind: 'done', result: queuePending(latest) }
+        if (sameRemoval(latest, expected)) {
+          const matched = checkStatus(latest, current)
+          return { kind: 'done', result: matched ?? queuePending(latest) }
+        }
+        return { kind: 'check', held: latest }
+      })
+      if (next.kind === 'done') return next.result
+      inspected = next
+    }
+    return refuse('The local removal state changed while checking Cloud. Try again.', 'conflict')
   }
 
   if (!workspaceTask() && run && numeric) {
@@ -756,7 +822,7 @@ export async function taskResume(id: string, location: TaskLocation = {}, runtim
   const task = requireTask(await cloud<Task>('POST', `/v1/tasks/${enc(ref)}/resume`, body))
   if (!['queued', 'running'].includes(task.status)) {
     const messages: Record<string, string> = {
-      land_runtime_unavailable: 'The computer holding the saved work needs an available runtime. Configure one to resume Land.',
+      land_runtime_unavailable: 'The original Implement runtime on the computer holding the saved work is unavailable. Restore it to resume Land.',
       operation_runtime_unavailable: 'The selected runtime is unavailable. Choose an available runtime and resume.',
     }
     const reason = messages[task.failure ?? ''] ?? (task.failure || (task.status === 'waiting_review' ? 'The task is waiting for review.' :

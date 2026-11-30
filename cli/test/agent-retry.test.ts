@@ -6,7 +6,7 @@ import { it } from 'node:test'
 import { harnessGaps } from '../src/lib/agent/capabilities'
 import { HARNESSES } from '../src/lib/agent/harnesses'
 import { IDLE_FAILURE } from '../src/lib/agent/idle'
-import { backoffMs, isSessionMissingFailure, pauseLine, planRetry, retryBudget, retryContinuePrompt, retryLine, type ExecutionFailure } from '../src/lib/agent/retry'
+import { backoffMs, isSessionMissingFailure, pauseLine, planRetry, retryBudget, retryContinuePrompt, retryLine, syncRepairPrompt, type ExecutionFailure } from '../src/lib/agent/retry'
 import { createStreamRenderer } from '../src/lib/agent/wire/claude-stream'
 import { createCodexStreamRenderer } from '../src/lib/agent/wire/codex-stream'
 import { codexFailure, executionFailure, providerFailure } from '../src/lib/agent/wire/failures'
@@ -101,6 +101,16 @@ it('builds structured diagnostic continuation prompts for retries', () => {
   assert.match(prompt, /Previous attempt \(1\/5\) failed \[runtime:connection_lost\]: EOF from app-server/)
   assert.match(prompt, /stream_disconnected/)
   assert.match(prompt, /Check the current state/)
+  assert.match(prompt, /Do not repeat an operation whose result has already taken effect\./)
+})
+
+it('preserves the approval and archive boundaries when repairing a saved result (W-1342)', () => {
+  const reason = 'Remote rejected the saved Preview.'
+  const [instructions, diagnostic] = syncRepairPrompt(reason).split('\n\n')
+  assert.match(instructions!, /verify the original result and its attachments/)
+  assert.match(instructions!, /Preserve completed work and archive state\./)
+  assert.match(instructions!, /Read the task review before changing an approved output and revise its stage first\./)
+  assert.equal(diagnostic, reason)
 })
 
 it('uses terminal Codex events and ignores tool errors and retry prose', () => {

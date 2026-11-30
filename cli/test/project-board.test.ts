@@ -214,6 +214,30 @@ describe('--follow', () => {
     assert.match(String(failed.failed), /^run second ended error/)
   })
 
+  it('reports process timing for a claimed run with no output or usage', async () => {
+    const first = flow('done')
+    const execution = { job: '11111111-1111-4111-8111-111111111111', machine: '22222222-2222-4222-8222-222222222222', card: 1 }
+    withStore(({ runs }) => {
+      Object.assign(runs[0]!, { cloudExecution: execution, agentStartedAt: 12, agentEndedAt: 34, endedAt: 56 })
+      Object.assign(runs[1]!, { cloudExecution: execution })
+    })
+    const previous = process.env.AI4KANBAN_EXECUTION
+    const printed: string[] = []
+    process.env.AI4KANBAN_EXECUTION = JSON.stringify(execution)
+    try {
+      await quietly(async () => {
+        process.stdout.write = ((chunk: string) => printed.push(chunk) > 0) as typeof process.stdout.write
+        return followRun(first, '', 'akb', true)
+      })
+    } finally {
+      if (previous === undefined) delete process.env.AI4KANBAN_EXECUTION
+      else process.env.AI4KANBAN_EXECUTION = previous
+    }
+    assert.deepEqual(printed.map(line => JSON.parse(line)), [
+      { kind: 'execution_timing', data: { id: first, startedAt: 12, endedAt: 34 } },
+    ])
+  })
+
   it('says nothing failed when the last session finished', async () => {
     const done = await quietly(() => followRun(flow('done')))
     assert.equal(done.status, 'done')

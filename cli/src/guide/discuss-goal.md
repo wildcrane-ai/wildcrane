@@ -4,10 +4,10 @@ Research how the requested outcome can be achieved before defining a Goal. Expla
 
 - **Investigations**: finish checks and diagnosis here; save a change only when findings establish it. Report unverified work plainly.
 - **Goals**: save independent deliverables separately. Update existing goals rather than duplicate them.
+- **Ordered or direct tasks**: handle requests to create tasks directly or in dependency order entirely through `akb guide add-task`.
 - **Studio**: choose the fitting installed Studio, preferring the user's choice; honor its rules' scope.
 - **Select Previews**: follow "Preview selection" in `akb guide board`, defining a custom Preview with `--preview-definitions-file` when needed.
-- **Review**: choose the Preview IDs with `--previews` and write one sentence with `--review` saying when to ask for approval. Verify the saved plan.
-- **Review state**: use an empty review rule for no extra approval. Omit both options to preserve a saved plan or leave it undecided.
+- **Previews**: pass selected Preview IDs with `--previews` (`""` when no Preview is needed), and verify after saving. Omit `--previews` only to keep a saved goal's Previews on update or when Previews are still undecided.
 - **Decisions**: ask only about choices the user must make, and recommend an option.
 - **Save**: in a web discussion, use `akb goal` in the current session, including on retry. Say the goal is ready to save when the reply ends. If the command still fails, say it was not saved.
 - **Start**: the user starts each Goal from the page; its effective review arrangement governs output approval. Confirm changes to task-specific Preview definitions before making the affected output.

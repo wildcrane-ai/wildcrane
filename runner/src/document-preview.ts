@@ -30,7 +30,7 @@ const profile = `<?xml version="1.0"?>
   </item>
 </oor:items>`
 
-function installedOffice(): string {
+export function installedOffice(): string {
   const programs = [process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
   const candidates = process.platform === 'darwin' ? ['/Applications/LibreOffice.app/Contents/MacOS/soffice']
     : process.platform === 'win32' ? programs.flatMap(dir => dir ? [path.join(dir, 'LibreOffice', 'program', 'soffice.com')] : [])

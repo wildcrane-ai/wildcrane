@@ -1,4 +1,4 @@
-type Destination = { start: number; end: number; src: string };
+type Destination = { start: number; end: number; src: string; overlayAudio?: true };
 type CssDestination = Destination & { importToken?: [number, number] };
 
 const SPACE = /[\t\n\f\r ]/;
@@ -110,7 +110,7 @@ const ATTR = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/gd;
 const RAW = /^(?:script|style|textarea|title|xmp|iframe|noembed|noframes)$/;
 const LINK_RESOURCE = /(?:^|\s)(?:stylesheet|(?:module)?preload|prefetch|icon|apple-touch-icon|mask-icon|manifest)(?:\s|$)/i;
 
-export function* htmlDestinations(html: string): Generator<Destination> {
+export function* htmlTags(html: string) {
   const tags = new RegExp(TAG);
   for (let tag = tags.exec(html); tag; tag = tags.exec(html)) {
     if (!tag[1]) continue;
@@ -121,10 +121,26 @@ export function* htmlDestinations(html: string): Generator<Destination> {
     for (const attr of attrs.matchAll(ATTR)) {
       const key = attr[1]!.toLowerCase();
       const span = attr.indices?.[2] ?? attr.indices?.[3] ?? attr.indices?.[4];
-      if (span && !attributes.has(key)) {
-        attributes.set(key, { start: span[0], end: span[1], src: attrs.slice(...span) });
+      if (!attributes.has(key)) {
+        const [start, end] = span ?? [0, 0];
+        attributes.set(key, { start, end, src: attrs.slice(start, end) });
       }
     }
+    const start = tag.index;
+    const contentStart = tags.lastIndex;
+    let contentEnd = contentStart;
+    if (RAW.test(name)) {
+      const close = new RegExp(`</${name}\\s*>`, 'gi');
+      close.lastIndex = contentStart;
+      contentEnd = close.exec(html)?.index ?? html.length;
+      tags.lastIndex = contentEnd === html.length ? html.length : close.lastIndex;
+    }
+    yield { name, start, end: tags.lastIndex, offset, attributes, contentStart, contentEnd };
+  }
+}
+
+export function* htmlDestinations(html: string): Generator<Destination> {
+  for (const { name, offset, attributes, contentStart, contentEnd } of htmlTags(html)) {
     for (const [key, attr] of attributes) {
       const { start, end, src } = attr;
       if (key === 'srcset' || (name === 'link' && key === 'imagesrcset')) {
@@ -134,14 +150,11 @@ export function* htmlDestinations(html: string): Generator<Destination> {
       } else if (key === 'src' || key === 'poster' ||
           (name === 'link' && key === 'href' && LINK_RESOURCE.test(attributes.get('rel')?.src ?? '')) ||
           ((name === 'use' || name === 'image' || name === 'feimage') && (key === 'href' || key === 'xlink:href'))) {
-        yield { start: offset + start, end: offset + end, src: htmlValue(src).trim() };
+        const overlayAudio = name === 'audio' && key === 'src'
+          && (attributes.has('data-overlay-start') || attributes.has('data-overlay-end'));
+        yield { start: offset + start, end: offset + end, src: htmlValue(src).trim(), ...(overlayAudio && { overlayAudio: true }) };
       }
     }
-    if (!RAW.test(name)) continue;
-    const close = new RegExp(`</${name}\\s*>`, 'gi');
-    const start = close.lastIndex = tags.lastIndex;
-    const end = close.exec(html)?.index ?? html.length;
-    if (name === 'style') yield* shifted(cssDestinations(html.slice(start, end)), start);
-    tags.lastIndex = close.lastIndex || html.length;
+    if (name === 'style') yield* shifted(cssDestinations(html.slice(contentStart, contentEnd)), contentStart);
   }
 }

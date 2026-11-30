@@ -26,7 +26,6 @@ export interface GoalDraft {
   acceptance?: string[]
   studio?: string
   review_plan?: ReviewPlan
-  review_flow?: string
   preview_definitions?: PreviewDefinition[]
 }
 

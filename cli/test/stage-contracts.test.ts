@@ -106,7 +106,6 @@ describe('the classification', () => {
   it('calls the entries events', () => {
     const kinds = Object.fromEntries(flowNodes().map((n) => [n.flow, n.kind]))
     assert.deepEqual(kinds, {
-      'triage-sort': 'event',
       reflect: 'event',
       'prune-memory': 'event',
       'review-memory': 'event',

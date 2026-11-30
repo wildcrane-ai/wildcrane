@@ -1,8 +1,9 @@
 # Compare
 
-Show two files with `<Compare a="asset:before.mp4" b="asset:after.mp4" label="..." a-label="..." b-label="..." />` alone in a paragraph; never render a side-by-side file for it. Inline and fenced examples remain text.
+`<Compare a="asset:sections/hero/design.html" b="asset:sections/hero/reference.html" label="Hero" a-label="Current design" b-label="Reference" />`
 
-- **Sides**: either side may be anything an Asset shows, of different kinds, but not another compare; two images or two videos share one viewer, any other pair shows as two Assets.
-- **Video shots**: add `shots="asset:shots.json"`, a JSON list of `{ "id": "S1", "start": 0, "end": 2.25, "name": "..." }` covering video A in order, or a storyboard of A.
-- **Storyboard pairing**: beside video A, B may be a storyboard of it; it shows the shot with the id A is on, beside that shot of a storyboard `shots`.
-- **Data contract**: follow the producing agent's file contract and validator for storyboards.
+- Use the two source files directly. Optional `label` names the comparison, and `a-label` and `b-label` override the filenames.
+- Two web pages automatically get a shared device switch. Desktop is the default. Choose Phone to switch both viewports. The card and fullscreen share the selection.
+- Two images share a viewer, and two videos share playback. Other pairs use their own Asset viewers. Nested Compare and Studio reviews are unsupported.
+- When A is a video and B is a video or shot storyboard, `shots="asset:shots.json"` can reference A's storyboard or a list of `{ "id": "S1", "start": 0, "end": 2.25, "name": "..." }` with unique IDs and contiguous times in seconds covering A from zero.
+- When B is a storyboard, its shot IDs match A's timeline. Use the Storyboard contract and validator for both storyboards.

@@ -1,8 +1,7 @@
-import { REVIEW_SYNC_ENV } from '../../cli/src/lib/cloud/review-sync'
 import { readPin, readRuntimeContext, readStudioSession, saveRuntimeContext, saveStudioSession, STUDIO_SNAPSHOT_ENV } from '../../cli/src/lib/agent/cloud-studios'
 import { reviewAllows, reviewAuthorization } from '../../cli/src/lib/shared/review-plan'
 import { reviewBoundary, taskReviewBoundary } from '../../cli/src/lib/shared/review-plan'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { ownCost } from '../../cli/src/lib/agent/own-cost'
 import { attachmentPaths } from '../../cli/src/lib/agent/pictures'
 import { conflictPrompt, pendingConflicts } from '../../cli/src/lib/shared/board-conflicts'
@@ -32,16 +31,15 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { contextLimit, refreshCatalog } from '../../cli/src/lib/agent/catalog'
-import { previewSyncBridge, replyApprovalBridge } from './reply-approval'
-import { confirmLandArchive, protectLandArchive, pullChanges, syncedArchive, syncedCardVersion, withBoard, taskAssetsSynced } from './task-folder'
+import { confirmLandArchive, protectLandArchive, pullChanges, syncedArchive, withBoard, taskAssetsSynced } from './task-folder'
 import { akbEnv, type Akb } from './akb'
 import { currentAkb } from './akb-version'
 import { turnSubmitted } from '../../cli/src/lib/agent/wire/events'
 import type { RunEvent, TurnEnd } from '../../cli/src/lib/agent/wire'
 import * as api from './api'
-import type { AgentJob, Flow, Job, JobEvent, JobReport, ReplyContext, RuntimeReport } from './api'
+import type { AgentJob, ExecutionTiming, Flow, Job, JobEvent, JobReport, ReplyContext, RuntimeReport } from './api'
 import { keepChat, keepCloudChat, keepDecisions, markReviewed, reviewMarks } from './chats'
-import { confirmFlowStopped, deliverySession, flowRunEvidence, runAgent, runFlow, runReview, stoppedFlowSession, stopFlowRuns, taskSessionMatches, writeTranscript, type FlowIo } from './flow'
+import { confirmFlowStopped, deliverySession, flowRunEvidence, recoveredImplementationSession, runAgent, runFlow, runReview, stoppedFlowSession, stopFlowRuns, taskSessionMatches, writeTranscript, type FlowIo } from './flow'
 import { hold } from './cache'
 import { allowedProjects } from './folders'
 import { readGoals, writeGoals } from './goals'
@@ -55,6 +53,7 @@ import { trackSubagents } from './subagents'
 import { followProxy } from './proxy'
 import { detectRuntimes, forks, plan as realPlan, takesImageArgs, type DiscussionImages, type Plan, type Settings } from './runtimes'
 import { keepSecrets, secretsOf } from './secrets'
+import { projectStateDir, SESSIONS_FILE } from '../../cli/src/lib/machine/project'
 import { NO_FOLDER, cardFile, openAgentFolder, openDiscussionFolder, openTaskFolder, pull, push, undrawnPreviews, type Pushed, type TaskFolder } from './task-folder'
 
 /** Output goes every 2 seconds or 32 KB while a page watches and not at all while none does:
@@ -478,9 +477,8 @@ export async function runJob(id: string, deps: Deps, track: (stop: () => Promise
 }
 
 interface JobScope {
-  bridge?: Awaited<ReturnType<typeof replyApprovalBridge>>
-  reviewSync?: Awaited<ReturnType<typeof previewSyncBridge>>
   progress?: ReturnType<typeof conversationProgress>
+  cancelTiming?: () => void
   waitingStream?: ReturnType<typeof streamOut>
 }
 
@@ -490,8 +488,7 @@ async function runClaimed(job: Job, deps: StepDeps, track: (stop: () => Promise<
   try { await runClaimedStep(job, deps, track, keep, lease, scope, replyStream) }
   finally {
     scope.progress?.cancel()
-    scope.bridge?.close()
-    scope.reviewSync?.close()
+    scope.cancelTiming?.()
     await scope.waitingStream?.end()
   }
 }
@@ -580,6 +577,10 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
   const finishClaimed: FinishJob = async (outcome, reason = '', said, landed) => {
     const before = spent()
     let report = before ? { ...before, ...said } : said
+    if (outcome === 'done' && ws && flow?.phase === 'implement' && report?.landReady?.deliveryId && !report.session) {
+      const session = await recoveredImplementationSession(ws, job, deps, report.landReady.deliveryId)
+      if (session) report = { ...report, ...session }
+    }
     if (job.sessionKind === 'card_chat' && checkpoint.sessionReset && !report?.session) {
       report = { ...report, sessionReset: true }
     }
@@ -615,7 +616,9 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       if (pause === 'limit' && job.flow) reason = 'task_retry_exhausted: ' + failure.summary
       else reason = failure.summary
     }
-    if (checkpoint.boardContinuation?.report.deliveryCompleted && !said?.deliveryCompleted) {
+    const alreadyMerged = !!said?.deliveryCompleted || !!said?.landReady
+      || !!said?.deliveryId && said.deliveryId === checkpoint.boardContinuation?.report.deliveryId
+    if (checkpoint.boardContinuation && (checkpoint.boardContinuation.report.deliveryCompleted || checkpoint.boardContinuation.freshSession) && !alreadyMerged) {
       report = continuationResult(report ?? {})
     }
     if (reply && outcome === 'failed' && !report?.reply && checkpoint.partialReply) {
@@ -661,6 +664,50 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
   const persist = () => {
     checkpoint.updating ||= readCheckpoint(id)?.updating
     saveCheckpoint(id, checkpoint)
+  }
+  const claim = job.claim
+  if (checkpoint.executionTimingClaim !== claim) {
+    checkpoint.executionTimings = checkpoint.executionTimings?.filter(run => run.endedAt !== undefined)
+    checkpoint.executionTimingClaim = claim
+  }
+  let timingRequest: ReturnType<typeof api.renewJob> | undefined
+  let timingRetry: ReturnType<typeof setTimeout> | undefined
+  let timingClosed = false
+  scope.cancelTiming = () => {
+    timingClosed = true
+    clearTimeout(timingRetry)
+  }
+  async function publishTimings() {
+    if (!claim || timingClosed || !held(deps, lease)) return
+    if (timingRequest) return timingRequest
+    const batch = checkpoint.executionTimings?.slice(0, 50)
+    if (!batch?.length) return
+    clearTimeout(timingRetry)
+    const sentAt = leaseNow()
+    timingRequest = (async () => {
+      const result = await deps.api.renewJob(deps.machineId, id, { claim, executionTimings: batch })
+      if (timingClosed || !held(deps, lease)) return result
+      if (result.ok && result.value.renewed) {
+        if (sentAt.monotonic > lease.monotonic) Object.assign(lease, sentAt)
+        checkpoint.executionTimings = checkpoint.executionTimings?.filter(timing => !batch.includes(timing))
+        persist()
+        if (result.value.stop) watching().requestStop()
+      }
+      if (checkpoint.executionTimings?.length) {
+        timingRetry = setTimeout(() => void publishTimings(), result.ok && result.value.renewed ? 0 : 5_000)
+        timingRetry.unref()
+      }
+      return result
+    })().finally(() => { timingRequest = undefined })
+    return timingRequest
+  }
+  const recordTiming = (timing: ExecutionTiming) => {
+    if (!job.task || !claim || timingClosed || !held(deps, lease)) return
+    const previous = checkpoint.executionTimings?.find(run => run.id === timing.id)
+    if (previous && (previous.endedAt !== undefined || timing.endedAt === undefined)) return
+    checkpoint.executionTimings = [...(checkpoint.executionTimings ?? []).filter(run => run.id !== timing.id), timing]
+    persist()
+    void publishTimings()
   }
   const starting = () => {
     checkpoint.started = true
@@ -880,6 +927,12 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     let refused = false
     const sent = await sync('finish', async () => {
       if (!held(deps, lease)) return syncStopped
+      while (checkpoint.executionTimings?.length && claim && !timingClosed) {
+        const timing = await publishTimings()
+        if (!timing) break
+        if (!timing.ok && retryableSync(timing)) return timing
+        if (!timing.ok || !timing.value.renewed) break
+      }
       if (ending.unconfirmed) {
         const remote = await api.readJob(id)
         if (!remote.ok) return remote
@@ -920,6 +973,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       return result
     })
     if (sent.ok && sent.value) {
+      if (outcome === 'done' && checkpoint.reviewMarks) markReviewed(checkpoint.reviewMarks)
       if (archive && ws) {
         noteLandArchive(ws.cwd, job, report)
         queueDeliveryCleanup(ws.cwd)
@@ -947,7 +1001,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
         ...(reply ? { recovery: { safe: false, resumable: true, stopped: true } } : {}) }
       const remote = await api.readJob(id)
       if (remote.ok && remote.value.job.state === 'finished') {
-        clearCheckpoint(id)
+        clearCheckpoint(id, { keepReviewMarks: remote.value.job.outcome === 'done' })
         return remote.value.job.outcome === outcome
       }
       checkpoint.ending = { outcome: 'failed', reason: failure.summary, report: failed, unconfirmed: true }
@@ -1154,13 +1208,17 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
   function continuationResult(report: JobReport): JobReport {
     const prior = checkpoint.boardContinuation?.report
     if (!prior) return report
+    const fresh = checkpoint.boardContinuation?.freshSession === true
     const sum = (key: keyof NonNullable<JobReport['usage']>) => (prior.usage?.[key] ?? 0) + (report.usage?.[key] ?? 0)
     const usage = prior.usage && report.usage && !reply
       ? { input: sum('input'), cacheCreation: sum('cacheCreation'), cacheRead: sum('cacheRead'), output: sum('output') } : report.usage ?? prior.usage
-    if (prior.deliveryCompleted) {
-      const cost = ownCost(report.costUsd, job.runtime === 'claude-code' ? checkpoint.boardContinuation?.sessionTotal ?? null : undefined)
+    if (prior.deliveryCompleted || fresh) {
+      const baseTotal = job.runtime === 'claude-code'
+        ? (fresh ? checkpoint.boardContinuation?.sessionTotal : checkpoint.boardContinuation?.sessionTotal ?? null)
+        : undefined
+      const cost = ownCost(report.costUsd, baseTotal)
       const runtimeCosts = prior.runtimeCosts?.map(row => ({ ...row })) ?? []
-      if (cost !== undefined) {
+      if (cost !== undefined && (prior.deliveryCompleted || runtimeCosts.length)) {
         const runtimeId = job.runtimeId ?? null
         const row = runtimeCosts.find(r => r.runtimeId === runtimeId && r.runtime === job.runtime)
         if (row) row.costUsd += cost
@@ -1171,7 +1229,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
         ...(report.failure ? { failure: report.failure } : {}),
         ...(report.stopped ? { stopped: true } : {}),
         ...(usage ? { usage } : {}),
-        ...(cost !== undefined ? { costUsd: (prior.costUsd ?? 0) + cost, runtimeCosts } : {}),
+        ...(cost !== undefined ? { costUsd: (prior.costUsd ?? 0) + cost, ...(runtimeCosts.length ? { runtimeCosts } : {}) } : {}),
         ...(report.costIncomplete || cost === undefined && report.costUsd !== undefined ? { costIncomplete: true } : {}),
       }
     }
@@ -1206,10 +1264,19 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       if (checkpoint.boardContinuation?.facts === facts || !pushed.conflict && checkpoint.boardContinuation?.validation) {
         return failRepair(pushed.conflict ? `Board content conflicts remain unresolved: ${records.map(r => r.id).join(', ')}. Contents and resolution drafts are preserved.\n${diagnostic}` : pushed.error)
       }
-      const delivery = completed.deliveryCompleted && (!completed.session || job.runtime === 'claude-code' && !checkpoint.boardContinuation)
+      const needsDeliveryLookup = completed.deliveryCompleted || !!completed.deliveryId || flow?.phase === 'implement' || flow?.phase === 'land'
+      const delivery = needsDeliveryLookup && !checkpoint.boardContinuation?.freshSession
         ? await deliverySession(ws!, job, deps, completed) : undefined
-      const session = completed.deliveryCompleted ? completed.session ?? delivery?.session : report.session ?? checkpoint.session
-      if ((flow?.phase === 'land' || completed.deliveryCompleted || job.review || checkpoint.completed && flow) && !session) {
+      const originalSession = completed.deliveryCompleted
+        ? completed.session ?? delivery?.session
+        : completed.session ?? report.session ?? checkpoint.session
+      const isolated = checkpoint.boardContinuation?.freshSession === true
+        || isIsolatedWorktreeDir(delivery?.cwd)
+        || hasIsolatedDeliveryWorkspace(ws!, completed.deliveryId ?? delivery?.deliveryId)
+      const session = isolated
+        ? (checkpoint.boardContinuation?.freshSession ? report.session ?? checkpoint.session : undefined)
+        : originalSession
+      if ((flow?.phase === 'land' || completed.deliveryCompleted || job.review || checkpoint.completed && flow) && !originalSession && !isolated) {
         return failRepair(pushed.conflict
           ? `Board content conflicts could not be resolved because the original session is unavailable. Saved work was preserved.\n${diagnostic}`
           : `${diagnostic}\nThe original session is unavailable. Saved work was preserved.`)
@@ -1226,19 +1293,33 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       Object.assign(lease, requestedAt)
       const allowed = await authorize()
       if (!allowed.ok || !allowed.value) return unauthorized(allowed, completed)
+      const writebackNote = completed.deliveryCompleted
+        ? `Resume only the board writeback for card #${completed.card ?? ws!.number}. The delivery is complete${completed.landing ? ` (${completed.landing.commit} on ${completed.landing.branch})` : ''}.`
+        : isolated
+          ? `Resolve only the board writeback for card #${completed.card ?? ws!.number}. The implementation is already saved in its delivery workspace; do not modify project code or re-run implementation.`
+          : ''
       const prompt = pushed.conflict
-        ? [diagnostic, conflictPrompt(ws!.board, 'Resolve and confirm synchronization, preserve completed work, then return the saved result.'),
-            ...(completed.deliveryCompleted ? [`Resume only the board writeback for card #${completed.card ?? ws!.number}. The delivery is complete${completed.landing ? ` (${completed.landing.commit} on ${completed.landing.branch})` : ''}. If blocked, report the concrete reason and keep the saved versions and draft.`] : [])].join('\n\n')
-        : syncRepairPrompt(pushed.failure!.summary)
+        ? [diagnostic, conflictPrompt(ws!.board, 'After confirmed synchronization, return the saved result.'),
+            ...(writebackNote ? [writebackNote] : [])].join('\n\n')
+        : [syncRepairPrompt(pushed.failure!.summary), ...(isolated && !completed.deliveryCompleted ? [writebackNote] : [])].join('\n\n')
       const repairPrompt = flow?.phase === 'land'
-        ? `${prompt} Verify the saved archive and fix its synchronization. Resume from the existing delivery result.`
+        ? `${prompt}\n\nVerify the saved archive synchronized.`
         : prompt
       const sessionTotal = job.runtime === 'claude-code'
-        ? (checkpoint.boardContinuation && report.costUsd !== undefined ? report.costUsd : checkpoint.boardContinuation?.sessionTotal ?? delivery?.sessionCostUsd ?? null)
+        ? isolated
+          ? (checkpoint.boardContinuation?.freshSession ? report.costUsd ?? checkpoint.boardContinuation.sessionTotal ?? null : undefined)
+          : (checkpoint.boardContinuation && report.costUsd !== undefined ? report.costUsd : checkpoint.boardContinuation?.sessionTotal ?? delivery?.sessionCostUsd ?? null)
         : undefined
       const failure = pushed.failure ?? makeFailure('validation', diagnostic, { code: pushed.code })
       const prepared = await recover(failure, async () => {
-        checkpoint.boardContinuation = { report: { ...completed, session }, facts, prompt: repairPrompt, validation: !pushed.conflict || checkpoint.boardContinuation?.validation, sessionTotal }
+        checkpoint.boardContinuation = {
+          report: { ...completed, ...(originalSession ? { session: originalSession } : {}) },
+          facts,
+          prompt: repairPrompt,
+          validation: !pushed.conflict || checkpoint.boardContinuation?.validation,
+          sessionTotal,
+          ...(isolated ? { freshSession: true } : {}),
+        }
         checkpoint.session = session
         // The saved result is the input to this repair. Its launch evidence belongs to the prior phase.
         Object.assign(checkpoint, { started: false, submitted: false, effects: false, pending: [] })
@@ -1250,13 +1331,12 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       })
       if (!prepared.ok) return failRepair(prepared.error)
       scope.progress?.cancel()
-      scope.bridge?.close()
-      scope.reviewSync?.close()
+      scope.cancelTiming?.()
       await runClaimed({ ...publishingJob, prompt: repairPrompt, resume: session, fork: false }, deps, track, keep, lease, stream)
     }, async () => {
       const reviewed = checkpoint.reviewedRejections
       if (!reviewed) return { ok: true, value: undefined }
-      const marked = await deps.api.markReviewed(reviewed.tasks, reviewed.triage)
+      const marked = await deps.api.markReviewed(reviewed.tasks)
       if (marked.ok) {
         delete checkpoint.reviewedRejections
         persist()
@@ -1345,31 +1425,6 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
         }
       }
     }
-    if (ws && job.chat && !job.flow && !checkpoint.completed) {
-      const folder = ws
-      if (!checkpoint.replyApprovalTargets) {
-        checkpoint.replyApprovalTargets = job.taskReview?.approvals?.map(({ stage, revision }) => ({ stage, revision })) ?? []
-        persist()
-      }
-      if (job.number) {
-        scope.reviewSync = await previewSyncBridge(folder, { id, machineId: deps.machineId },
-          () => !held(deps, lease) || !!waitingStream?.asked())
-      }
-      scope.bridge = await replyApprovalBridge(job.task!, job.number!, checkpoint.replyApprovalTargets, async (comment, asked, target) => await withBoard(folder, async (send) => {
-        if (checkpoint.approvalCancelled) return { ok: false, error: 'This reply failed before. Ask again in a new reply.' }
-        const pushed = await send({ id, machineId: deps.machineId })
-        if (!pushed.ok) return { ok: false, error: pushed.error }
-        if (!taskAssetsSynced(folder)) return { ok: false, error: 'Preview uploads are still pending. Try again after they finish.' }
-        const version = syncedCardVersion(folder)
-        const task = await deps.api.readTask(job.task!)
-        if (!task.ok) return task
-        if (asked !== job.task && asked !== String(job.number) && asked.toUpperCase() !== task.value.key?.toUpperCase()) return { ok: false, error: 'Only the current task can be approved from this reply.' }
-        if (!version || version !== task.value.card_version) return { ok: false, error: 'The task changed. Review it and ask again in a new reply.' }
-        checkpoint.approvalRequested = true
-        persist()
-        return api.approveReply(deps.machineId, id, { card_version: version, review_revision: target.review_revision, stage: target.stage, comment })
-      }, () => !held(deps, lease) || !!waitingStream?.asked()) ?? { ok: false, error: 'Task preparation stopped.' })
-    }
     if (checkpoint.completed) {
       const done = checkpoint.completed
       if (done.outcome === 'failed' || !ws) return finishClaimed(done.outcome, done.reason, done.report)
@@ -1453,7 +1508,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
           const transcript = file && needsTranscript ? `This task came out of a discussion. Read it for what the card leaves out: ${file}` : ''
           const review = job.taskReview
           const previews = !canonical && ws && !job.agent && review?.preview_definitions?.length ? taskStudio(ws)?.def.previews : undefined
-          const reviewOptions = { phase: job.sessionKind ?? undefined }
+          const reviewOptions = { phase: job.flow?.phase ?? job.sessionKind ?? undefined }
           const boundary = review ? (canonical ? taskReviewBoundary(review, undefined, reviewOptions)
             : reviewBoundary(review, undefined, previews, reviewOptions)) : ''
           const direct: ContextBlock[] = [
@@ -1481,8 +1536,6 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
         const configure = (p: Plan): Plan => {
           p.renderer?.setRequiredImages?.(requiredImages)
           if (ws) p = { ...p, env: akbEnv(deps.akb, ws.board, ws.cloudTask ?? undefined, cloudLanguage(job), p.env) }
-          if (scope.reviewSync) p = { ...p, env: { ...p.env, [REVIEW_SYNC_ENV]: scope.reviewSync.env } }
-          if (scope.bridge) p = { ...p, env: { ...p.env, AI4KANBAN_REPLY_APPROVAL: scope.bridge.env } }
           if (goalFile) p = { ...p, env: { ...akbEnv(deps.akb, discussed, undefined, cloudLanguage(job), p.env), KANBAN_GOALS: goalFile } }
           const env = { ...p.env, AI4KANBAN_EXECUTION: JSON.stringify({ job: job.id, machine: deps.machineId,
             ...(job.task && ws?.number ? { card: ws.number } : {}) }), AI4KANBAN_TASK: job.task ?? '', [STUDIO_SNAPSHOT_ENV]: ws?.studioSnapshot && JSON.stringify(ws.studioSnapshot) }
@@ -1493,7 +1546,9 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       }
       // A discussion task's session (#2146), else a new one reading the discussion.
       let carried = !!job.resume && (!job.fork || forks(job.runtime))
-      if (!carried && checkpoint.boardContinuation?.report.deliveryCompleted) throw Error('The original delivery session is unavailable. Saved work was preserved.')
+      if (!carried && checkpoint.boardContinuation?.report.deliveryCompleted && !checkpoint.boardContinuation.freshSession) {
+        throw Error('The original delivery session is unavailable. Saved work was preserved.')
+      }
       try {
         run = carried ? await planned(job.resume, !!job.fork) : await planned(null, false)
       } catch (error) {
@@ -1638,7 +1693,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     persist()
     stream.event(event)
   }
-  const retry = async (failure: ExecutionFailure | undefined): Promise<boolean> => {
+  const retry = async (failure: ExecutionFailure | undefined, endTiming: () => void): Promise<boolean> => {
     if (!failure || stream.asked() || stream.lost()) return false
     if (isSessionMissingFailure(failure)) {
       delete checkpoint.session
@@ -1647,10 +1702,9 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     }
     checkpoint.failure = failure
     const currentAttempt = budget.attempt()
-    checkpoint.approvalCancelled = true
     persist()
-    if (job.chat && checkpoint.approvalRequested) await api.cancelReplyApproval(deps.machineId, id)
     const stopped = await stopReply(id, deps.stopMs) && await stream.confirmed()
+    if (stopped) endTiming()
     const recovery = checkpointRecovery(job, checkpoint, stopped, failure)
     const sessionAction: SessionAction = recovery === 'unsafe' ? 'pause_unsafe' : recovery === 'replay' ? 'reset_replay' : 'resume'
     const record = retryRecord(failure, currentAttempt, runtimeInfo(), sessionAction)
@@ -1668,8 +1722,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     checkpoint.retry.pending = { ...decision.plan, sessionAction }
     persist()
     evidence.cancel()
-    scope.bridge?.close()
-    scope.reviewSync?.close()
+    scope.cancelTiming?.()
     await runClaimed({ ...job, manualRecovery: false }, deps, track, keep, lease, stream)
     await stream.end()
     return true
@@ -1687,7 +1740,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     const revision = checkpoint.replyReviewRevision
     const context = checkpoint.replyContext
     const said = { ...report, ...(replyInput && revision !== undefined ? { replyReviewRevision: revision } : {}),
-      ...(replyInput && context ? { replyContext: context } : {}), ...(ran ? { subagents: ran } : {}), ...(checkpoint.approvalRequested && checkpoint.approvalCancelled ? { replyApprovalSynced: false } : {}) }
+      ...(replyInput && context ? { replyContext: context } : {}), ...(ran ? { subagents: ran } : {}) }
     return goals && !isDeepStrictEqual(goals, job.discussion?.goals)
       ? { ...said, goals, goalsVersion: checkpoint.goalsVersion } : said
   }
@@ -1698,6 +1751,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     diagnostic: checkpoint.boardRepair?.reason,
     show: stream.out,
     event: remember,
+    timing: recordTiming,
     track: stream.adopt,
     onStop: stream.onStop,
     lost: stream.lost,
@@ -1752,7 +1806,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       if (!stream.lost()) return finishClaimed(stream.asked() ? 'stopped' : 'failed', ended.reason)
       return
     }
-    return !stream.lost() ? sendResult(ended.report, () => markReviewed(marks)) : undefined
+    return !stream.lost() ? sendResult(ended.report) : undefined
   }
   if (!run) {
     if (checkpoint.syncRetries?.repair &&
@@ -1863,8 +1917,18 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     delete checkpoint.cleanup
     starting()
     const child = launch(job, plan.command, plan.args, { cwd, env: markEnv(plan.env, checkpoint.mark), detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
+    let endTiming = () => {}
     if (child.pid) {
       checkpoint.process = { pid: child.pid, since: Date.now(), ...(plan.managedProcess ? { identity: connectionIdentity(child.pid) } : {}) }
+      if (job.task && claim) {
+        const timing = { id: randomUUID(), startedAt: checkpoint.process.since }
+        recordTiming(timing)
+        endTiming = () => {
+          endTiming = () => {}
+          recordTiming({ ...timing, endedAt: Date.now() })
+        }
+        child.once('close', () => endTiming())
+      }
     }
     delete checkpoint.launching
     delete checkpoint.failure
@@ -1873,10 +1937,10 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     delete checkpoint.replyImages
     beginAttempt()
     persist()
-    return child
+    return { child, endTiming: () => endTiming() }
   }
   const converse = async (plan: Plan) => {
-    const child = launchAttempt(plan)
+    const { child, endTiming } = launchAttempt(plan)
     stream.adopt(child, plan.managedProcess)
     child.stdin.on('error', () => {})
     child.stderr.setEncoding('utf8')
@@ -1915,16 +1979,18 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
         ? { ...end.cleanup, status: 'unconfirmed', execution: end.cleanup?.execution ?? id, kept: end.cleanup?.kept ?? [] }
         : end.cleanup
       persist()
-      return { child, end: { ...end, ok: false, canFallback: false }, failure: IDLE_FAILURE }
+      return { child, end: { ...end, ok: false, canFallback: false }, failure: IDLE_FAILURE, endTiming }
     }
     checkpoint.cleanup = end.cleanup
     persist()
-    return { child, end, failure: end.failure }
+    if (end.ok) endTiming()
+    return { child, end, failure: end.failure, endTiming }
   }
   const conversation = run.converse ? await converse(run) : undefined
   let fallbackFailure: ExecutionFailure | undefined
   if (conversation?.end.canFallback && run.fallback && !checkpoint.submitted && !checkpoint.submissionUnknown && !stream.asked() && !stream.lost()
       && await stopReply(id, deps.stopMs) && !stream.asked() && !stream.lost()) {
+    conversation.endTiming()
     try {
       run = run.fallback()
       checkpoint.session = job.resume ?? undefined
@@ -1939,15 +2005,16 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
   }
   if (run.converse && conversation) {
     const plan = run
-    const { child, end, failure: turnFailure } = conversation
+    const { child, end, failure: turnFailure, endTiming } = conversation
     let measured = measure(report(job, plan, end))
     if (end.ok && !stream.lost()) recordContext(measured.session)
     if (reply && end.replyParts) checkpoint.replyParts = { cwd, parts: end.replyParts }
     const rawFailure = end.ok ? undefined : fallbackFailure ?? turnFailure ?? makeFailure('runtime', end.error ?? 'The agent did not complete the reply.', { code: 'execution_failed', detail: end.error })
     measured = retainReply(measured, !end.ok)
-    if (await retry(rawFailure)) return
+    if (await retry(rawFailure, endTiming)) return
     await evidence.drain(deps.endMs)
     const stopped = await stopReply(id, deps.stopMs)
+    if (stopped) endTiming()
 
     stop(child, plan.managedProcess)
     if (stream.asked() && (!stopped || !await stream.confirmed())) { await stream.end(); return }
@@ -1998,7 +2065,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     return
   }
   const printed = async (plan: Plan) => {
-    const child = launchAttempt(plan)
+    const { child, endTiming } = launchAttempt(plan)
     stream.adopt(child, plan.managedProcess)
     child.stdin.on('error', () => {})
     const renderer = plan.renderer!
@@ -2071,7 +2138,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     idleWatch?.close()
     fromAgent(renderer.flush())
     const pending = renderer.background?.() ? makeFailure('runtime', 'The agent exited with unfinished background tasks.', { code: 'background_unfinished' }) : undefined
-    return { ...ended, stderr: stderr.trim(), failure: backgroundFailure ?? ('failure' in ended ? ended.failure : undefined) ?? pending }
+    return { ...ended, endTiming, stderr: stderr.trim(), failure: backgroundFailure ?? ('failure' in ended ? ended.failure : undefined) ?? pending }
   }
   const plan = run
   const ended = await printed(plan)
@@ -2085,8 +2152,9 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     ?? (diagnostic ? makeFailure('runtime', diagnostic, { code: 'execution_failed' }) : undefined)
   if (!rawFailure && !stream.lost()) recordContext(measured.session)
   measured = retainReply(measured, !!rawFailure)
-  if (await retry(rawFailure)) return
+  if (await retry(rawFailure, ended.endTiming)) return
   const stopped = await stopReply(id, deps.stopMs)
+  if (stopped) ended.endTiming()
   if (stream.asked() && (!stopped || !await stream.confirmed())) { await stream.end(); return }
   const recovery = replyRecovery(job, checkpoint, stopped)
   const unsafe = reply && !!rawFailure && !recovery.safe && !recovery.resumable
@@ -2208,6 +2276,26 @@ const held = (deps: Shared, lease: Lease) => {
 
 type Outcome = 'done' | 'failed' | 'conflict' | 'stopped'
 
+function isIsolatedWorktreeDir(dir: string | undefined): boolean {
+  return !!dir && /[\\/]\.akb[\\/]worktrees[\\/][^\\/]+(?:[\\/]|$)/.test(dir)
+}
+
+function hasIsolatedDeliveryWorkspace(ws: TaskFolder, deliveryId: string | undefined): boolean {
+  if (!deliveryId) return false
+  if (fs.existsSync(path.join(ws.cwd, '.akb', 'worktrees', deliveryId))) return true
+  const state = projectStateDir(ws.board)
+  for (const file of [path.join(state, SESSIONS_FILE), path.join(ws.board, 'deliveries', `${deliveryId}.json`)]) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { deliveries?: { deliveryId?: string; worktree?: string }[]; deliveryId?: string; worktree?: string }
+      const row = Array.isArray(raw.deliveries)
+        ? raw.deliveries.find(d => d.deliveryId === deliveryId)
+        : raw.deliveryId === deliveryId ? raw : undefined
+      if (row?.worktree && isIsolatedWorktreeDir(path.resolve(ws.cwd, row.worktree))) return true
+    } catch {}
+  }
+  return false
+}
+
 function writebackRecovery(job: Job, report: JobReport): JobReport {
   return job.chat && !job.flow ? { ...report, recovery: { safe: false, stopped: true, resumable: true, writeback: true } } : report
 }
@@ -2268,7 +2356,6 @@ async function sendBack(job: Job, deps: StepDeps, ws: TaskFolder, report: JobRep
     ...report,
     ...(taskReply ? { replyWriteSynced: true } : {}),
     ...(archive ? { archive } : {}),
-    ...(readCheckpoint(job.id)?.approvalRequested ? { replyApprovalSynced: report.replyApprovalSynced !== false && taskAssetsSynced(ws) } : {}),
   }, landed)
 }
 

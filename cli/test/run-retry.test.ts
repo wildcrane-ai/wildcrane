@@ -83,6 +83,16 @@ afterEach(() => {
 })
 
 describe('requiring the original conversation', () => {
+  it('keeps old sorting runs readable and refuses to resume them', async () => {
+    for (const action of ['triage', 'triage-sort'] as const) {
+      run({ sessionId: action, action, cardId: null, resumeId: 'old-thread' })
+      assert.equal((await view(action)).canResume, false)
+      const resumed = await openResume(action, true)
+      assert.ok('error' in resumed)
+      assert.match(resumed.error, /This agent flow has been retired/)
+    }
+  })
+
   it('continues a missing session with the original task', async () => {
     run({ sessionId: 'quiet', action: 'implement' })
     const res = await openResume('quiet', { fresh: true })

@@ -118,7 +118,7 @@ export function conflictShow(board: string, id: string) {
 export function conflictPrompt(board: string, work = 'Continue the original work from its saved position; preserve completed work.'): string {
   const records = conflictList(board)
   return records.length ? ['Resolve these saved board content conflicts using `akb guide resolve-conflict` before continuing.',
-    ...records.map(r => `${r.id}: ${r.paths.join(', ')}; read with akb board conflict show ${r.id}.`), work].join('\n') : ''
+    ...records.map(r => `${r.id}: ${r.paths.join(', ')}`), work].filter(Boolean).join('\n') : ''
 }
 export function captureConflict(board: string, project: string, files: ConflictFile[]): ConflictRecord {
   const pending = pendingConflicts(board)[0]
@@ -152,7 +152,7 @@ function resolutionOf(record: ConflictRecord, value: unknown): { path: string; c
     if (f.content !== null && Buffer.byteLength(f.content) > BOARD_FILE_LIMIT) refuse(record, `${f.path} exceeds the board file limit.`, 'cloud-refused')
     if (f.content && /^(?:<{7}|={7}|>{7})(?:\s|$)/m.test(f.content)) refuse(record, 'Remove Git conflict markers before submitting.', 'invalid-usage')
     const saved = record.files.find(x => x.path === f.path)!
-    if (saved.remote.content === null && saved.base.content !== null && f.content !== null && (numberOfCard(f.path) !== null || f.path.startsWith('triage/'))) refuse(record, `This path was removed or moved: ${f.path}. Preserve the local draft outside the board.`, 'cloud-refused')
+    if (saved.remote.content === null && saved.base.content !== null && f.content !== null && numberOfCard(f.path) !== null) refuse(record, `This path was removed or moved: ${f.path}. Preserve the local draft outside the board.`, 'cloud-refused')
     if (numberOfCard(f.path) !== null && f.content !== null) {
       const front = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(normalizeCardFrontmatter(f.content))?.[1]
       const parsed = parseDocument(front ?? '')
@@ -211,37 +211,48 @@ function confirmLocal(board: string, r: ConflictRecord): void {
   r.state = 'resolved'
   save(board, r)
 }
-export async function resolveConflict(board: string, project: string, id: string, expect: string, value: unknown, transport: ConflictTransport) {
-  return withSyncLock(board, async () => {
-    const r = read(board, id)
-    const binding = () => {
-      const current = linkedProject(board, stateRootOf(board))
-      if (!current.ok || current.value !== project || r.project !== project) refuse(r, 'The current project binding does not match this conflict.', 'cloud-refused')
-    }
-    binding()
+export async function resolveConflict(board: string, project: string, id: string, expect: string, value: unknown, transport: ConflictTransport): Promise<{ id: string; state: ConflictRecord['state']; receipt: Receipt | null }> {
+  const verifyScope = (r: ConflictRecord) => {
+    const current = linkedProject(board, stateRootOf(board))
+    if (!current.ok || current.value !== project || r.project !== project) refuse(r, 'The current project binding does not match this conflict.', 'cloud-refused')
     const shared = sharedMemory(board)
-    if (r.files.some(f => f.remotePath !== (f.path.startsWith('memory/') && shared(f.path.slice('memory/'.length)) ? f.path : `projects/${project}/${f.path}`))) refuse(r, 'File ownership changed. Preserve this batch and check the current binding.', 'cloud-refused')
-    const files = resolutionOf(r, value)
-    if (r.state === 'resolved') {
-      if (!r.receipt || digest(files) !== digest(r.draft?.files) || expect !== r.draft?.revision) refuse(r, 'This conflict is already resolved. Read the current board before changing it.')
-      return { id, state: r.state, receipt: r.receipt }
+    if (r.files.some(f => f.remotePath !== (f.path.startsWith('memory/') && shared(f.path.slice('memory/'.length)) ? f.path : `projects/${project}/${f.path}`))) {
+      refuse(r, 'File ownership changed. Preserve this batch and check the current binding.', 'cloud-refused')
     }
-    if (!await transport.held()) refuse(r, 'The current execution no longer owns this work.', 'cloud-refused')
-    if (r.state === 'unconfirmed' && (digest(files) !== digest(r.draft?.files) || expect !== r.draft?.revision && expect !== conflictShow(board, id).revision)) refuse(r, 'Confirm the saved submission before changing its resolution.', 'unconfirmed')
+  }
+  const resolvedReceipt = (r: ConflictRecord, files: { path: string; content: string | null }[]) => {
+    if (!r.receipt || digest(files) !== digest(r.draft?.files) || expect !== r.draft?.revision) {
+      refuse(r, 'This conflict is already resolved. Read the current board before changing it.')
+    }
+    return { id, state: r.state, receipt: r.receipt }
+  }
+
+  const initial = await withSyncLock(board, async () => {
+    const r = read(board, id)
+    verifyScope(r)
+    const files = resolutionOf(r, value)
+    if (r.state === 'resolved') return { kind: 'done' as const, result: resolvedReceipt(r, files) }
+    return { kind: 'proceed' as const, record: r }
+  })
+  if (initial.kind === 'done') return initial.result
+
+  if (!await transport.held()) refuse(initial.record, 'The current execution no longer owns this work.', 'cloud-refused')
+
+  const prepared = await withSyncLock(board, async () => {
+    const r = read(board, id)
+    verifyScope(r)
+    const files = resolutionOf(r, value)
+    if (r.state === 'resolved') return { kind: 'done' as const, result: resolvedReceipt(r, files) }
+    if (r.state === 'unconfirmed' && (digest(files) !== digest(r.draft?.files) || expect !== r.draft?.revision && expect !== conflictShow(board, id).revision)) {
+      refuse(r, 'Confirm the saved submission before changing its resolution.', 'unconfirmed')
+    }
     // A recorded receipt wins over an interrupted local writeback.
-    if (r.receipt) { confirmLocal(board, r); return { id, state: r.state, receipt: r.receipt } }
+    if (r.receipt) {
+      confirmLocal(board, r)
+      return { kind: 'done' as const, result: { id, state: r.state, receipt: r.receipt } }
+    }
     if (r.state === 'unconfirmed') {
-      const remote = await transport.read(project)
-      if (!remote.ok) refuse(r, `Cannot confirm the previous submission: ${remote.error}`, 'unconfirmed')
-      const matches = r.draft!.writes.every(w => (remote.value.files.find(f => f.path === w.path)?.content ?? null) === w.content)
-      if (matches) {
-        r.receipt = { head_seq: remote.value.head_seq, files: r.draft!.writes.map(w => ({ path: w.path, seq: remote.value.files.find(f => f.path === w.path)?.seq ?? w.base_seq })) }
-        save(board, r)
-        confirmLocal(board, r)
-        return { id, state: r.state, receipt: r.receipt }
-      }
-      // No blind resend after an ambiguous request: a later edit could hide an accepted write.
-      refuse(r, 'The previous submission cannot be confirmed against the current board. Preserve the draft and inspect its versions.', 'unconfirmed')
+      return { kind: 'confirm' as const, version: digest(r), files }
     }
     const shown = conflictShow(board, id)
     const working = r.files.map(f => boardTextAt(board, f.path))
@@ -265,27 +276,82 @@ export async function resolveConflict(board: string, project: string, id: string
     save(board, r)
     const oversized = writes.find(w => w.content !== null && Buffer.byteLength(w.content) > BOARD_FILE_LIMIT)
     if (oversized) refuse(r, `${oversized.path} exceeds the board file limit.`, 'cloud-refused')
-    // Validate every member, including unchanged members, before the atomic commit.
+    return { kind: 'validate' as const, version: digest(r), files, working, writes, snapshot: r.files }
+  })
+  if (prepared.kind === 'done') return prepared.result
+
+  if (prepared.kind === 'confirm') {
     const remote = await transport.read(project)
+    return withSyncLock(board, async () => {
+      const r = read(board, id)
+      verifyScope(r)
+      if (r.state === 'resolved') return resolvedReceipt(r, prepared.files)
+      if (r.receipt && digest(prepared.files) === digest(r.draft?.files)) {
+        confirmLocal(board, r)
+        return { id, state: r.state, receipt: r.receipt }
+      }
+      if (r.state !== 'unconfirmed' || digest(r) !== prepared.version) {
+        refuse(r, 'The conflict changed while confirming the previous submission. Read it again.', 'unconfirmed')
+      }
+      if (!remote.ok) refuse(r, `Cannot confirm the previous submission: ${remote.error}`, 'unconfirmed')
+      const matches = r.draft!.writes.every(w => (remote.value.files.find(f => f.path === w.path)?.content ?? null) === w.content)
+      if (matches) {
+        r.receipt = { head_seq: remote.value.head_seq, files: r.draft!.writes.map(w => ({ path: w.path, seq: remote.value.files.find(f => f.path === w.path)?.seq ?? w.base_seq })) }
+        save(board, r)
+        confirmLocal(board, r)
+        return { id, state: r.state, receipt: r.receipt }
+      }
+      // No blind resend after an ambiguous request: a later edit could hide an accepted write.
+      refuse(r, 'The previous submission cannot be confirmed against the current board. Preserve the draft and inspect its versions.', 'unconfirmed')
+    })
+  }
+
+  // Validate every member, including unchanged members, before the atomic commit.
+  const remote = await transport.read(project)
+  const versions = remote.ok
+    ? prepared.snapshot.map(f => remote.value.files.find(v => v.path === f.remotePath) ?? { path: f.remotePath, seq: 0, content: null })
+    : null
+  const versionsMatch = !!versions && !versions.some((v, i) => v.seq !== prepared.snapshot[i]!.remote.seq || v.content !== prepared.snapshot[i]!.remote.content)
+  const stillHeld = versionsMatch ? await transport.held() : true
+
+  const unconfirmedVersion = await withSyncLock(board, async () => {
+    const r = read(board, id)
+    verifyScope(r)
+    if (digest(r) !== prepared.version) refuse(r, 'The conflict changed during validation. Read the conflict again.')
     if (!remote.ok) refuse(r, remote.error, 'cloud-refused')
-    const versions = r.files.map(f => remote.value.files.find(v => v.path === f.remotePath) ?? { path: f.remotePath, seq: 0, content: null })
-    if (versions.some((v, i) => v.seq !== r.files[i]!.remote.seq || v.content !== r.files[i]!.remote.content)) {
-      updateFacts(board, r, versions)
+    if (!versionsMatch) {
+      updateFacts(board, r, versions!)
       refuse(r, 'Cloud versions changed. Read the saved conflict again.')
     }
-    if (working.some((text, i) => boardTextAt(board, r.files[i]!.path) !== text)) refuse(r, 'Local files changed during validation. Read the conflict again.')
-    if (!await transport.held()) refuse(r, 'The current execution no longer owns this work.', 'cloud-refused')
-    binding()
-    if (working.some((text, i) => boardTextAt(board, r.files[i]!.path) !== text)) refuse(r, 'Local files changed before submission. Read the conflict again.')
-    r.state = 'unconfirmed'; save(board, r)
-    const sent = await transport.commit(project, writes)
+    if (prepared.working.some((text, i) => boardTextAt(board, r.files[i]!.path) !== text)) {
+      refuse(r, 'Local files changed during validation. Read the conflict again.')
+    }
+    if (!stillHeld) refuse(r, 'The current execution no longer owns this work.', 'cloud-refused')
+    r.state = 'unconfirmed'
+    save(board, r)
+    return digest(r)
+  })
+
+  const sent = await transport.commit(project, prepared.writes)
+
+  return withSyncLock(board, async () => {
+    const r = read(board, id)
+    verifyScope(r)
+    if (r.state === 'resolved') return resolvedReceipt(r, prepared.files)
+    const unchanged = digest(r) === unconfirmedVersion
     if (!sent.ok) {
+      if (!unchanged) refuse(r, 'The conflict changed while submitting. Read it again.', 'unconfirmed')
       r.error = sent.error
       if (sent.files) { updateFacts(board, r, sent.files); refuse(r, sent.error) }
       if (sent.code) { r.state = 'open'; save(board, r); refuse(r, sent.error, 'cloud-refused') }
       save(board, r); refuse(r, sent.error, 'unconfirmed')
     }
-    if (!writes.every(w => sent.value.files.some(f => f.path === w.path && Number.isSafeInteger(f.seq)))) refuse(r, 'The commit receipt is incomplete.', 'unconfirmed')
+    if (!prepared.writes.every(w => sent.value.files.some(f => f.path === w.path && Number.isSafeInteger(f.seq)))) {
+      refuse(r, 'The commit receipt is incomplete.', 'unconfirmed')
+    }
+    if (!unchanged && !(r.state === 'unconfirmed' && !r.receipt && digest(r.draft?.writes) === digest(prepared.writes))) {
+      refuse(r, 'The conflict changed while submitting. Read it again.', 'unconfirmed')
+    }
     r.receipt = sent.value
     save(board, r)
     confirmLocal(board, r)

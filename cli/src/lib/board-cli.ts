@@ -16,7 +16,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { die, projectRootOf, setBoardDir, setBoardRoot, useProjectState } from './paths'
-import { BoardError, warn, type Sink } from './io'
+import { BoardError, type Sink } from './io'
 import { backfillCardStudios } from './card-studio-backfill'
 import { migrateProjectState, realPathOf, runnerBoardRoot } from './machine/project'
 

@@ -1,51 +1,28 @@
 # Asset
 
-Show a file as a Preview with `<Asset src="asset:<file>" label="..." />` alone in a paragraph.
-Inline and fenced examples remain text.
+`<Asset src="asset:home.en.html" label="Home" />`
 
-- **Label**: use a few words; an image's optional `alt` is its shipped caption and cannot contain `<`, `>` or its enclosing quote.
-- **Device**: use a separate tag for each device view, with `device="mobile"` or `device="desktop"`; both may reference the same responsive page.
-- **Variants**: versions of the same content on the same device share one tag with `variants='{"English": "asset:page.en.html", "中文": "asset:page.zh.html"}'`, with `src` shown first; alternatives stay separate tags.
-- **Loop**: add `loop` for muted, looping video without controls.
-- **Playable**: add `playable` for an interactive HTML game in a 16:9 sandboxed viewport with click-to-focus keyboard capture and fullscreen pointer lock.
-- **Captions**: `captions` binds a UTF-8 SRT or WebVTT file to an audio or video Asset. The timecoded list seeks the player and highlights the current line. Both original files are available in the Asset menu.
-- **Video overlay**: `overlay="asset:overlay.html"` shares a transparent HTML layer across versions. Use a JSON object keyed by exact `variants` labels for separate `.html` or `.htm` files. A missing or failed overlay leaves the video playable.
-- **Tiled map**: a `.tmx` or `.tmj` `src` draws as a map; keep its `.tsx`/`.tsj` tilesets and images beside it, at the relative paths it names.
-- **Sprite animation**: a TexturePacker JSON (Hash or Array) `src` plays as an animation; keep its sheet image beside it, at the relative path `meta.image` names.
-- **Web page**: an `.html` or `.htm` `src` loads only the relative paths named in its tags and styles.
-- **Mermaid**: a `.mmd` or `.mermaid` `src` draws a diagram and shows its source if it cannot render.
-- **Documents**: PDF, DOCX, and PPTX open in a read-only viewer with page and zoom controls. DOCX and PPTX previews use LibreOffice and the fonts installed on the Runner. The original remains downloadable.
-- **3D models**: a self-contained `.glb` or a `.blend` with saved meshes opens in a read-only viewer with rotation, zoom, reset, and original-file download.
-- **Excel**: a `.xlsx` draws a read-only workbook with sheet tabs, formulas, and saved results.
-- **Text**: code and other text files show as highlighted text; a `.diff` or `.patch` shows its added and removed lines.
+- Keep `label` short. Use the image's intended alternative text as `alt`. Leave out angle brackets and the enclosing quote.
+- A webpage Asset shows one viewport. Use `device="mobile"` for a phone or omit `device` for desktop (`device="desktop"`). Separate tags can use the same responsive page.
+- Use `variants='{"English":"asset:home.en.html","中文":"asset:home.zh.html"}'` for two or more versions of the same content on one device. Include the `src` value as the default. Show alternatives as separate Assets.
+- Add `bundle="asset:site/"` for a directory with dependencies such as dynamic imports or fetches. Keep their relative paths. Use `src` for the entry file or omit it for `index.html` or `index.htm`.
+- Add `loop` for muted, control-free looping of a video or `.hf.html` composition. HyperFrames opens fullscreen at its declared `data-width` and `data-height`. The preview supplies GSAP and the runtime.
+- Add `playable` for an interactive HTML game in a sandboxed 16:9 viewport with click-to-focus and fullscreen pointer lock.
+- Add `captions="asset:clip.vtt"` for a seekable transcript from a UTF-8 SRT or WebVTT file on audio or video. With `variants`, supply a JSON object mapping every exact variant label to its captions file.
+- For a `.tmx` or `.tmj` map, keep tilesets and images at their referenced paths. For TexturePacker JSON (Hash or Array), keep the sheet image at `meta.image`.
+- Use self-contained `.glb` files or `.blend` files with saved meshes. DOCX and PPTX render with LibreOffice and the Runner's fonts.
+- Run `akb components` for supported formats, including Markdown, Mermaid, text and diffs, workbooks, and CSV/TSV. Media may need background preparation. Download originals from the Asset menu.
 
-### Audio and video captions
+## Video overlay
 
-Save the media and caption files with the task and add an Asset in its Preview. Video captions appear in the timecoded list. An optional `overlay` still controls the video layer.
+Add `overlay="asset:overlay.html"` for a shared layer or supply a JSON object mapping exact variant labels to separate `.html` or `.htm` files. Variants can reuse one video.
+
+Use the video's original dimensions and relative paths. Scripts are disabled. Set `data-overlay-start` and `data-overlay-end` in seconds (start inclusive, end exclusive). Visual elements default to zero and the end of playback.
 
 ```html
-<Asset src="asset:interview.mp3" captions="asset:interview.vtt" label="Interview" />
+<div data-overlay-start="1.25" data-overlay-end="3.5">New chapter</div>
+<audio src="audio/line-01.mp3" data-overlay-start="1.25" data-overlay-end="3.5"
+       data-overlay-volume="0.8" data-overlay-offset="0.15"></audio>
 ```
 
-For `variants`, give `captions` exactly the same labels and a caption path for each version.
-
-```html
-<Asset src="asset:demo.en.mp4" variants='{"English":"asset:demo.en.mp4","中文":"asset:demo.zh.mp4"}' captions='{"English":"asset:demo.en.srt","中文":"asset:demo.zh.srt"}' label="Demo" />
-```
-
-### Video overlay
-
-Overlay HTML and CSS use the video's original dimensions. Keep images, stylesheets and fonts at paths relative to the HTML file. Scripts are disabled. Time bounds are in seconds, with the start included and the end excluded. Omit either bound to start at zero or continue through the end. Elements without time bounds are displayed as authored.
-
-```html
-<Asset src="asset:demo.mp4" label="Demo" overlay="asset:overlay.html" />
-```
-
-In `overlay.html`:
-
-```html
-<div data-overlay-start="1.25" data-overlay-end="3.5"
-     style="position:absolute; left:6%; bottom:12%; font-size:48px; color:white">
-  <img src="images/star.png" width="48" alt=""> <strong style="color:gold">New</strong> chapter
-</div>
-```
+Each audio clip needs a task-local file and finite nonnegative times with start before end. Volume is a multiplier from 0 to 1 (default 1). Offset is a nonnegative position in the audio file in seconds (default 0). Valid clips mix with the original audio. The Asset menu downloads the original video. Mix approved audio locally for the final MP4.

@@ -20,62 +20,26 @@ export function isFlatReviewPlan(plan: ReviewPlan | undefined): plan is FlatRevi
   return plan != null && !Array.isArray(plan)
 }
 
-export function reviewPlanFromOptions(opts: { review?: string; previews?: string }, previous?: ReviewPlan): FlatReviewPlan | undefined {
-  if (opts.previews === undefined && !(opts.review !== undefined && isFlatReviewPlan(previous))) return
-  const held = isFlatReviewPlan(previous) ? previous : { rule: '', previews: [] }
-  return flatReviewPlanSchema.parse({
-    rule: opts.review ?? held.rule,
-    previews: opts.previews === undefined ? held.previews : opts.previews.trim() ? opts.previews.split(',') : [],
-  })
+export const previewSelectionSchema = z.union([
+  flatReviewPlanSchema.extend({ rule: z.literal('').default('') }),
+  z.tuple([]),
+]).nullable()
+
+export function reviewPlanFromOptions(previews: string | undefined): FlatReviewPlan | undefined {
+  if (previews === undefined) return
+  return flatReviewPlanSchema.parse({ rule: '', previews: previews.trim() ? previews.split(',') : [] })
 }
 
-/** Append Preview IDs to an existing Flat or Legacy review plan without resetting existing stages. */
-export function addPreviewsToPlan(previous: ReviewPlan | undefined, previews: readonly string[]): ReviewPlan {
-  const toAdd = [...new Set(previews.map(id => id.trim()).filter(Boolean))]
-  if (isFlatReviewPlan(previous)) {
-    return flatReviewPlanSchema.parse({ rule: previous.rule, previews: [...previous.previews, ...toAdd] })
-  }
-  if (!previous?.length) {
-    if (!toAdd.length) return []
-    const handoffId = toAdd.includes(HANDOFF) ? HANDOFF_WITH_COLLISION : HANDOFF
-    return legacyReviewPlanSchema.parse([
-      ...toAdd.map(id => ({ id, after: [], previews: [id] })),
-      { id: handoffId, after: toAdd, previews: [] },
-    ])
-  }
-  const existingPreviews = new Set(reviewPreviewIds(previous))
-  const missing = toAdd.filter(id => !existingPreviews.has(id))
-  if (!missing.length) return previous
-  const usedIds = new Set(previous.map(node => node.id))
-  const addedNodes: ReviewNode[] = missing.map(previewId => {
-    let nodeId = previewId
-    let suffix = 2
-    while (usedIds.has(nodeId)) nodeId = `${previewId}-${suffix++}`
-    usedIds.add(nodeId)
-    return { id: nodeId, after: [], previews: [previewId] }
-  })
-  const prerequisites = new Set(previous.flatMap(node => node.after))
-  const handoffIndex = previous.findIndex(node =>
-    (node.id === HANDOFF || node.id === HANDOFF_WITH_COLLISION) &&
-    node.kind !== 'work' && !node.previews.length && !prerequisites.has(node.id))
-  if (handoffIndex === -1) return legacyReviewPlanSchema.parse([...previous, ...addedNodes])
-  const handoff = previous[handoffIndex]!
-  const updatedHandoff: ReviewNode = { ...handoff, after: [...handoff.after, ...addedNodes.map(node => node.id)] }
-  return legacyReviewPlanSchema.parse([
-    ...previous.slice(0, handoffIndex),
-    ...addedNodes,
-    updatedHandoff,
-    ...previous.slice(handoffIndex + 1),
-  ])
+export function addPreviewsToPlan(previous: ReviewPlan | undefined, previews: readonly string[]): FlatReviewPlan {
+  return flatReviewPlanSchema.parse({ rule: '', previews: [...reviewPreviewIds(previous), ...previews] })
 }
 export type ReviewStatus = 'blocked' | 'available' | 'running' | 'waiting_review' | 'approved' | 'done' | 'changes_requested' | 'superseded'
-export interface ReviewStage { id: string; status: ReviewStatus | 'ready'; revision: number; snapshot: Record<string, unknown> | null; preview?: string; question?: string; job?: string }
+export interface ReviewStage { id: string; status: ReviewStatus | 'ready'; revision: number; snapshot: Record<string, unknown> | null; preview?: string; previews?: string[]; question?: string; job?: string }
 
 /** Read stages in older responses and saved Runner state during an upgrade. */
 export function isWaitingReview(status: ReviewStage['status']): boolean {
   return status === 'waiting_review' || status === 'ready'
 }
-export type PreviewUnavailable = 'not_generated' | 'waiting'
 export interface LegacyReviewApproval { stage: string; revision: number; starts: string[] }
 export interface PendingApproval { stage: string; revision: number; preview: string; question: string }
 export type ReviewApproval = LegacyReviewApproval | PendingApproval
@@ -83,13 +47,12 @@ export interface TaskReview {
   revision: number
   plan: ReviewPlan
   stages: ReviewStage[]
-  previews?: Record<string, PreviewUnavailable>
   approvals?: ReviewApproval[]
   preview_definitions?: PreviewDefinition[]
 }
 
 type AgentApproval = Omit<LegacyReviewApproval, 'revision'> | Omit<PendingApproval, 'revision'>
-type AgentReviewStage = Pick<ReviewStage, 'id' | 'status' | 'snapshot' | 'preview' | 'question'>
+type AgentReviewStage = Pick<ReviewStage, 'id' | 'status' | 'snapshot' | 'preview' | 'previews' | 'question'>
 export interface AgentReview extends Omit<TaskReview, 'revision' | 'stages' | 'approvals'> {
   stages: AgentReviewStage[]
   approvals?: AgentApproval[]
@@ -103,11 +66,10 @@ function agentSnapshot(snapshot: ReviewStage['snapshot']): ReviewStage['snapshot
 }
 
 export function agentReview(review: AgentReview): AgentReview {
-  const { plan, stages, previews, approvals, preview_definitions } = review
+  const { plan, stages, approvals, preview_definitions } = review
   return {
     plan,
-    stages: stages.map(({ id, status, snapshot, preview, question }) => ({ id, status, snapshot: agentSnapshot(snapshot), preview, question })),
-    previews,
+    stages: stages.map(({ id, status, snapshot, preview, previews, question }) => ({ id, status, snapshot: agentSnapshot(snapshot), preview, previews, question })),
     approvals: approvals?.map(approval => 'preview' in approval
       ? { stage: approval.stage, preview: approval.preview, question: approval.question }
       : { stage: approval.stage, starts: approval.starts }),
@@ -294,7 +256,7 @@ interface ReviewBoundaryOptions {
 
 function reviewInstruction(authorization: ReviewAuthorization, review: AgentReview, delivery: boolean): string {
   switch (authorization.kind) {
-    case 'plan': return 'Planning only. Submit a review plan. Work only on dispatched stages.'
+    case 'plan': return 'Planning only. Save needed Previews with --previews (use "" when none is needed).'
     case 'unreviewed': return 'No extra review. Complete the authorized work and Studio delivery checks.'
     case 'stages': return [
       'Work only on these unlocked stages: ' + authorization.nodes.map(node => node.id).join(', '),
@@ -302,12 +264,9 @@ function reviewInstruction(authorization: ReviewAuthorization, review: AgentRevi
     ].join('\n')
     case 'flat': return [
       'Selected Previews: ' + (authorization.plan.previews.join(', ') || 'none'),
-      delivery ? 'Complete the authorized work and follow Studio delivery checks.'
-        : 'Review rule: ' + (authorization.plan.rule || 'No extra approval.'),
-      ...(!delivery && authorization.plan.rule ? [
-        'At each approval point, save the current Preview and assets. Run akb task review <task> --request-approval <question> --preview <id>.',
-        'End this run after submitting an approval. On continuation, read the task review and the latest decision before continuing or revising the draft.',
-      ] : []),
+      delivery
+        ? 'Complete the authorized work and follow Studio delivery checks.'
+        : 'Prepare the selected Previews for review. Follow akb guide update-questions for material decisions or when a later Preview depends on confirming an earlier one. Never ask just to confirm starting execution.',
       ...review.stages.filter(stage => stage.preview && (stage.status === 'approved' || stage.status === 'changes_requested'))
         .map(stage => `- ${stage.preview} · ${stage.id} · ${stage.status === 'approved' ? 'approved' : 'changes requested'}`),
     ].join('\n')
@@ -325,7 +284,7 @@ export function taskReviewBoundary(review: AgentReview, assigned?: readonly stri
   const delivery = options?.phase === 'implement' || options?.phase === 'land'
   return [
     reviewInstruction(reviewAuthorization(review, assigned), review, delivery),
-    ...(isFlatReviewPlan(review.plan) ? [] : [reviewWriteRules]),
+    ...(Array.isArray(review.plan) ? [reviewWriteRules] : []),
   ].join('\n')
 }
 
@@ -334,7 +293,7 @@ export function reviewBoundary(review: AgentReview, assigned?: readonly string[]
   const { preview_definitions = [], ...state } = agentReview(review)
   const authorization = reviewAuthorization(review, assigned)
   const delivery = options?.phase === 'implement' || options?.phase === 'land'
-  const details = delivery && isFlatReviewPlan(state.plan)
+  const details = isFlatReviewPlan(state.plan)
     ? { ...state, plan: { previews: state.plan.previews } } : state
   const definitions = taskOnlyPreviews(studio, preview_definitions).filter(p =>
     authorization.kind !== 'stages' || !assigned || authorization.nodes.some(node => node.previews.includes(p.id)))
@@ -346,6 +305,6 @@ export function reviewBoundary(review: AgentReview, assigned?: readonly string[]
       ...(p.components ? [`Allowed Preview Components: ${p.components.join(', ') || 'none'}.`] : []),
       '</Preview>',
     ].join('\n')),
-    ...(isFlatReviewPlan(review.plan) ? [] : [reviewWriteRules]),
+    ...(Array.isArray(review.plan) ? [reviewWriteRules] : []),
   ].join('\n')
 }

@@ -1,10 +1,9 @@
-import { workspaceTask } from '../cloud/tasks'
 import { queryPreviews, externalGoalSession, cloudGoal, cloudGoalStudios } from '../../commands/goal-cloud'
 import { Option } from 'commander'
 
 import { BoardError } from '../io'
 import { die, KANBAN } from '../paths'
-import { resolveBoard, selectBoard, useBoard } from '../board-cli'
+import { resolveBoard, useBoard } from '../board-cli'
 import { syncStudios } from '../agent/cloud-studios'
 import { FLOWS, flowVerb, type Flow, type FlowGroup, type FlowOption } from '../agent/flows'
 import { namedDelivery } from '../agent/deliveries'
@@ -12,6 +11,7 @@ import type { DeliveryRecord } from '../agent/types'
 import { HELP_AFTER, PRINT_FLOW_HELP } from '../agent/manual'
 import { cmdAgent } from '../../commands/agent'
 import { cloudImage, cloudMusic, cloudTts, cmdCloud } from '../../commands/cloud'
+import { cmdStemSeparate } from '../../commands/stem-separate'
 import { cmdTranscribe } from '../../commands/transcribe'
 import {
   templateDelete,
@@ -27,10 +27,9 @@ import { cmdComponents, cmdStudioComponents } from '../../commands/components'
 import { cmdGoal } from '../../commands/goal'
 import {
   type TaskLocation,
-  cloud,
   projectList,
   runnerList,
-  agentTaskContext, taskApprove,
+  agentTaskContext,
   taskReview,
   taskUpdateQuestions,
   taskChat,
@@ -61,7 +60,6 @@ import {
   cmdSubWait,
   cmdWatch,
 } from '../../commands/run'
-import { cmdTriageAdd, cmdTriageCheck, cmdTriageDecide } from '../../commands/triage'
 import { cmdGoalStudios, cmdGoalPreviews, goalsFile } from '../../commands/goal'
 import { listPreviews } from '../../commands/previews'
 import { cmdStudioPreview } from '../../commands/studio-preview'
@@ -76,15 +74,11 @@ import type { AkbCliOptions } from './akb'
 /** What the door hands in — see `runAgent`. */
 export type AgentCliOptions = AkbCliOptions
 
-const REVIEW_FLOW_HELP = `
-Review examples
-  --previews ui-design --review 'Approve the draft before delivery.'
-
-Legacy review flows
-  --review 'UI design'                        One Preview approval
-  --review 'UI design -> Prompts'             Approve in order
-  --review 'UI design + API docs -> Prompts'  Both approvals unlock Prompts
-  --review ''                                 No extra review`
+const PREVIEW_SELECTION_HELP = `
+Preview examples
+  --previews ''                 No Previews needed
+  --previews ui-design          Prepare UI design for review before execution
+  --previews api-docs,ui-design  Prepare multiple Previews for review`
 
 // Every command here works on one board, so finding it is done once rather than in each.
 // The account half of `cloud` is the exception: the Cloud sign-in belongs to the machine
@@ -169,15 +163,6 @@ function declareLocalRuns(program: Command, cli: AgentCliOptions, canonical?: { 
         `delivery in flight — \`${command} delivery cancel\` is what ends that.`,
     ),
     memory: noun('memory', 'read and maintain project memory'),
-    // What is waiting to be sorted (#453, #499).
-    triage: noun(
-      'triage',
-      'what is waiting to be sorted',
-      'What is in triage is not a task: it never enters the card list, is never scheduled, ' +
-        'and counts towards nothing. Triage is `docs/kanban/triage/`, one file each, with ' +
-        '`archived/` for what became a card and `dismissed/` for what was ignored. The board UI is where items are read, made into cards, ignored and ' +
-        'restored.',
-    ),
   }
 
   for (const flow of FLOWS) {
@@ -215,58 +200,6 @@ function declareLocalRuns(program: Command, cli: AgentCliOptions, canonical?: { 
           return queryPreviews(opts.studio, opts.workspace)
         })
       } else await onBoard(this, cli, () => listPreviews(opts.studio))
-    })
-
-  // ---- what is waiting to be sorted (#453, #499) ----------------------------
-  //
-
-  const triage = groups.triage
-
-  withShared(triage.command('add'))
-    .summary('write one item into triage')
-    .description('Submit a suggestion from text or a file. Follow-up and Reflect also record plan or review.')
-    .requiredOption('--title <text>', 'what it is, in one line')
-    .option('--text <text>', 'its own words')
-    .option('--file <path>', 'its own words, written to a file first')
-    .option('--source <text>', 'where it came from')
-    .option('--studio <id>', 'the Studio that fits the item (`akb studio list`)')
-    .option('--decision <plan|review>', 'required for Follow-up and Reflect proposals')
-    .option('--slug <slug>', 'a short English name for its file, and for the card it becomes (default: from the title)')
-    .action(async function (this: Command) {
-      const ctx = ctxOf(this, cli.program)
-      await runAction(ctx, {}, async () => {
-        const found = resolveBoard('triage', { ...ctx, cwd: cli.cwd, installHint: cli.installHint })
-        selectBoard(found, ctx.dir !== null)
-        const result = await cmdTriageAdd(this.opts(), async check => {
-          if (check) { await syncStudios(); check() }
-          useBoard(found, ctx.dir !== null)
-          if (!check) await syncStudios()
-        })
-        return { board: KANBAN, ...result }
-      })
-    })
-
-  withShared(triage.command('decide'))
-    .summary('record a decision for an item in the current Runner batch')
-    .argument('<source-id>')
-    .requiredOption('--decision <plan|review|skip>')
-    .requiredOption('--reason <text>')
-    .option('--studio <id>', 'choose an available Studio for an unbound item')
-    .action(async function (this: Command, source: string) {
-      await onBoard(this, cli, () => cmdTriageDecide(source, this.opts()))
-    })
-
-  withShared(triage.command('check'))
-    .summary('where triage already holds one source id')
-    .description(
-      'Scans triage, `archived/` and `dismissed/` for the id and answers `pending`, `archived`, ' +
-        '`dismissed` or `unseen`, with the file that says so. Hit in more than one place, the first ' +
-        'of those wins. This is the rule the pull and both ways of adding read — a pull is held off ' +
-        'by all three, an add by everything but a dismissal.',
-    )
-    .argument('<source-id>', 'the id to look for')
-    .action(async function (this: Command, sourceId: string) {
-      await onBoard(this, cli, () => cmdTriageCheck(sourceId))
     })
 
   const studio = canonical?.studio ?? noun('studio', 'check a Studio folder')
@@ -347,49 +280,29 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     .summary('prepare a task from a request or write a local card from a title')
     .description('Pass a request to prepare a Cloud task asynchronously. ' +
       'Use --title to allocate a number in Cloud and immediately write a card and its index entry to this board. ' +
-      'Use --studio with a request. Card fields apply to --title and --project applies to a request. Edit the saved body separately.')
+      'Use --studio for a new request. Add --blocked-by, --related, or --modules as needed. ' +
+      'In a Runner job, use --source "#<card-number>" and --slug with a request to propose follow-up work.')
     .option('--project <id>', 'for a request: the project; default: this folder’s linked one')
     .option('--previews <ids>', 'select comma-separated Studio Preview IDs')
-    .option('--review <rule>', 'set when to ask for approval, or set a legacy review flow')
-    .option('--review-file <path>', 'JSON review nodes with after dependencies; [] needs no extra review')
     .option('--preview-definitions-file <path>', 'propose a JSON list of task Preview definitions')
     .action(async function (this: Command, request: string[]) {
       const opts = this.opts()
       if (opts.title !== undefined) {
-        if (request.length || opts.project !== undefined || opts.previews !== undefined || opts.review !== undefined || opts.reviewFile !== undefined || opts.previewDefinitionsFile !== undefined) {
-          die('Use --title with the local board, or pass a request with --project, --previews, --review, --review-file, and --preview-definitions-file.', 'bad-args')
+        if (request.length || opts.project !== undefined || opts.previews !== undefined || opts.previewDefinitionsFile !== undefined) {
+          die('Use --title with the local board, or pass a request with --project, --previews, and --preview-definitions-file.', 'bad-args')
         }
         return createBoardCard(this, cli)
-      }
-      if (['blockedBy', 'related', 'modules', 'slug', 'triage', 'source'].some((key) => opts[key] !== undefined)) {
-        die('Card fields require --title.', 'bad-args')
       }
       if (!request.length) this.error("missing required argument 'request' or option '--title'", { code: 'commander.missingArgument' })
       await boardless(this, cli, (_, location) => taskCreate(request.join(' '), opts, location))
     })
-  withShared(task.command('approve'))
-    .argument('<task>')
-    .summary('approve the current review point')
-    .option('--stage <id>', 'the reviewed node')
-    .addOption(new Option('--revision <n>', 'the stage version you reviewed').hideHelp(agentTaskContext()))
-    .option('--comment <text>', 'a note with the approval')
-    .action(async function (this: Command, id: string) {
-      await boardless(this, cli, (_, location) => taskApprove(id, this.opts().comment, this.opts(), location))
-    })
   withShared(task.command('review'))
     .argument('<task>')
-    .summary('read or update the task review, ask for approval, or report a stage')
+    .summary('read or update selected Previews')
     .option('--previews <ids>', 'select comma-separated Studio Preview IDs, or "" for none')
-    .option('--add-previews <ids>', 'append comma-separated Preview IDs to the review plan')
-    .option('--review <rule>', 'set when to ask for approval, or set a legacy review flow')
-    .addHelpText('after', REVIEW_FLOW_HELP)
-    .option('--file <path>', 'set a JSON review plan')
-    .option('--request-approval <question>', 'ask a question to approve the synced Preview version')
-    .option('--preview <id>', 'the selected Preview to submit for approval')
-    .option('--stage <id>', 'the node to report')
-    .option('--status <status>', 'running or done')
+    .option('--add-previews <ids>', 'add comma-separated Preview IDs')
+    .addHelpText('after', PREVIEW_SELECTION_HELP)
     .option('--preview-definitions-file <path>', 'propose a JSON list of task Preview definitions')
-    .option('--revise-from <id>', 'revise this node and its dependents')
     .addOption(new Option('--revision <n>', 'require the task review version you read').hideHelp(agentTaskContext()))
     .action(async function (this: Command, id: string) {
       await boardless(this, cli, (_, location) => taskReview(id, this.opts(), location))
@@ -469,16 +382,14 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
   const goal = withShared(program.command('goal'))
     .argument('<move>', 'new, save, drop or start')
     .summary('save, drop and start goals of this conversation')
-    .description('Write a temporary draft, then goal new --title "…" --body-file <file> [--studio <id>] [--previews <ids>] [--review <rule>]; update with goal save --id <goal> and any of --title, --body-file, --studio, --previews, --review. goal drop --id <goal> withdraws one; goal start --id <goal> turns it into a task. A `## Done when` list in the body is what counts as done. Studios are the ones `akb studio list` shows.')
+    .description('Write a temporary draft, then goal new --title "…" --body-file <file> [--studio <id>] [--previews <ids>]; update with goal save --id <goal> and any of --title, --body-file, --studio, --previews. goal drop --id <goal> withdraws one; goal start --id <goal> turns it into a task. A `## Done when` list in the body is what counts as done. Studios are the ones `akb studio list` shows.')
     .option('--id <goal>', 'the goal to save, drop or start')
     .option('--title <title>', 'what the goal is called')
     .option('--body-file <path>', 'the outcome, then a `## Done when` list')
     .option('--studio <id>', 'the studio that does the work, from `akb studio list`')
     .option('--previews <ids>', 'select comma-separated Studio Preview IDs')
-    .option('--review <rule>', 'save when to ask for approval, or save a legacy review flow')
     .option('--preview-definitions-file <path>', 'save a JSON list of Goal Preview definitions')
-    .option('--review-file <path>', 'JSON review nodes with after dependencies; [] needs no extra review')
-    .addHelpText('after', REVIEW_FLOW_HELP)
+    .addHelpText('after', PREVIEW_SELECTION_HELP)
   goal.action(async function (this: Command, sub: string) {
     await boardless(this, cli, () => (externalGoalSession() ? cloudGoal([sub], this.opts()) : cmdGoal([sub], this.opts(), cli.cwd)))
   })
@@ -506,10 +417,8 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
   const account = withShared(program.command('account'))
     .summary('the account this MACHINE acts as')
     .description(
-      'A sign-in is started in the WildCrane app, under Configuration → Cloud, and nowhere else: ' +
-        'the consent screen opens in your own browser and comes back to the app. Once per machine — every ' +
-        `\`${cli.program}\` on it then acts as that account, because they read the one session the app ` +
-        'wrote, outside every repository. Cloud is an invite-only preview.',
+      'Open WildCrane Local Settings and sign in, then confirm the connection on the website. ' +
+        `Every \`${cli.program}\` command on this machine uses the saved account. Cloud is an invite-only preview.`,
     )
     .allowExcessArguments()
     .action(async function (this: Command) {
@@ -523,54 +432,77 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
       await boardless(this, cli, (p) => cmdCloud(['sign-out'], p))
     })
 
-  // Options are read in the handler, not required by Commander, so a missing one exits 2.
-  withShared(program.command('image'))
-    .argument('[prompt...]', 'what to draw')
-    .summary('generate an image through Cloud, spending Pro credits')
-    .option('--aspect <ratio>', 'the aspect ratio, e.g. 16:9')
-    .option('--tier <tier>', 'economy, standard (default) or premium; a higher tier costs more credits')
-    .option('--ref <file>', 'a PNG, JPEG or WebP to draw from; repeat for more', (v: string, all: string[]) => [...all, v], [])
-    .option('--out <file>', 'where to write the image')
-    .action(async function (this: Command, prompt: string[]) {
-      const o = this.opts() as { aspect?: string; tier?: string; ref: string[]; out?: string }
-      await boardless(this, cli, (p) =>
-        cloudImage({ aspect: o.aspect, tier: o.tier, refs: o.ref, out: o.out, prompt: prompt.join(' ') }, p),
-      )
-    })
+  const tool = withShared(program.command('tool'))
+    .summary('WildCrane hosted tools')
+    .action(function (this: Command) { this.help() })
 
-  withShared(program.command('tts'))
-    .argument('[text...]', 'what to say')
-    .summary('generate narration in a hosted voice, spending Pro credits')
-    .option('--voice <name>', 'a hosted voice')
-    .option('--tier <tier>', 'standard (default) for drafts and samples, premium for the final video')
-    .option('--out <file>', 'where to write the audio; a Chinese voice writes .mp3')
-    .action(async function (this: Command, text: string[]) {
-      const o = this.opts() as { voice?: string; tier?: string; out?: string }
-      await boardless(this, cli, (p) => cloudTts({ voice: o.voice, tier: o.tier, out: o.out, text: text.join(' ') }, p))
-    })
+  for (const parent of [tool, program]) {
+    const visibility = { hidden: parent === program }
+    const commandPath = (name: string) => visibility.hidden ? name : `${name} tool`
+    // Options are read in the handler, not required by Commander, so a missing one exits 2.
+    withShared(parent.command('image', visibility))
+      .argument('[prompt...]', 'what to draw')
+      .summary('generate an image through Cloud')
+      .option('--aspect <ratio>', 'the aspect ratio, e.g. 16:9')
+      .option('--tier <tier>', 'economy, standard (default) or premium; a higher tier costs more')
+      .option('--ref <file>', 'a PNG, JPEG or WebP to draw from; repeat for more', (v: string, all: string[]) => [...all, v], [])
+      .option('--out <file>', 'where to write the image')
+      .action(async function (this: Command, prompt: string[]) {
+        const o = this.opts() as { aspect?: string; tier?: string; ref: string[]; out?: string }
+        await boardless(this, cli, (p) =>
+          cloudImage({ aspect: o.aspect, tier: o.tier, refs: o.ref, out: o.out, prompt: prompt.join(' ') }, commandPath(p)),
+        )
+      })
 
-  withShared(program.command('music'))
-    .argument('[prompt...]', 'the music to make')
-    .summary('generate an instrumental track through Cloud, spending Pro credits')
-    .option('--seconds <n>', 'how long the track runs')
-    .option('--out <file>', 'where to write the audio')
-    .action(async function (this: Command, prompt: string[]) {
-      const o = this.opts() as { seconds?: string; out?: string }
-      await boardless(this, cli, (p) =>
-        cloudMusic({ seconds: o.seconds, out: o.out, prompt: prompt.join(' ') }, p),
-      )
-    })
+    withShared(parent.command('tts', visibility))
+      .argument('[text...]', 'what to say')
+      .summary('generate speech in a hosted or cloned voice')
+      .option('--voice <name>', 'a hosted voice')
+      .option('--ref <audio>', 'a 5–30 second voice reference, at most 5 MiB')
+      .option('--ref-text <text>', 'the reference transcript')
+      .option('--language <code>', 'the cloned speech language (en, es, zh)')
+      .option('--text-file <file>', 'read the text to speak from a file')
+      .option('--tier <tier>', 'standard (default) for drafts and samples, premium for the final video')
+      .option('--out <file>', 'where to write the audio; cloned and hosted Chinese voices write MP3')
+      .action(async function (this: Command, text: string[]) {
+        const options = this.opts() as Omit<Parameters<typeof cloudTts>[0], 'text'>
+        await boardless(this, cli, (p) => cloudTts({ ...options, text: text.join(' ') }, commandPath(p), cli.cwd))
+      })
 
-  withShared(program.command('transcribe'))
-    .argument('<media>', 'the local video or audio file')
-    .summary('transcribe the first audio stream in a Runner task')
-    .description('Transcribe the first audio stream of a local file in a Runner task.')
-    .option('--language <auto|code>', 'language hint or auto (default)')
-    .requiredOption('--out <file>', 'where to write the JSON transcript')
-    .requiredOption('--vtt <file>', 'where to write the WebVTT captions')
-    .action(async function (this: Command, media: string) {
-      const options = this.opts() as Parameters<typeof cmdTranscribe>[1]
-      await boardless(this, cli, () => cmdTranscribe(media, options, cli.cwd))
+    withShared(parent.command('music', visibility))
+      .argument('[prompt...]', 'the music to make')
+      .summary('generate an instrumental track through Cloud')
+      .option('--seconds <n>', 'how long the track runs')
+      .option('--out <file>', 'where to write the audio')
+      .action(async function (this: Command, prompt: string[]) {
+        const o = this.opts() as { seconds?: string; out?: string }
+        await boardless(this, cli, (p) =>
+          cloudMusic({ seconds: o.seconds, out: o.out, prompt: prompt.join(' ') }, commandPath(p)),
+        )
+      })
+
+    withShared(parent.command('transcribe', visibility))
+      .argument('<media>', 'the local video or audio file')
+      .summary('transcribe the first audio stream in a Runner task')
+      .description('Transcribe the entire first audio stream in a Runner task. The extracted WAV uses the task attachment limit. Transcription costs $0.00517 per minute, billed by the second.')
+      .option('--language <auto|code>', 'language hint or auto (default)')
+      .requiredOption('--out <file>', 'where to write the JSON transcript')
+      .requiredOption('--vtt <file>', 'where to write the WebVTT captions')
+      .action(async function (this: Command, media: string) {
+        const options = this.opts() as Parameters<typeof cmdTranscribe>[1]
+        await boardless(this, cli, () => cmdTranscribe(media, options, cli.cwd))
+      })
+  }
+
+  withShared(tool.command('stem-separate'))
+    .argument('[media]', 'the local audio or video file')
+    .summary('separate audio into vocals and background stems')
+    .option('--job <id>', 'resume a submitted job')
+    .requiredOption('--vocals <file.mp3>', 'where to write the vocals')
+    .requiredOption('--background <file.mp3>', 'where to write the background')
+    .action(async function (this: Command, media?: string) {
+      const options = this.opts() as Parameters<typeof cmdStemSeparate>[1]
+      await boardless(this, cli, () => cmdStemSeparate(media, options, cli.cwd))
     })
 
   // The shared template catalog (#1708). Options are read in the handlers, so a missing one exits 2.
@@ -844,7 +776,7 @@ function declareRunning(run: Command, cli: AgentCliOptions, canonical: boolean):
 
   verb('list')
     .summary('what is running, and what ran lately')
-    .description('A creation run with no card fails even if the agent exits with code 0. Failure reason, triage source and cost are kept. In JSON the run reports status: error and ok: false; the outer ok describes this query. A successful query exits with code 0.')
+    .description('A creation run with no card fails even if the agent exits with code 0. Failure reason and cost are kept. In JSON the run reports status: error and ok: false; the outer ok describes this query. A successful query exits with code 0.')
     .option('-c, --card <id>', 'only the runs on that card', cardId)
     .option('--execution <job...>', 'only runs recorded for these Runner jobs')
     .option('--conversation <id>', 'only runs with this agent conversation ID')
@@ -879,7 +811,7 @@ function declareRunning(run: Command, cli: AgentCliOptions, canonical: boolean):
   verb('log')
     .argument('[id]', RUN_ID, String)
     .summary("one run's log")
-    .description('Shows the failure reason, any triage source and recorded cost. A creation run with no card fails even if the agent exits with code 0. Non-following queries exit with code 0; following a failed run exits with code 1. Example: akb run log abc12345 --follow')
+    .description('Shows the failure reason and recorded cost. A creation run with no card fails even if the agent exits with code 0. Non-following queries exit with code 0; following a failed run exits with code 1. Example: akb run log abc12345 --follow')
     .option('-f, --follow', 'keep printing it until the run ends')
     .option('--events', 'with --follow: print its structured events, one JSON object per line')
     .option('--full', 'all of it, rather than the tail')

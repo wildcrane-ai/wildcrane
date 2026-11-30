@@ -23,7 +23,6 @@ import type {
   LandingStatus,
   LandingWait,
   ReviewStopReason,
-  ReviewVerdict,
   RunReason,
   RunReasonKind,
   RunRecord,
@@ -128,13 +127,20 @@ function parseStore(): Store {
     if (!knownAction(entry.action)) continue
     const execution = executionOf(entry.cloudExecution ?? null)
     const delivery = deliveries.find(d => d.deliveryId === entry.deliveryId)
-    const sessionKind = flowSessionKind(entry.sessionKind) ?? execution?.sessionKind ??
+    const legacyLand = (entry.sessionKind as string | undefined) === 'land'
+      || (entry.cloudExecution as { sessionKind?: string } | undefined)?.sessionKind === 'land'
+      || (!!entry.deliveryId && !!execution && delivery?.cloudExecution?.job === execution.job && !!delivery.landing)
+    const deliveryPhase = entry.deliveryPhase === 'land' || entry.deliveryPhase === 'implement'
+      ? entry.deliveryPhase
+      : legacyLand ? 'land' : undefined
+    const sessionKind = flowSessionKind(entry.sessionKind) ?? (legacyLand ? 'implement' : undefined) ?? execution?.sessionKind ??
       (entry.deliveryId
-        ? (execution && delivery?.cloudExecution?.job === execution.job && delivery.landing ? 'land' : 'implement')
+        ? 'implement'
         : (['refine', 'revise', 'edit', 'resolve', 'clarify', 'approve'].includes(String(entry.action)) ? 'refine' : undefined))
     runs.push({
       sessionId: entry.sessionId,
       sessionKind,
+      ...(deliveryPhase ? { deliveryPhase } : {}),
       cloudExecution: execution,
       studioPin: typeof entry.studioPin?.studio === 'string' && Number.isSafeInteger(entry.studioPin.version)
         && entry.studioPin.version > 0 ? entry.studioPin : undefined,
@@ -154,6 +160,7 @@ function parseStore(): Store {
       pid: typeof entry.pid === 'number' ? entry.pid : undefined,
       agentPid: Number.isInteger(entry.agentPid) && entry.agentPid! > 0 ? entry.agentPid : undefined,
       agentStartedAt: typeof entry.agentStartedAt === 'number' ? entry.agentStartedAt : undefined,
+      agentEndedAt: typeof entry.agentEndedAt === 'number' ? entry.agentEndedAt : undefined,
       managedProcess: entry.managedProcess === true || undefined,
       agentIdentity: typeof entry.agentIdentity === 'string' ? entry.agentIdentity : undefined,
       cleanup: entry.cleanup && ['confirmed', 'unconfirmed'].includes(entry.cleanup.status) && typeof entry.cleanup.execution === 'string' && Array.isArray(entry.cleanup.kept) ? entry.cleanup : undefined,
@@ -213,7 +220,6 @@ function parseStore(): Store {
       unspawned: entry.unspawned === true ? true : undefined,
       studio: typeof entry.studio === 'string' && entry.studio ? entry.studio : undefined,
       specAgent: typeof entry.specAgent === 'string' && entry.specAgent ? entry.specAgent : undefined,
-      triage: typeof entry.triage === 'string' ? entry.triage : undefined,
       refineRound:
         typeof entry.refineRound === 'number' && Number.isInteger(entry.refineRound) && entry.refineRound >= 0
           ? entry.refineRound
@@ -559,47 +565,20 @@ function readAnswers(raw: unknown): AnswerVerdict[] | undefined {
   return answers.length ? answers : undefined
 }
 
-// What review has said about this delivery (#302). Rebuilt field by field like everything
-// else here, so a record written by an older copy of these rules still reads — it simply
-// has no review on it, which is the truth about a delivery that ran before review existed.
+// Historical review stop info kept readable for legacy deliveries.
 function readReview(raw: unknown): DeliveryReview | undefined {
   if (!raw || typeof raw !== 'object') return undefined
-  const box = raw as Partial<DeliveryReview>
-  const rounds = Array.isArray(box.rounds) ? box.rounds : []
-  const stop = box.stopped
+  const stop = (raw as Partial<DeliveryReview>).stopped
+  if (!stop || typeof stop !== 'object' || typeof stop.why !== 'string') return undefined
   return {
-    rounds: rounds.flatMap((r) =>
-      r && typeof r.sessionId === 'string' && isVerdict(r.verdict)
-        ? [
-            {
-              sessionId: r.sessionId,
-              verdict: r.verdict,
-              findings: Array.isArray(r.findings)
-                ? r.findings.flatMap((f) =>
-                    f && typeof f.title === 'string'
-                      ? [{ title: f.title, detail: typeof f.detail === 'string' ? f.detail : '' }]
-                      : [],
-                  )
-                : [],
-              at: typeof r.at === 'number' ? r.at : 0,
-            },
-          ]
-        : [],
-    ),
-    stopped:
-      stop && typeof stop === 'object' && typeof stop.why === 'string'
-        ? {
-            reason: asStopReason(stop.reason),
-            why: stop.why,
-            at: typeof stop.at === 'number' ? stop.at : 0,
-            ...(Array.isArray(stop.paths) ? { paths: stop.paths.filter((p): p is string => typeof p === 'string') } : {}),
-          }
-        : undefined,
+    stopped: {
+      reason: asStopReason(stop.reason),
+      why: stop.why,
+      at: typeof stop.at === 'number' ? stop.at : 0,
+      ...(Array.isArray(stop.paths) ? { paths: stop.paths.filter((p): p is string => typeof p === 'string') } : {}),
+    },
   }
 }
-
-const isVerdict = (value: unknown): value is ReviewVerdict =>
-  value === 'pass' || value === 'ask'
 
 // A stop we can't read is still a stop: `session` claims the least about why.
 function asStopReason(value: unknown): ReviewStopReason {

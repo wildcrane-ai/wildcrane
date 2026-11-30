@@ -567,7 +567,7 @@ describe('the plugin component', () => {
       assert.match(String(read.url), /discussions\/dsc_1$/)
       assert.equal(cloud.discussions.length, 1)
 
-      const review_plan = { rule: 'Approve the design before implementation.', previews: ['ui-design'] }
+      const review_plan = { rule: '', previews: ['ui-design'] }
       const goals = [{ title: '目标', outcome: '结果', acceptance: ['验收'], studio: 'wf_builtin_coding', review_plan }]
       const saved = await call('wildcrane_draft_save', { discussionId: 'dsc_1', expectedVersion: 1, goals })
       assert.equal(saved.saved, true)

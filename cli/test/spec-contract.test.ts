@@ -83,6 +83,8 @@ describe('the card format contract', () => {
 
   it('reports the structure that would be lost by the readers', async () => {
     const context = { studio: 'coding', historicalPreviews: ['historical-registered'], previewIds: [] }
+    const confirm = 'questions:\n  - question: Continue?\n    mode: confirm'
+    assert.deepEqual(await validateSpec(file, valid.replace('questions: []', confirm), 1, context), [])
     const cases = [
       [parseFrontmatter(valid).body, 'frontmatter', 'frontmatter', 1],
       [valid.replace('studio: coding\n', ''), 'studio', 'studio', 1],
@@ -93,6 +95,8 @@ describe('the card format contract', () => {
       [valid.replace('questions: []', 'questions:\n  - question: Choose\n    options: [A, B]'), 'questions', 'questions.options', 11],
       [valid.replace('questions: []', 'questions:\n  - question: Choose\n    skipped: true'), 'questions', 'questions.skipped', 11],
       [valid.replace('questions: []', 'questions:\n  - question: Choose\n    mode: multiple\n    options:\n      - A'), 'questions', 'questions.mode', 11],
+      [valid.replace('questions: []', confirm + '\n    options:\n      - A'), 'questions', 'questions.options', 12],
+      [valid.replace('questions: []', confirm + '\n    recommend: []'), 'questions', 'questions.recommend', 12],
       [valid.replace('questions: []', 'questions:\n  - question: Choose\n    options:\n      - A\n    recommend: [2]'), 'questions', 'questions.recommend', 13],
       [valid.replace('- [ ] Implement it.', '+ [] Implement it.'), 'todo-item', 'Todo', 22],
     ] as const
@@ -200,14 +204,24 @@ describe('the card format contract', () => {
     assert.ok((await validateSpec(file, human.replace('## Worth noting after implementation', '## Worth noting after implementation\n\n' + preview))).some((e) => e.rule === 'preview-id'))
   })
 
-  it('allows one optional acceptance subsection inside Scope', async () => {
-    const checklist = '### Done when\n- [ ] Observable result.\n\n'
-    assert.deepEqual(await validateSpec(file, valid.replace('## Todo', checklist + '## Todo')), [])
-    assert.ok((await validateSpec(file, valid.replace('## Todo', checklist + checklist + '## Todo'))).some((e) => e.rule === 'duplicate-section'))
-    for (const heading of ['## Worth noting', '## Todo', '## Decided by the agent']) {
-      assert.ok((await validateSpec(file, valid.replace(heading, heading + '\n' + checklist))).some((e) => e.rule === 'acceptance-section'), heading)
+  it('allows one optional standalone or legacy acceptance list', async () => {
+    const checklist = '## Done when\n- [ ] Observable result.\n\n'
+    const nested = '#' + checklist
+    const noScope = valid.replace('## Scope\nA requirement.\n\n', '')
+    const withAcceptance = (card: string, list: string) => card.replace('## Todo', list + '## Todo')
+    for (const card of [noScope, withAcceptance(noScope, checklist), withAcceptance(valid, nested), withAcceptance(valid, checklist)]) {
+      assert.deepEqual(await validateSpec(file, card), [])
     }
-    assert.ok((await validateSpec(file, valid.replace('## Todo', checklist.replace('###', '##') + '## Todo'))).some((e) => e.rule === 'acceptance-section'))
+    for (const card of [withAcceptance(noScope, checklist + checklist), withAcceptance(valid, nested + nested), withAcceptance(valid, nested + checklist)]) {
+      assert.ok((await validateSpec(file, card)).some((e) => e.rule === 'duplicate-section'))
+    }
+    for (const heading of ['## Worth noting', '## Todo', '## Decided by the agent']) {
+      assert.ok((await validateSpec(file, valid.replace(heading, heading + '\n' + nested))).some((e) => e.rule === 'acceptance-section'), heading)
+    }
+    const human = noScope.replace('<!-- agent -->', checklist + '<!-- agent -->')
+    assert.ok((await validateSpec(file, human)).some((e) => e.rule === 'section-half'))
+    const late = noScope.replace('## Decided by the agent', checklist + '## Decided by the agent')
+    assert.ok((await validateSpec(file, late)).some((e) => e.rule === 'section-order'))
   })
 
   it('checks a Set and draws its Assets as one item per label (#587)', async () => {

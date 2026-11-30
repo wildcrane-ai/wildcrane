@@ -13,10 +13,9 @@ import { createHash } from 'node:crypto'
 import { runnerProject } from '../cloud/tasks'
 import { KANBAN } from '../paths'
 import { allCards, findCard } from '../view/read'
-import { byDispatchOrder, canRefine, planDeliveryGap } from '../view/rules'
+import { byDispatchOrder, canRefine, hasOptions } from '../view/rules'
 import type { Card } from '../view/types'
 import { reviewAllows, reviewAuthorization } from '../shared/review-plan'
-import { activeDelivery } from './deliveries'
 import { taskReviewContext } from './env'
 import { startRun } from './start'
 import { withStore } from './store'
@@ -148,7 +147,8 @@ export function refinementRequest(req: CommandRequest): AgentRequest | { error: 
   if (!card) return { error: `task #${req.id} does not exist` }
   const context = taskReviewContext()
   const canStart = context
-    ? reviewAllows(reviewAuthorization(context.review, context.assigned), 'refine') && !card.questions.some(q => q.options?.length)
+    ? reviewAllows(reviewAuthorization(context.review, context.assigned), 'refine') &&
+      !card.questions.some(q => q.mode === 'confirm' || hasOptions(q))
     : refinementStep(card) === 'clarify'
   if (!canStart) {
     // Only the user's answers are in the way (#1366).
@@ -171,23 +171,6 @@ export async function startRefinement(
 ): Promise<{ run: RunRecord; spawned: boolean } | { error: string }> {
   const next = refinementRequest(req)
   return 'error' in next ? next : await startRun(next)
-}
-
-/** What follows one planning pass (#1203). Planning is one session, so a coding card is done
- *  here either way. A card whose studio lands nothing (#1057) is the one exception: until its
- *  last stage's deliverable is made, the user's answer goes back to planning. */
-export function refinementAfter(
-  action: AgentAction,
-  cardId: number,
-  flowId?: string,
-): AgentRequest | null {
-  const card = currentCard(cardId)
-  if (!card || card.isGroup || card.openBlockers.length > 0) return null
-  if (action === 'resolve' && activeDelivery(cardId)) return null
-  if (card.questions.length > 0 || action === 'clarify' || card.deliversIn !== 'plan') return null
-  if (planDeliveryGap(card) === null) return null
-  // A stage before the last waits on the user's Approve (#1790).
-  return { action: 'clarify', id: card.id, title: card.title, refineRound: 1, ...(flowId ? { flowId } : {}) }
 }
 
 // Actions that follow only the cards they CREATED. Each of them just exercised its own
@@ -237,8 +220,7 @@ function refinesAfter(
 // The loop this run belonged to has ended with its card still worth refining. Nothing else
 // picks the card up, so the run itself is where the user is told — an ending nobody reports
 // reads exactly like one that settled.
-function stalledLine(cardId: number | null, next: AgentRequest | null): string | null {
-  if (next !== null) return null
+function stalledLine(cardId: number | null): string | null {
   const card = cardId === null ? null : currentCard(cardId)
   if (!card || card.isGroup || refinementStep(card) === 'done') return null
   return `#${card.id} still needs planning. Refine it again or finish the plan and set --status planned.`
@@ -262,15 +244,12 @@ export function refinementRunsAfter(
   before: BoardMarks,
 ): RefinementFollowUp {
   const allowed = refinementScope(run)
-  const next = run.cardId !== null && allowed(run.cardId) && ['clarify', 'resolve', 'edit', 'approve'].includes(run.action)
-    ? refinementAfter(run.action, run.cardId, run.flowId)
-    : null
   const starts = !allowed(undefined) ? [] : refinesAfter(run.action, changed, before).filter(
     req => req.id !== run.cardId || run.refineRound === undefined,
   )
-  const stalled = (run.refineRound !== undefined && stalledLine(run.cardId, next)) || undefined
+  const stalled = (run.refineRound !== undefined && stalledLine(run.cardId)) || undefined
   return {
-    runs: next ? [...starts, next] : starts,
+    runs: starts,
     stalled,
     ...(stalled ? { stalledWhy: [{ kind: 'refineStalled', args: { card: String(run.cardId) } }] } : {}),
   }

@@ -8,23 +8,17 @@ import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
 
-import { findSpecAgent } from '../lib/agents'
-import { locate } from '../lib/cards'
 import { say } from '../lib/io'
-import { ASSETS, die } from '../lib/paths'
+import { die } from '../lib/paths'
 import { NEEDS_CLOUD, boardProject, cloudFlows, isStudioFiles, isStudioVersion, loadWorkspaceStudio, readStudioMetadata, studioVerification, studiosReachable, studioSkillBlock, type StudioFiles } from '../lib/agent/cloud-studios'
 import {
-  studioPurpose,
-  studioWhen,
   studioById,
   studioFileProblems,
-  studioProblems,
   studios,
 } from '../lib/agent/studios'
 import type { MoveResult } from '../lib/types'
 import { readStudioFolder } from '../lib/agent/studio-folder'
-import { checkStudioFiles, cloneFiles, isAboutFile, PUBLICATION_FILE, VERSION_FILE, versionText, STUDIO_FILE, studioFilesProblems, studioSkills, hashInput, diagramFrom, formatStudioProblem, studioSource, STUDIO_CATALOG_FILE } from '../lib/shared/studio-files'
-import { parseStudioFile } from '../lib/agent/studio-def'
+import { checkStudioFiles, cloneFiles, isAboutFile, PUBLICATION_FILE, VERSION_FILE, versionText, STUDIO_FILE, studioFilesProblems, studioSkills, hashInput, formatStudioProblem, studioSource, STUDIO_CATALOG_FILE } from '../lib/shared/studio-files'
 import { studioName } from '../lib/shared/board-files'
 import { call, workspaceTask, type CloudCall } from '../lib/cloud/tasks'
 import { cloudError, hasText, requireResponse, temporaryCloudFailure } from '../lib/cloud/response'

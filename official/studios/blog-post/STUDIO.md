@@ -4,8 +4,8 @@ names:
   zh: 博客文章
 description: Research, draft and revise blog posts with the images and destination copies the request needs.
 summaries:
-  zh: 先确认大纲，再写成带配图的文章。
-  en: Approve the outline, then get the full article.
+  zh: 研究选题，撰写和修改带配图的博客文章。
+  en: Research, write, and revise illustrated blog posts.
 needsArtifact: true
 icon: blog
 previews:
@@ -15,8 +15,8 @@ previews:
       en: Brief & outline
       zh: 简报与大纲
     description:
-      en: Confirm the topic, angle, and structure before writing.
-      zh: 动笔前确认选题、切入点和文章大纲。
+      en: Review the topic, angle, and structure before writing.
+      zh: 动笔前审阅选题、切入点和文章大纲。
   article-images:
     icon: post-image
     title:
@@ -37,9 +37,13 @@ previews:
 
 ## Planning
 
-Choose the Previews the request needs. For a new post, recommend reviewing the brief and
-outline (`article-outline`) before making images (`article-images`) and the article
-(`article`). Follow the task's saved review plan.
+- **Select Previews** with `akb task review <task> --previews <ids>` and prepare independent
+  outputs directly. For a new post, recommend `article-outline` before images and drafting.
+- **Confirm prerequisites** when `article-images` or `article` depends on a confirmed outline.
+  Save `article-outline` and its assets, then ask for confirmation with `--mode confirm`
+  (see `akb guide update-questions`). After confirmation, use the current confirmed outline for
+  dependent work, including paid image generation. Save and reconfirm outline changes first.
+- **Start execution** through the existing task entry point.
 
 ## Work
 

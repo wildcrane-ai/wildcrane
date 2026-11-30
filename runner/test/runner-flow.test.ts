@@ -359,7 +359,7 @@ describe('flow jobs (#2020)', () => {
 
   it('keeps a planning job from starting work on a newly assigned review plan', async () => {
     const taskReview = makeReview(null)
-    cloud.rejections = { tasks: [{ id: 'task_9', number: 9, title: 'Mobile app', request: '', reason: 'never', cancelled_at: '2026-10-20T09:00:00.000Z' }], triage: [] }
+    cloud.rejections = { tasks: [{ id: 'task_9', number: 9, title: 'Mobile app', request: '', reason: 'never', cancelled_at: '2026-10-20T09:00:00.000Z' }] }
     cloud.task.review = makeReview(stagePlan, [available])
     const job = await flowJob('reassigned', { verb: 'create', review_stages: [] }, { taskReview })
     assert.equal(job.outcome, 'failed')
@@ -561,17 +561,21 @@ describe('flow jobs (#2020)', () => {
     const broken = '.assets/2/broken.md'
     const noVersion = '.assets/2/latest.md'
     const unrecorded = '.assets/2/unrecorded.png'
-    const body = `<Asset src="${page}" />\n<Asset src="${broken}" />\n<Asset src="${noVersion}" />`
+    const missing = 'missing.txt'
+    const source = '../../../web/src/StudioConfig.tsx#L45'
+    const body = `<Asset src="${page}" />\n<Asset src="${broken}" />\n<Asset src="${noVersion}" />\n<Asset src="${missing}" />\n\n[Source](${source})`
     const assets = {
       [page]: { artifact: 'art_page', version: 1, dependencies: [image, unrecorded] },
       [image]: { artifact: 'art_image', version: 1 },
       [broken]: { artifact: 'art_broken', version: 1 },
       [noVersion]: { artifact: 'art_latest' },
+      [missing]: { artifact: 'art_missing', error: 'Missing attachment' },
+      [source]: { artifact: 'art_source', error: 'outside the board' },
     }
     const taskReview = makeReview([{ id: 'content', after: [], previews: ['api-docs'] }], [{
       id: 'content', status: 'approved', revision: 3, snapshot: { evidence: { content: { 'api-docs': { body } }, assets } },
     }])
-    cloud.task.artifacts.set('art_page', [Buffer.from('<img src="art_image"><img src="unrecorded.png">')])
+    cloud.task.artifacts.set('art_page', [Buffer.from('<img src="image.svg"><img src="unrecorded.png">')])
     cloud.task.artifacts.set('art_image', [Buffer.from('<svg/>')])
     cloud.task.artifacts.set('art_latest', [Buffer.from('Available latest material')])
     cloud.types.set('art_page', 'html')
@@ -585,6 +589,8 @@ describe('flow jobs (#2020)', () => {
     assert.match(saved, /broken.md.*unavailable.*类型读取失败/)
     assert.match(saved, /latest.md.*local file:.*Missing approved asset version/)
     assert.match(saved, /unrecorded.png.*unavailable.*Missing asset record/)
+    assert.match(saved, /missing.txt.*unavailable.*Missing attachment/)
+    assert.doesNotMatch(saved, /outside the board/)
     const local = path.join(projectStateDir(board()), 'assets/2')
     assert.equal(fs.readFileSync(path.join(local, 'page.html'), 'utf8'), '<img src="image.svg"><img src="unrecorded.png">')
     assert.equal(fs.readFileSync(path.join(local, 'image.svg'), 'utf8'), '<svg/>')
@@ -789,22 +795,11 @@ describe('flow jobs (#2020)', () => {
   })
 
   it('builds a card made unplanned straight after writing it (#2139)', async () => {
-    cloud.rejections = { tasks: [{ id: 'task_9', number: 9, title: 'Mobile app', request: '', reason: 'never', cancelled_at: '2026-10-20T09:00:00.000Z' }], triage: [] }
+    cloud.rejections = { tasks: [{ id: 'task_9', number: 9, title: 'Mobile app', request: '', reason: 'never', cancelled_at: '2026-10-20T09:00:00.000Z' }] }
     const job = await flowJob('j1', { verb: 'create', skip_plan: true })
     assert.equal(job.outcome, 'done', job.reason)
     assert.deepEqual(cardCalls(), [`card implement 2 --follow --events --json --board ${board()}`])
     assert.deepEqual(cloud.reviewed, [], 'an unplanned build ran the rejection review')
-  })
-
-  it('sends each item the job added up with the board, from its task, on its studio (#2107)', async () => {
-    process.env.FAKE_AKB = JSON.stringify({ refine: { propose: 'Own idea', studio: 'wf-own1' } })
-    assert.equal((await flowJob('j1', { verb: 'create' })).outcome, 'done')
-    assert.match(cloud.file('triage/proposed.md')!, /\nstudio: wf-own1\n[\s\S]*source_task: task_1\n/)
-    cloud.put({ 'triage/proposed.md': null })
-    process.env.FAKE_AKB = JSON.stringify({ refine: { propose: 'Plain idea', studio: '' } })
-    assert.equal((await flowJob('j2', { verb: 'create' })).outcome, 'done')
-    assert.match(cloud.file('triage/proposed.md')!, /title: Plain idea\n[\s\S]*source_task: task_1\nstudio: coding\n---/)
-    assert.ok(!cloud.log.some((l) => l.includes('/v1/triage')), 'triage went to Cloud on its own')
   })
 
   it('reports what the runs this job started spent, not the card\'s earlier ones', async () => {

@@ -41,7 +41,6 @@ export function serializeFrontmatter(m: Partial<Meta>): string {
   out.push(`modules: [${(m.modules || []).join(', ')}]`)
   // The studio this card runs on (#715) — its stable id.
   if (m.studio) out.push(`studio: ${yamlScalar(m.studio)}`)
-  if (m.triage) out.push(`triage: ${yamlScalar(m.triage)}`)
   // One per line, never `[a, b]`: an address may hold a comma.
   if (m.source?.length) {
     out.push('source:')
@@ -64,13 +63,13 @@ export function serializeFrontmatter(m: Partial<Meta>): string {
     out.push('questions:')
     for (const raw of m.questions) {
       const q = normalizeQuestion(raw)
-      if (!hasOptions(q) && !q.agent) {
+      if (!q.mode && !q.agent) {
         out.push(`  - ${yamlScalar(q.text)}`)
         continue
       }
       out.push(`  - question: ${yamlScalar(q.text)}`)
+      if (q.mode) out.push(`    mode: ${q.mode}`)
       if (hasOptions(q)) {
-        out.push(`    mode: ${q.mode}`)
         out.push('    options:')
         for (const o of q.options) out.push(`      - ${yamlScalar(o)}`)
         out.push(`    recommend: [${q.recommend.join(', ')}]`)
@@ -155,7 +154,6 @@ export function parseFrontmatter(text: string): { meta: Meta | null; body: strin
   delete meta.roi
   // The studio this card runs on; missing, empty or damaged reads as none.
   meta.studio = typeof meta.studio === 'string' && meta.studio.trim() ? meta.studio.trim() : ''
-  meta.triage = typeof meta.triage === 'string' ? meta.triage.trim() : ''
   meta.source = (Array.isArray(meta.source) ? meta.source : typeof meta.source === 'string' ? [meta.source] : [])
     .map((ref) => String(ref).trim())
     .filter(Boolean)

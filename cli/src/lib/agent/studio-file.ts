@@ -1,5 +1,5 @@
 import { cloudFlows } from './cloud-studios'
-import { scalar, type StudioDef } from './studio-def'
+import type { StudioDef } from './studio-def'
 export { STUDIO_ID, parseStudioFile, type StudioDef, type StudioPreview } from './studio-def'
 
 export function studioFileText(def: StudioDef): string {

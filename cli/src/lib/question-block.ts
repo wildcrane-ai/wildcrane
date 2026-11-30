@@ -2,9 +2,11 @@
 // reads a card with the same parser (#2064).
 
 import { unquote } from './yaml.ts'
-import type { Question } from './types.ts'
+import type { Question, QuestionMode } from './types.ts'
 
-export const MODES = ['single', 'multi']
+export function isQuestionMode(mode: unknown): mode is QuestionMode {
+  return mode === 'single' || mode === 'multi' || mode === 'confirm'
+}
 
 // An old card may still lead a question with the `[user] ` tag; the next write drops it.
 const withoutTag = (text: string): string => text.replace(/^\[user\]\s+/, '')
@@ -19,11 +21,12 @@ export function normalizeQuestion(raw: unknown): Question {
     const extra = {
       ...(typeof source.agent === 'string' && source.agent.trim() ? { agent: source.agent.trim() } : {}),
     }
+    if (source.mode === 'confirm') return { text, mode: 'confirm', ...extra }
     const options = (Array.isArray(source.options) ? source.options : [])
       .map((o) => String(o).trim())
       .filter(Boolean)
     if (options.length === 0) return { text, ...extra }
-    const mode = (MODES.includes(String(source.mode)) ? String(source.mode) : 'single') as 'single' | 'multi'
+    const mode = source.mode === 'multi' ? 'multi' : 'single'
     const recommend = (Array.isArray(source.recommend) ? source.recommend : [])
       .map(Number)
       .filter((n) => Number.isInteger(n) && n >= 1 && n <= options.length)
@@ -87,7 +90,7 @@ export function parseQuestionsBlock(
         q.recommend = entries.map(Number).filter(Number.isInteger)
       } else if (key === 'mode') {
         q.mode = unquote(val)
-        if (!MODES.includes(String(q.mode))) problem(i, key, 'Invalid question mode; use single or multi')
+        if (!isQuestionMode(q.mode)) problem(i, key, 'Invalid question mode; use single, multi, or confirm')
       } else if (key === 'agent') {
         q.agent = unquote(val)
         if (!(q.agent as string).trim()) problem(i, key, 'Empty question agent is ignored')
@@ -99,12 +102,19 @@ export function parseQuestionsBlock(
       }
     }
     const normalized = normalizeQuestion(q)
-    if (q.recommend.length !== (normalized.recommend?.length ?? 0)) {
-      problem(fields.get('recommend')!, 'recommend', 'Question recommendation is outside the options or single mode allows only one')
-    }
-    if (fields.has('options') && !q.options.length) problem(fields.get('options')!, 'options', 'Question options need an indented list of non-empty choices')
-    if (fields.has('mode') && !normalized.options?.length && MODES.includes(String(q.mode))) {
-      problem(fields.get('mode')!, 'mode', 'Question mode is ignored without options')
+    if (normalized.mode === 'confirm') {
+      for (const key of ['options', 'recommend']) {
+        const row = fields.get(key)
+        if (row !== undefined) problem(row, key, `Confirm questions do not accept ${key}`)
+      }
+    } else {
+      if (q.recommend.length !== (normalized.recommend?.length ?? 0)) {
+        problem(fields.get('recommend')!, 'recommend', 'Question recommendation is outside the options or single mode allows only one')
+      }
+      if (fields.has('options') && !q.options.length) problem(fields.get('options')!, 'options', 'Question options need an indented list of non-empty choices')
+      if (isQuestionMode(q.mode) && !normalized.options?.length) {
+        problem(fields.get('mode')!, 'mode', 'Question mode is ignored without options')
+      }
     }
     if (!skipped) out.push(normalized)
   }

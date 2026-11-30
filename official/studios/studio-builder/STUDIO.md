@@ -50,7 +50,7 @@ finished results a person reviews for details and quality). A task uses the Stud
 ## Planning
 
 - **Card**: name the target studio or say it is new, the requested outcome, and a draft folder under this card’s assets. Give a new studio a sample request for its trial.
-- **Research**: for a new Studio, recommend Market research when public evidence can inform an open choice about the audience, workflow, or outputs. If the Studio Preview depends on the findings, ask for approval before preparing it.
+- **Research**: recommend Market research when public evidence can inform a new Studio’s audience, workflow, or outputs. If the Studio draft depends on confirmed findings, use `--previews studio,market-research` and confirm the findings first.
 
 ## Work
 
@@ -66,8 +66,8 @@ finished results a person reviews for details and quality). A task uses the Stud
   ├─ Multi-deliverable / parallelizable ─▶ Group Task: Pilot ─(blocked_by)─▶ Subtasks in parallel
   └─ Single coupled deliverable         ─▶ One card
   ```
-  Use `--previews` to list each Preview ID once. Include `--review` only when the workflow requires approval before producing a later Preview, even if both drafts use the same ID. State the condition in one sentence. Ask one question at each approval point and wait for approval before continuing dependent work.
-- **Example** When the workflow requires an approved core idea before final copy, select `copy` once and set `--review` to “Ask for approval of the core idea before writing the final copy.” For a workflow that produces only final copy, use `--previews copy` and omit `--review`.
+  Select each Preview once with `--previews`. For dependent drafts, document when to use `--mode confirm` (see `akb guide update-questions`).
+- **Example**: use `--previews copy`. If final copy needs a confirmed idea, save the idea in `copy` and confirm it first. Otherwise, draft the final copy directly.
 - **Existing Studio definition**: start with `akb studio pull <id> <empty-folder>`, keep an unchanged baseline, and edit a copy in the draft folder, preserving supporting files unless the requested change affects them.
 - **Stale base**: pull a fresh version into an empty folder, merge both sets of changes, and update the draft and review together; ask only about semantic conflicts you cannot resolve.
 - **Icons**: follow references/icons.md for the Studio and optional Preview icons.
@@ -100,7 +100,9 @@ Describe required choices, optional defaults, and any local credential checks.
 
 ## Planning
 
-Omit for simple Studios. Split independent deliverables into a Group Task (pilot first, `blocked_by` to parallel subtasks). For a single deliverable, use one task and describe any approvals needed before a later Preview.
+Omit for simple Studios. Split independent deliverables into a Group Task (pilot first,
+`blocked_by` to parallel subtasks). Keep a coupled deliverable in one task. Select outputs
+with `--previews` and name any prerequisite Preview that needs confirmation.
 
 ## Work
 
@@ -128,8 +130,7 @@ Try only new studios.
 
 - **Sample**: use the card's sample request, or write a typical one and mark it as made up.
 - **Run**: after validation, follow the draft's work instructions and prepare only outputs needed by the sample request; save each result under `trial/<preview-id>.md` in the task's Asset folder, with its assets beside it.
-- **Approvals** Pause the trial when a later Preview requires approval of the current draft.
-- **Isolation**: create no cards and write no memory; use and note recommended answers instead of asking questions.
+- **Isolation**: create no cards and write no memory. Simulate questions and record their recommended answers before continuing.
 - **Rerun**: after changes, rerun only affected outputs.
 
 ### Feedback

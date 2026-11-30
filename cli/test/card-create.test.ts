@@ -63,15 +63,16 @@ describe('card creation', () => {
       [
         '## Worth noting',
         '<!-- agent -->',
-        '## Scope',
         '## Todo',
         '## Decided by the agent',
         '### Overruled by the user',
       ],
     )
+    assert.deepEqual(written.match(/^- \[ \].*$/gm), ['- [ ] <short action>'])
+    assert.deepEqual(await validateSpec(path.join(root, made.file), written), [])
   })
 
-  it('scaffolds drafts and moves acceptance into Scope without making build steps', async () => {
+  it('scaffolds drafts with standalone acceptance when supplied', async () => {
     const checklist = '- [ ] First result.\n* [X] Second result.\n- Third result.'
     for (const [i, draft] of ['A $& draft.\n\n```md\n## Done when\n<!-- agent -->\n```\n\nText <!-- hidden\n## Scope\n-->\n', `A draft.\n\n## Done when\n${checklist}`].entries()) {
       const bodyFile = path.join(root, `draft-${i}.md`)
@@ -81,30 +82,37 @@ describe('card creation', () => {
       const written = fs.readFileSync(file, 'utf8')
       assert.deepEqual(await validateSpec(file, written), [])
       assert.ok(written.includes(draft.split('\n')[0]!))
-      assert.match(written, /## Todo\n- \[ \] every task must have todos/)
+      assert.match(written, /## Todo\n- \[ \] <short action>/)
       if (i) {
-        assert.ok(written.includes(`### Done when\n${checklist}`))
-        assert.ok(written.indexOf('## Scope') < written.indexOf('### Done when'))
-        assert.ok(written.indexOf('### Done when') < written.indexOf('## Todo'))
-        assert.doesNotMatch(written.split('## Todo')[1]!, /First result/)
-      } else assert.doesNotMatch(written, /^### Done when$/m)
+        assert.ok(written.includes(`<!-- agent -->\n\n## Done when\n${checklist}\n\n## Todo`))
+        assert.doesNotMatch(written, /^## Scope$/m)
+      } else assert.match(written, /<!-- agent -->\n\n## Todo/)
     }
   })
 
   it('preserves full bodies and relocates only real acceptance headings', async () => {
     const scaffold = await create(['--title', 'Scaffold'])
     const base = fs.readFileSync(path.join(root, String(scaffold.file)), 'utf8').split('---')[2]!.trim() + '\n'
-    const checklist = '### Done when\n- [ ] A result.\n* [x] Another result.\n\n'
+    const checklist = '## Done when\n- [ ] A result.\n* [x] Another result.\n\n'
     const proper = base.replace('## Todo', checklist + '## Todo')
+    const legacy = base.replace('## Todo', '## Scope\nA requirement.\n\n#' + checklist + '## Todo')
     const quoted = '````md\n```\n## Done when\n<!-- agent -->\n```\n````\n\nText <!-- hidden\n## Done when\n<!-- agent -->\n-->\n\n'
-    for (const [i, body] of [base, proper, base.replace('## Todo', checklist.replace('###', '##') + '## Todo'), base.replace('<!-- agent -->', quoted + '<!-- agent -->')].entries()) {
+    const preview = '<Preview id="ui-design">\n\n## Layout\nA preview.\n\n</Preview>\n\n'
+    const cases = [
+      [base, base],
+      [proper, proper],
+      [legacy, legacy],
+      [base.replace('## Decided by the agent', checklist + '## Decided by the agent'), proper],
+      [base.replace('<!-- agent -->', checklist + preview + quoted + '<!-- agent -->'), proper.replace('<!-- agent -->', preview + quoted + '<!-- agent -->')],
+    ]
+    for (const [i, [body, expected]] of cases.entries()) {
       const bodyFile = path.join(root, `full-${i}.md`)
       fs.writeFileSync(bodyFile, body)
       const made = await create(['--title', `Full ${i}`, '--body-file', bodyFile])
       const file = path.join(root, String(made.file))
       const written = fs.readFileSync(file, 'utf8')
       assert.deepEqual(await validateSpec(file, written), [])
-      assert.ok(written.endsWith(i === 2 ? proper : body))
+      assert.equal(written.split('---')[2]!.trim() + '\n', expected)
     }
   })
 
@@ -122,16 +130,6 @@ describe('card creation', () => {
     const made = await create(['--title', 'A card'])
     await refuses(root, ['update', String(made.id), '--cadence', '1d'], /--cadence is no longer supported/)
     await refuses(root, ['record-run', String(made.id)], /unknown command/)
-  })
-
-  it('runs a card made of a triage item on the studio the item named (#2139)', async () => {
-    fs.mkdirSync(path.join(kanban, 'triage'), { recursive: true })
-    fs.writeFileSync(
-      path.join(kanban, 'triage', 'shorter.md'),
-      '---\nsource_id: item-1\ntitle: Shorter\nstudio: hyperframes-video\ncollected_at: 2026-10-27 10:00\nimported_at: 2026-10-27 10:00\n---\n\nCut it.\n',
-    )
-    const made = await create(['--title', 'Shorter', '--triage', 'item-1'])
-    assert.match(fs.readFileSync(path.join(root, String(made.file)), 'utf8'), /^studio: hyperframes-video$/m)
   })
 
   it('requires a complete card instead of reserving an id', async () => {

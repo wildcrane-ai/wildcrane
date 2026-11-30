@@ -8,7 +8,6 @@ export const MOVED: Record<string, string> = {
   revise: 'task revise',
   resolve: 'task resolve',
   implement: 'task implement',
-  approve: 'task approve',
   previews: 'studio previews',
   'review-memory': 'memory review',
   'describe-project': 'memory describe-project',
@@ -27,8 +26,9 @@ export function movedTo(word: string, program: string): string {
   if (/ raw$/.test(program)) {
     return word === 'archive' ? `Use \`${program.slice(0, -4)} task archive <task>\` to archive a task.` : ''
   }
+  if (word === 'approve') return 'Preview approval has been retired. Open the task to continue.'
   if (word === 'cloud') {
-    return `\`${program} cloud\` is gone: use \`${program} account\`, \`${program} image\`, \`${program} tts\`, \`${program} music\` or \`${program} template\`.`
+    return `\`${program} cloud\` is gone: use \`${program} account\`, \`${program} tool\` or \`${program} template\`.`
   }
   const now = MOVED[word]
   return now ? `\`${program} ${word}\` is now \`${program} ${now}\`.` : ''

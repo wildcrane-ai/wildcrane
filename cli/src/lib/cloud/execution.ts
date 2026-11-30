@@ -1,12 +1,12 @@
 import { cloudEndpoints } from './config'
 import { accessToken } from './session'
 
-export type TaskSessionKind = 'refine' | 'implement' | 'land' | 'card_chat'
+export type TaskSessionKind = 'refine' | 'implement' | 'card_chat'
 export type FlowSessionKind = Exclude<TaskSessionKind, 'card_chat'>
 export interface CloudExecution { job: string; machine: string; card?: number; sessionKind?: FlowSessionKind }
 
 export function flowSessionKind(value: unknown): FlowSessionKind | undefined {
-  if (value === 'refine' || value === 'implement' || value === 'land') return value
+  if (value === 'refine' || value === 'implement') return value
 }
 export const WRONG_TASK = 'This execution belongs to a different task. Start the other task through Cloud.'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

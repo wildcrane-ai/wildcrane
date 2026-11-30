@@ -1,9 +1,8 @@
 import fs from 'node:fs'
 
-import { rel, writeRootIgnoreIfMissing, KANBAN, TODO, README, CONFIG, KANBAN_GITIGNORE, MODULES_MD, ARCHIVE, ROOT_GITIGNORE } from '../lib/paths'
+import { rel, writeRootIgnoreIfMissing, KANBAN, TODO, README, CONFIG, KANBAN_GITIGNORE, MODULES_MD, ROOT_GITIGNORE } from '../lib/paths'
 import { CONFIG_TEMPLATE } from '../lib/config-template'
 import { say } from '../lib/io'
-import { walkMd } from '../lib/cards'
 import { scaffoldProjectMemory, type Scaffolded } from '../lib/memory'
 import { TASKS_HEADING } from '../lib/readme'
 import type { MoveResult } from '../lib/types'

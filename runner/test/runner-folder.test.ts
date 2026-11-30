@@ -1,7 +1,8 @@
+import { once } from 'node:events'
+import { serveSettingsLink } from '../src/settings-link'
 import { stampLeavingIn } from '../../cli/src/lib/leaving'
 import { encodeStudioZip, sha256Bytes, studioFilesSha256 } from '../../cli/src/lib/shared/studio-package'
 import { zipSync, strToU8 } from 'fflate'
-import { documentPreviewKey, PDF } from '../../artifact-sdk/src/internal/document'
 import { numberOfCard } from '../../cli/src/lib/shared/board-files'
 import { newCardWriteProblems } from '../../cli/src/lib/shared/card-structure'
 import { taskPreviewProblems } from '../../cli/src/lib/shared/task-preview-validation'
@@ -22,7 +23,7 @@ import { NO_FOLDER, keptBoard, openTaskFolder, pull, pullChanges, push, pushBoar
 import { watchBoards } from '../src/board-watch'
 import { hold, unsent } from '../src/cache'
 import { until } from './fake-cloud'
-import { cloud, runner, planned, MACHINE, cached, fakeAkb, fakeRuntime, mockOffice, start, taskFolderFixture } from './runner-harness'
+import { cloud, runner, planned, MACHINE, cached, fakeAkb, fakeRuntime, start, taskFolderFixture } from './runner-harness'
 
 describe('a task’s folder (#2037)', () => {
   const { board, read, downloads, commits, CARD, BODY, runTask, prepareBoard } = taskFolderFixture()
@@ -192,98 +193,30 @@ describe('a task’s folder (#2037)', () => {
       [[note, remote, localEdit, cloudEdit, 'both-modified']])
   })
 
-  it('pairs Office previews with the uploaded source version and preserves failed originals (#907)', { skip: process.platform === 'win32' }, async (t) => {
-    await mockOffice(t)
-    const source = (text: string) => Buffer.from(zipSync({
-      'word/document.xml': strToU8(text),
-      '_rels/.rels': strToU8('<Relationships/>'),
-    }))
-    const file = 'report.docx'
-    const writeDoc = (bytes: Buffer) => `require('fs').writeFileSync('todo/${file}', Buffer.from('${bytes.toString('base64')}', 'base64'));`
-    const index = () => JSON.parse(cloud.file('assets/task_1.json')!) as api.Assets
-    const tag = JSON.stringify(`\n<Asset src="${file}" />\n`)
-    const first = await runTask('office-1', writeDoc(source('one')) + `require('fs').appendFileSync('${CARD}', ${tag})`)
-    assert.equal(first.outcome, 'done', first.reason)
-    const original = index()[file]!
-    const firstKey = documentPreviewKey(original.artifact, 1)
-    const firstPdf = index()[firstKey]!
-    assert.deepEqual(original.dependencies, [firstKey])
-    assert.equal(cloud.task.artifacts.get(firstPdf.artifact)![0]!.subarray(0, 5).toString(), '%PDF-')
-
-    const second = await runTask('office-2', writeDoc(source('two')))
-    assert.equal(second.outcome, 'done', second.reason)
-    const secondKey = documentPreviewKey(original.artifact, 2)
-    assert.deepEqual(index()[file], { artifact: original.artifact, version: 2, dependencies: [secondKey] })
-    assert.equal(index()[firstKey], undefined)
-    assert.notEqual(index()[secondKey]!.artifact, firstPdf.artifact)
-
-    const broken = Buffer.from('invalid Office file')
-    const failed = await runTask('office-3', writeDoc(broken))
-    assert.equal(failed.outcome, 'done', failed.reason)
-    assert.deepEqual(index()[file], { artifact: original.artifact, version: 3 })
-    assert.equal(index()[secondKey], undefined)
-    assert.deepEqual(cloud.task.artifacts.get(original.artifact)![2], broken)
-  })
-
-  it('publishes Office originals while PDF uploads return 503 and fills in previews on later syncs (#943)', { skip: process.platform === 'win32' }, async (t) => {
-    await mockOffice(t)
+  it('publishes Office originals with a pending PDF variant on each source version', async () => {
     await prepareBoard()
     const ws = keptBoard(cached())!
-    const files = { 'report.docx': 'word/document.xml', 'slides.pptx': 'ppt/presentation.xml' }
-    const source = (part: string, version: number) => Buffer.from(zipSync({
-      [part]: strToU8(`version ${version}`),
-      '_rels/.rels': strToU8('<Relationships/>'),
-    }, { mtime: new Date(2020, 0, 1) }))
-    const writeSources = (version: number) => {
-      for (const [name, part] of Object.entries(files)) fs.writeFileSync(path.join(board(), 'todo', name), source(part, version))
-    }
-    const body = BODY + Object.keys(files).map(name => `\n<Asset src="${name}" />\n`).join('')
+    const file = 'report.docx'
+    const body = BODY + `
+<Asset src="${file}" />
+`
     fs.writeFileSync(path.join(board(), CARD), body)
-    writeSources(1)
-    cloud.unavailableUploadTypes.add(PDF)
-    assert.deepEqual(await pushBoard(ws, MACHINE), { ok: true, changed: true })
-    assert.equal(cloud.file(CARD), body)
-
-    const index = () => JSON.parse(cloud.file('assets/task_1.json')!) as api.Assets
-    const ids = Object.fromEntries(Object.keys(files).map(name => [name, index()[name]!.artifact]))
-    const expectPins = (version: number, hasPreview: boolean) => {
-      const refs = index()
-      for (const [name, part] of Object.entries(files)) {
-        const artifact = ids[name]!
-        const key = documentPreviewKey(artifact, version)
-        assert.deepEqual(refs[name], hasPreview ? { artifact, version, dependencies: [key] } : { artifact, version })
-        assert.deepEqual(cloud.task.artifacts.get(artifact), Array.from({ length: version }, (_, i) => source(part, i + 1)))
-        assert.equal(cloud.log.filter(line => line === `PUT /v1/uploads/upl_${artifact}`).length, version)
-        if (hasPreview) {
-          const pdf = refs[key]!
-          assert.equal(pdf.version, 1)
-          assert.match(cloud.task.artifacts.get(pdf.artifact)![0]!.toString(), /^%PDF-/)
-        } else {
-          assert.equal(refs[key], undefined)
-        }
-        if (version > 1) assert.equal(refs[documentPreviewKey(artifact, version - 1)], undefined)
-      }
+    const versions = [Buffer.from(zipSync({ 'word/document.xml': strToU8('Report') })), Buffer.from('invalid Office file')]
+    let id: string | undefined
+    for (const [at, source] of versions.entries()) {
+      fs.writeFileSync(path.join(board(), 'todo', file), source)
+      assert.deepEqual(await pushBoard(ws, MACHINE), { ok: true, changed: true })
+      const refs = JSON.parse(cloud.file('assets/task_1.json')!) as api.Assets
+      id ??= refs[file]!.artifact
+      assert.deepEqual(refs[file], { artifact: id, version: at + 1 })
+      assert.ok(!Object.keys(refs).some(name => name.includes('document-preview')))
+      const asset = cloud.assetVersions.get(`${id}/${at + 1}`)
+      assert.equal(asset?.layout, 'file')
+      assert.equal(asset.entry.default_variant, 'preview')
+      assert.deepEqual(asset.entry.variants.preview, { derivation: { profile: 'office.pdf.v1' }, content_type: 'application/pdf' })
     }
-    expectPins(1, false)
-    assert.ok(unsent(cached()))
-    const puts = () => cloud.log.filter(line => line.startsWith('PUT /v1/uploads/')).length
-    const beforeRetry = puts()
-    assert.deepEqual(await pushBoard(ws, MACHINE, []), { ok: true, changed: false })
-    assert.equal(puts() - beforeRetry, Object.keys(files).length)
-    expectPins(1, false)
-    assert.ok(unsent(cached()))
-    cloud.unavailableUploadTypes.clear()
-    assert.deepEqual(await pushBoard(ws, MACHINE, []), { ok: true, changed: true })
-    expectPins(1, true)
-    assert.equal(unsent(cached()), false)
-
-    writeSources(2)
-    cloud.unavailableUploadTypes.add(PDF)
-    assert.deepEqual(await pushBoard(ws, MACHINE, Object.keys(files).map(name => `todo/${name}`)), { ok: true, changed: true })
-    expectPins(2, false)
-    cloud.unavailableUploadTypes.clear()
-    assert.deepEqual(await pushBoard(ws, MACHINE, []), { ok: true, changed: true })
-    expectPins(2, true)
+    assert.deepEqual(cloud.task.artifacts.get(id!), versions)
+    assert.equal(cloud.log.filter(line => line === `PUT /v1/uploads/upl_${id}`).length, versions.length)
     assert.equal(unsent(cached()), false)
   })
 
@@ -307,43 +240,23 @@ describe('a task’s folder (#2037)', () => {
     })
   }
 
-  for (const asset of ['unchanged', 'unreferenced', 'referenced']) {
-    it(`reply approval synchronizes ${asset} assets before deciding (#684)`, async () => {
-      await prepareBoard()
-      const pending = asset === 'referenced'
-      cloud.serviceUnavailableUploads = asset !== 'unchanged'
-      const script = `
-        const fs = require('fs');
-        if (!process.env.AI4KANBAN_REVIEW_SYNC) throw new Error('Preview sync is unavailable.');
-        fs.appendFileSync('todo/1-task-1.md', 'Edited before approval.');
-        ${pending ? "fs.writeFileSync('todo/hero.png', 'pending edit');" : asset === 'unreferenced' ? "fs.mkdirSync('assets/1', { recursive: true }); fs.writeFileSync('assets/1/pending.json', '{}');" : ''}
-        const { url, token } = JSON.parse(process.env.AI4KANBAN_REPLY_APPROVAL);
-        fetch(url, { method: 'POST', headers: { authorization: 'Bearer ' + token }, body: JSON.stringify({ task: '1' }) })
-          .then(r => r.json()).then(r => { fs.writeFileSync('reply-result.json', JSON.stringify(r)); console.log('done'); });
-      `
-      const running = runTask('reply-approval', script, {
-        chat: { message: 'm1', body: 'Start' },
-        taskReview: { revision: 3, plan: null, stages: [], approvals: [{ stage: 'draft', revision: 1, starts: [] }] },
-      })
-      if (pending) {
-        await until(() => fs.existsSync(path.join(board(), 'reply-result.json')))
-        assert.equal(cloud.replyApprovals.length, 0)
-        cloud.serviceUnavailableUploads = false
+  it('a task reply keeps history readable without exposing an approval writer', async () => {
+    await prepareBoard()
+    const job = await runTask('retired-approval', `
+      const fs = require('fs');
+      if (process.env.AI4KANBAN_REVIEW_SYNC || process.env.AI4KANBAN_REPLY_APPROVAL) {
+        throw new Error('Legacy Preview approval is still available.');
       }
-      const job = await running
-      assert.equal(job.outcome, 'done', job.reason)
-      const answer = JSON.parse(read('reply-result.json'))
-      assert.equal(answer.ok, !pending, JSON.stringify(answer))
-      assert.equal(cloud.replyApprovals.length, pending ? 0 : 1)
-      if (!pending) {
-        assert.match(cloud.replyApprovals[0]!.card!, /Edited before approval/)
-        assert.equal(cloud.replyApprovals[0]!.fields.card_version, cloud.board.get('projects/prj_1/' + CARD)!.seq)
-        assert.equal(cloud.replyApprovals[0]!.fields.stage, 'draft')
-        assert.equal(cloud.replyApprovals[0]!.fields.review_revision, 1)
-        assert.equal(job.report?.replyApprovalSynced, true)
-      } else assert.notEqual(job.report?.replyApprovalSynced, true)
+      fs.appendFileSync('todo/1-task-1.md', 'Edited in chat.');
+      console.log('done');
+    `, {
+      chat: { message: 'm1', body: 'Start' },
+      taskReview: { revision: 3, plan: null, stages: [], approvals: [{ stage: 'draft', revision: 1, starts: [] }] },
     })
-  }
+    assert.equal(job.outcome, 'done', job.reason)
+    assert.match(cloud.file(CARD)!, /Edited in chat/)
+    assert.deepEqual(cloud.replyApprovals, [])
+  })
 
   it('reads the board in one call, writes the card, its memory and its assets, and runs there', async () => {
     const job = await runTask('j1')
@@ -440,43 +353,6 @@ describe('a task’s folder (#2037)', () => {
     assert.equal((await runTask('j3', '', { studio: null })).outcome, 'done', 'a task with no studio failed')
   })
 
-  it('syncs triage as board files: what another computer sorted comes down, a move here goes up (#2107)', async () => {
-    const item = (title: string, extra = '') => `---\nsource_id: derived-${title.length}\ntitle: ${title}\nimported_at: "2026-10-20 09:00"\n${extra}---\n\nWords.\n`
-    cloud.put({
-      'triage/annual-plan.md': item('Annual plan'),
-      'triage/dismissed/sso.md': item('SSO', 'dismissed_at: "2026-10-21 09:00"\ndismissed_by: user\n'),
-      'triage/archived/dark-mode.md': item('Dark mode', 'card_id: 4\narchived_at: "2026-10-21 09:00"\n'),
-    })
-    fs.mkdirSync(path.join(board(), 'triage'), { recursive: true })
-    fs.writeFileSync(path.join(board(), 'triage', 'left-over.md'), item('Left over'))
-    const edit = `
-      const fs = require('fs')
-      fs.mkdirSync('triage/dismissed', { recursive: true })
-      fs.renameSync('triage/annual-plan.md', 'triage/dismissed/annual-plan.md')
-    `
-    assert.equal((await runTask('j1', edit)).outcome, 'done')
-    assert.ok(!fs.existsSync(path.join(board(), 'triage', 'left-over.md')), 'a file Cloud never held stayed')
-    assert.equal(read('triage/dismissed/sso.md'), cloud.file('triage/dismissed/sso.md'))
-    assert.equal(read('triage/archived/dark-mode.md'), cloud.file('triage/archived/dark-mode.md'))
-    assert.equal(cloud.file('triage/annual-plan.md'), null)
-    assert.ok(cloud.file('triage/dismissed/annual-plan.md'))
-
-    // Moved in Cloud meanwhile: the Runner's own move gives way to it.
-    cloud.put({ 'triage/new-idea.md': item('New idea') })
-    const mine = `
-      const fs = require('fs')
-      fs.mkdirSync('triage/archived', { recursive: true })
-      fs.renameSync('triage/new-idea.md', 'triage/archived/new-idea.md')
-      fs.appendFileSync('triage/archived/new-idea.md', 'card_id: 9 here')
-    `
-    cloud.beforeNextCommit = () => cloud.put({ 'triage/new-idea.md': null, 'triage/archived/new-idea.md': item('New idea', 'card_id: 9\ntask: task_9\n') })
-    const job = await runTask('j2', mine)
-    assert.equal(job.outcome, 'failed', job.reason)
-    assert.match(cloud.file('triage/archived/new-idea.md')!, /task: task_9/)
-    assert.match(read('triage/archived/new-idea.md'), /card_id: 9 here/)
-    assert.equal(conflictList(board()).length, 1)
-  })
-
   it('keeps the module map, settings and rules in Cloud: the first computer’s go up, and another reads them (#2106)', async () => {
     fs.mkdirSync(path.join(board(), 'rules'), { recursive: true })
     fs.writeFileSync(path.join(board(), 'modules.md'), 'Mine')
@@ -555,8 +431,6 @@ describe('a task’s folder (#2037)', () => {
       fs.mkdirSync('memory/agents/qa-manager', { recursive: true })
       fs.writeFileSync('memory/agents/qa-manager/notes.md', 'Flaky')
       fs.writeFileSync('todo/README.md', 'generated')
-      fs.mkdirSync('triage', { recursive: true })
-      fs.writeFileSync('triage/idea.md', 'An idea')
       fs.rmSync('memory/readme.md')
     `
     const job = await runTask('j1', edit)
@@ -564,7 +438,6 @@ describe('a task’s folder (#2037)', () => {
     assert.equal(commits().length, 1)
     assert.equal(cloud.file('rules/proposer.md'), 'Yes')
     assert.equal(cloud.file('memory/agents/qa-manager/notes.md'), null)
-    assert.equal(cloud.file('triage/idea.md'), 'An idea', 'a triage file stayed behind (#2107)')
     assert.equal(cloud.file('memory/readme.md'), null)
     assert.ok(!cloud.board.has('projects/prj_1/todo/README.md'), 'a generated file went up')
 
@@ -1363,12 +1236,20 @@ describe('a task’s folder (#2037)', () => {
     fs.mkdirSync(path.join(files, 'images'), { recursive: true })
     fs.writeFileSync(path.join(files, sample), 'First report')
     fs.writeFileSync(path.join(files, 'images/cover(draft(v2)).svg'), '<svg/>')
-    fs.appendFileSync(path.join(board(), CARD), `\n<Preview id="draft">\n\n[Download](${report})\n\n![Cover](${cover} "Draft")\n\n</Preview>\n`)
+    const source = '../../../web/src/StudioConfig.tsx#L45'
+    const oldSource = 'missing.ts'
+    const image = 'missing.svg'
+    cloud.put({ 'assets/task_1.json': JSON.stringify({ [oldSource]: { artifact: 'art_old', error: 'file not found' } }) })
+    assert.ok((await pull(here, MACHINE)).ok)
+    fs.appendFileSync(path.join(board(), CARD), `\n<Preview id="draft">\n\n[Download](${report})\n\n![Cover](${cover} "Draft")\n\n[Source](${source}) · [Old source](${oldSource})\n\n![Missing image](${image})\n\n</Preview>\n`)
     const manifest = () => JSON.parse(cloud.file('assets/task_1.json')!)
     assert.deepEqual(await pushBoard(here, MACHINE), { ok: true, changed: true })
     const first = manifest()
     assert.equal(first[report].version, 1)
     assert.equal(first[cover].version, 1)
+    assert.ok(!(source in first))
+    assert.ok(!(oldSource in first))
+    assert.match(first[image].error, /file not found/)
 
     fs.writeFileSync(path.join(files, sample), 'Revised report')
     assert.deepEqual(await pushBoard(here, MACHINE), { ok: true, changed: true })
@@ -1497,11 +1378,11 @@ Show both images.
     }
     assert.equal(html('page.htm'), html('page.html'))
     const style = refs['.assets/1/style.css']
-    assert.ok(html('page.htm').includes(`rel="stylesheet" href="${style.artifact}"`))
-    assert.match(cloud.task.artifacts.get(style.artifact)![style.version - 1]!.toString(), /body \{ color: rgb\(9, 80, 110\); background-image: url\("art_/)
+    assert.ok(html('page.htm').includes('rel="stylesheet" href="style.css"'))
+    assert.match(cloud.task.artifacts.get(style.artifact)![style.version - 1]!.toString(), /body \{ color: rgb\(9, 80, 110\); background-image: url\("picture\.svg"\)/)
     const uploaded = Object.values(refs as api.Assets).flatMap(ref => cloud.task.artifacts.get(ref.artifact) ?? [])
     assert.equal(uploaded.length, 4)
-    assert.match(html('page.htm'), new RegExp(`src="${refs['.assets/1/picture.svg'].artifact}"`))
+    assert.ok(html('page.htm').includes('src="picture.svg"'))
     assert.ok(uploaded.some(bytes => bytes.toString() === picture))
     assert.ok(uploaded.every(bytes => !bytes.toString().includes('LOCAL_CHECKER_CACHE')))
     const puts = () => cloud.log.filter(line => line.startsWith('PUT /v1/uploads/')).length
@@ -1518,6 +1399,133 @@ Show both images.
     assert.ok((await pushBoard(keptBoard(cached())!, MACHINE)).ok)
     assert.match(JSON.parse(cloud.file('assets/task_1.json')!)['.assets/1/cache.bin'].error, /outside the board/)
     assert.equal(puts(), count)
+  })
+
+  it('publishes a local media handle without bytes and serves only its authorized fingerprint', async () => {
+    await prepareBoard()
+    const folder = path.join(projectStateDir(board()), 'assets/1')
+    fs.mkdirSync(folder,{ recursive:true })
+    const file = path.join(folder,'original.mov')
+    const bytes = Buffer.alloc(16*1024*1024,0x42)
+    fs.writeFileSync(file,bytes)
+    fs.writeFileSync(path.join(board(),CARD),'# Media\n\n<Asset src="asset:original.mov" />\n')
+    const before = cloud.log.filter(line => line.startsWith('PUT /v1/uploads/')).length
+    assert.ok((await pushBoard(keptBoard(cached())!,MACHINE)).ok)
+    const refs = JSON.parse(cloud.file('assets/task_1.json')!) as api.Assets
+    const version = cloud.assetVersions.get(`${refs['asset:original.mov']!.artifact}/1`)!
+    assert.equal(version.layout,'file')
+    assert.equal(version.entry.variants.original,undefined)
+    assert.equal(version.entry.default_variant,'preview')
+    assert.equal(cloud.log.filter(line => line.startsWith('PUT /v1/uploads/')).length,before)
+    const handle = version.entry.source.local_handle!
+    const origin = 'https://app.wildcrane.ai'
+    const ticket = 'd'.repeat(48)
+    cloud.service = async (_method,url,body) => {
+      if (!url.pathname.endsWith('/asset-tickets/resolve')) return undefined
+      if (body.handle !== handle || body.ticket !== ticket || body.origin !== origin) throw Error('Invalid grant')
+      return { sha256:version.entry.source.sha256,size:bytes.length,content_type:'video/quicktime' }
+    }
+    const server = serveSettingsLink(async () => ({ url:'about:blank' }),0)
+    if (!server.listening) await once(server,'listening')
+    const addr = server.address() as { port:number }
+    const url = `http://127.0.0.1:${addr.port}/v1/task-assets/${handle}?ticket=${ticket}`
+    try {
+      const headers = { origin,range:'bytes=4096-4098' }
+      const accepted = await fetch(url,{ headers })
+      assert.equal(accepted.status,206)
+      assert.equal(accepted.headers.get('content-range'),`bytes 4096-4098/${bytes.length}`)
+      assert.deepEqual(Buffer.from(await accepted.arrayBuffer()),Buffer.alloc(3,0x42))
+      assert.equal((await fetch(url,{ method:'HEAD',headers })).headers.get('content-length'),'3')
+      assert.equal((await fetch(url,{ headers:{ ...headers,origin:'https://example.com' } })).status,403)
+      fs.writeFileSync(file,Buffer.alloc(bytes.length,0x41))
+      assert.equal((await fetch(url,{ headers })).status,404)
+    } finally { server.close() }
+  })
+
+  it('reuses each manifest child when only the entrypoint changes', async () => {
+    cloud.emulateAssetDedup = true
+    await prepareBoard()
+    const folder = path.join(projectStateDir(board()),'assets/1/site')
+    fs.mkdirSync(path.join(folder,'data'),{ recursive:true })
+    fs.writeFileSync(path.join(folder,'data/chunk.js'),'export const title = "Native bundle";')
+    const page = (title: string) => `<title>${title}</title><script type="module">import("./data/" + "chunk.js")</script>`
+    fs.writeFileSync(path.join(folder,'index.html'),page('First'))
+    fs.writeFileSync(path.join(board(),CARD),'# Bundle\n\n<Asset bundle="asset:site/" />\n')
+    const ws = keptBoard(cached())!
+    assert.ok((await pushBoard(ws,MACHINE)).ok)
+    const pins = () => JSON.parse(cloud.file('assets/task_1.json')!) as api.Assets
+    const artifact = pins()['asset:site/']!.artifact
+    const first = cloud.assetVersions.get(`${artifact}/1`)!
+    assert.equal(first.layout,'manifest')
+    assert.deepEqual(Object.keys(first.entries).sort(),['data/chunk.js','index.html'])
+    const puts = () => cloud.log.filter(line => line.startsWith('PUT /v1/uploads/')).length
+    const before = puts()
+    fs.writeFileSync(path.join(folder,'index.html'),page('Second'))
+    assert.ok((await pushBoard(ws,MACHINE)).ok)
+    assert.equal(puts() - before,1)
+    assert.equal(pins()['asset:site/']?.version,2)
+    const other = openTaskFolder({ task:'task_1',project:'prj_1',number:1 },fs.mkdtempSync(path.join(runnerHome(),'native-bundle-')))
+    assert.ok((await pull(other,MACHINE)).ok)
+    const restored = path.join(projectStateDir(other.board),'assets/1/site')
+    assert.equal(fs.readFileSync(path.join(restored,'index.html'),'utf8'),page('Second'))
+    assert.equal(fs.readFileSync(path.join(restored,'data/chunk.js'),'utf8'),'export const title = "Native bundle";')
+  })
+
+  it('pins overlay audio separately and uploads only the edited segment for a shared video', async () => {
+    cloud.emulateAssetDedup = true
+    await prepareBoard()
+    const folder = path.join(projectStateDir(board()), 'assets/1')
+    const write = (name: string, bytes: string) => {
+      const target = path.join(folder, name)
+      fs.mkdirSync(path.dirname(target), { recursive: true })
+      fs.writeFileSync(target, bytes)
+    }
+    const audio = (src: string) => `<audio src="${src}" data-overlay-start="1" data-overlay-end="4"></audio>`
+    const enOverlay = '<div data-overlay-start="0">Hello</div>' + audio('../takes/en%20one.wav') + audio('../takes/missing.wav')
+    write('video.mp4', 'shared video')
+    write('takes/en one.wav', 'English take')
+    write('takes/zh.wav', 'Chinese take')
+    write('overlays/en.html', enOverlay)
+    write('overlays/zh.html', audio('../takes/zh.wav'))
+    const tag = `<Asset src="asset:video.mp4" variants='{"English":"asset:video.mp4","中文":"asset:video.mp4"}' overlay='{"English":"asset:overlays/en.html","中文":"asset:overlays/zh.html"}' />`
+    const card = path.join(board(), CARD)
+    fs.writeFileSync(card, `# Dubbing\n\n<Preview id="review">\n\n${tag}\n\n</Preview>\n`)
+    const ws = keptBoard(cached())!
+    const pushed = await pushBoard(ws, MACHINE)
+    assert.ok(pushed.ok, !pushed.ok ? pushed.error : undefined)
+    const pins = () => JSON.parse(cloud.file('assets/task_1.json')!) as api.Assets
+    const initial = pins()
+    const en = initial['asset:overlays/en.html']!
+    assert.deepEqual(en.dependencies, ['asset:takes/en%20one.wav'])
+    assert.equal(en.error, undefined)
+    assert.equal(initial['asset:takes/missing.wav'], undefined)
+    const version = cloud.assetVersions.get(`${en.artifact}/1`)!
+    assert.equal(version.layout, 'manifest')
+    assert.deepEqual(Object.keys(version.entries), ['overlays/en.html'])
+    assert.match(fs.readFileSync(path.join(runnerHome(), 'logs/runner.log'), 'utf8'), /optional_asset_missing.*not_found/)
+
+    const puts = () => cloud.log.filter(line => line.startsWith('PUT /v1/uploads/')).length
+    const before = puts()
+    write('takes/en one.wav', 'Revised English take')
+    assert.ok((await pushBoard(ws, MACHINE)).ok)
+    assert.equal(puts() - before, 1)
+    const revised = pins()
+    assert.deepEqual(revised, { ...initial, 'asset:takes/en%20one.wav': { ...initial['asset:takes/en%20one.wav'], version: 2 } })
+    const other = openTaskFolder({ task: 'task_1', project: 'prj_1', number: 1 }, fs.mkdtempSync(path.join(runnerHome(), 'overlay-audio-')))
+    assert.ok((await pull(other, MACHINE)).ok)
+    const restored = path.join(projectStateDir(other.board), 'assets/1')
+    assert.equal(fs.readFileSync(path.join(restored, 'overlays/en.html'), 'utf8'), enOverlay)
+    assert.equal(fs.readFileSync(path.join(restored, 'takes/en one.wav'), 'utf8'), 'Revised English take')
+
+    for (const [extra, pattern] of [
+      ['<img src="../missing.png">', /missing\.png/],
+      [audio('../../outside.wav'), /outside/],
+    ] as const) {
+      write('overlays/en.html', enOverlay + extra)
+      const result = await pushBoard(ws, MACHINE)
+      assert.equal(result.ok, false)
+      if (!result.ok) assert.match(result.error, pattern)
+    }
   })
 
   it('syncs rendered web preview references and reports missing local files', async () => {
@@ -1551,6 +1559,13 @@ Show both images.
       </main>
     }`)
     write('page.html', '<link rel=stylesheet href=styles/main.css><main class="cover">Cover</main>')
+    const hyperframe = `<!doctype html>
+<html><head><link rel="stylesheet" href="../styles/main.css">
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script></head>
+<body><main data-composition-id="main" data-width="1080" data-height="1920">
+<video data-start="0" data-duration="2"><source src="../media/clip.webm"></video>
+</main></body></html>`
+    write('compositions/preview.hf.html', hyperframe)
     const sheets = {
       'styles/main.css': '@import url("theme/skin.css") screen; .cover { color: teal }',
       'styles/theme/skin.css': `
@@ -1588,6 +1603,8 @@ Web preview resources.
 <Asset src="asset:page.tsx" label="TSX" />
 
 <Asset src="asset:page.html" label="HTML" />
+
+<Asset src="asset:compositions/preview.hf.html" label="HyperFrames" loop />
 
 </Preview>
 
@@ -1637,24 +1654,26 @@ Verify local assets.
     const artifact = (name: string) => pins['asset:' + name.split('/').map(encodeURIComponent).join('/')]!.artifact
     const uploaded = (name: string) => cloud.task.artifacts.get(artifact(name))!.at(-1)!.toString()
     const names = Object.keys(pins).filter(key => key.startsWith('asset:')).map(key => decodeURIComponent(key.slice(6)))
-    assert.deepEqual(names.sort(), [...files, 'page.tsx', 'page.html', 'styles/main.css', 'styles/theme/skin.css'].sort())
+    assert.deepEqual(names.sort(), [...files, 'page.tsx', 'page.html', 'compositions/preview.hf.html', 'styles/main.css', 'styles/theme/skin.css'].sort())
     const tsx = uploaded('page.tsx')
-    const candidates = `${imageSet}${artifact('media/responsive.webp')} 2x`
+    const candidates = `${imageSet}media/responsive.webp 2x`
     assert.equal(/\bimagesrcset="([^"]*)"/i.exec(tsx)?.[1], candidates)
     assert.equal(/\bsrcset="([^"]*)"/i.exec(tsx)?.[1], candidates)
-    assert.ok(tsx.includes(`href="${artifact('media/icons.svg')}#star"`))
-    assert.ok(tsx.includes(`poster="${artifact('media/poster.webp')}"`))
+    assert.ok(tsx.includes(`href="media/icons.svg#star"`))
+    assert.ok(tsx.includes(`poster="media/poster.webp"`))
+    const bundle = cloud.assetVersions.get(`${artifact('page.tsx')}/1`)
+    assert.ok(bundle?.layout === 'manifest')
     for (const file of files) {
-      assert.ok(tsx.includes(artifact(file)), file)
+      assert.ok(bundle.entries[file], file)
       assert.equal(uploaded(file), file === hero ? picture : file)
     }
-    assert.ok(tsx.includes(`url(${artifact(hero)}?variant=preview#cover)`))
-    assert.ok(uploaded('page.html').includes(artifact('styles/main.css')))
-    assert.ok(uploaded('styles/main.css').includes(artifact('styles/theme/skin.css')))
-    for (const file of ['styles/theme/font.woff2', hero, 'media/retina.webp', 'media/retina-2.webp']) {
-      assert.ok(uploaded('styles/theme/skin.css').includes(artifact(file)), file)
-    }
+    assert.ok(tsx.includes(`url(${heroUrl})`))
+    assert.ok(uploaded('page.html').includes('styles/main.css'))
+    assert.equal(uploaded('styles/main.css'), sheets['styles/main.css'])
+    assert.equal(uploaded('styles/theme/skin.css'), sheets['styles/theme/skin.css'])
     assert.deepEqual(pins['asset:page.html']!.dependencies, ['asset:styles/main.css'])
+    assert.deepEqual(pins['asset:compositions/preview.hf.html']!.dependencies, ['asset:styles/main.css', 'asset:media/clip.webm'])
+    assert.ok(uploaded('compositions/preview.hf.html').includes('src="../media/clip.webm"'))
     assert.deepEqual(pins['asset:styles/main.css']!.dependencies, ['asset:styles/theme/skin.css'])
     assert.ok(pins['asset:styles/theme/skin.css']!.dependencies?.includes(heroKey))
     assert.ok(pins['asset:page.tsx']!.dependencies?.includes(heroKey))
@@ -1665,6 +1684,9 @@ Verify local assets.
     const restoredFile = (name: string) => path.join(projectStateDir(restored.board), 'assets/1', name)
     assert.ok(fs.readFileSync(restoredFile('styles/theme/skin.css'), 'utf8').includes(`url(../../${heroUrl})`))
     assert.ok(fs.readFileSync(restoredFile('page.tsx'), 'utf8').includes(`url(${heroUrl})`))
+    const restoredHyperframe = fs.readFileSync(restoredFile('compositions/preview.hf.html'), 'utf8')
+    assert.match(restoredHyperframe, /^<!doctype html>/)
+    assert.ok(restoredHyperframe.includes(hyperframe.slice(hyperframe.indexOf('<html>'))))
     assert.deepEqual(fs.readFileSync(restoredFile(hero)), Buffer.from(picture))
     const pulled = await runAkb(bundledAkb(process.env.RUNNER_DIST!), ['task', 'validate', '1', '--json'], { cwd: restored.cwd, board: restored.board })
     assert.equal(pulled.code, 0, pulled.out + pulled.last)

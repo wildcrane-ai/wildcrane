@@ -4,7 +4,7 @@
 import { parseFrontmatter } from '../frontmatter.ts'
 
 /** The board folders kept in Cloud; anything else on a board is this computer's own. */
-const ROOTS = ['todo/', '.archive/', 'memory/', 'studios/', 'triage/', 'assets/', 'rules/']
+const ROOTS = ['todo/', '.archive/', 'memory/', 'studios/', 'assets/', 'rules/']
 
 /** The board's settings at its root (#2106): the module map and the project's settings. */
 export const SETTINGS = ['modules.md', 'config.md']
@@ -47,9 +47,6 @@ export function groupOfCard(path: string): number | null {
   const folder = /(?:^|\/)(\d+)-[^/]+\/[^/]+$/.exec(path)?.[1]
   return folder ? Number(folder) : null
 }
-
-/** A task id as a file or folder name. */
-export const cardSlug = (task: string) => task.toLowerCase().replace(/_/g, '-')
 
 /** Where a task's assets are listed: a path its card names → the artifact version it shows. */
 export const assetsFile = (task: string) => `assets/${task}.json`

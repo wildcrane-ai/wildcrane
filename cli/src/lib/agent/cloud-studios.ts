@@ -259,7 +259,6 @@ export const NOT_DOWNLOADED = "This studio isn't downloaded yet. Connect and try
 let verification: { cached: boolean; problem?: CloudProblem } = { cached: false }
 
 export const studioVerification = () => verification
-export const studiosOffline = () => verification.problem?.retryable === true
 
 type Answer<T> = CloudCall<T>
 
@@ -506,6 +505,15 @@ const sources = (): string[] => {
 }
 
 const flows = memoByFiles(sources, readFlows)
+
+/** The published admission rule, even during a delivery with a frozen Studio. */
+export function followUpAdmission(id: string): string | undefined {
+  if (devFolder()) return flows().find(flow => flow.def.id === id)?.def.allowedFollowUps
+  const project = boardProject()
+  const listed = project && readJson<List>(listFile(project))?.studios.find(studio => studioName(studio.id) === id)
+  const version = listed && readVersion(listed.id, listed.version)
+  return version ? flowOf(version)?.def.allowedFollowUps : undefined
+}
 
 /** What `cloudFlows` reads, for a memo built on it. */
 export const cloudStudioSources = sources

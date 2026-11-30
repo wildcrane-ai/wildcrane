@@ -152,23 +152,67 @@ function realOrResolved(dir: string): string {
   }
 }
 
-function worktreeIdOf(dir: string | undefined): string | undefined {
+const WORKTREE_PATTERN = /^(.*)[\\/]\.akb[\\/]worktrees[\\/]([^\\/]+)(?:[\\/]([^\\/]+))?(?:[\\/]|$)/
+
+function worktreePartsOf(dir: string | undefined): { projectRoot: string; id: string } | undefined {
   if (!dir) return undefined
-  return /[\\/]\.akb[\\/]worktrees[\\/]([^\\/]+)(?:[\\/]|$)/.exec(stripFileUrl(dir))?.[1]
+  const clean = stripFileUrl(dir).trim()
+  const match = WORKTREE_PATTERN.exec(clean)
+  if (!match?.[1] || !match[2]) return undefined
+  const id = /^\d+$/.test(match[2]) && match[3] && match[3] !== 'work' ? match[3] : match[2]
+  return { projectRoot: match[1], id }
 }
 
-function cwdMatches(expectedCwd: string | undefined, expectedDeliveryId: string | undefined, actualCwd: string | undefined): boolean {
-  if (!actualCwd?.trim()) return true
-  const expectedWt = expectedDeliveryId || worktreeIdOf(expectedCwd)
-  const actualWt = worktreeIdOf(actualCwd)
-  if (expectedWt && actualWt) return expectedWt === actualWt
-  if (!expectedWt && expectedCwd && actualWt) return false
-  if (expectedWt && expectedCwd && worktreeIdOf(expectedCwd) && !actualWt) return false
-  if (!expectedWt && !actualWt && expectedCwd) return realOrResolved(actualCwd) === realOrResolved(expectedCwd)
+function sameDir(a: string, b: string): boolean {
+  return realOrResolved(a) === realOrResolved(b)
+}
+
+function cwdsMatch(
+  expectedCwd: string | undefined,
+  expectedDeliveryId: string | undefined,
+  actualCwds: readonly string[],
+): boolean {
+  const observed = actualCwds.map((dir) => dir.trim()).filter(Boolean)
+  if (!observed.length) return true
+
+  const expectedParts = worktreePartsOf(expectedCwd)
+  const expectedWt = expectedDeliveryId || expectedParts?.id
+
+  if (expectedParts) {
+    if (expectedDeliveryId && expectedParts.id !== expectedDeliveryId) return false
+    let sawTargetWorktree = false
+    for (const actual of observed) {
+      const actualParts = worktreePartsOf(actual)
+      if (actualParts) {
+        if (actualParts.id !== expectedParts.id || !sameDir(actualParts.projectRoot, expectedParts.projectRoot)) return false
+        sawTargetWorktree = true
+      } else if (!sameDir(actual, expectedParts.projectRoot)) {
+        return false
+      }
+    }
+    return sawTargetWorktree
+  }
+
+  if (expectedWt) {
+    for (const actual of observed) {
+      const actualParts = worktreePartsOf(actual)
+      if (actualParts) {
+        if (actualParts.id !== expectedWt) return false
+        if (expectedCwd && !sameDir(actualParts.projectRoot, expectedCwd)) return false
+      } else if (expectedCwd && !sameDir(actual, expectedCwd)) {
+        return false
+      }
+    }
+    return true
+  }
+
+  if (expectedCwd) {
+    return observed.every((actual) => !worktreePartsOf(actual) && sameDir(actual, expectedCwd))
+  }
   return true
 }
 
-function checkOwnership(input: CodexVerifyInput, leases: readonly ThreadLeaseFile[], threadCwd?: string): boolean {
+function checkOwnership(input: CodexVerifyInput, leases: readonly ThreadLeaseFile[], threadCwds: readonly string[] = []): boolean {
   const { session, cardId, taskId, runs, selfSessionId, cwd, deliveryId } = input
   if (cardId != null && runs) {
     for (const r of runs) {
@@ -200,12 +244,13 @@ function checkOwnership(input: CodexVerifyInput, leases: readonly ThreadLeaseFil
       }
     }
   }
-  return cwdMatches(cwd, deliveryId, threadCwd)
+  return cwdsMatch(cwd, deliveryId, threadCwds)
 }
 
 interface RolloutState {
   valid: boolean
   cwd?: string
+  cwds: string[]
   turnOpen: boolean
   lastTurnAborted: boolean
   pendingCalls: Set<string>
@@ -283,6 +328,7 @@ function inspectRolloutFile(file: string, threadId: string): RolloutState | unde
   if (!trimmed) return undefined
   const state: RolloutState = {
     valid: true,
+    cwds: [],
     turnOpen: false,
     lastTurnAborted: false,
     pendingCalls: new Set(),
@@ -314,7 +360,11 @@ function inspectRolloutFile(file: string, threadId: string): RolloutState | unde
     }
     const payload = obj(entry.payload)
     if (entry.type === 'session_meta' || entry.type === 'turn_context') {
-      state.cwd = str(payload.cwd) || state.cwd
+      const dir = str(payload.cwd).trim()
+      if (dir) {
+        state.cwd = dir
+        if (!state.cwds.includes(dir)) state.cwds.push(dir)
+      }
       continue
     }
     if (entry.type === 'response_item') {
@@ -737,7 +787,11 @@ function evaluateStopState(
   const visited = new Set<string>()
   const queue = [input.session, ...reqs.children]
   let rootFound = false
-  let rootCwd: string | undefined
+  const rootCwds: string[] = []
+  const addRootCwd = (dir?: string) => {
+    const clean = dir?.trim()
+    if (clean && !rootCwds.includes(clean)) rootCwds.push(clean)
+  }
   let settled = true
 
   while (queue.length > 0) {
@@ -746,8 +800,14 @@ function evaluateStopState(
     visited.add(tid)
 
     const nativeObs = nativeMap.get(tid)
+    const rolloutPath = nativeObs?.path || findCodexRollout(tid, input.codexHome)
+    const rollout = rolloutPath ? inspectRolloutFile(rolloutPath, tid) : undefined
+    if (tid === input.session) {
+      for (const dir of rollout?.cwds ?? []) addRootCwd(dir)
+      addRootCwd(nativeObs?.cwd)
+    }
     if (nativeObs?.active) {
-      return { stopped: false, ownershipOk: checkOwnership(input, leases, nativeObs.cwd ?? rootCwd), found: true, settled: false }
+      return { stopped: false, ownershipOk: checkOwnership(input, leases, rootCwds), found: true, settled: false }
     }
     if (nativeObs?.unverified) {
       settled = false
@@ -756,14 +816,11 @@ function evaluateStopState(
       if (!reqs.retainedProcesses.has(pid) && !reqs.stoppedProcesses.has(pid)) settled = false
     }
 
-    const rolloutPath = nativeObs?.path || findCodexRollout(tid, input.codexHome)
-    const rollout = rolloutPath ? inspectRolloutFile(rolloutPath, tid) : undefined
     const hasNativeTurns = Array.isArray(nativeObs?.turns) && nativeObs.turns.length > 0
     const threadFound = !!rollout || hasNativeTurns
 
     if (tid === input.session) {
       rootFound = threadFound
-      rootCwd = rollout?.cwd ?? nativeObs?.cwd
     } else if (!threadFound) {
       if (!reqs.stoppedIds.has(`agent:${tid}`)) settled = false
       continue
@@ -817,11 +874,11 @@ function evaluateStopState(
   const extraLeases = allLeasesFor(visited)
   for (const lease of extraLeases) {
     if (!connectionStopped(lease) && !(lease.retained?.kept?.length && !lease.uncertain)) {
-      return { stopped: false, ownershipOk: checkOwnership(input, extraLeases, rootCwd), found: rootFound, settled: false }
+      return { stopped: false, ownershipOk: checkOwnership(input, extraLeases, rootCwds), found: rootFound, settled: false }
     }
   }
 
-  const ownershipOk = checkOwnership(input, extraLeases.length ? extraLeases : leases, rootCwd)
+  const ownershipOk = checkOwnership(input, extraLeases.length ? extraLeases : leases, rootCwds)
   return {
     stopped: true,
     ownershipOk,

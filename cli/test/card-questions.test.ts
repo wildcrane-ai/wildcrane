@@ -1,7 +1,3 @@
-// A question an agent hands to the user always carries choices to tick, exclusive unless it
-// says otherwise. `update-questions` is that handoff, so it enforces the shape rather than
-// quietly writing a bare line.
-
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -36,7 +32,7 @@ after(() => fs.rmSync(root, { recursive: true, force: true }))
 const card = (): string =>
   fs.readFileSync(path.join(todo, fs.readdirSync(todo).find((f) => f.endsWith('.md'))!), 'utf8')
 
-describe('a question handed to the user carries choices', () => {
+describe('questions handed to the user', () => {
   it('shows the operations and points to the canonical format guide', () => {
     const program = buildBoardProgram({ program: 'akb raw', cwd: root, installHint: '通过插件连接云端项目', version: null })
     const declared = program.commands.find((c) => c.name() === 'update-questions')
@@ -45,6 +41,7 @@ describe('a question handed to the user carries choices', () => {
     assert.match(help, /--append <text>/)
     assert.match(help, /--update <n> <text\.\.\.>/)
     assert.match(help, /--recommended-option <text>/)
+    assert.match(help, /confirm \(no options\)/)
     assert.match(help, /--drop <positions>/)
     assert.doesNotMatch(help, /--to-verify/)
     assert.match(help, /--clear/)
@@ -97,6 +94,18 @@ describe('a question handed to the user carries choices', () => {
       ['update-questions', '1', '--append', 'which region?', '--option', 'eu-central-1 — nearest'],
       /needs at least 2/,
     )
+  })
+
+  it('appends and rewrites a confirm question with no options', async () => {
+    await questions(['--append', 'Continue?', '--mode', 'confirm'])
+    assert.deepEqual(parseFrontmatter(card()).meta?.questions, [{ text: 'Continue?', mode: 'confirm' }])
+    await questions(['--update', '1', 'Confirm the API design?', '--mode', 'confirm'])
+    assert.match(card(), /question: Confirm the API design\?\n    mode: confirm/)
+    assert.doesNotMatch(card(), /options:|recommend:/)
+    for (const flag of ['--option', '--recommended-option']) {
+      await refuses(root, ['update-questions', '1', '--update', '1', 'Continue?', flag, 'Yes', '--mode', 'confirm'], /confirm does not accept/)
+    }
+    assert.match(card(), /Confirm the API design/)
   })
 
   it('writes an exclusive question unless told otherwise', async () => {

@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { effectivePreviewCatalog, previewDefinitionsSchema, type PreviewDefinition } from '../lib/shared/preview-definitions'
-import { parseReviewFlow, parseReviewPlan, readReviewPlan, reviewPlanFromOptions, validateReviewPreviews, type ReviewPlan } from '../lib/shared/review-plan'
+import { reviewPreviewIds, reviewPlanFromOptions, validateReviewPreviews, type ReviewPlan } from '../lib/shared/review-plan'
 
 import { type Goal } from '../lib/shared/goal'
 import { goalDraftPath, readGoalDraft, writeGoalDraft } from '../lib/goal-draft'
@@ -16,9 +16,7 @@ export interface GoalOptions {
   title?: string
   bodyFile?: string
   studio?: string
-  review?: string
   previews?: string
-  reviewFile?: string
   previewDefinitionsFile?: string
 }
 
@@ -173,15 +171,9 @@ function goalCatalog(held: GoalsFile, studio: string, definitions: PreviewDefini
 
 function goalReview(held: GoalsFile, studio: string, opts: GoalOptions, previous: ReviewPlan, definitions: PreviewDefinition[]): ReviewPlan {
   const catalog = goalCatalog(held, studio, definitions)
-  if (opts.reviewFile !== undefined && (opts.review !== undefined || opts.previews !== undefined)) die('Use --review-file or --review and --previews.')
-  const flat = reviewPlanFromOptions(opts, previous)
-  if (flat) return validateReviewPreviews(flat, catalog)
-  if (opts.review !== undefined) {
-    return parseReviewFlow(opts.review, catalog)
-  }
-  const value = opts.reviewFile === undefined ? readReviewPlan(previous) : JSON.parse(fs.readFileSync(opts.reviewFile, 'utf8'))
-  const saved = opts.reviewFile === undefined && opts.previewDefinitionsFile === undefined && opts.studio === undefined
-  return validateReviewPreviews(parseReviewPlan(value), catalog, { saved })
+  const plan = reviewPlanFromOptions(opts.previews) ?? (previous === null ? null : { rule: '', previews: reviewPreviewIds(previous) })
+  const saved = opts.previews === undefined && opts.previewDefinitionsFile === undefined && opts.studio === undefined
+  return validateReviewPreviews(plan, catalog, { saved })
 }
 
 export function cmdGoalPreviews(studio: string, held = loadGoals().held): MoveResult {

@@ -124,6 +124,20 @@ export function writeSession(session: CloudSession, home = machineHome()): void 
   if (transportRetry?.file === retryFile(home) && (!expiringSoon(session) || !readTransportRetry(home, session))) transportRetry = undefined
 }
 
+/** Keep the first completed sign-in when settings and a terminal are both waiting. */
+export async function installSession(session: CloudSession, current: () => boolean): Promise<boolean> {
+  const home = machineHome()
+  const lock = await takeLock(home)
+  if (!lock) throw Error('Cloud sign-in is busy. Try again shortly.')
+  try {
+    if (!current()) return false
+    const existing = readSession(home)
+    if (existing) return existing.subject === session.subject
+    writeSession(session, home)
+    return true
+  } finally { lock() }
+}
+
 /** Forget the sign-in. This machine stops reaching Cloud; nothing on any board is touched. */
 export function clearSession(): void {
   const home = machineHome()
@@ -146,8 +160,8 @@ export type TokenResult =
   | { ok: false; reason: 'unreachable'; error: string }
 
 export const CLOUD_ACCESS_HINTS = {
-  'signed-out': 'Not signed in to WildCrane Cloud. Sign in from Configuration → Cloud in the WildCrane app, then try again.',
-  expired: 'Your WildCrane Cloud sign-in has expired. Sign in again from Configuration → Cloud in the WildCrane app, then try again.',
+  'signed-out': 'Not signed in to WildCrane Cloud. Open WildCrane Local Settings and sign in, then try again.',
+  expired: 'Your WildCrane Cloud sign-in has expired. Sign out and sign in again in WildCrane Local Settings.',
   unreachable: 'Could not reach WildCrane Cloud. Check your connection and try again.',
 }
 

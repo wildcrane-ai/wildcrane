@@ -1,6 +1,4 @@
-
-/** One place a card came from. `item` is only ever read off an old `## Source`: the file of
- *  a triage item, which a new card names through `triage:` instead. */
+/** A reference to the origin of a task. */
 export type SourceRef = { kind: 'plan'; id: number } | { kind: 'card'; id: number } | { kind: 'url'; url: string }
 
 const URL = /^https?:\/\/\S+$/

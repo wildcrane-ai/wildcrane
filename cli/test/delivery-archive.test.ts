@@ -80,7 +80,7 @@ it('distinguishes a cancelled delivery from a recorded discard when following a 
 it('returns the original delivery blocker even when the followed run exited successfully', async () => {
   await closeRun('first', { status: 'done' })
   const reason = 'could not land on main\nThe API moved.'
-  patch(d => { d.review = { rounds: [], stopped: { reason: 'landing', why: reason, at: 1 } } })
+  patch(d => { d.review = { stopped: { reason: 'landing', why: reason, at: 1 } } })
   const followed = await cmdLog('first', { follow: true })
   assert.equal(followed.status, 'done')
   const delivery = followed.delivery as { status: string; ending: unknown }
@@ -358,8 +358,8 @@ it('verifies the Land commit and saves the receipt only after Cloud confirms', a
   const todo = 'todo/1-deliver-it.md'
   const file = path.join(board, todo)
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.copyFileSync(card, file)
-  const content = fs.readFileSync(file, 'utf8')
+  const content = fs.readFileSync(card, 'utf8').replace(/^status: .*$/m, 'status: implementing')
+  fs.writeFileSync(file, content)
   fs.writeFileSync(path.join(board, '..', 'base.json'), JSON.stringify({
     project: 'prj_1', files: { ['projects/prj_1/' + todo]: { seq: 7, content } },
   }))
@@ -374,9 +374,12 @@ it('verifies the Land commit and saves the receipt only after Cloud confirms', a
     const base = git('rev-parse', 'HEAD')
     const currentId = open('cloud-land')
     process.env[RUN_ENV] = 'cloud-land'
-    withStore(store => Object.assign(store.deliveries.find(d => d.deliveryId === currentId)!, {
-      worktree: '.', branch: 'main', targetBranch: 'main', base,
-    }))
+    withStore(store => {
+      Object.assign(store.deliveries.find(d => d.deliveryId === currentId)!, {
+        worktree: '.', branch: 'main', targetBranch: 'main', base, priorStatus: 'planned',
+      })
+      store.runs.find(r => r.sessionId === 'cloud-land')!.priorStatus = 'planned'
+    })
     process.env.AI4KANBAN_HOME = path.join(root, '.test-cloud')
     process.env.AI4KANBAN_SUPABASE_URL = 'https://test.supabase.co'
     process.env.AI4KANBAN_CLOUD_URL = 'https://api.example.test'
@@ -407,6 +410,9 @@ it('verifies the Land commit and saves the receipt only after Cloud confirms', a
     assert.equal(findDelivery(currentId)?.status, 'finished')
     assert.equal(findDelivery(currentId)?.landing?.commit, commit)
     assert.deepEqual(posted.at(-1), { card: { path: todo, base_seq: 7, content }, delivery_id: currentId, landing: { branch: 'main', commit } })
+    assert.equal(fs.readFileSync(file, 'utf8'), content)
+    // Closing the Land run after Cloud direct archive must not rewrite the pending todo card back to planned (#1396).
+    await closeRun('cloud-land', { status: 'done' })
     assert.equal(fs.readFileSync(file, 'utf8'), content)
   } finally {
     globalThis.fetch = fetch

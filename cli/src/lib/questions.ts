@@ -1,38 +1,10 @@
-// ---- questions -------------------------------------------------------------
-//
-// A question comes in two shapes. A PLAIN one is a single line, left on old cards.
-// An OPTIONS one carries choices the user ticks instead of reading them out of a
-// sentence, and is the only shape written today:
-//
-//   questions:
-//     - a plain question stays one line
-//     - question: Where should the board live?
-//       mode: single
-//       options:
-//         - local files — simple
-//         - GitHub Projects — syncs with issues
-//       recommend: [1]
-//       agent: ui-designer
-//
-// `agent` names the spec agent whose section the question is about (#782); a plain question
-// that carries one is written as a block too.
-//
-// `mode: single` lets the user tick one option, `mode: multi` as many as they
-// want. `recommend` holds 1-based positions into `options` — the ones the resolve
-// dialog opens already ticked; `[]` means nothing is pre-ticked. An option is
-// one short line with its reason inside it; there is no note field beside it.
-//
-// In memory every question is an object: `{ text }` for a plain one, plus
-// `mode`, `options` and `recommend` when it has options. Kept in step with
-// kanban-ui/lib/frontmatter.ts and kanban-ui/lib/questions.ts.
-
 import { die } from './paths'
 import { AGENT_NAME } from './agents/parse'
 import { QUESTION_EDIT_LIMITS } from './question-ops'
 import type { Typed } from './cli/shared'
 import type { Question, QuestionDraft } from './types'
 
-import { MODES, normalizeQuestion } from './question-block'
+import { isQuestionMode, normalizeQuestion } from './question-block'
 export { normalizeQuestion, parseQuestionsBlock } from './question-block'
 
 // Reading a question is something a front end does too, so that lives with the rules a
@@ -58,7 +30,7 @@ function newDraft(flag: string, value: string): QuestionDraft {
 function addToDraft(q: QuestionDraft, key: string, value: string): void {
   if (key === 'mode') {
     const m = value.toLowerCase()
-    if (!MODES.includes(m)) die(`--mode must be single | multi (got "${value}")`)
+    if (!isQuestionMode(m)) die(`--mode must be single, multi, or confirm (got "${value}")`)
     q.mode = m
     return
   }
@@ -73,12 +45,11 @@ function addToDraft(q: QuestionDraft, key: string, value: string): void {
   if (key === 'recommended-option') q.recommended.push(text)
 }
 
-// A question always carries choices to tick — the user should answer by ticking, not by
-// reading a sentence for the choices hidden in it. Exclusive is the default, because most
-// decisions are "which way"; `--mode multi` opts into "as many as you like". The free-text
-// choice is offered by the board itself, last in the list, so "none of these" is a pick like
-// the others and no caller has to remember to write it.
 function finalizeDraft(q: QuestionDraft): Question {
+  if (q.mode === 'confirm') {
+    if (q.options.length) die(`--mode confirm does not accept --option or --recommended-option ("${q.question}")`)
+    return normalizeQuestion(q)
+  }
   if (q.options.length === 0) missingChoices(q.question)
   if (q.options.length < 2) {
     die(`a question with options needs at least 2 — add another --option ("${q.question}")`)
@@ -176,7 +147,7 @@ function validateQuestionEdit(draft: QuestionDraft): void {
   if (Buffer.byteLength(draft.question) > text) die(`Question text must be at most ${text} bytes.`)
   if (draft.options.length > options) die(`A question can have at most ${options} choices.`)
   if (draft.options.some(choice => Buffer.byteLength(choice) > option)) die(`Each choice must be at most ${option} bytes.`)
-  if (draft.recommended.length > 1) die('A question takes at most one --recommended-option.')
+  if (draft.mode !== 'confirm' && draft.recommended.length > 1) die('A question takes at most one --recommended-option.')
   if (draft.agent && (draft.agent.length > 64 || !AGENT_NAME.test(draft.agent))) {
     die('--agent must be at most 64 characters with lowercase letters or digits joined by hyphens.')
   }

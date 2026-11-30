@@ -18,5 +18,5 @@ without fences or comments, in the same-card storyboard attachment.
 - **Timing**: unique stable S-number IDs, finite seconds, positive durations, starting at zero
   with consecutive shots meeting at their boundaries; the array determines playback order.
 - **Repair**: run `references/scriptwriter/scripts/validate-storyboard.mjs` on the storyboard JSON; fix
-  every field or asset named by its diagnostics in this same session and rerun. Request approval only after the current files
-  pass. Do not treat structural validity as proof of creative quality or production readiness.
+  every reported field or asset and rerun before showing the storyboard. Check creative quality and
+  production readiness separately.

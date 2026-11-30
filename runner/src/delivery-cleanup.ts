@@ -109,7 +109,7 @@ function deliveryOf(current: Registry, cwd: string, id: string): DeliveryRecord 
   }
 }
 
-function stopped(run: RunRecord, delivery: DeliveryRecord, task: string): boolean {
+function stopped(run: RunRecord, delivery: DeliveryRecord, task: string, workDir?: string): boolean {
   if (!run.sessionId || !Number.isFinite(run.startedAt) || !Number.isFinite(run.endedAt) || run.endedAt! < run.startedAt ||
       !['done', 'error', 'stopped', 'interrupted'].includes(run.status) || pidAlive(run.pid) || run.blocker) return false
   const since = run.agentStartedAt ?? run.startedAt
@@ -120,7 +120,7 @@ function stopped(run: RunRecord, delivery: DeliveryRecord, task: string): boolea
   const session = run.resumeId ?? (run.continues?.fork ? undefined : run.continues?.resumeId)
   if (!session) return run.unspawned === true
   const result = verifyCodexStopStateSync({
-    session, cwd: run.cwd, deliveryId: delivery.deliveryId, cardId: run.cardId, taskId: task,
+    session, cwd: run.cwd ?? workDir, deliveryId: delivery.deliveryId, cardId: run.cardId, taskId: task,
     cleanup: run.cleanup, selfSessionId: run.sessionId, needsBackendProbe: !!run.pendingWrites,
   })
   return result.stopped && (!result.found || result.ownershipOk) && (!run.pendingWrites || result.settled)
@@ -138,11 +138,12 @@ function verifyRuns(current: Registry, delivery: DeliveryRecord, cwd: string, di
     added = expected.size > size
   }
   const related = current.runs.filter(run => expected.has(run.sessionId))
+  const workDir = path.join(dir, 'work')
   requireCleanup(related.length && new Set(related.map(run => run.sessionId)).size === expected.size &&
-    related.some(run => run.deliveryId === delivery.deliveryId && run.cwd === path.join(dir, 'work') &&
+    related.some(run => run.deliveryId === delivery.deliveryId && run.cwd === workDir &&
       (run.cardId === delivery.cardId || run.cloudExecution?.card === delivery.cardId)) &&
     related.every(run => !run.cwd || run.cwd === cwd || inside(dir, run.cwd)) &&
-    runWatchersStopped(expected) && related.every(run => stopped(run, delivery, task)),
+    runWatchersStopped(expected) && related.every(run => stopped(run, delivery, task, workDir)),
   'The delivery processes could not be confirmed stopped.')
 }
 

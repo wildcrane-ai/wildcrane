@@ -35,7 +35,7 @@ const landing = (over: Partial<DeliveryLanding>): DeliveryRecord => ({
 
 const stopped = (over: Partial<NonNullable<DeliveryRecord['review']>['stopped']>, record = base): DeliveryRecord => ({
   ...record,
-  review: { rounds: [], stopped: { reason: 'uncommitted', why: 'git said no', at: 1, ...over } },
+  review: { stopped: { reason: 'uncommitted', why: 'git said no', at: 1, ...over } },
 })
 
 // The state without its English, which the cases below assert apart.

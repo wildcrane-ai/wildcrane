@@ -15,7 +15,7 @@ const required = ['title', 'status', 'blocked_by', 'related', 'modules', 'questi
 const lists = new Set(['blocked_by', 'related', 'modules', 'previews', 'source'])
 const flags = new Set(['preview_approved', 'rejected'])
 const rejection = new Set(['rejected_reason', 'rejected_at', 'rejected_by'])
-const scalars = new Set(['title', 'status', 'studio', 'triage', 'archived', 'restored', ...flags, ...rejection])
+const scalars = new Set(['title', 'status', 'studio', 'archived', 'restored', ...flags, ...rejection])
 const legacy = new Set(['cadence', 'last_run', 'channels', 'decided', 'verify', 'release', 'schedule', 'roi', 'phases', 'stages', 'phase', 'priority'])
 
 function problem(file: string, line: number, path: string, code: string, message: string, hint: string): SourceProblem {

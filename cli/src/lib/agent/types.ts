@@ -58,17 +58,15 @@ export type AgentAction =
    *  nothing for a human — what it cannot settle stays in the memory file. */
   | 'prune-memory'
   | 'review-memory'
-  /** Learn what the user does not want from their rejection and dismissal reasons (#929,
-   *  #1497) — the dismissal reviewer's one flow. It names no card: the flow lists the new
-   *  reasons and the restored items, and it writes only the planner's `rejected.md`. */
+  /** Learn from the user's task removal reasons and update the planner's `rejected.md`. */
   | 'review-dismissals'
   /** Rewrite `memory/project.md`, what the project is today (#1268) — the project writer's
    *  one flow. It names no card and writes only that file. */
   | 'describe-project'
   | 'reflect'
-  | 'triage-sort'
-  /** Retired (#2115): the board no longer sorts triage. Kept for the runs recorded. */
+  /** Historical run records only. */
   | 'triage'
+  | 'triage-sort'
   /** Retired (#1334): the sweeper is gone. Kept for the runs recorded. */
   | 'unstick'
 
@@ -104,7 +102,6 @@ export interface AgentRequest {
    *  its requirements, its prompt and its delivery's title at once. */
   description?: string
   plan?: string
-  triage?: string
   /** implement with no `id`: the pictures pasted into the create sheet (#517).
    *  `box` is the folder they were written to as they were pasted and `shots` their names in
    *  the order they went into the box. `startRun` renames that folder after the run and
@@ -146,12 +143,13 @@ export interface AgentRequest {
 export type StartableAction = Exclude<AgentAction, RetiredAction>
 
 /** The actions no flow starts any more. */
-export type RetiredAction = 'propose' | 'writing' | 'gate' | 'decide' | 'review' | 'unstick' | 'run' | 'reject' | 'hook' | 'spec' | 'scheduled' | 'plan-release' | 'changelog' | 'triage'
+export type RetiredAction = 'propose' | 'writing' | 'gate' | 'decide' | 'review' | 'unstick' | 'run' | 'reject' | 'hook' | 'spec' | 'scheduled' | 'plan-release' | 'changelog' | 'triage' | 'triage-sort'
 
-const RETIRED: ReadonlySet<AgentAction> = new Set<RetiredAction>(['propose', 'writing', 'gate', 'decide', 'review', 'unstick', 'run', 'reject', 'hook', 'spec', 'scheduled', 'plan-release', 'changelog', 'triage'])
+const RETIRED: ReadonlySet<AgentAction> = new Set<RetiredAction>(['propose', 'writing', 'gate', 'decide', 'review', 'unstick', 'run', 'reject', 'hook', 'spec', 'scheduled', 'plan-release', 'changelog', 'triage', 'triage-sort'])
 
-/** Refuse old Studio actions at an execution boundary while keeping their records readable. */
+/** Refuse retired actions while keeping their records readable. */
 export function retiredStudioRun(action: AgentAction): RunRefusal | undefined {
+  if (action === 'triage' || action === 'triage-sort') return refusal('runNotResumable', 'This agent flow has been retired.')
   if (action === 'spec') return refusal('agentNotListed', 'Prepare Preview outputs in the task session using STUDIO.md.')
   if (action === 'scheduled' || action === 'hook') return refusal('agentNotScheduled', 'Studio roles no longer run on their own.')
 }
@@ -238,8 +236,6 @@ export type RunRefusalKind =
   | 'cardCreating'
   | 'cardUnfinished'
   | 'studioUnknown'
-  /** A card whose studio lands nothing: its last approval archives it (#2152). */
-  | 'planDelivered'
   | 'studioLandMissing'
   /** A land agent's file is there and the board does not use it (#1342); `args.cause` says why. */
   | 'studioLandRefused'
@@ -327,6 +323,7 @@ export interface RunRecord {
    *  spawns. A harness that mints an id of its own keeps it in `resumeId`. */
   sessionId: string
   sessionKind?: import('../cloud/execution').FlowSessionKind
+  deliveryPhase?: 'implement' | 'land'
   cloudExecution?: import('../cloud/execution').CloudExecution
   studioPin?: import('./cloud-studios').StudioPin
   pendingWrites?: boolean
@@ -349,6 +346,7 @@ export interface RunRecord {
    *  for what an unwatched run left behind (#1313). */
   agentPid?: number
   agentStartedAt?: number
+  agentEndedAt?: number
   managedProcess?: boolean
   agentIdentity?: string
   cleanup?: import('./wire/codex-background-types').Cleanup
@@ -442,7 +440,6 @@ export interface RunRecord {
   /** Which agent this run is, on a `spec` run. Kept on the record so the run list can say
    *  which one is working, and so a resume starts the same agent again. */
   specAgent?: string
-  triage?: string
   /** Position in a watcher-managed refinement run chain. */
   refineRound?: number
   flowId?: string
@@ -478,24 +475,6 @@ export interface DeliveryStep {
 
 // ---- what review said about a delivery's work (#302) -----------------------
 
-/** What one review pass concluded. */
-export type ReviewVerdict = 'pass' | 'ask'
-
-/** One thing a review found. */
-export interface ReviewFinding {
-  title: string
-  /** The requirement or changed code it concerns, and the evidence needed to act on it. */
-  detail: string
-}
-
-/** One review pass, as the delivery keeps it. */
-export interface ReviewRound {
-  sessionId: string
-  verdict: ReviewVerdict
-  findings: ReviewFinding[]
-  at: number
-}
-
 /** Why a delivery stopped for the user. Historical reasons remain readable. */
 export type ReviewStopReason =
   | 'ask'
@@ -516,9 +495,8 @@ export type ReviewStopReason =
   /** A `files` delivery recorded no output file, or one it recorded is not there (#874). */
   | 'output'
 
-/** Review across a delivery. */
+/** Historical review stop record kept readable on existing deliveries. */
 export interface DeliveryReview {
-  rounds: ReviewRound[]
   stopped?: {
     reason: ReviewStopReason
     /** One plain sentence: what stopped it, in the words the card's question uses. */
@@ -664,10 +642,7 @@ export interface DeliveryRecord {
   endedAt?: number
   /** Every run in this delivery, oldest first. */
   sessions: string[]
-  /** The approved requirements, copied out of the card when the delivery started: the
-   *  title, the opening paragraph, `## Worth noting`, `## Scope`, `## Scope out` and every
-   *  spec agent's section. Every run in the delivery builds from THIS, so a change to
-   *  the card file underneath never changes what the delivery was approved to build. */
+  /** Requirements frozen when the delivery started, including `## Done when` and legacy `## Scope`. */
   approved: string
   /** The plan this build was started from (#481), as a path from the project root. Set only
    *  on a card-less build under the plan handoff, where `approved` is that file's text as it

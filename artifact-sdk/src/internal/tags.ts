@@ -39,15 +39,16 @@ export function mockupTags(raw: string): MockupTag[] {
     for (const a of match[1]!.matchAll(ATTR)) {
       attrs[(a[1] ?? a[3])!] = (a[2] ?? a[4])!;
     }
-    if (!attrs.src) continue;
+    const src = attrs.src || attrs.bundle;
+    if (!src) continue;
     const bare = match[1]!.replace(ATTR, "");
     const loop = LOOP.test(bare);
     const playable = PLAYABLE.test(bare);
     const overlay = parseOverlay(attrs.overlay);
-    const variants = variantsOf(attrs.variants, attrs.src);
+    const variants = variantsOf(attrs.variants, src);
     const captions = parseCaptions(attrs.captions, variants);
     found.push({
-      src: attrs.src, label: attrs.label ?? "", alt: attrs.alt ?? "", device: deviceOf(attrs.device), loop, playable, variants,
+      src, label: attrs.label ?? "", alt: attrs.alt ?? "", device: deviceOf(attrs.device), loop, playable, variants,
       ...(overlay === undefined ? {} : { overlay }),
       ...(captions === undefined ? {} : { captions }),
     });

@@ -133,7 +133,7 @@ export function watchBoards(machineId: string, ms: number, lookMs = LOOK_MS, pul
         const held = watched.get(ws.cwd)
         if (closed || !p || !held) return
         const syncRecord = /^\.sync\/[\w-]+\.json$/.test(p)
-        if (!isBoardPath(p) && !/^(?:todo|\.archive|memory|assets|studios|triage|rules)(?:\/|$)/.test(p)
+        if (!isBoardPath(p) && !/^(?:todo|\.archive|memory|assets|studios|rules)(?:\/|$)/.test(p)
           && p !== assets && !p.startsWith(`${assets}/`)
           && !taskOfRemoval(p) && !syncRecord) return
         if (p === 'todo/README.md') return

@@ -66,9 +66,7 @@ export async function stageSavedPreviews(
       }
       if (error || status === 'pending' || status === 'failed' || typeof artifact !== 'string' || !artifactId.test(artifact)
         || typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) {
-        const missingEvidence = Array.isArray(review.plan) && review.plan.length && types.length && !local
-          && (error || status === 'pending' || status === 'failed' || !artifact)
-        if (conflicting.has(identity(source)) || missingEvidence) return invalid(`${title} · ${source}`)
+        if (conflicting.has(identity(source))) return invalid(`${title} · ${source}`)
         return saved(typeof error === 'string' ? error : artifact ? 'Missing approved asset version.' : 'Missing asset record.')
       }
 
@@ -145,9 +143,11 @@ export async function stageSavedPreviews(
     for (const source of Array.isArray(sources) ? sources : []) {
       if (typeof source === 'string' && !refs.some(ref => ref.src === source)) refs.push({ src: source, types: [] })
     }
-    for (const { src, types } of refs) {
+    for (const { src, types, link } of refs) {
       if (remote.test(src) && !isAssetRef(src)) continue
       const source = sourceOf(pins, src, ws.number ?? undefined)
+      const pin = object(own(pins, source))
+      if (link && !isTaskAssetRef(src) && !artifactId.test(src) && pin.error && !pin.version) continue
       if (!types.length && !isTaskAssetRef(src) && !artifactId.test(src)
         && !Object.hasOwn(pins, source)) continue
       const result = await stage(source, types)
@@ -159,8 +159,8 @@ export async function stageSavedPreviews(
 
   const flat = isFlatReviewPlan(review.plan)
   const plan = Array.isArray(review.plan) ? review.plan : []
-  const nodes = flat ? review.stages.flatMap(stage => stage.preview && stage.status === 'approved'
-    ? [{ id: stage.id, previews: [stage.preview] }] : []) : plan
+  const nodes = flat ? review.stages.flatMap(stage => stage.status === 'approved' && (stage.previews || stage.preview)
+    ? [{ id: stage.id, previews: stage.previews ?? [stage.preview!] }] : []) : plan
   if (nodes.length) {
     const stages = new Map(review.stages.map(stage => [stage.id, stage]))
     for (const node of nodes) {
@@ -183,7 +183,10 @@ export async function stageSavedPreviews(
       for (const id of node.previews) {
         const section = object(own(content, id))
         const saved = typeof section.body === 'string' ? section.body : blocks.find(block => block.id === id)?.instructions
-        if (!saved?.trim()) return invalid(`${title} · ${id}`)
+        if (saved === undefined) {
+          if (flat) continue
+          return invalid(`${title} · ${id}`)
+        }
         const legacyPins = object(frozen.find(preview => preview.id === id)?.assets)
         add(`${title} · ${id}`, saved, { ...legacyPins, ...pins }, section.sources)
       }

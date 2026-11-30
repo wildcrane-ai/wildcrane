@@ -1,6 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { withLock } from '../lock'
+import recoverTurn from '../../prompts/recover-turn.md'
+import syncRepair from '../../prompts/sync-repair.md'
 
 export type RetrySource = 'runtime' | 'runner' | 'sync' | 'validation'
 export type RetryState = 'waiting' | 'retrying' | 'recovered' | 'paused'
@@ -196,8 +198,7 @@ export function agentRecovery(evidence: RecoveryEvidence): Recovery {
   return evidence.replayable ? 'replay' : 'unsafe'
 }
 
-export const recoveryPrompt =
-  'Continue the interrupted turn in this session. Check the current state and the results of previous operations first. Preserve completed work and user decisions. Do not repeat an operation whose result has already taken effect.'
+export const recoveryPrompt = recoverTurn.trim()
 
 export function retryContinuePrompt(failure: ExecutionFailure, attempt?: number, maxAttempts = MAX_RETRY_ATTEMPTS): string {
   const head = attempt
@@ -350,7 +351,5 @@ export function retryLine(plan: RetryPlan, attempt: number, now = Date.now()): s
 }
 
 export function syncRepairPrompt(reason: string): string {
-  return `The Harness could not synchronize the saved result. Correct the diagnostics below, verify the original result and its attachments, then continue from the saved work. Preserve completed work and archive state. Read the task review before changing an approved output and revise its stage first.
-
-${reason}`
+  return [syncRepair.trim(), reason].join('\n\n')
 }

@@ -10,7 +10,7 @@ import { restoreMachineHome, run } from './helpers/board.ts'
 
 const hasFfmpeg = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0
 
-it('transcribes the first audio stream, keeps its leading silence and retries submission without uploading again', { skip: !hasFfmpeg }, async t => {
+it('transcribes the complete first audio stream with either upload protocol and retries without creating another job', { skip: !hasFfmpeg }, async t => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'akb-transcribe-test-'))
   const api = 'https://transcription.test'
   const previousHome = process.env.AI4KANBAN_HOME
@@ -43,13 +43,22 @@ it('transcribes the first audio stream, keeps its leading silence and retries su
   assert.equal(media.status, 0, media.stderr)
 
   const submits: { key: string | null; body: unknown }[] = []
+  const parts: number[] = []
+  const partSize = 50 * 1024 * 1024
   let uploads = 0
+  let versions = 0
+  let audioSize = 0
   let failJob = false
-  const result = { language: 'zh', segments: [{ id: 'seg_1', text: '你好 <World>', start_ms: 300, end_ms: 591 }] }
+  let pollInterrupted = false
+  let result = { language: 'zh', segments: [{ id: 'seg_1', text: '你好 <World>', start_ms: 300, end_ms: 591 }] }
   globalThis.fetch = async (url, init) => {
     switch (new URL(String(url)).pathname) {
       case '/v1/tasks/task_1/artifacts': return Response.json({ id: 'art_1' }, { status: 201 })
-      case '/v1/artifacts/art_1/uploads': return Response.json({ id: 'upl_1' }, { status: 201 })
+      case '/v1/artifacts/art_1/uploads':
+        audioSize = JSON.parse(String(init?.body)).size
+        return Response.json({
+          id: 'upl_1', ...(audioSize > partSize ? { parts: { size: partSize, count: Math.ceil(audioSize / partSize) } } : {}),
+        }, { status: 201 })
       case '/v1/uploads/upl_1': {
         uploads++
         assert.ok(init?.body instanceof Blob)
@@ -63,12 +72,38 @@ it('transcribes the first audio stream, keeps its leading silence and retries su
         assert.ok(wav.subarray(data + 12_000).some(byte => byte !== 0))
         return Response.json({ uploaded: true })
       }
-      case '/v1/artifacts/art_1/versions': return Response.json({ version: 1 }, { status: 201 })
+      case '/v1/uploads/upl_1/parts/1': {
+        assert.ok(init?.body instanceof Blob)
+        parts.push(init.body.size)
+        const header = Buffer.from(await init.body.slice(0, 100).arrayBuffer())
+        assert.equal(header.subarray(0, 4).toString(), 'RIFF')
+        assert.equal(header.readUInt32LE(4) + 8, audioSize)
+        assert.equal(header.readUInt16LE(22), 1)
+        assert.equal(header.readUInt32LE(24), 16_000)
+        return Response.json({ part: 1 })
+      }
+      case '/v1/uploads/upl_1/parts/2': {
+        assert.ok(init?.body instanceof Blob)
+        parts.push(init.body.size)
+        assert.ok(new Uint8Array(await init.body.arrayBuffer()).some(byte => byte !== 0))
+        return Response.json({ part: 2 })
+      }
+      case '/v1/uploads/upl_1/complete':
+        assert.deepEqual(parts, [partSize, audioSize - partSize])
+        uploads++
+        return Response.json({ uploaded: true })
+      case '/v1/artifacts/art_1/versions':
+        versions++
+        return Response.json({ version: 1 }, { status: 201 })
       case '/v1/transcriptions':
         submits.push({ key: new Headers(init?.headers).get('idempotency-key'), body: JSON.parse(String(init?.body)) })
         if (submits.length === 1) throw new Error('Connection interrupted after submission')
         return Response.json({ id: 'trn_1' }, { status: 201 })
       case '/v1/transcriptions/trn_1':
+        if (parts.length && !pollInterrupted) {
+          pollInterrupted = true
+          throw new Error('Connection interrupted during polling')
+        }
         return Response.json(failJob ? { id: 'trn_1', status: 'failed', error: { code: 'transcription_failed', message: 'Model failed' } }
           : { id: 'trn_1', status: 'done', result })
       default: throw new Error(`Unexpected request to ${url}`)
@@ -100,4 +135,26 @@ it('transcribes the first audio stream, keeps its leading silence and retries su
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cwd, 'transcript.json'), 'utf8')),
     { ...result, source: { media: 'single.wav' } })
   assert.equal(fs.readFileSync(path.join(cwd, 'captions.vtt'), 'utf8'), captions)
+
+  const long = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=900:sample_rate=16000:duration=0.8',
+    '-f', 'lavfi', '-i', 'sine=frequency=300:sample_rate=16000:duration=0.2',
+    '-map', '0:a', '-map', '1:a', '-filter:a:0', 'adelay=1639000:all=1',
+    '-disposition:a:0', '0', '-disposition:a:1', 'default', '-c:a', 'aac', 'long.mka',
+  ], { cwd, encoding: 'utf8' })
+  assert.equal(long.status, 0, long.stderr)
+  result = { language: 'zh', segments: [
+    { id: 'seg_1', text: 'Before.', start_ms: 653_123, end_ms: 654_345 },
+    { id: 'seg_2', text: '过了。', start_ms: 656_123, end_ms: 657_456 },
+    { id: 'seg_3', text: '末尾。', start_ms: 1_639_123, end_ms: 1_639_756 },
+  ] }
+  const counts = { uploads, versions, submits: submits.length }
+  assert.equal(await runAgent(['transcribe', 'long.mka', ...outputs], { cwd }), 0)
+  assert.equal(pollInterrupted, true)
+  assert.deepEqual({ uploads, versions, submits: submits.length },
+    { uploads: counts.uploads + 1, versions: counts.versions + 1, submits: counts.submits + 1 })
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cwd, 'transcript.json'), 'utf8')),
+    { ...result, source: { media: 'long.mka' } })
+  assert.equal(fs.readFileSync(path.join(cwd, 'captions.vtt'), 'utf8'),
+    'WEBVTT\n\nseg_1\n00:10:53.123 --> 00:10:54.345\nBefore.\n\n' +
+    'seg_2\n00:10:56.123 --> 00:10:57.456\n过了。\n\nseg_3\n00:27:19.123 --> 00:27:19.756\n末尾。\n\n')
 })

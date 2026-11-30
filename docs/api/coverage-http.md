@@ -46,7 +46,7 @@ CLI handler sources are linked in [the command inventory](coverage-akb.md).
 | `DELETE /v1/api-keys/{id}` | Revoke an API key | — | — | API only; session required | [route](../../cloud/src/v1/index.ts#L1020) |
 | `GET /v1/projects` | List projects | `project list [--workspace <id>]` | [Project switcher](../../web/src/components/Header.tsx) | Covered | [route](../../cloud/src/v1/index.ts#L1025) |
 | `POST /v1/projects` | Create a project | — | [Local settings: bind a new project](../../runner/src/settings.ts) | No AKB; G02 | [route](../../cloud/src/v1/index.ts#L1026) |
-| `GET /v1/projects/{id}` | Get a project | `project list; task commands (scope lookup)` | [Project settings and board](../../web/src/pages/Settings.tsx) | Indirect read; no dedicated command | [route](../../cloud/src/v1/index.ts#L1027) |
+| `GET /v1/projects/{id}` | Get a project | `project list; task commands (scope lookup)` | [Project settings and board](../../web/src/pages/Settings.tsx) | Indirect read; no dedicated command | [route](../../cloud/src/v1/index.ts#L1168) |
 | `PATCH /v1/projects/{id}` | Update a project | — | [Project settings: name](../../web/src/pages/Settings.tsx) | No AKB; G02 | [route](../../cloud/src/v1/index.ts#L1028) |
 | `DELETE /v1/projects/{id}` | Delete a project | — | [Project settings: delete](../../web/src/pages/Settings.tsx) | No AKB; G02 | [route](../../cloud/src/v1/index.ts#L1030) |
 | `GET /v1/projects/{id}/board` | Read the project's board files | `board conflict resolve <id>` reads current versions | [Task board/card](../../web/src/pages/Board.tsx) | Transport; G07 covers missing user-facing reads | [route](../../cloud/src/v1/index.ts#L1031) |
@@ -73,7 +73,7 @@ CLI handler sources are linked in [the command inventory](coverage-akb.md).
 | `DELETE /v1/runtimes/{id}` | Delete a runtime | — | [AI tools/settings: delete](../../web/src/components/Settings.tsx) | No AKB; G03 | [route](../../cloud/src/v1/index.ts#L1063) |
 | `POST /v1/runtimes/{id}/test` | Test a runtime | `— (agent check checks local installation)` | [AI tools/settings: test connection](../../web/src/components/Settings.tsx) | No equivalent; G03 | [route](../../cloud/src/v1/index.ts#L1064) |
 | `GET /v1/tasks` | List tasks | `task list [--project <id> or --workspace <id>] [--status <status>]` | [Board; archive](../../web/src/pages/Board.tsx) | Partial: no scope=active or requestKey query; G06 | [route](../../cloud/src/v1/index.ts#L1066) |
-| `POST /v1/tasks` | Create a task | `task create <request...> --studio <id> [--project <id>]; task create --title <title> (linked project)` | [New task; triage: build now](../../web/src/pages/NewGoal.tsx) | Partial: see creation parameters in G06 | [route](../../cloud/src/v1/index.ts#L1067) |
+| `POST /v1/tasks` | Create a task | `task create <request...> --studio <id> [--project <id>]; task create --title <title> (linked project); task create --source "#<card-number>" --slug <slug> <request...>` | [New task](../../web/src/pages/NewGoal.tsx) | Partial: see creation parameters in G06 | [route](../../cloud/src/v1/index.ts#L1220) |
 | `GET /v1/tasks/{id}` | Get a task | `task show <task>` | [Task page](../../web/src/pages/CardPage.tsx) | Covered | [route](../../cloud/src/v1/index.ts#L1068) |
 | `PATCH /v1/tasks/{id}` | Update a task during review or an active chat | — | — | Status, title and project updates are HTTP-only | [route](../../cloud/src/v1/index.ts#L1173) |
 | `POST /v1/tasks/{id}/archive` | Archive and complete an eligible task | `task archive <task>` | — | Optional local card, attachment versions and Land evidence. Requires task write access and current review. | [route](../../cloud/src/v1/index.ts) |
@@ -83,8 +83,6 @@ CLI handler sources are linked in [the command inventory](coverage-akb.md).
 | `POST /v1/tasks/{id}/discard` | Discard a build | `— (delivery cancel is local)` | [Task: discard build](../../web/src/pages/CardPage.tsx) | No equivalent Cloud operation; G07 | [route](../../cloud/src/v1/index.ts#L1078) |
 | `GET /v1/tasks/{id}/runtimes` | List runtimes for the execute or resume action | `task resume --runtime <name-or-id>` | [Task operation](../../web/src/pages/CardPage.tsx) | G06 | [route](../../cloud/src/v1/index.ts#L1079) |
 | `GET /v1/tasks/{id}/bill` | Read task cost details | — | [Task: cost bill](../../web/src/pages/CardPage.tsx) | No AKB; G07 | [route](../../cloud/src/v1/index.ts#L1080) |
-| `GET /v1/tasks/{id}/handoff` | Retired handoff read | — | — | Retired: machine affinity removed | [route](../../cloud/src/v1/index.ts#L1081) |
-| `POST /v1/tasks/{id}/handoff` | Retired handoff write | — | — | Retired: machine affinity removed | [route](../../cloud/src/v1/index.ts#L1082) |
 | `POST /v1/tasks/{id}/execute` | Start work from the prepared review revision | — | [Task: Execute](../../web/src/pages/CardPage.tsx) | Atomic authorization of ready stages | [route](../../cloud/src/v1/index.ts) |
 | `POST /v1/tasks/{id}/resume` | Resume the current Refine, Implement or Land step with its saved input and session. Accepts optional `machine` and `runtime` | `task resume <task> --runtime <name-or-id>` | [Task: resume](../../web/src/pages/CardPage.tsx) | G06 | [route](../../cloud/src/v1/index.ts#L1083) |
 | `GET /v1/tasks/{id}/studio` | Get a task's studio version | `studio file <studio> <path> (pinned files)` | [Task: Studio/Preview instructions](../../web/src/pages/CardPage.tsx) | Partial indirect read, no dedicated JSON view; G07 | [route](../../cloud/src/v1/index.ts#L1089) |
@@ -93,7 +91,6 @@ CLI handler sources are linked in [the command inventory](coverage-akb.md).
 | `GET /v1/tasks/{id}/diff` | Get a task's landed changes | — | [Task: landed changes](../../web/src/pages/CardPage.tsx) | No AKB; G07 | [route](../../cloud/src/v1/index.ts#L1092) |
 | `PATCH /v1/tasks/{id}/questions` | Edit the task's open questions | `task update-questions <task> --append/--update/--drop/--clear; choices --option/--recommended-option/--mode/--agent` | [Task: answer/drop questions](../../web/src/pages/CardPage.tsx) | Covered for direct Cloud edits; baseline read automatically | [route](../../cloud/src/v1/index.ts#L1093) |
 | `PUT /v1/tasks/{id}/card` | Save the task's card | `— (edit local body, Runner sync)` | — | Agent/API write; not an editor UI gap | [route](../../cloud/src/v1/index.ts#L1098) |
-| `PUT /v1/tasks/{id}/chat/computer` | Retired chat computer selection | — | — | Retired: machine affinity removed | [route](../../cloud/src/v1/index.ts#L1105) |
 | `GET /v1/reply-images/{id}` | Read a private reply image | — | [Task/discussion chat: reply images](../../web/src/review/components/ai-chat.tsx) | No dedicated image retrieval in AKB; G08 | [route](../../cloud/src/v1/index.ts#L1107) |
 | `GET /v1/tasks/{id}/chat` | Read your chat on a task | `task chat <task> [--limit <n> or --all] [--follow]` | [Task: AI chat](../../web/src/pages/CardPage.tsx) | Partial: text/state, no image display; G08 | [route](../../cloud/src/v1/index.ts#L1108) |
 | `POST /v1/tasks/{id}/chat` | Ask the agent on a task | `task chat <task> <message...>` | [Task: AI chat send](../../web/src/pages/CardPage.tsx) | Partial: body only; no images/runtime; G08 | [route](../../cloud/src/v1/index.ts#L1109) |
@@ -113,12 +110,8 @@ CLI handler sources are linked in [the command inventory](coverage-akb.md).
 | `PATCH /v1/discussions/{id}/goals/{goal}` | Change a Goal's studio | `goal save --id <goal> --studio <id> (via whole draft)` | [Discussion: change Studio](../../web/src/pages/Discussion.tsx) | Indirect/session-bound; G11 | [route](../../cloud/src/v1/index.ts#L1140) |
 | `DELETE /v1/discussions/{id}/goals/{goal}` | Withdraw a Goal | `goal drop --id <goal> (via whole draft)` | [Discussion: drop goal](../../web/src/pages/Discussion.tsx) | Covered in current conversation | [route](../../cloud/src/v1/index.ts#L1143) |
 | `POST /v1/discussions/{id}/goals/{goal}/start` | Start or refine a Goal | `goal start --id <goal>` | [Discussion: Goal actions](../../web/src/pages/Discussion.tsx) | Partial: no project/action/machine; G11 | [route](../../cloud/src/v1/index.ts#L1145) |
-| `GET /v1/triage` | List triage items | `— (triage check reads local source identity)` | [Triage: open/history, project, state, order](../../web/src/pages/Triage.tsx) | No equivalent Cloud listing; G12 | [route](../../cloud/src/v1/index.ts#L1147) |
-| `POST /v1/triage` | Propose a triage item | `— (triage add writes local board)` | — | API only; raw item sync is indirect | [route](../../cloud/src/v1/index.ts#L1148) |
-| `POST /v1/triage/{id}/dismiss` | Dismiss a triage item | — | [Triage: dismiss, reason](../../web/src/pages/Triage.tsx) | No AKB; G12 | [route](../../cloud/src/v1/index.ts#L1149) |
-| `POST /v1/triage/{id}/restore` | Restore a dismissed triage item | — | [Triage: restore](../../web/src/pages/Triage.tsx) | No AKB; G12 | [route](../../cloud/src/v1/index.ts#L1151) |
-| `GET /v1/rejections` | List what the planner has not learned | `raw review-dismissals (agent reads)` | — | Agent/internal workflow, not a UI gap | [route](../../cloud/src/v1/index.ts#L1152) |
-| `POST /v1/rejections/reviewed` | Mark rejections learned | `raw review-dismissals (agent marks learned)` | — | Agent/internal workflow, not a UI gap | [route](../../cloud/src/v1/index.ts#L1153) |
+| `GET /v1/rejections` | List what the planner has not learned | `raw review-dismissals (agent reads)` | — | Agent/internal workflow, not a UI gap | [route](../../cloud/src/v1/index.ts#L1319) |
+| `POST /v1/rejections/reviewed` | Mark rejections learned | `Runner marks after saving review notes` | — | Agent/internal workflow, not a UI gap | [route](../../cloud/src/v1/index.ts#L1320) |
 | `GET /v1/tasks/{id}/guests` | List a task's guests | — | [Task: Share, guest list](../../web/src/pages/CardPage.tsx) | No AKB; G09 | [route](../../cloud/src/v1/index.ts#L1155) |
 | `PUT /v1/tasks/{id}/guests/{email}` | Invite a guest to a task | — | [Task: Share, invite guest/lang/share_token](../../web/src/pages/CardPage.tsx) | No AKB; G09 | [route](../../cloud/src/v1/index.ts#L1156) |
 | `DELETE /v1/tasks/{id}/guests/{email}` | Remove a guest from a task | — | [Task: Share, remove guest](../../web/src/pages/CardPage.tsx) | No AKB; G09 | [route](../../cloud/src/v1/index.ts#L1157) |
@@ -141,7 +134,7 @@ CLI handler sources are linked in [the command inventory](coverage-akb.md).
 | `PUT /v1/uploads/{id}/parts/{part}` | Upload one part of a file | `— (Runner asset sync)` | — | Producer transport | [route](../../cloud/src/v1/index.ts#L1194) |
 | `POST /v1/uploads/{id}/complete` | Complete a file sent in parts | `— (Runner asset sync)` | — | Producer transport | [route](../../cloud/src/v1/index.ts#L1195) |
 | `GET /v1/tasks/{id}/decisions` | List a task's decisions | `— (Runner memory review reads)` | [Task: review history](../../web/src/pages/CardPage.tsx) | No user read command; G09 | [route](../../cloud/src/v1/index.ts#L1197) |
-| `POST /v1/tasks/{id}/decisions` | Approve or request changes; optional approval after reply | `task approve <task> --revision <n> [--stage <id>]` | Task chat: explicit stage decision | Versioned stage approval | [route](../../cloud/src/v1/index.ts#L1199) |
+| `POST /v1/tasks/{id}/decisions` | Retired Preview approval write | — | — | 410 after cutover | [route](../../cloud/src/v1/index.ts#L1199) |
 | `GET /v1/components` | List the account's components | `— (raw components reads local docs)` | — | Component publisher API; different from raw command | [route](../../cloud/src/v1/index.ts#L1213) |
 | `POST /v1/components` | Publish a component version | — | — | Component publisher API | [route](../../cloud/src/v1/index.ts#L1214) |
 | `GET /v1/components/{name}` | Read a component and its versions | — | — | Component publisher API | [route](../../cloud/src/v1/index.ts#L1215) |
@@ -152,9 +145,7 @@ CLI handler sources are linked in [the command inventory](coverage-akb.md).
 | `GET /v1/events` | List events | — | [Live task/board/chat updates](../../web/src/stream.ts) | UI transport; not a separate feature gap | [route](../../cloud/src/v1/index.ts#L1224) |
 | `GET /v1/events/stream` | Stream events | — | [Live task/board/chat updates (SSE)](../../web/src/stream.ts) | UI transport; not a separate feature gap | [route](../../cloud/src/v1/index.ts#L1225) |
 
-## Cloud service and compatibility routes
-
-Service: Cloud Worker. Compatibility means still reachable in the current router, not a claim that the frozen `legacy` UI is shipped on `main`.
+## Cloud service routes
 
 | Method and path | Purpose / access | AKB | UI entry | Coverage / classification | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -164,45 +155,14 @@ Service: Cloud Worker. Compatibility means still reachable in the current router
 | `GET /v1/session` | Verified account and admission state | `account` | Web sign-in/account | Covered | [index.ts](../../cloud/src/index.ts) |
 | `POST /v1/invite-request` | Verified but unadmitted account requests admission | — | — | API only; not an active Web entry | [index.ts](../../cloud/src/index.ts) |
 | `POST /v1/self-check` | Admitted account; post-deploy write check | — | — | Operations only | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/boards` | Register a local board | — | — | Compatibility API, no current UI/CLI caller | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/boards/{board}/server` | Attach a board server | — | — | Compatibility API | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/boards/{board}/server/detach` | Detach a board server | — | — | Compatibility API | [index.ts](../../cloud/src/index.ts) |
-| `GET /v1/servers` | List servers | — | — | Compatibility API | [index.ts](../../cloud/src/index.ts) |
-| `GET /v1/servers/{server}/requests` | List server requests | — | — | Compatibility API | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/requests/{id}/claim` | Claim request | — | — | Compatibility API | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/requests/{id}/renew` | Renew claim | — | — | Compatibility API | [index.ts](../../cloud/src/index.ts) |
-| `GET /v1/events` | Old board event feed (session without after) | — | — | Compatibility branch; see dispatch note | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/events` | Publish old board event | — | — | Compatibility branch; see dispatch note | [index.ts](../../cloud/src/index.ts) |
-| `GET /v1/events/{id}` | Read old event | — | — | Compatibility API | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/events/{id}/retire` | Retire old event | — | — | Compatibility API | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/events/{id}/action` | Record old event action | — | — | Compatibility API | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/events/{id}/outcome` | Record old event outcome | — | — | Compatibility API | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/watch-summary` | Post changed-scope summary to connected chat | — | — | Compatibility API | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/slack/install` | Begin account-bound OAuth consent | — | — | API only; no current UI caller | [index.ts](../../cloud/src/index.ts) |
-| `GET /v1/slack/connection` | Read connection | — | — | API only | [index.ts](../../cloud/src/index.ts) |
-| `GET /v1/slack/conversations` | List reachable channels and DM | — | — | API only | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/slack/destination` | Choose channelId/channelName | — | — | API only | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/slack/disconnect` | Disconnect/revoke | — | — | API only | [index.ts](../../cloud/src/index.ts) |
-| `GET /v1/slack/installed` | OAuth nonce return | — | Slack redirect | Callback, excluded from gaps | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/slack/actions` | Signed interaction body | — | Slack interactive message | Callback, excluded from gaps | [index.ts](../../cloud/src/index.ts) |
-| `GET /v1/lark/connection` | Read connection | — | — | API only | [index.ts](../../cloud/src/index.ts) |
-| `GET /v1/lark/chats` | List reachable chats | — | — | API only | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/lark/destination` | Choose destinationId/destinationName/direct | — | — | API only | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/lark/disconnect` | Disconnect | — | — | API only | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/lark/{cloud}/connect` | Begin OAuth; cloud is feishu or lark | — | — | API only | [index.ts](../../cloud/src/index.ts) |
-| `GET /v1/lark/{cloud}/connected` | OAuth nonce return | — | Lark/Feishu redirect | Callback, excluded from gaps | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/lark/{cloud}/callback` | Encrypted/signed events and challenge | — | Lark/Feishu message | Callback, excluded from gaps | [index.ts](../../cloud/src/index.ts) |
-| `GET /card/{board}/{task}` | Redirect to ai4kanban://card/… | — | External card link | Compatibility redirect | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/speech` | Generate narration; WildCrane API balance | `tts <text...> --voice <name> [--tier <tier>] --out <file>` | — | Covered; no current Web generator | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/image` | Generate image; WildCrane API balance | `image <prompt...> --aspect <ratio> [--tier <tier>] [--ref <file>] --out <file>` | — | Covered; no current Web generator | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/music` | Generate instrumental track; WildCrane API balance | `music <prompt...> [--seconds <n>] --out <file>` | — | Covered; no current Web generator | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/transcriptions` | Queue transcription of a task audio artifact version | `transcribe` | — | Covered | [transcriptions.ts](../../cloud/src/transcriptions.ts) |
+| `POST /v1/speech` | Generate hosted or cloned speech; WildCrane API balance | `tool tts` | — | Covered; no current Web generator | [index.ts](../../cloud/src/index.ts) |
+| `POST /v1/image` | Generate image; WildCrane API balance | `tool image <prompt...> --aspect <ratio> [--tier <tier>] [--ref <file>] --out <file>` | — | Covered; no current Web generator | [index.ts](../../cloud/src/index.ts) |
+| `POST /v1/music` | Generate instrumental track; WildCrane API balance | `tool music <prompt...> [--seconds <n>] --out <file>` | — | Covered; no current Web generator | [index.ts](../../cloud/src/index.ts) |
+| `POST /v1/transcriptions` | Queue transcription of a task audio artifact version | `tool transcribe` | — | Covered | [transcriptions.ts](../../cloud/src/transcriptions.ts) |
 | `GET /v1/transcriptions?artifact=…&version=…` | Read the caller's most recently accepted job for an audio version | — | — | Public API | [transcriptions.ts](../../cloud/src/transcriptions.ts) |
-| `GET /v1/transcriptions/{id}` | Read a transcription job and its result | `transcribe` | — | Covered | [transcriptions.ts](../../cloud/src/transcriptions.ts) |
-
-`/v1/events` dispatch is conditional: `after` or an API-key bearer selects public V1;
-a session without `after` selects the old feed. Public V1 has only GET here, so POST with
-an API key or `after` is refused. Do not count both GET branches as distinct UI features.
+| `GET /v1/transcriptions/{id}` | Read a transcription job and its result | `tool transcribe` | — | Covered | [transcriptions.ts](../../cloud/src/transcriptions.ts) |
+| `POST /v1/stem-separations` | Queue separation of a task audio version | `tool stem-separate` | — | Covered | [stem-separations.ts](../../cloud/src/stem-separations.ts) |
+| `GET /v1/stem-separations/{id}` | Read a separation job and its results | `tool stem-separate --job <id>` | — | Covered | [stem-separations.ts](../../cloud/src/stem-separations.ts) |
 
 ## Cloud billing
 
@@ -244,7 +204,7 @@ Service: Cloud Worker, consumed by [Runner API](../../runner/src/api.ts). These 
 | `POST /v1/runner/jobs/{job}/claim` | Claim with machineId | — | — | Task jobs include `sessionKind` (`refine`, `implement`, `land` or `card_chat`). Binds the session and claims the project Land lease atomically | [runners.ts](../../cloud/src/runners.ts) |
 | `POST /v1/runner/jobs/{job}/renew` | Renew machineId and progress | `raw in-run commands (lease side effect)` | — | Renews the current lease and returns a stop signal. Expired Land jobs are refused | [runners.ts](../../cloud/src/runners.ts) |
 | `POST /v1/runner/jobs/{job}/finish` | Outcome and report | — | — | A task job can report `session`, `sessionCostUsd` or `sessionReset` on success, failure or stop. Implement reports `landReady: { deliveryId? }`. Land reports `archive: { path, seq, assets_seq }` and optional `landing: { commit, branch }` | [runners.ts](../../cloud/src/runners.ts) |
-| `POST /v1/runner/jobs/{job}/approve` | Reserve/cancel reply approval | `task approve <task> (via local reply bridge)` | Task: approval after reply | Internal bridge; no direct job command | [runners.ts](../../cloud/src/runners.ts) |
+| `POST /v1/runner/jobs/{job}/approve` | Retired reply approval write | — | — | 410 after cutover. Old cancel calls may clear a pending request. | [runners.ts](../../cloud/src/runners.ts) |
 | `GET /v1/runner/jobs/{job}/stream` | WebSocket; machine for producer, after for reader | `task chat <task> --follow (reply only)` | Task/discussion: run log | Partial: reply follow only; G07 | [runners.ts](../../cloud/src/runners.ts) |
 | `PUT /v1/runner/jobs/{job}/images/{key}` | Upload reply image; machine; key is SHA-256 | — | — | Internal image producer | [runners.ts](../../cloud/src/runners.ts) |
 | `POST /v1/runner/diffs/{id}` | Answer requested commit diff | — | — | Internal producer; consumer gap is task diff G07 | [runners.ts](../../cloud/src/runners.ts) |
@@ -294,29 +254,30 @@ Web builds use `VITE_API_URL` (default `https://api.wildcrane.ai`) for the auth 
 SSE and run log WebSockets. The Web Cookie origin is `https://app.wildcrane.ai`.
 With `x-wildcrane-session: cookie`, OTP verification and PKCE or refresh grants return
 `{ expires_at?, expires_in?, user? }` and set host-only `HttpOnly; Secure; SameSite=Lax` cookies.
-`wc_access` uses `/`; `wc_refresh` uses `/auth/v1`. Native clients use the original API domain.
+`wc_access` uses `/` and follows the access token lifetime. `wc_refresh` uses `/auth/v1` and
+persists across browser restarts for up to seven days from issuance or rotation, subject to
+Supabase session validity. Native clients use the original API domain.
 
 | Method and path | Purpose / access | AKB | UI entry | Coverage / classification | Source |
 | --- | --- | --- | --- | --- | --- |
-| `POST /auth/v1/otp` | Send sign-in code | — | Web/local sign-in | Authentication transport; local sign-in G17 | [auth-relay.ts](../../cloud/src/auth-relay.ts) |
-| `POST /auth/v1/verify` | Verify sign-in code | — | Web/local sign-in | Authentication transport | [auth-relay.ts](../../cloud/src/auth-relay.ts) |
-| `POST /auth/v1/token` | Exchange pkce or refresh_token grant | `account (refresh side effect)` | Web/local sign-in | Authentication transport | [auth-relay.ts](../../cloud/src/auth-relay.ts) |
+| `POST /auth/v1/otp` | Send sign-in code | — | Web sign-in | Authentication transport | [auth-relay.ts](../../cloud/src/auth-relay.ts) |
+| `POST /auth/v1/verify` | Verify sign-in code | — | Web sign-in | Authentication transport | [auth-relay.ts](../../cloud/src/auth-relay.ts) |
+| `POST /auth/v1/token` | Exchange pkce or refresh_token grant | `account (refresh side effect)` | Web sign-in, Runner session refresh | Authentication transport | [auth-relay.ts](../../cloud/src/auth-relay.ts) |
 | `POST /auth/v1/logout` | Revoke the current Web session and clear both cookies (`204`) | — | Web sign-out | Authentication transport | [auth-relay.ts](../../cloud/src/auth-relay.ts) |
+| `POST /auth/computer` | Authorize a local computer using the website | — | `/connect-computer?attempt=…` | One-time authorization, G17 | [computer-sign-in.ts](../../cloud/src/computer-sign-in.ts) |
 | `GET /realtime/v1/websocket` | Realtime WebSocket upgrade; upstream private-topic authorization | — | — | Internal client transport | [realtime-relay.ts](../../cloud/src/realtime-relay.ts) |
 | `GET https://{hash}.{COMPONENT_HOST}/{path...}` | Serve immutable Preview Component bundle (empty/directory path uses index.html) | — | Task/shared Preview Component iframe | UI asset transport; G09 covers component/version reads | [components.ts](../../cloud/src/v1/components.ts) |
 | `HEAD https://{hash}.{COMPONENT_HOST}/{path...}` | Component asset headers | — | — | Asset transport | [components.ts](../../cloud/src/v1/components.ts) |
 
-## Cloud operations
+`POST /auth/computer` takes a JSON `action` and returns attempt data with `Cache-Control: no-store`.
 
-Service: Cloud Worker. All require the service-role bearer and have no UI or AKB equivalent. They are excluded from the UI gap backlog.
-
-| Method and path | Purpose / access | AKB | UI entry | Coverage / classification | Source |
-| --- | --- | --- | --- | --- | --- |
-| `POST /internal/workspaces/{workspace}/board-move` | Move board files | — | — | Internal operation | [index.ts](../../cloud/src/index.ts) |
-| `POST /internal/workspaces/{workspace}/triage-move` | Move triage items | — | — | Internal operation | [index.ts](../../cloud/src/index.ts) |
-| `POST /internal/projects/{project}/schedules-move` | Move schedules | — | — | Internal operation | [index.ts](../../cloud/src/index.ts) |
-| `POST /internal/workspaces/{workspace}/rules-merge` | Merge rules | — | — | Internal operation | [index.ts](../../cloud/src/index.ts) |
-| `POST /internal/workspaces/{workspace}/studio-memory-move` | Move shared agent memory | — | — | Internal operation | [index.ts](../../cloud/src/index.ts) |
+| Action | Request fields | Result |
+| --- | --- | --- |
+| `start` | `computer`, `challenge` (base64url SHA-256 of the verifier) | `201` with `{ attempt, expiresAt }`, valid for ten minutes |
+| `status` | `attempt` from the website URL | `{ status, computer, expiresAt }` or `{ status: "expired" }` |
+| `approve` | `attempt`, `subject` of the account shown, website session cookie | `{ status }` |
+| `cancel` | `attempt` from the website or `attempt`, `verifier` from the Runner | `{ status }` |
+| `poll` | `attempt`, `verifier` (32 random bytes, base64url) | `{ status }` or one `{ status: "connected", session }` carrying a separate Supabase session |
 
 ## Cloud Durable Object bindings
 
@@ -356,7 +317,7 @@ Services are named by the synthetic hosts below. Methods are the actual callers�
 
 ## Runner loopback HTTP
 
-Service: local Runner on `127.0.0.1`. The settings-link server uses fixed port 47821; the other servers choose ports dynamically. Settings, sign-in, settings-link and reply-approval servers are separate origins, even where `/` repeats. Settings `/api/*` requires same-origin cookie and CSRF after ticket exchange. The [settings router](../../runner/src/settings-server.ts) accepts only the action names listed below; unknown names are refused by the action handler.
+Service: local Runner on `127.0.0.1`. The settings-link server uses fixed port 47821; the other servers choose ports dynamically. Settings, sign-in and settings-link servers are separate origins, even where `/` repeats. Settings `/api/*` requires same-origin cookie and CSRF after ticket exchange. The [settings router](../../runner/src/settings-server.ts) accepts only the action names listed below; unknown names are refused by the action handler.
 
 | Method and path | Purpose / access | AKB | UI entry | Coverage / classification | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -367,7 +328,8 @@ Service: local Runner on `127.0.0.1`. The settings-link server uses fixed port 4
 | `POST /session` | Exchange ticket for cookie/CSRF session | — | Settings | Local authentication | [settings-server.ts](../../runner/src/settings-server.ts) |
 | `POST /api/state` | Read account, projects, folders and update preference; session/CSRF | — | Local settings | No AKB settings state view; G17 | [settings.ts](../../runner/src/settings.ts) |
 | `POST /api/updates` | Save acceptAlphaUpdates boolean | — | Local settings: alpha updates | No AKB; G17 | [settings.ts](../../runner/src/settings.ts) |
-| `POST /api/signIn` | Start local account sign-in | — | Local settings: sign in | No AKB; G17 | [settings.ts](../../runner/src/settings.ts) |
+| `POST /api/signIn` | Open the website to authorize this computer | — | Local settings: sign in | No AKB; G17 | [settings.ts](../../runner/src/settings.ts) |
+| `POST /api/cancelSignIn` | Cancel pending computer sign-in | — | Local settings: cancel sign-in | No AKB; G17 | [settings.ts](../../runner/src/settings.ts) |
 | `POST /api/signOut` | Revoke executions and release Runner before forgetting session | `account sign-out (local credentials only)` | Local settings: sign out | Partial; G17 | [settings.ts](../../runner/src/settings.ts) |
 | `POST /api/connections` | Check CLI connections, optional name | `agent check <agent>` | Local settings: AI tools | Local readiness/login check; not a prompt-based runtime test | [settings.ts](../../runner/src/settings.ts) |
 | `POST /api/pick` | Native folder chooser or authorized current folder | — | Local settings: add folder | No AKB; G02 | [settings.ts](../../runner/src/settings.ts) |
@@ -375,25 +337,13 @@ Service: local Runner on `127.0.0.1`. The settings-link server uses fixed port 4
 | `POST /api/remove` | Remove bound project folder | — | Local settings: remove folder | No AKB; G02 | [settings.ts](../../runner/src/settings.ts) |
 | `POST /api/bind` | Bind selected folder to existing/new project | — | Local settings: bind folder | No AKB; G02 | [settings.ts](../../runner/src/settings.ts) |
 | `GET /settings` | Open local settings from ephemeral link | — | Plugin settings link | Internal bridge | [settings-link.ts](../../runner/src/settings-link.ts) |
-| `GET /` | Ephemeral sign-in HTML | — | Local sign-in window | Local authentication page; handler does not constrain method | [signin.ts](../../runner/src/signin.ts) |
-| `POST /send` | Send email code | — | Local sign-in window | Authentication transport; G17 | [signin.ts](../../runner/src/signin.ts) |
-| `POST /verify` | Verify email code | — | Local sign-in window | Authentication transport | [signin.ts](../../runner/src/signin.ts) |
-| `GET /signed-in?state={state}` | OAuth PKCE code or error callback | — | Supabase redirect | Validates the sign-in state | [signin.ts](../../runner/src/signin.ts) |
-| `POST /` | Ephemeral reply approval bridge, bearer, rejects Origin | `task approve <task> [--stage <id>]` | Task reply: request approval | Covered by the packaged CLI reply approval test | [reply-approval.ts](../../runner/src/reply-approval.ts) |
-
-Runner sends Supabase `GET /auth/v1/authorize` with `provider=github` or `provider=google`,
-`code_challenge`, `code_challenge_method=s256`, and a URL-encoded
-`redirect_to=http://127.0.0.1:{port}/signed-in?state={state}`. GitHub adds `scopes=user:email`.
-The callback exchanges `code` through Cloud's PKCE relay after validating `state`.
-Error callbacks carry `error` and optionally `error_code` and `error_description`.
-`error=access_denied` without `error_code` shows cancellation. Other errors show sign-in failure.
 
 ## Routing boundaries
 
 - **Preflight**: Cloud returns OPTIONS for its configured CORS surfaces; this is shared transport, not another business operation per row.
 - **Upstream calls**: database RPC, model/provider HTTP, Auth `/authorize` and library/MCP exports are dependencies or other protocols, not extra project HTTP ingress. The lists cover every HTTP router shipped in Cloud and Runner on `main`.
-- **Frozen applications**: the old desktop, kanban-ui, web, cloud-ui and telemetry apps from `legacy` are not counted as current UI. Compatibility routes that remain on `main` are still listed above.
-- **Removed operations**: [the current input validator](../../cloud/src/v1/input.ts#L346) refuses preview role decisions; old CLI preview flags were removed. The two workspace Studio role PUT routes are removed; requests return the standard HTTP 404 `not_found` without writes or redirects. Handoff/chat-computer routes refuse in [the migration](../../cloud/migrations/0160_immutable_runtime_computers.sql). They do not represent missing UI coverage.
+- **Frozen applications**: the old desktop, kanban-ui, web, cloud-ui and telemetry apps from `legacy` are not counted as current UI.
+- **Removed operations**: [the current input validator](../../cloud/src/v1/input.ts#L346) refuses preview role decisions. Retired Studio role, task handoff and Card Chat computer routes return the standard HTTP 404 `not_found`.
 
 ## Studio notes and background-task settings
 

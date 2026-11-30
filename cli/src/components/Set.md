@@ -1,7 +1,8 @@
 # Set
 
-Group three or more previews of one purpose: a `<Set label="...">` line, one `<Asset ... />` per line, then `</Set>`; blank lines between them are fine. Inline and fenced examples remain text.
+Put one `<Asset ... />` per line between `<Set label="...">` and `</Set>`. Use a Set for three or more related items or to group an item's device views. Show one or two other items as standalone Assets.
 
-- **One purpose**: one set per purpose, such as a screen's states or the files you changed; keep one or two previews as plain Assets.
-- **One item per label**: Assets sharing a `label` are one item; their `device` views, and a file beside its `.diff` or `.patch`, become switches on it.
-- **Items**: anything an Asset shows, but not a compare or storyboard.
+- Give `device="desktop"` and `device="mobile"` Assets the same `label` to switch views of one item. The first tag sets its default device. Asset `variants` also get a switch.
+- Give a text file and its `.diff` or `.patch` the same label to pair them in one item.
+- Use Asset previews as items. Show Compare, Storyboard and Studio reviews outside Sets.
+- HyperFrames tiles start at the first frame. Visible `loop` tiles can play silently together. Open a tile for fullscreen.

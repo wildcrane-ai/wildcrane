@@ -37,23 +37,6 @@ export function answerOutcome(delivery: DeliveryRecord): AnswerOutcome {
   return pendingAnswers(delivery).some((a) => a.outcome === 'changed') ? 'changed' : 'unchanged'
 }
 
-/** Take the conclusions a fresh round of questions leaves spent — the rounds that said
- *  nothing moved. They stay on the record as history and are never read as a verdict again.
- *
- *  A `changed` nobody acted on is not spent: the supersede it asks for is still owed, and
- *  taking it here is how a later round that moved nothing would answer for it. */
-export function takeUnchanged(delivery: DeliveryRecord): void {
-  // Read off the copy the caller already has, so a pass with nothing to take never reaches
-  // the record's lock — every process on this board waits behind it.
-  if (!pendingAnswers(delivery).some((a) => a.outcome === 'unchanged')) return
-  withStore((store) => {
-    const live = store.deliveries.find((d) => d.deliveryId === delivery.deliveryId)
-    if (!live) return
-    const now = Date.now()
-    for (const answer of live.answers ?? []) if (!answer.actedAt && answer.outcome === 'unchanged') answer.actedAt = now
-  })
-}
-
 /** Write down what one round of answers concluded. Refused on a delivery that is not in
  *  flight: a conclusion about a build nobody is running would sit unread for good. */
 export function recordAnswer(

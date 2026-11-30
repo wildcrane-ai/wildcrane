@@ -29,6 +29,7 @@ import {
   cardAudits,
   carryOnFrom,
   endDelivery,
+  endedDelivery,
   findDelivery,
   joinDelivery,
   namedDelivery,
@@ -50,7 +51,7 @@ import { reportsSessionTotal } from './own-cost'
 import { durationLine, pruneLogs, readLogTail, splitLog } from './log'
 import { adoptsSessionId, harnessLabel, onOwnEndpoint, planFork, planResume, planRun, resumesUnder, shipsHarness, type RunPlan } from './resolve'
 import { moveRunPictures } from './pictures'
-import { buildRun, compactTaskPrompt, restartPrompt, resumePrompt } from './prompts'
+import { buildRun, compactTaskPrompt, restartPrompt, RESUME_PROMPT, resumePrompt } from './prompts'
 import { agentForRun } from './runner'
 import { killMarked, killTreeOnWindows, killUnderOnWindows, probeProcesses, processesStopped, runMark } from './stop'
 import { readRuntimes, runRuntimeById } from './runtimes'
@@ -106,11 +107,11 @@ const VERB: Record<AgentAction, string> = {
   'plan-release': 'planned',
   'prune-memory': 'pruned',
   'review-memory': 'reviewed for memory',
-  'review-dismissals': 'reviewed for rejections and dismissals',
+  'review-dismissals': 'reviewed for task removals',
   'describe-project': 'described',
-  triage: 'sorted',
-  'triage-sort': 'Sort incoming suggestions',
   reflect: 'reflected on',
+  triage: 'sorted',
+  'triage-sort': 'sorted',
   spec: 'specified',
   changelog: 'written up',
   review: 'reviewed',
@@ -125,7 +126,7 @@ const VERB: Record<AgentAction, string> = {
 const SINGLETON_BUSY: Partial<Record<AgentAction, string>> = {
   'prune-memory': 'the memory is already being pruned',
   'review-memory': 'the conversations are already being reviewed',
-  'review-dismissals': 'the rejections and dismissals are already being reviewed',
+  'review-dismissals': 'the task removals are already being reviewed',
   'describe-project': 'the project is already being described',
   reflect: 'finished tasks are already being reviewed',
 }
@@ -262,9 +263,13 @@ async function restoreCardStatus(run: RunRecord): Promise<void> {
   if (run.cloudExecution && (run.cloudExecution.card !== undefined && run.cloudExecution.card !== run.cardId ||
       readRuns().some(other => other.sessionId !== run.sessionId && other.cardId === run.cardId &&
         holdsCard(other.action) && runIsLive(other)))) return
-  // A delivery still in flight is still building this card — its run ended, not the
-  // job — so the stage stays where the delivery put it until the delivery itself ends.
-  if (run.deliveryId && activeDelivery(run.cardId)?.deliveryId === run.deliveryId) return
+  // Active deliveries still own the card; finished deliveries archived it (including direct
+  // Cloud archives whose local todo card awaits sync cleanup) and must not rewrite its status.
+  if (run.deliveryId) {
+    const delivery = findDelivery(run.deliveryId) ?? endedDelivery(run.deliveryId)
+    if (delivery?.deliveryId === run.deliveryId && delivery.cardId === run.cardId &&
+        (delivery.status === 'active' || delivery.status === 'finished')) return
+  }
   const card = cardNow(run.cardId)
   if (!card) return // archived or rejected — nothing to restore
   await setCardStatus(run.cardId, card.questions > 0 ? 'todo' : run.priorStatus ?? 'todo')
@@ -371,9 +376,13 @@ function codexVerifyInput(
   allRuns?: readonly RunRecord[],
   needsBackendProbe = false,
 ): CodexVerifyInput {
+  const delivery = run.deliveryId ? findDelivery(run.deliveryId) ?? endedDelivery(run.deliveryId) : undefined
+  const deliveryWorktree = !run.cwd && delivery && delivery.deliveryId === run.deliveryId && delivery.worktree && delivery.worktree !== PROJECT_CHECKOUT
+    ? path.resolve(REPO_ROOT, delivery.worktree)
+    : undefined
   return {
     session,
-    cwd: run.cwd,
+    cwd: run.cwd ?? deliveryWorktree,
     deliveryId: run.deliveryId,
     cleanup: run.cleanup,
     eventsPath: eventsPathOf(run.sessionId),
@@ -469,7 +478,7 @@ function manualResumeRefusal(run: RunRecord, evidence: ReturnType<typeof manualR
 }
 
 // The actions that name no card.
-const CARDLESS = new Set<AgentAction>(['prune-memory', 'review-memory', 'review-dismissals', 'describe-project', 'triage-sort'])
+const CARDLESS = new Set<AgentAction>(['prune-memory', 'review-memory', 'review-dismissals', 'describe-project'])
 
 /** The ask a run was started with, rebuilt from its record (#1321) — `runInput` read the other
  *  way. Nothing where the record does not hold it: a run that is itself a resume, nor a run
@@ -482,7 +491,6 @@ function retryAsk(r: RunRecord): AgentRequest | undefined {
     id,
     discard: r.discard,
     specAgent: r.specAgent,
-    triage: r.triage,
     refineRound: r.refineRound,
     flowId: r.flowId,
     studio: r.studio,
@@ -519,7 +527,7 @@ function toView(
     ...r,
     durationMs: r.status !== 'running' && r.endedAt ? r.endedAt - r.startedAt : undefined,
     canResume,
-    canRetry: (!canResume && evidence && !manualResumeRefusal(r, evidence, 'fresh')
+    canRetry: (!canResume && r.deliveryPhase !== 'land' && evidence && !manualResumeRefusal(r, evidence, 'fresh')
       && r.status !== 'stopped' && !cardOffBoard && !!retryAsk(r)) || undefined,
     cardOffBoard: cardOffBoard || undefined,
   }
@@ -789,6 +797,10 @@ export function openRun(
       (!joining || resolvingDelivery && resolvingDelivery !== joining.deliveryId || !verifiedWorkspace(REPO_ROOT, joining))) {
     return refusal('deliveryNone', 'The saved delivery workspace is unavailable.')
   }
+  const isLandRun = req.action === 'implement' && deliveryPhase() === 'land'
+  if (isLandRun && execution?.sessionKind && !said) {
+    return refusal('runSessionMissing', 'The original Implement session is unavailable.')
+  }
   let start: DeliveryStart | undefined
   if (req.action === 'implement' && !joining && (cardless || cardId !== null)) {
     const prepared = prepareDelivery(cardId)
@@ -813,11 +825,11 @@ export function openRun(
     sessionId,
     cloudExecution: execution,
     sessionKind: execution?.sessionKind,
+    ...(isLandRun ? { deliveryPhase: 'land' as const } : {}),
     studioPin: pin ?? undefined,
     cardId,
     action: req.action,
     deliveryId: joining?.deliveryId,
-    triage: req.triage,
     discard: req.discard,
     status: 'running',
     startedAt: Date.now(),
@@ -951,11 +963,15 @@ export function carriedSession(
 ): { note: string; carried?: CarriedSession } | undefined {
   if (typeof req.id !== 'number' || !Number.isInteger(req.id)) return undefined
   const kind = executionOf()?.sessionKind
-  const deliveryStep = req.action === 'implement' && (kind === 'implement' || kind === 'land')
-  if (!PLANNING.has(req.action) && !(deliveryStep && req.carry?.resumeId)) return undefined
+  const isLand = req.action === 'implement' && deliveryPhase() === 'land'
+  const deliveryStep = req.action === 'implement' && (kind === 'implement' || isLand)
+  if (!PLANNING.has(req.action) && !(isLand && kind) && !(deliveryStep && req.carry?.resumeId)) return undefined
   const delivery = deliveryStep || req.action === 'resolve' && kind === 'implement' ? activeDelivery(req.id) : undefined
   const cwd = deliveryCwd(delivery ?? {})
   const fresh = (why: string) => ({ note: `new session — ${why}` })
+  if (isLand && kind && (req.session === 'new' || !req.carry?.resumeId)) {
+    throw new ExecutionError({ source: 'runtime', code: 'session_not_found', summary: 'The original Implement session is unavailable.' })
+  }
   if (req.session === 'new') return fresh('the earlier one is gone, so this step was started again')
   const agent = agentForRun(req)
   const own = planRun(randomUUID(), cwd, agent, req.runtime ? { pin: req.runtime } : {})
@@ -966,6 +982,10 @@ export function carriedSession(
     return fresh(found.none === 'elsewhere' ? 'the earlier session was opened in another folder' : 'no earlier session of this card is on record')
   }
   if (own.harness !== found.session.harness) {
+    if (isLand) {
+      throw new ExecutionError({ source: 'runtime', code: 'session_mismatch',
+        summary: `The original Implement session was held by ${harnessLabel(found.session.harness)}, not ${harnessLabel(own.harness)}.` })
+    }
     return fresh(`the earlier session was held by ${harnessLabel(found.session.harness)}, and this step runs on ${harnessLabel(own.harness)}`)
   }
   const plan = (cwd: string, sessionId: string): RunPlan | null => {
@@ -974,6 +994,10 @@ export function carriedSession(
     return found.fork ? planFork(session, agent, pin, sessionId) : planResume(session, agent, pin)
   }
   if (!plan(cwd, randomUUID())) {
+    if (isLand) {
+      throw new ExecutionError({ source: 'runtime', code: 'session_not_found',
+        summary: `${harnessLabel(own.harness)} cannot continue the original Implement session.` })
+    }
     return fresh(`${harnessLabel(own.harness)} cannot ${found.fork ? 'copy a session' : 'continue an earlier session'}`)
   }
   return {
@@ -1012,7 +1036,6 @@ export function requestOf(record: RunRecord): AgentRequest {
     specAgent: record.specAgent,
     notes: record.input,
     studio: record.studio,
-    triage: record.triage,
     cards: record.cards,
     refineRound: record.refineRound,
     flowId: record.flowId,
@@ -1069,11 +1092,6 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
   for (const run of restore) await restoreCardStatus(run)
   const prev = resolveRun(id, runs, opts?.exact)
   if (!('sessionId' in prev)) return prev
-  const recoverMissing = !!build && !opts?.requireSession
-  const forced = opts?.fresh === true || recoverMissing && missingRunSession(prev)
-  const requireSession = !forced && (!!build || options === true || opts?.requireSession === true)
-  const manual = requireSession ? 'session' : forced ? 'fresh' : undefined
-  const strictBuild = build ?? (forced && prev.action === 'implement' ? prev.deliveryId : undefined)
   const execution = executionOf()
   const delivery = prev.deliveryId ? findDelivery(prev.deliveryId) : undefined
   if (execution?.card !== undefined && (execution.card !== prev.cardId || delivery && delivery.cardId !== execution.card)) {
@@ -1082,6 +1100,19 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
   if (execution?.sessionKind && prev.cloudExecution?.sessionKind && execution.sessionKind !== prev.cloudExecution.sessionKind) {
     return refusal('runContinued', 'This run belongs to a different task step.')
   }
+  if (deliveryPhase() === 'land' && prev.deliveryPhase !== 'land') {
+    return refusal('runContinued', 'This run belongs to a different task step.')
+  }
+  const automatic = opts?.automatic === true
+  const isLand = deliveryPhase() === 'land' || prev.deliveryPhase === 'land'
+  if (isLand && opts?.fresh === true) {
+    return refusal('runSessionMissing', 'Land must resume the original Implement session.')
+  }
+  const recoverMissing = !isLand && !!build && !opts?.requireSession
+  const forced = !isLand && (opts?.fresh === true || recoverMissing && missingRunSession(prev))
+  const requireSession = !forced && !automatic && (isLand || !!build || options === true || opts?.requireSession === true)
+  const manual = requireSession ? 'session' : forced ? 'fresh' : undefined
+  const strictBuild = build ?? (forced && prev.action === 'implement' ? prev.deliveryId : undefined)
   const expectedDelivery = execution?.sessionKind && process.env[DELIVERY_ID_ENV]
   if (expectedDelivery && (prev.deliveryId !== expectedDelivery || !delivery?.worktree)) {
     return refusal('runContinued', 'The saved delivery workspace is unavailable.')
@@ -1107,11 +1138,10 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
     const ended = endedDeliveryRefusal(prev)
     if (ended) return ended
   }
-  const automatic = opts?.automatic === true
   const pending = !manual && prev.status !== 'stopped' && (automatic || !process.env[RETRY_FILE_ENV])
     ? prev.retry?.pending : undefined
   if (automatic && !pending) return refusal('runContinued', 'The automatic retry is no longer pending.')
-  const resetReplay = pending?.sessionAction === 'reset_replay'
+  const resetReplay = !isLand && pending?.sessionAction === 'reset_replay'
   let session = forced || resetReplay ? undefined : resumeSessionId(prev)
   const checkFailure = manual ? (prev.failure ?? prev.retry?.pending?.failure) : pending?.failure
   const codex = await verifyCodexForRun(prev, session, runs, checkFailure)
@@ -1143,6 +1173,9 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
   const sessionId = randomUUID()
   let plan: RunPlan | null
   let fresh: FreshStart | undefined
+  if (isLand && !session) {
+    return refusal('runSessionMissing', 'The original Implement session is unavailable.')
+  }
   if (!forced && !resetReplay && prev.harness === 'antigravity' && !session && !neverStarted(prev)) {
     return refusal('runNoSession', 'Antigravity did not record a conversation ID before interruption. The original session cannot be resumed.')
   }
@@ -1167,7 +1200,7 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
     ;({ plan, fresh } = started)
     fresh.again = again
     const restart = restartPrompt({ ...(again ?? requestOf(prev)), runtime: plan.runtime, pictures: prev.pictures }, prev.deliveryId, false)
-    fresh.prompt = restart ?? ['Continue work.', fresh.prompt].join('\n\n')
+    fresh.prompt = restart ?? [RESUME_PROMPT, fresh.prompt].join('\n\n')
     if (!lacksSession(prev) && !forced) fresh.retry = false
   }
   if (!plan) {
@@ -1241,10 +1274,10 @@ async function resumeHeld(
     sessionId,
     cloudExecution: executionOf(),
     sessionKind: executionOf()?.sessionKind ?? prev.sessionKind,
+    ...(deliveryPhase() === 'land' || prev.deliveryPhase === 'land' ? { deliveryPhase: 'land' as const } : {}),
     studioPin: prev.studioPin ?? (workspaceTask() ? activeStudioPin(workspaceTask()!) ?? undefined : undefined),
     cardId: prev.cardId,
     createdCardIds: prev.createdCardIds,
-    triage: prev.triage,
     discard: prev.discard,
     discardedCards: prev.discardedCards,
     action: prev.action,

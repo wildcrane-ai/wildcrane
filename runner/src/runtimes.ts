@@ -13,7 +13,7 @@ import { withSystemProxy } from '../../cli/src/lib/agent/proxy'
 import { MODEL_KEY, type Harness } from '../../cli/src/lib/agent/harnesses/types'
 import { copyEnv, locate, spawnName, warm } from '../../cli/src/lib/agent/locate'
 import { spawnable } from '../../cli/src/lib/agent/spawnable'
-import { providerFor, settingArgs, type SettingValues } from '../../cli/src/lib/agent/run-settings'
+import { providerFor, type SettingValues } from '../../cli/src/lib/agent/run-settings'
 import type { HarnessSetting } from '../../cli/src/lib/agent/types'
 import type { RunEvent, StreamRenderer, TurnEnd } from '../../cli/src/lib/agent/wire'
 import { obj, str } from '../../cli/src/lib/agent/wire/json'
@@ -75,10 +75,6 @@ function held(runtime: Job['runtime'], model: string | null | undefined, given: 
   if (model) values[MODEL_KEY] = model
   return { values, secretsSet: Object.keys(given.secrets ?? {}).filter((k) => given.secrets![k]) }
 }
-
-/** The arguments a runtime's model and settings add, the way the board's own run writes them. */
-export const settingsArgs = (runtime: Job['runtime'], model?: string | null, given: Settings = {}): string[] =>
-  settingArgs(HARNESSES[runtime], held(runtime, model, given))
 
 /** What a person runs to sign the runtime's CLI in. */
 export const hints = (runtime: Job['runtime']) => ({ login: HARNESSES[runtime].login?.login })

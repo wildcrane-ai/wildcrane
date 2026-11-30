@@ -16,7 +16,7 @@ const { asset, compare, storyboard, set, studio } = previewComponents;
 const sourceTags = [...previewComponentNames.filter(name => name !== set.name), 'Mockup'].join('|');
 
 /** A file the card body names, with the types a JSON file there may be. */
-export type Source = { src: string; types: string[] };
+export type Source = { src: string; types: string[]; link?: true; bundle?: string; overlay?: true };
 
 export const spriteSheet = { kind: 'spritesheet', formats: 'TexturePacker JSON + sheet image' } as const;
 
@@ -132,16 +132,16 @@ export const bodyComponentTags = (body: string) => componentTags(visibleBody(bod
 export function bodyReferences(body: string, located?: (src: string, line: number) => void): Source[] {
   const text = visibleBody(body);
   const out: Source[] = [];
-  const add = (src: string, types: string[], offset: number) => {
-    out.push({ src, types });
-    located?.(src, text.slice(0, offset).split('\n').length);
+  const add = (src: string, types: string[], offset: number, link?: true, bundle?: string, overlay?: true) => {
+    out.push({ src, types, ...(link && { link }), ...(bundle && { bundle }), ...(overlay && { overlay }) });
+    if (located) located(src, text.slice(0, offset).split('\n').length);
   };
   for (const { name, attrs: a, offset } of componentTags(text)) {
     if (name === compare.name) {
       if (!a.a || !a.b) continue;
       for (const k of ['a', 'b', 'shots']) if (a[k]) add(a[k]!, ARRANGED, offset);
-    } else if (a.src) {
-      add(a.src, name === storyboard.name ? STORYBOARD : name === studio.name ? STUDIO : name === asset.name ? ASSET : [], offset);
+    } else if (a.src || (name === asset.name && a.bundle)) {
+      add(a.src || a.bundle!, name === storyboard.name ? STORYBOARD : name === studio.name ? STUDIO : name === asset.name ? ASSET : [], offset, undefined, name === asset.name ? a.bundle : undefined);
       if (a.variants) {
         try {
           const v: unknown = JSON.parse(a.variants);
@@ -150,15 +150,17 @@ export function bodyReferences(body: string, located?: (src: string, line: numbe
       }
       if (name === asset.name || name === 'Mockup') {
         const overlay = parseOverlay(a.overlay);
-        if (typeof overlay === 'string') add(overlay, [], offset);
-        else if (overlay) for (const src of Object.values(overlay)) add(src, [], offset);
-        const captions = parseCaptions(a.captions, variantsOf(a.variants, a.src));
+        if (typeof overlay === 'string') add(overlay, [], offset, undefined, undefined, true);
+        else if (overlay) for (const src of Object.values(overlay)) add(src, [], offset, undefined, undefined, true);
+        const captions = parseCaptions(a.captions, variantsOf(a.variants, a.src || a.bundle!));
         if (typeof captions === 'string') add(captions, ['asset'], offset);
         else if (captions) for (const src of Object.values(captions)) add(src, ['asset'], offset);
       }
     }
   }
-  for (const { src, offset } of markdownDestinations(text.replace(TAG, tag => tag.replace(/[^\n]/g, ' ')))) add(src, [], offset);
+  const markdown = text.replace(TAG, tag => tag.replace(/[^\n]/g, ' '));
+  const images = new Set(Array.from(markdownDestinations(markdown, true), image => image.start));
+  for (const { src, offset, start } of markdownDestinations(markdown)) add(src, [], offset, images.has(start) ? undefined : true);
   return out;
 }
 export const bodySources = (body: string): string[] => [...new Set(bodyReferences(body).map(r => r.src))];
@@ -172,6 +174,10 @@ export const TYPES: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
   '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.pdf': 'application/pdf',
+  '.aac': 'audio/aac', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.opus': 'audio/ogg',
+  '.aiff': 'audio/aiff', '.avi': 'video/x-msvideo', '.mkv': 'video/x-matroska',
+  '.bmp': 'image/bmp', '.tif': 'image/tiff', '.tiff': 'image/tiff', '.avif': 'image/avif',
+  '.heic': 'image/heic', '.heif': 'image/heif',
   '.html': 'text/html', '.htm': 'text/html', '.md': 'text/markdown', '.mdx': 'text/markdown',
   '.json': 'application/json', '.txt': 'text/plain', '.srt': 'application/x-subrip', '.vtt': 'text/vtt',
   '.otf': 'font/otf', '.ttf': 'font/ttf', '.woff': 'font/woff', '.woff2': 'font/woff2', '.css': 'text/css',

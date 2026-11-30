@@ -223,3 +223,54 @@ test('confirmed Land lets non-Git cleanup resume after a copy is gone and unbloc
   assert.ok((await sweepCache(machine, now, cleanDeliveryWorkspaces)).includes(f.root))
   assert.equal(fs.existsSync(f.root), false)
 })
+
+test('cleanup verifies historical mixed-CWD Codex rollouts and defers on foreign or root-only rollouts (#1396)', occupancy, async t => {
+  const codexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'wildcrane-cleanup-codex-'))
+  const prevCodexHome = process.env.CODEX_HOME
+  process.env.CODEX_HOME = codexHome
+  t.after(() => {
+    if (prevCodexHome === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = prevCodexHome
+    fs.rmSync(codexHome, { recursive: true, force: true })
+  })
+  const writeRollout = (threadId: string, lines: Record<string, unknown>[]) => {
+    const now = new Date()
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const dir = path.join(codexHome, 'sessions', String(now.getFullYear()), pad(now.getMonth() + 1), pad(now.getDate()))
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, `rollout-2026-11-29T15-42-45-${threadId}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+  }
+
+  const f = fixture(t)
+  f.copies()
+  f.confirm()
+  const threadId = '01a22641-a4cb-7e22-8e6a-cleanup01396'
+  f.registry(f.delivery, [{ ...f.run, harness: 'codex', managedProcess: true, resumeId: threadId }])
+
+  // Root-only, foreign worktree, and unrelated directory rollouts must defer cleanup.
+  for (const lines of [
+    [{ type: 'session_meta', payload: { id: threadId, cwd: f.root } }],
+    [
+      { type: 'session_meta', payload: { id: threadId, cwd: f.work } },
+      { type: 'turn_context', payload: { cwd: path.join(f.worktrees, 'other-delivery', 'work') } },
+    ],
+    [
+      { type: 'session_meta', payload: { id: threadId, cwd: f.work } },
+      { type: 'turn_context', payload: { cwd: path.join(os.tmpdir(), 'unrelated-cleanup-1396') } },
+    ],
+  ]) {
+    writeRollout(threadId, [...lines, { type: 'event_msg', payload: { type: 'task_complete' } }])
+    await cleanDeliveryWorkspaces(f.root)
+    assert.ok(fs.existsSync(f.work))
+  }
+
+  // Historical mixed-CWD rollout (original worktree + project root) passes ownership check and cleans up.
+  writeRollout(threadId, [
+    { type: 'session_meta', payload: { id: threadId, cwd: f.work } },
+    { type: 'turn_context', payload: { cwd: f.root } },
+    { type: 'event_msg', payload: { type: 'task_complete' } },
+  ])
+  await cleanDeliveryWorkspaces(f.root)
+  assert.equal(fs.existsSync(f.worktrees), false)
+  assert.equal(fs.existsSync(f.receipt), false)
+})

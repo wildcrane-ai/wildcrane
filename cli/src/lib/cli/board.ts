@@ -5,7 +5,7 @@ import { runAgent } from '../agent/project-agent'
 import { BOARD_MOVES, runLocalMove } from '../board/local'
 import { BoardError, say } from '../io'
 import crypto from 'node:crypto'
-import { creationReceipt, readCreation, saveCreation, archiveCreation, creationError, triageFile } from '../agent/creation'
+import { creationReceipt, readCreation, saveCreation, creationError } from '../agent/creation'
 import { peekRun } from '../agent/sessions'
 import { KANBAN, REPO_ROOT } from '../paths'
 import { resolveBoard, selectBoard, useBoard } from '../board-cli'
@@ -88,13 +88,7 @@ async function dispatch(
       return { board: found.board, ...result }
     }
     if (!check && move !== 'inspect') await syncStudios(!workspaceTask() && (move === 'file' || move === 'skills'))
-    const root = found.root
 
-    const creating = move === 'create' && insideRun() ? peekRun(insideRun()!) : undefined
-    if (creating?.triage) {
-      if (opts.triage && opts.triage !== creating.triage) throw new BoardError('Creation must keep its original triage source.', { kind: 'refused' })
-      opts = { ...opts, triage: creating.triage }
-    }
     const input = { args, opts }
     const inRun = move === 'create' && insideRun() !== null
     const task = move === 'create' && opts.id === undefined ? workspaceTask() : null
@@ -105,7 +99,6 @@ async function dispatch(
     const data = await runLocalMove(move, input)
     const created = move === 'create' && Array.isArray(data.ids) ? data.ids.filter((id): id is number => Number.isInteger(id)) : []
     if (inRun) await recordCards(insideRun()!, created)
-    if (move === 'create' && typeof input.opts.triage === 'string' && created[0] !== undefined) archiveCreation(input.opts.triage, created[0])
     return { board: KANBAN, ...data }
   })
   cli.onAnswer?.(data)
@@ -116,9 +109,6 @@ async function dispatch(
  *  from there (#170). */
 async function cloudCard(task: string | null, opts: Record<string, unknown>): Promise<{ opts: Record<string, unknown> }> {
   const run = insideRun() ? peekRun(insideRun()!) : undefined
-  const triage = typeof opts.triage === 'string' ? opts.triage : run?.triage
-  opts = { ...opts, ...(triage ? { triage } : {}) }
-  const sourceFile = triage ? triageFile(triage) : undefined
   let request: string | undefined
   if (typeof opts.bodyFile === 'string') {
     try {
@@ -132,30 +122,29 @@ async function cloudCard(task: string | null, opts: Record<string, unknown>): Pr
     request,
     studio: typeof opts.studio === 'string' && opts.studio.trim() ? opts.studio.trim() : undefined,
     slug: typeof opts.slug === 'string' ? opts.slug : undefined,
-    triage: sourceFile,
     agent: runAgent() ?? (insideRun() || executionOf() ? 'agent' : undefined),
   }
   if (task) {
     const link = linkedProject(KANBAN, REPO_ROOT)
-    if (!link.ok) throw new BoardError(creationError(link.error, triage), { kind: 'refused' })
+    if (!link.ok) throw new BoardError(creationError(link.error), { kind: 'refused' })
     if (link.value) {
       const checked = await creationProject(KANBAN, REPO_ROOT, task)
-      if (!checked.ok) throw new BoardError(creationError(checked.error, triage), { kind: 'refused' })
+      if (!checked.ok) throw new BoardError(creationError(checked.error), { kind: 'refused' })
     }
     const made = await createTask(task, said)
-    if (!made.ok) throw new BoardError(creationError(`Cloud did not make the task: ${made.error}`, triage), { kind: 'refused' })
+    if (!made.ok) throw new BoardError(creationError(`Cloud did not make the task: ${made.error}`), { kind: 'refused' })
     return { opts: { ...opts, id: made.value.number, fromTask: made.value.from.key } }
   }
   const checked = await creationProject(KANBAN, REPO_ROOT)
-  if (!checked.ok) throw new BoardError(creationError(checked.error, triage), { kind: 'refused' })
-  const requestId = triage ? `triage:${triage}` : run?.sessionId ?? crypto.randomUUID()
-  const slot = triage ? triage : String(opts.slug ?? opts.title)
+  if (!checked.ok) throw new BoardError(creationError(checked.error), { kind: 'refused' })
+  const requestId = run?.sessionId ?? crypto.randomUUID()
+  const slot = String(opts.slug ?? opts.title)
   const file = creationReceipt(`${checked.value}:${requestId}`, slot)
   const journal = readCreation(file, said)
   if (!journal.made) {
     const key = `akb-${path.basename(file, '.json').slice(0, 40)}`
     const made = await createProjectTask(checked.value, journal.said, key)
-    if (!made.ok) throw new BoardError(creationError(`Cloud did not make the task: ${made.error}`, triage), { kind: 'refused' })
+    if (!made.ok) throw new BoardError(creationError(`Cloud did not make the task: ${made.error}`), { kind: 'refused' })
     journal.made = made.value
     saveCreation(file, journal)
   }
@@ -178,11 +167,10 @@ export function withCreateOptions(command: Command, legacy = false): Command {
   return command
     .addOption(new Option('--title <title>', 'write a local card with a Cloud-assigned number').makeOptionMandatory(legacy))
     .option('--studio <id>', "the Studio from `akb studio list`")
-    .option('--blocked-by <ids>', 'ids of open cards this one waits on', collectList)
-    .option('--related <ids>', 'ids of open cards this one relates to', collectList)
+    .option('--blocked-by <ids>', 'numbers of open prerequisites (comma-separated, repeatable)', collectList)
+    .option('--related <ids>', 'numbers of related open tasks (comma-separated, repeatable)', collectList)
     .option('--modules <names>', 'the parts of the project it touches, validated against modules.md', collectList)
     .option('--slug <slug>', 'the filename to write it under (default: from the title)')
-    .option('--triage <source-id>', 'the triage item this card is made of')
     .option('--source <ref>', "where it came from: a plan's path, plan:<id>, #<id> or a URL. Repeatable", collect)
 }
 
@@ -346,7 +334,7 @@ export function buildBoardProgram(cli: BoardCliOptions): Command {
     .option('--question <text>', 'an open question; needs its --option choices', inOrder('question'))
     .option('--option <text>', 'a choice for the preceding --question', inOrder('option'))
     .option('--recommended-option <text>', 'a choice ticked to start', inOrder('recommended-option'))
-    .option('--mode <mode>', 'single or multi', inOrder('mode'))
+    .option('--mode <mode>', 'single (default), multi, or confirm (no options)', inOrder('mode'))
     .option('--no-body', 'write only the frontmatter')
     .option('--body-file <path>', 'read a draft or full card body from a file')
     .option('--previews <ids>', 'the Preview IDs from its Studio', collectList)

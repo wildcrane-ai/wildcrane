@@ -1,6 +1,6 @@
 import { previewDefinitionsSchema } from '../../cli/src/lib/shared/preview-definitions'
 import type { Goal } from '../../cli/src/lib/shared/goal'
-import { reviewPlanSchema } from '../../cli/src/lib/shared/review-plan'
+import { previewSelectionSchema } from '../../cli/src/lib/shared/review-plan'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -387,10 +387,9 @@ const GoalInput = z.object({
   outcome: z.string().optional().describe('What the user gets, in at most 150 words, in their language.'),
   acceptance: z.array(z.string()).optional().describe('`Done when` checks a reviewer can verify.'),
   studio: z.string().optional().describe('One of the studio ids wildcrane_draft_read lists.'),
-  review_plan: reviewPlanSchema.optional(),
-  review_flow: z.string().max(20_000).optional(),
+  review_plan: previewSelectionSchema.optional(),
   preview_definitions: previewDefinitionsSchema.optional(),
-})
+}).strict()
 
 /** 已开始目标链接任务，其余链接讨论。 */
 const linked = (id: string, goals: Goal[]) =>

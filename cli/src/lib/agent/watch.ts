@@ -1,10 +1,11 @@
+import recoverManual from '../../prompts/recover-manual.md'
 import { reviewBoundary, taskReviewBoundary } from '../shared/review-plan'
 import { inPlaceLanding, recordDeliveryArchive, recordImplementationCommit } from './delivery-archive'
-import { deliveryPhase, LAND_IMPLEMENT_RUN_ENV, SAVED_PREVIEW_FILE_ENV, taskReviewContext } from './env'
+import { deliveryPhase, SAVED_PREVIEW_FILE_ENV, taskReviewContext } from './env'
 import { connectionIdentity, connectionStopped, endConnection } from './connection-process'
 import { verifyCodexStopState } from './wire/codex-verify'
 import { deliveryFor, findDelivery, openQuestions } from './deliveries'
-import { lockDeliveryProject, PROJECT_CHECKOUT, verifiedWorkspace } from './delivery-workspace'
+import { branchHeadCommit, gitCheckoutSummary, gitWorktreeStatus, lockDeliveryProject, PROJECT_CHECKOUT, verifiedWorkspace } from './delivery-workspace'
 import { headCommit } from './worktree'
 import { studioForRun } from './runner'
 import { runnerProject, workspaceTask } from '../cloud/tasks'
@@ -50,7 +51,7 @@ import { openPlan } from './resolve'
 import { promptInput } from './harnesses/launch'
 import { createIdleWatchdog, IDLE_FAILURE, IDLE_MS } from './idle'
 import { idleStopConfirmed } from './wire/codex-background-types'
-import { agentRecovery, backoffMs, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, pauseLine, planRetry, retryBudget, RETRY_FILE_ENV, retryContinuePrompt, retryLine, retryRecord, resumeBlocked, syncRepairPrompt, waitForRetry, type ExecutionFailure, type RetryPause, type RetryRecord, type RetryRuntime, type SessionAction } from './retry'
+import { agentRecovery, backoffMs, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, pauseLine, planRetry, retryBudget, RETRY_FILE_ENV, retryContinuePrompt, retryLine, retryRecord, resumeBlocked, recoveryPrompt, syncRepairPrompt, waitForRetry, type ExecutionFailure, type RetryPause, type RetryRecord, type RetryRuntime, type SessionAction } from './retry'
 import { runtimeById } from './runtimes'
 import { executionFailure } from './wire/failures'
 import { isPollingTool, turnSubmitted } from './wire/events'
@@ -69,7 +70,6 @@ import {
   clearAsks,
   carriesSession,
   closeRun,
-  forgetRun,
   needsIndexLock,
   patch,
   peekRun,
@@ -289,8 +289,7 @@ export async function watchRun(sessionId: string, resume = startResume, retryBac
   const launchStudio = !compact && (spec.studioAtLaunch || record.resumedFrom)
     ? studioRulesBlock(studioRequest, !studio) : ''
   const card = compact ? cardFileOf(studioRequest.id) : ''
-  const recoveryPrompt = record.harness === 'antigravity' && record.resumedFrom
-    ? 'First verify existing progress and operation results. Preserve user decisions and completed work; do not repeat completed operations. Check actual state before continuing any operation whose result is uncertain.' : ''
+  const manualRecovery = record.harness === 'antigravity' && record.resumedFrom ? recoverManual.trim() : ''
   const reviewContext = taskReviewContext()
   const savedPreviews = record.action === 'implement' && process.env[SAVED_PREVIEW_FILE_ENV]
   const review = reviewContext?.review
@@ -306,24 +305,27 @@ export async function watchRun(sessionId: string, resume = startResume, retryBac
     ? `Use the task inputs and pinned files listed in \`${savedPreviews}\`. Follow the task's delivery instructions.`
     : ''
   const landRules = land && parsed && 'def' in parsed ? studioLand(parsed.def.rules) : ''
-  const sourceRun = process.env[LAND_IMPLEMENT_RUN_ENV]
   const implementation = land && inPlace ? inPlaceLanding(delivery) : undefined
   const isolated = delivery?.worktree && delivery.worktree !== PROJECT_CHECKOUT && delivery.branch && delivery.base
   const implementWorkspace = action === 'implement' && isolated && delivery.targetBranch
     ? `Implement, test and commit on ${delivery.branch} in ${active.cwd ?? record.cwd}. Land applies the saved work to ${delivery.targetBranch}.`
     : ''
+  const savedWorkspaceDir = active.cwd ?? record.cwd
+  const projectCheckout = land ? gitCheckoutSummary(REPO_ROOT) : undefined
+  const workspaceStatus = land && isolated && savedWorkspaceDir ? gitWorktreeStatus(savedWorkspaceDir) : undefined
+  const targetHead = land && delivery?.targetBranch ? branchHeadCommit(REPO_ROOT, delivery.targetBranch) : undefined
+  const taskHead = land && isolated ? branchHeadCommit(REPO_ROOT, delivery.branch!) : undefined
   const landingContext = land ? [
-    `Project folder: ${REPO_ROOT}. Saved workspace: ${active.cwd ?? record.cwd}.`,
-    delivery?.targetBranch ? `Target branch: ${delivery.targetBranch}.` : '',
-    isolated ? `Task branch: ${delivery.branch} (base ${delivery.base}).` : '',
+    `Project folder: ${REPO_ROOT}${projectCheckout ? ` (${projectCheckout})` : ''}. Saved workspace: ${savedWorkspaceDir}${workspaceStatus ? ` (${workspaceStatus})` : ''}.`,
+    delivery?.targetBranch ? `Target branch: ${delivery.targetBranch}${targetHead ? ` (HEAD ${targetHead})` : ''}.` : '',
+    isolated ? `Task branch: ${delivery.branch} (base ${delivery.base}${taskHead ? `, HEAD ${taskHead}` : ''}).` : '',
     implementation ? `Saved in-place implementation commit: ${implementation.commit}.` : '',
-    sourceRun ? `Read the Implement result and checks with \`${command} run log ${sourceRun}\` as needed.` : '',
     landRules && `## Land\n\n${landRules}\n\nRead linked Studio files with the Studio file command.`,
   ].filter(Boolean).join('\n\n') : ''
   const retryDiag = record.retry
     ? record.failure
       ? retryContinuePrompt(record.failure, record.retry.attempt, record.retry.of)
-      : `Previous execution failed: ${record.retry.reason}. Check existing results before continuing; do not repeat completed operations.`
+      : [`Previous execution failed: ${record.retry.reason}`, recoveryPrompt].join('\n\n')
     : ''
   const blocks = (prior: typeof previous): ContextBlock[] => [
     ...(card ? [taskCardBlock(card)] : []),
@@ -335,7 +337,7 @@ export async function watchRun(sessionId: string, resume = startResume, retryBac
   const context = contextUpdate(previous, blocks(previous))
   const diagnostics = [process.env.AI4KANBAN_SYNC_DIAGNOSTIC ? syncRepairPrompt(process.env.AI4KANBAN_SYNC_DIAGNOSTIC) : '',
     retryDiag, conflictPrompt(KANBAN)]
-  const rest = [recoveryPrompt, discardedCardsPrompt(record.discardedCards)]
+  const rest = [manualRecovery, discardedCardsPrompt(record.discardedCards)]
   const assemble = (base: string, parts: string[]) => {
     if (!compact) return [...diagnostics, ...parts, base, ...rest].filter(Boolean).join('\n\n')
     const split = base.indexOf('\n\n')
@@ -652,6 +654,7 @@ export async function watchRun(sessionId: string, resume = startResume, retryBac
       if (errRest) log.write(errRest)
 
       const endedAt = Date.now()
+      if (child.pid) patch(sessionId, (r) => { r.agentEndedAt = endedAt })
       // A run somebody ended exits non-zero — we killed it — but that is not a failure, so
       // the ask, not the code it died with, names the outcome.
       // An implementation may exit cleanly after recording that it cannot continue. The
@@ -725,7 +728,7 @@ export async function watchRun(sessionId: string, resume = startResume, retryBac
           else if (!verified.ownershipOk) unconfirmedCleanup = true
           else if (verified.found && verified.settled) unconfirmedCleanup = false
         }
-        const canResetReplay = !silent && isStopped && !unconfirmedCleanup && !pendingOperations.size && !submitted
+        const canResetReplay = !land && !silent && isStopped && !unconfirmedCleanup && !pendingOperations.size && !submitted
           && (held.unspawned === true || (structured && !hadEffects && !record.resumedFrom))
         const recovery = missingSession
           ? (canResetReplay ? 'replay' : 'unsafe')
@@ -927,7 +930,7 @@ export async function watchRun(sessionId: string, resume = startResume, retryBac
           r.errorWhy = [...r.errorWhy ?? [], { kind: 'retryUnstarted', refusals: [next] }]
         })
       }
-      if (status === 'error' && failure?.code === 'session_not_found' && spec.missingSessionRecovery &&
+      if (!land && status === 'error' && failure?.code === 'session_not_found' && spec.missingSessionRecovery &&
           record.deliveryId && !submitted && !hadEffects && subRunsStopped && !stoppedByUser()) {
         const next = await resume(sessionId, { deliveryId: record.deliveryId, exact: true, notes: spec.missingSessionRecovery.notes })
         if ('error' in next) patch(sessionId, r => { r.error = joinNotes(r.error, next.error) })

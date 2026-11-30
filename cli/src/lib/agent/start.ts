@@ -12,14 +12,13 @@
 import { deliveryPhase } from './env'
 import { randomUUID } from 'node:crypto'
 
-import { advancePhase } from './approve'
 import { spawnWatcher } from './launch'
 import { claimRunPictures, returnRunPictures } from './pictures'
 import { deliveryFor, pendingDeliveryRun } from './deliveries'
 import { readRuns } from './store'
 import { buildRun } from './prompts'
 import { NEEDS_CLOUD, NOT_DOWNLOADED, pinMissing, studiosReachable } from './cloud-studios'
-import { archivesOnApproval, cardStudioId, noStudioMessage, studioFor } from './studios'
+import { cardStudioId, noStudioMessage, studioFor } from './studios'
 import { carriedSession, closeRun, markSpawned, openResume, openRun, peekRun, preparePlanningCarry, type ResumeOptions } from './sessions'
 import type { CodexStopVerification } from './wire/codex-verify'
 import { runRuntimeById } from './runtimes'
@@ -52,10 +51,6 @@ export function studioRefusal(req: AgentRequest): RunRefusal | null {
   const id = cardStudioId(req.id as number)
   const flow = studioFor(id)
   if (!flow) return refusal('studioUnknown', noStudioMessage(id), { card: String(req.id), studio: id })
-  // A studio that lands nothing builds nothing: its last approval archives the card.
-  if (archivesOnApproval(flow) && req.action === 'implement') {
-    return refusal('planDelivered', `#${req.id} lands nothing, so its last approval archives it rather than building it.`, { card: String(req.id) })
-  }
   return null
 }
 

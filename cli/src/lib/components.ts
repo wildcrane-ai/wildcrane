@@ -6,7 +6,6 @@ import set from '../components/Set.md'
 import storyboard from '../components/Storyboard.md'
 import studio from '../components/Studio.md'
 import shared from '../components/shared.md'
-import { findSpecAgent } from './agents'
 import { BoardError } from './io'
 import { boardText } from './paths'
 import { studioById } from './agent/studios'
@@ -16,27 +15,6 @@ const DOCUMENTS: Record<PreviewComponent, string> = { Asset: asset, Compare: com
 export interface PreviewComponentDoc {
   name: string
   text: string
-}
-
-export function agentComponents(
-  names: string[],
-  documents: Readonly<Record<string, string>> = DOCUMENTS,
-): PreviewComponentDoc[] {
-  const docs = new Map<string, PreviewComponentDoc>()
-  for (const name of new Set(names)) {
-    const agent = findSpecAgent(name)
-    if (!agent) throw new BoardError(`no agent called "${name}"`, { kind: 'unknown-agent', agent: name })
-    for (const component of agent.components) {
-      const text = Object.hasOwn(documents, component) ? documents[component] : undefined
-      if (!text?.trim()) {
-        throw new BoardError(`agent "${name}": unknown component or missing documentation for "${component}"`, {
-          kind: 'component-documentation-missing', agent: name, component,
-        })
-      }
-      docs.set(component, { name: component, text: boardText(text) })
-    }
-  }
-  return [...docs.values()]
 }
 
 export const allComponents = (): PreviewComponentDoc[] => previewComponentNames.map(name => ({

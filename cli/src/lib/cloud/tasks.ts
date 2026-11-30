@@ -42,7 +42,9 @@ export function cloudStudio(name: string): string {
 
 export async function call<T>(
   method: 'GET' | 'POST' | 'PATCH' | 'PUT', route: string, body?: unknown, key?: string,
-  { allowResultError = false, downloadBytes, auth }: { allowResultError?: boolean; downloadBytes?: number; auth?: Extract<TokenResult, { ok: true }> } = {},
+  { allowResultError = false, downloadBytes, maxDownloadBytes, auth }: {
+    allowResultError?: boolean; downloadBytes?: number; maxDownloadBytes?: number; auth?: Extract<TokenResult, { ok: true }>
+  } = {},
 ): Promise<CloudCall<T> & { replayed?: boolean }> {
   if (!cloudConfigured()) return { ok: false, error: NOT_CONFIGURED, code: 'bad_request' }
   const token = auth ?? await accessToken()
@@ -65,6 +67,20 @@ export async function call<T>(
     })
   } catch (e) {
     return { ok: false, error: `Cloud could not be reached: ${e instanceof Error ? e.message : String(e)}`, code: 'unreachable', retryable: true }
+  }
+  if (response.ok && maxDownloadBytes !== undefined) {
+    const size = Number(response.headers.get('content-length'))
+    if (Number.isSafeInteger(size) && size > 0 && size <= maxDownloadBytes) {
+      try {
+        return { ok: true, value: await readStudioDownload(response, size) as T }
+      } catch {
+        // The caller can retry the download.
+      }
+    } else {
+      await response.body?.cancel().catch(() => {})
+    }
+    const problem = invalidResponse('a complete audio artifact')
+    return { ok: false, ...problem, error: problem.message }
   }
   if (response.ok && downloadBytes !== undefined) {
     try {
@@ -92,8 +108,6 @@ export interface NewTask {
   slug?: string
   /** The card's fields, for the card a task that runs gets in Cloud. */
   metadata?: CardFields
-  /** The file name of the triage item it is made of (#2107), which Cloud moves to `archived/`. */
-  triage?: string
   /** The agent making it, recorded as its creator (#95). */
   agent?: string
 }
@@ -120,7 +134,6 @@ export async function createTask(from: string, said: NewTask): Promise<Made> {
     source_context: { task: from, ...(said.agent ? { agent: said.agent } : {}) },
     ...(said.run ? { run: true } : {}),
     ...(said.metadata && Object.keys(said.metadata).length ? { metadata: said.metadata } : {}),
-    ...(said.triage ? { triage: `tri_${source.value.project.replace(/^prj_/, '')}_${said.triage}` } : {}),
   }
   const key = `akb-${crypto.createHash('sha256').update(`${from}\n${said.slug?.trim() || said.title}`).digest('hex').slice(0, 40)}`
   const made = await call<CloudTask>('POST', '/v1/tasks', body, key)
@@ -184,16 +197,9 @@ export async function createProjectTask(project: string, said: NewTask, key: str
     ...(said.studio ? { studio: cloudStudio(said.studio) } : {}),
     ...(said.request?.trim() ? { request: said.request.trim() } : {}),
     ...(said.agent ? { source_context: { agent: said.agent } } : {}),
-    ...(said.triage ? { triage: `tri_${project.replace(/^prj_/, '')}_${said.triage}` } : {}),
   }, key)
   if (!made.ok) return made
   const number = numberOf(made.value.key)
   if (!Number.isInteger(number)) return { ok: false, error: `Cloud answered a task with no number: ${made.value.key}`, code: 'refused' }
   return { ok: true, value: { task: made.value, number } }
-}
-
-/** The web's Approve on card `number` of `project`: Cloud moves the task on and sends its next
- *  step to the Runner. */
-export async function approveTask(_project: string, _number: number): Promise<CloudCall<{ key: string }>> {
-  return { ok: false, code: 'refused', error: 'Use akb task approve to approve the reviewed snapshot.' }
 }

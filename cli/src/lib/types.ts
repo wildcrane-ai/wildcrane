@@ -9,14 +9,14 @@
 // Declared with the shapes a reader is handed (./view/types.ts), because a question is one
 // of the few things both sides of the board see — the writers here, and every front end.
 export type { Question, QuestionMode } from './view/types'
-import type { Question } from './view/types'
+import type { Question, QuestionMode } from './view/types'
 
 // A question still being built out of the flags that describe it.
 export interface QuestionDraft {
   question: string
   options: string[]
   recommended: string[]
-  mode?: string
+  mode?: QuestionMode
   recommend?: number[]
   agent?: string
 }
@@ -33,11 +33,8 @@ export interface Meta {
    *  renaming one leaves every card pointing at it. Empty on a card written before the field
    *  and on a board that picks no studios, and both read as the default studio. */
   studio: string
-  /** The source id of the triage item this card was made of — only `raw create --triage`
-   *  writes it. */
-  triage: string
   /** Where the card came from (#1306): `plan:<id>`, `#<id>` or an address each (./source.ts).
-   *  A triage card carries none — `triage:` already names its item. */
+   */
   source: string[]
   /** Selected Preview IDs, when recorded on the card. */
   previews?: string[]

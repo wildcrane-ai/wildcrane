@@ -42,6 +42,19 @@ function serve(refuse?: { status: number; code: string; message: string }): void
       return Response.json({ id: 'task_src', key: 'WC-3', project: 'prj_1', status: archivedTask ? 'done' : 'running', studio: { id: 'wf_builtin_coding' } })
     }
     if (route === '/v1/tasks/WC-4') return Response.json({ id: 'task_other', key: 'WC-4', project: 'prj_1', status: 'running' })
+    if (route.startsWith('/v1/tasks?')) {
+      const params = new URL(url as string).searchParams
+      assert.equal(params.get('project'), 'prj_2')
+      const number = params.get('q')?.slice(1)
+      const data = ['3', '4', '5'].includes(number ?? '') ? [{
+        id: `task_${number}`, project: 'prj_2', key: `WC-${number}`,
+        status: number === '5' ? 'done' : 'queued', card_version: null,
+      }] : [{ id: 'task_other', project: 'prj_2', key: 'WC-4', title: `Mentions #${number}`, status: 'queued' }]
+      return Response.json({ data, next: null })
+    }
+    if (route === '/v1/projects/prj_2/board') {
+      return Response.json({ files: [{ path: 'projects/prj_2/modules.md', content: '- **API** — Cloud API.\n' }] })
+    }
     if (route === '/v1/tasks/task_src/artifacts') return Response.json({ id: 'art_abc' }, { status: 201 })
     if (route === '/v1/artifacts/art_abc/uploads') return Response.json({ id: 'upload_abc', url: '/v1/uploads/upload_abc' }, { status: 201 })
     if (route === '/v1/uploads/upload_abc') return Response.json({ id: 'upload_abc' })
@@ -85,6 +98,7 @@ beforeEach(() => {
     subject: '11111111-1111-4111-8111-111111111111',
   })
   fs.rmSync(path.join(root, 'docs'), { recursive: true, force: true })
+  fs.rmSync(path.join(root, '.akb', 'base.json'), { force: true })
   forgetMachineState(root)
   fs.mkdirSync(todo, { recursive: true })
   setBoardRoot(root)
@@ -120,6 +134,53 @@ describe('raw create --id', () => {
   it('refuses a number another card holds', async () => {
     await create(['--title', 'Old', '--slug', 'old', '--id', '5'])
     await refuses(root, ['create', '--title', 'Own card', '--slug', 'task_1', '--id', '5'], /#5 is already a card here/)
+  })
+})
+
+describe('task create from a request', () => {
+  const request = async (...flags: string[]) => {
+    const writes: string[] = []
+    const stdout = process.stdout.write
+    process.stdout.write = (line) => { writes.push(String(line)); return true }
+    try {
+      const code = await runAgent([
+        'task', 'create', 'Run after setup', '--studio', 'coding', '--previews', '', '--project', 'prj_2', ...flags, '--json',
+      ], { cwd: root })
+      return { code, result: JSON.parse(writes.join('')) }
+    } finally { process.stdout.write = stdout }
+  }
+  const post = () => sent.find(({ method, route }) => method === 'POST' && route === '/v1/tasks')
+
+  it('passes task numbers and modules from the target project, including unprepared prerequisites', async () => {
+    fs.mkdirSync(path.join(root, '.akb'), { recursive: true })
+    fs.writeFileSync(path.join(root, '.akb', 'base.json'), '{"project":"prj_1"}')
+    fs.writeFileSync(path.join(kanban, 'modules.md'), '- **Local** — Another project.\n')
+    assert.equal((await request('--blocked-by', '#3,4', '--blocked-by', '3', '--related', '4', '--modules', 'API')).code, 0)
+    assert.deepEqual(post()?.body, {
+      title: 'Run after setup', request: 'Run after setup', project: 'prj_2', studio: 'wf_builtin_coding', source: 'api',
+      run: true, review_plan: { previews: [], rule: '' },
+      metadata: { blocked_by: ['3', '4', '3'], related: ['4'], modules: ['API'] },
+    })
+  })
+
+  it('refuses invalid numbers, closed or missing tasks, and unknown target modules before creating', async () => {
+    for (const [flag, value, message] of [
+      ['--blocked-by', 'WC-3', /takes task ids/],
+      ['--blocked-by', '5', /#5.*not an open task/],
+      ['--related', '6', /#6.*not an open task/],
+      ['--modules', 'Local', /unknown module\(s\): Local.*known modules: API/],
+    ] as const) {
+      const { code, result } = await request(flag, value)
+      assert.notEqual(code, 0)
+      assert.match(result.error.message, message)
+    }
+    assert.equal(post(), undefined)
+  })
+
+  it('omits metadata when no values are passed', async () => {
+    assert.equal((await request()).code, 0)
+    assert.equal(post()?.body?.metadata, undefined)
+    assert.equal(sent.length, 1)
   })
 })
 
@@ -159,18 +220,6 @@ describe('in a Runner workspace', () => {
     assert.doesNotMatch(fs.readFileSync(path.join(todo, '12-local-card.md'), 'utf8'), /^priority:/m)
     assert.match(fs.readFileSync(path.join(todo, 'README.md'), 'utf8'), /12-local-card\.md/)
     assert.equal(sent.filter((s) => s.method === 'POST').length, 1)
-  })
-
-  it('names the triage item it is made of by its file, for Cloud to move (#2107)', async () => {
-    fs.mkdirSync(path.join(kanban, 'triage', 'dismissed'), { recursive: true })
-    const item = (title: string) => `---\nsource_id: derived-${title.length}\ntitle: ${title}\ncollected_at: 2026-10-26 09:00\nimported_at: 2026-10-26 09:00\n---\n\nWords.\n`
-    fs.writeFileSync(path.join(kanban, 'triage', 'dark-mode.md'), item('Dark mode'))
-    fs.writeFileSync(path.join(kanban, 'triage', 'dismissed', 'sso.md'), item('SSO'))
-    await create(['--title', 'Dark mode', '--triage', 'derived-9'])
-    assert.equal(sent.find((s) => s.method === 'POST')!.body!.triage, 'tri_1_dark-mode')
-    await create(['--title', 'SSO', '--triage', 'derived-3'])
-    assert.equal(sent.filter((s) => s.method === 'POST')[1]!.body!.triage, 'tri_1_sso', 'one not open is Cloud’s to refuse')
-    await refuses(root, ['create', '--title', 'Gone', '--triage', 'derived-0'], /nothing in triage is derived-0/)
   })
 
   it('a retry answers the card already written', async () => {
@@ -218,8 +267,8 @@ describe('task archive', () => {
     const out: string[] = []
     const errors: string[] = []
     const say = process.stdout.write, warn = process.stderr.write
-    process.stdout.write = (line) => { out.push(String(line)); return true }
-    process.stderr.write = (line) => { errors.push(String(line)); return true }
+    process.stdout.write = (line) => { if (typeof line !== 'string') return say.call(process.stdout, line); out.push(line); return true }
+    process.stderr.write = (line) => { if (typeof line !== 'string') return warn.call(process.stderr, line); errors.push(line); return true }
     try {
       const code = await runAgent(['task', 'archive', ref, '--json'], { cwd: root })
       return { code, value: JSON.parse(out.join('\n') || errors.join('\n')) }

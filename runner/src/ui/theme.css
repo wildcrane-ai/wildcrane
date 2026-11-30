@@ -11,7 +11,7 @@
   --color-nb-accent: #f25019; /* vibrant pure ember orange — primary CTAs & crisp dots only */
   --color-nb-accent-deep: #d43d0a; /* deeper ember — hover & text */
   --color-nb-accent-soft: #fff1ec; /* minimal tint for tiny status pills only */
-  --color-nb-crimson: #d92d4b; /* triage waiting */
+  --color-nb-crimson: #d92d4b;
 
   --color-nb-mint: #34b87a; /* positive / done */
   --color-nb-mint-soft: #eaf8f0;

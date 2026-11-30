@@ -5,12 +5,10 @@ import path from 'node:path'
 import { withCreationLock } from './creation-lock'
 import type { NewTask } from '../cloud/tasks'
 import { CLOUD_ACCESS_HINTS } from '../cloud/session'
-import { BoardError } from '../io'
 import { KANBAN, REPO_ROOT } from '../paths'
 import { projectStateDir } from '../machine/project'
-import { archiveInboxItem, readArchived, readAllDismissed, readInbox } from '../signals/inbox'
 
-export function creationError(error: string, triage?: string): string {
+export function creationError(error: string): string {
   const messages: Record<string, string> = {
     'The run ended without creating a card.': 'No cards were created.',
     'This machine is not signed in to Cloud.': CLOUD_ACCESS_HINTS['signed-out'],
@@ -22,11 +20,9 @@ export function creationError(error: string, triage?: string): string {
   }
   const networkPrefix = 'Cloud could not be reached:'
   const unreachable = error.startsWith(networkPrefix)
-  const message = unreachable && !triage
+  return unreachable
     ? `${CLOUD_ACCESS_HINTS.unreachable} ${error.slice(networkPrefix.length).trimStart()}`.trimEnd()
     : messages[error] ?? error
-  if (!triage || message.includes(`Original item remains in triage: ${triage}.`) || message.includes(`原条目仍在 triage：${triage}。`)) return message
-  return `${message}\n\nOriginal item remains in triage: ${triage}. ${unreachable ? 'Retry when connected.' : 'Fix the cause and retry.'}`
 }
 
 /** 固定请求内容和幂等键，Cloud 返回后先记账，再落卡。 */
@@ -57,20 +53,4 @@ export function saveCreation(file: string, journal: CreationJournal): void {
   const temp = `${file}.${crypto.randomUUID()}.tmp`
   fs.writeFileSync(temp, JSON.stringify(journal))
   fs.renameSync(temp, file)
-}
-
-export function archiveCreation(source: string, id: number): void {
-  if (readArchived().some((s) => s.sourceId === source && s.cardId === id)) return
-  try {
-    const archived = archiveInboxItem(source, id)
-    if (!archived.ok) throw new Error(archived.error)
-  } catch (error) {
-    throw new BoardError(creationError(error instanceof Error ? error.message : String(error), source), { kind: 'refused' })
-  }
-}
-
-export function triageFile(sourceId: string): string {
-  const found = [...readInbox(), ...readAllDismissed(), ...readArchived()].find((s) => s.sourceId === sourceId.trim())
-  if (!found) throw new BoardError(`nothing in triage is ${sourceId}`, { kind: 'refused' })
-  return path.basename(found.relPath, '.md')
 }

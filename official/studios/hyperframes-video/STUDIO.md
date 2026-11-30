@@ -4,8 +4,8 @@ names:
   zh: 产品视频
 description: Plan, make or revise product videos and their requested supporting assets.
 summaries:
-  zh: 先确认脚本，再渲染成片。
-  en: Approve the script, then the video renders.
+  zh: 为产品视频制作脚本、分镜与成片。
+  en: Prepare scripts, storyboards, and finished product videos.
 needsArtifact: true
 icon: product-video
 previews:
@@ -15,8 +15,8 @@ previews:
       en: Script
       zh: 脚本
     description:
-      en: Approve narration, pacing, and scene outline.
-      zh: 确认旁白文案、节奏与场景大纲。
+      en: Review narration, pacing, and scene outline.
+      zh: 审阅旁白文案、节奏与场景大纲。
   demo-shots:
     icon: shots
     title:
@@ -45,14 +45,15 @@ previews:
 
 ## Planning
 
-- **Approval**: set the review points the request needs, normally approving script and storyboard before making and showing a new video. Use the Task's saved review plan; Preview IDs describe outputs, not stages. Await the required script and storyboard approvals before downstream paid generation or final production.
-- **Review references**: use this definition's Preview IDs in the saved review plan. When switching an existing Task to this definition, use the existing plan-revision flow for affected references and approvals; do not transfer old approvals to renamed outputs. Preserve pinned versions and historical outputs.
+- **Select Previews** with `akb task review <task> --previews <ids>` and prepare independent outputs directly.
+- **Confirm prerequisites** when a later Preview needs a confirmed script or storyboard. Save the draft Preview and its assets, then ask for confirmation using `--mode confirm` (see `akb guide update-questions`). After confirmation, use the current confirmed draft for the dependent Preview, including paid generation and rendering.
+- **Start execution** through the existing task entry point.
 
 ## Work
 
 Make or revise only the requested product-video outputs. Reuse existing work and change only affected shots, narration or assets. HyperFrames is the default production framework; read its installed skill when creating or editing a composition, and load other skills only as needed.
 
-- **Resume**: continue from saved outputs and current authorization. An answer or an old approval does not approve changed content; leave affected downstream production waiting for the system to unlock it.
+- **On resume**, reuse saved outputs and preserve pinned versions and review evidence. Save and reconfirm changes to a confirmed prerequisite before resuming dependent production.
 - **Resources**: read linked references only when needed. Reuse task assets and explicit project or Studio rules; do not read or maintain independent role memories or replace Studio examples automatically.
 
 ## Land
@@ -94,11 +95,11 @@ A video includes a demo when any section depends on real product output, such as
 
 <Preview id="storyboard">
 
-Turn the current script into ordered shots when requested or required by the saved review plan, after any required script approval. Keep exact narration and captions, stable shot IDs and continuous timing; use supplied assets or inexpensive local frames for review.
+Turn the current script into ordered shots. Keep exact narration and captions, stable shot IDs, and continuous timing. Use supplied assets or inexpensive local frames for review.
 
 - **Contract**: follow `references/scriptwriter/references/storyboard-contract.md`, its adjacent schema and example. Save `storyboard.json` in the same-card asset folder and run `references/scriptwriter/scripts/validate-storyboard.mjs`; repair all diagnostics before presenting it as ready for review.
 - **Display**: show a `<Storyboard src="asset:storyboard.json" label="..." />` in this output. Structural validity does not prove production quality.
-- **Revisions**: update affected shots and preserve unrelated IDs, frames and assets; required reapproval precedes their downstream production.
+- **Revisions** update affected shots and preserve unrelated IDs, frames and assets.
 
 </Preview>
 
@@ -130,7 +131,7 @@ Rehearse the demo the card asks for: the claims about real product behavior the 
 
 <Preview id="video">
 
-Produce the video the approved script in Preview `video-script` describes, following the storyboard and `demo.md` when present, with approvals as required by the saved review plan. Choose the production method, tools and file structure yourself; HyperFrames is the default.
+Produce the requested video using the current script, storyboard, and `demo.md` when available. Choose the production method, tools and file structure yourself; HyperFrames is the default.
 
 ## Paths
 
@@ -153,14 +154,13 @@ Use the first available source for each file:
 
 ## Templates
 
-- **Named video template**: when the card names a catalog video template, `akb template get` it and build the whole video on it, replacing its content with the approved script's.
+- **Named video template**: when the card names a catalog video template, `akb template get` it and build the whole video on it, replacing its content with the current script's.
 - **Props and motions**: otherwise, use a prop or motion where the card names one; for any other shot, build it yourself or, when a catalog piece may save work, look for one as `references/hyperframes-editor/template-selection.md` says.
 
 ## Build
 
 - **Pinned**: keep every tool the video uses as a project dependency with a lockfile. Name an unavailable system dependency in one question and stop.
 - **Real product**: show real product interfaces; never fabricate one.
-- **Previews**: preview as you need; they need no user approval.
 - **Words stand**: keep the scripted narration and on-screen text; fit timing and sound around them, with narration clear over music and in sync.
 - **Render locally**: keep a project command that re-renders the same video from a clean checkout plus the asset folder. Do not use hosted rendering. Report a failed render without claiming delivery.
 - **Review**: watch the rendered film and listen to its audio; check factual claims, readability, pacing, section flow, complete interactions, sound and private data. Fix defects, re-render and recheck; report checks you could not run.

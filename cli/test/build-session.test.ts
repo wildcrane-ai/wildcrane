@@ -17,7 +17,7 @@ import { cmdResumeDelivery, cmdStartRun } from '../src/commands/run.ts'
 import { BoardError, startCollecting, stopCollecting } from '../src/lib/io.ts'
 import { eventsPathOf, readStore, withStore } from '../src/lib/agent/store.ts'
 import { watchRun } from '../src/lib/agent/watch.ts'
-import { DELIVERY_PHASE_ENV, LAND_IMPLEMENT_RUN_ENV } from '../src/lib/agent/env.ts'
+import { DELIVERY_PHASE_ENV } from '../src/lib/agent/env.ts'
 import type { RunRecord, RunStatus } from '../src/lib/agent/types.ts'
 import { cardFile } from '../src/lib/cards.ts'
 import { DELIVERIES, SESSIONS, setBoardRoot } from '../src/lib/paths.ts'
@@ -93,7 +93,6 @@ it('implements Git tasks in parallel and waits for the project lock before Land'
   }))
   t.after(() => {
     delete process.env[DELIVERY_PHASE_ENV]
-    delete process.env[LAND_IMPLEMENT_RUN_ENV]
   })
   process.env[DELIVERY_PHASE_ENV] = 'implement'
   const start = (id: number) => {
@@ -116,11 +115,11 @@ it('implements Git tasks in parallel and waits for the project lock before Land'
       delay(8_000, 'blocked by the project lock', { ref: false }),
     ]), [0, 0])
     assert.equal(git('rev-parse', 'main'), base)
+    const firstHead = git('rev-parse', firstBranch)
     assert.equal(git('show', `--format=%s`, '--name-only', firstBranch), `Implement\n\n${first.deliveryId}.txt`)
     assert.equal(git('show', `--format=%s`, '--name-only', secondBranch), `Implement\n\n${second.deliveryId}.txt`)
 
     process.env[DELIVERY_PHASE_ENV] = 'land'
-    process.env[LAND_IMPLEMENT_RUN_ENV] = first.sessionId
     const land = start(1)
     assert.equal(land.cwd, first.cwd)
     const pending = watchRun(land.sessionId)
@@ -128,13 +127,91 @@ it('implements Git tasks in parallel and waits for the project lock before Land'
     assert.equal(fs.existsSync(landed), false)
     release()
     assert.equal(await pending, 0, fs.readFileSync(land.logPath, 'utf8'))
-    assert.equal(git('rev-parse', 'main'), git('rev-parse', firstBranch))
+    assert.equal(git('rev-parse', 'main'), firstHead)
     const prompt = fs.readFileSync(landed, 'utf8')
-    assert.ok(prompt.includes(`Task branch: ${firstBranch} (base ${base}).`))
-    assert.ok(prompt.includes(`run log ${first.sessionId}`))
+    const shortBase = git('rev-parse', '--short', base)
+    assert.match(prompt, new RegExp(`Project folder: ${root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(main@${shortBase}, dirty \\(\\d+ changes?\\)\\)\\. Saved workspace: ${first.cwd!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(clean\\)\\.`))
+    assert.ok(prompt.includes(`Target branch: main (HEAD ${base}).`))
+    assert.ok(prompt.includes(`Task branch: ${firstBranch} (base ${base}, HEAD ${firstHead}).`))
+    assert.ok(!prompt.includes('run log '))
   } finally {
     release()
   }
+})
+
+it('blocks Land from opening a fresh session or replaying when the original Implement session is missing', async (t) => {
+  const machine = '13820000-0000-4000-8000-000000000002'
+  const agent = path.join(root, 'fake-missing-session.mjs')
+  fs.writeFileSync(agent, `
+    console.log(JSON.stringify({ type: 'result', is_error: true, result: 'No conversation found with session ID: missing-impl-session' }))
+    process.exit(1)
+  `)
+  fs.writeFileSync(uiConfigOf(root, 'docs', 'kanban'), JSON.stringify({
+    runtimes: [{ id: 'global', name: 'Global', harness: 'claude-code', settings: { command: `${process.execPath} ${agent}` } }],
+  }))
+  t.after(() => {
+    delete process.env[DELIVERY_PHASE_ENV]
+    delete process.env.AI4KANBAN_EXECUTION
+  })
+  process.env[DELIVERY_PHASE_ENV] = 'implement'
+  const built = build('done', 'missing-impl-session')
+  patch(built.sessionId, r => { r.sessionCostUsd = 1.25 })
+
+  process.env[DELIVERY_PHASE_ENV] = 'land'
+  process.env.AI4KANBAN_EXECUTION = JSON.stringify({
+    job: '13820000-0000-4000-8000-000000000004', machine, card: 1, sessionKind: 'implement',
+  })
+
+  // Missing session on startRun is refused instead of opening a fresh session.
+  const noSession = await startRun({ action: 'implement', id: 1 })
+  assert.ok('error' in noSession)
+  assert.equal(noSession.reason, 'runSessionMissing')
+
+  // Fresh resume on a Land run is refused.
+  const freshDenied = await openResume(built.sessionId, { fresh: true })
+  assert.ok('error' in freshDenied)
+
+  // Starting Land with the Implement session fails without reset_replay when session_not_found occurs.
+  const started = await openRun(
+    { action: 'implement', id: 1, carry: { resumeId: 'missing-impl-session', costFrom: 1.25 } },
+    'Land task.',
+    [],
+    undefined,
+    {
+      fork: false,
+      continues: 'missing-impl-session',
+      plan: (cwd) => ({
+        harness: 'claude-code',
+        runtime: 'global',
+        agent: 'default',
+        cwd,
+        argv: [process.execPath, agent],
+        resumeId: 'missing-impl-session',
+        command: process.execPath,
+        args: [agent],
+        env: {},
+        install: 'claude',
+        quietStderr: [],
+      } as never),
+    },
+  )
+  assert.ok(!('error' in started))
+  let retried = false
+  const code = await watchRun(started.run.sessionId, async () => {
+    retried = true
+    return { error: 'should not retry' }
+  })
+  assert.equal(code, 1)
+  assert.equal(retried, false)
+  const ended = readStore().runs.find(r => r.sessionId === started.run.sessionId)!
+  assert.equal(ended.status, 'error')
+  assert.equal(ended.retryPause, 'unsafe')
+  assert.equal(ended.retryHistory?.at(-1)?.sessionAction, 'pause_unsafe')
+
+  // Attempting --fresh resume on the failed Land run is also refused.
+  const landFresh = await openResume(ended.sessionId, { fresh: true })
+  assert.ok('error' in landFresh)
+  assert.equal(landFresh.reason, 'runSessionMissing')
 })
 
 describe('交付的构建会话续接（#368）', () => {
@@ -144,12 +221,13 @@ describe('交付的构建会话续接（#368）', () => {
       process.env[DELIVERY_PHASE_ENV] = 'implement'
       const old = build('done', 'build-thread')
       process.env.AI4KANBAN_EXECUTION = JSON.stringify({
-        job: '12800000-0000-4000-8000-000000000004', machine, card: 1, sessionKind: 'land',
+        job: '12800000-0000-4000-8000-000000000004', machine, card: 1, sessionKind: 'implement',
       })
       process.env[DELIVERY_PHASE_ENV] = 'land'
       await assert.rejects(cmdStartRun('implement', [1, []], { session: 'land-thread' }), { kind: 'spawn-failed' })
       const land = readStore().runs.at(-1)!
-      assert.equal(land.sessionKind, 'land')
+      assert.equal(land.sessionKind, 'implement')
+      assert.equal(land.deliveryPhase, 'land')
       assert.equal(land.deliveryId, old.deliveryId)
       assert.equal(land.cwd, old.cwd)
       assert.equal(land.continues?.resumeId, 'land-thread')
@@ -171,9 +249,11 @@ describe('交付的构建会话续接（#368）', () => {
       store.runs[0].cloudExecution = { job: '12800000-0000-4000-8000-000000000003', machine, card: 1, sessionKind: 'implement' }
     })
     const saved = process.env.AI4KANBAN_EXECUTION
+    const savedPhase = process.env[DELIVERY_PHASE_ENV]
     process.env.AI4KANBAN_EXECUTION = JSON.stringify({
-      job: '12800000-0000-4000-8000-000000000004', machine, card: 1, sessionKind: 'land',
+      job: '12800000-0000-4000-8000-000000000004', machine, card: 1, sessionKind: 'implement',
     })
+    process.env[DELIVERY_PHASE_ENV] = 'land'
     try {
       const result = await openResume(old.sessionId, { fresh: true })
       assert.ok('error' in result)
@@ -181,6 +261,8 @@ describe('交付的构建会话续接（#368）', () => {
     } finally {
       if (saved === undefined) delete process.env.AI4KANBAN_EXECUTION
       else process.env.AI4KANBAN_EXECUTION = saved
+      if (savedPhase === undefined) delete process.env[DELIVERY_PHASE_ENV]
+      else process.env[DELIVERY_PHASE_ENV] = savedPhase
     }
   })
 
@@ -643,22 +725,36 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
     assert.match(refusedLive.error, /The previous execution could not be confirmed stopped/)
     fs.rmSync(leasePath, { force: true })
 
-    // Foreign worktree cwd blocks ownership check.
-    writeRollout(threadId, [
-      { type: 'session_meta', payload: { id: threadId, cwd: path.join(root, '.akb', 'worktrees', 'other-delivery', 'work') } },
-      { type: 'event_msg', payload: { type: 'item_completed', item: { type: 'CommandExecution', id: 'exec-1', process_id: '70879', status: 'completed', exit_code: 0 } } },
-    ])
-    const refusedForeign = await openResume(old.sessionId, { deliveryId: old.deliveryId! })
-    assert.ok('error' in refusedForeign)
-    assert.match(refusedForeign.error, /The session belongs to another task/)
+    // Foreign worktree, project-root-only, and unrelated-project cwds all block ownership check (#1396).
+    for (const lines of [
+      [{ type: 'session_meta', payload: { id: threadId, cwd: path.join(root, '.akb', 'worktrees', 'other-delivery', 'work') } }],
+      [{ type: 'session_meta', payload: { id: threadId, cwd: root } }],
+      [
+        { type: 'session_meta', payload: { id: threadId, cwd: old.cwd } },
+        { type: 'turn_context', payload: { cwd: path.join(root, '.akb', 'worktrees', 'other-delivery', 'work') } },
+      ],
+      [
+        { type: 'session_meta', payload: { id: threadId, cwd: old.cwd } },
+        { type: 'turn_context', payload: { cwd: path.join(os.tmpdir(), 'unrelated-project-1396') } },
+      ],
+    ]) {
+      writeRollout(threadId, [
+        ...lines,
+        { type: 'event_msg', payload: { type: 'item_completed', item: { type: 'CommandExecution', id: 'exec-1', process_id: '70879', status: 'completed', exit_code: 0 } } },
+      ])
+      const refusedForeign = await openResume(old.sessionId, { deliveryId: old.deliveryId! })
+      assert.ok('error' in refusedForeign)
+      assert.match(refusedForeign.error, /The session belongs to another task/)
+    }
 
-    // Restore matching cwd: listRuns, manual resume, and planning carry all verify cleanly and preserve work.
+    // Historical mixed-CWD rollout (original worktree + project root from prior board conflict continuation) is allowed (#1396).
     writeRollout(threadId, [
       { type: 'session_meta', payload: { id: threadId, cwd: old.cwd } },
       { type: 'event_msg', payload: { type: 'task_started' } },
       { type: 'response_item', payload: { type: 'function_call', name: 'exec_command', call_id: 'call_1', arguments: '{"cmd":"rg pattern"}' } },
       { type: 'event_msg', payload: { type: 'item_completed', item: { type: 'CommandExecution', id: 'exec-1', process_id: '70879', status: 'completed', exit_code: 0 } } },
       { type: 'response_item', payload: { type: 'function_call_output', call_id: 'call_1', output: 'Process exited with code 0' } },
+      { type: 'turn_context', payload: { cwd: root } },
       { type: 'event_msg', payload: { type: 'turn_aborted', reason: 'interrupted' } },
     ])
     assert.equal((await listRuns()).find((r) => r.sessionId === old.sessionId)?.canResume, true)

@@ -10,6 +10,6 @@ export function withQuestionOptions(command: Command, ops: Typed[]): Command {
     .option('--clear', 'remove every open question', inOrder('clear'))
     .option('--option <text>', 'a choice for the preceding append or update', inOrder('option'))
     .option('--recommended-option <text>', 'a choice selected by default', inOrder('recommended-option'))
-    .option('--mode <mode>', 'single (default) or multi', inOrder('mode'))
+    .option('--mode <mode>', 'single (default), multi, or confirm (no options)', inOrder('mode'))
     .addOption(new Option('--agent <name>').hideHelp().argParser(inOrder('agent')))
 }
