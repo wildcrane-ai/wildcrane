@@ -40,6 +40,5 @@ After a rebuild, `/plugins remove wildcrane` and install it again: Kimi Code run
 ## Check it
 
 ```sh
-cd runner && npm test                          # the component's tools, lock and lifecycle
 plugins/kimi-code/server/bin/wildcrane kimi </dev/null && echo started
 ```
