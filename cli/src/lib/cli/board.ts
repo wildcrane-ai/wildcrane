@@ -12,7 +12,6 @@ import { resolveBoard, selectBoard, useBoard } from '../board-cli'
 import { syncStudios } from '../agent/cloud-studios'
 import { confirmRunnerBinding } from '../cloud/runner-binding'
 import { STATUSES } from '../validate'
-import { normalizeCardStatus } from '../frontmatter'
 import {
   cardId,
   collect,
@@ -42,9 +41,34 @@ export interface BoardCliOptions {
   cwd: string
   installHint: string
   version?: string | null
-  /** The move's own fields, handed over as it finishes. `--json` already carries them; this
-   *  is for a caller that ran the move in-process and wants the value rather than the text. */
+  runnerReceipt?: boolean
+  /** The move's fields for an in-process caller. */
   onAnswer?: (data: Record<string, unknown>) => void
+}
+
+function showConflict(conflict: ReturnType<typeof conflictShow>): void {
+  say(`Board conflict: ${conflict.id}\nStatus: ${conflict.state}\nRevision: ${conflict.revision}`)
+  if (conflict.error) say(`Error: ${conflict.error}`)
+  for (const file of conflict.files) {
+    say(`\nFile: ${file.path} · ${file.conflicted ? file.reason || 'conflicting' : 'batch member'}`)
+    const version = (label: string, content: string | null) => {
+      if (content === null) say(`${label}: (absent)`)
+      else if (content === '') say(`${label}: (empty)`)
+      else say(`${label}:\n${content.split('\n').map(line => `    ${line}`).join('\n')}`)
+    }
+    version(`Base (seq ${file.base.seq})`, file.base.content)
+    version('Local', file.local.content)
+    version(`Remote (seq ${file.remote.seq})`, file.remote.content)
+    if (file.working.content === file.local.content) say('Working: same as Local')
+    else version('Working', file.working.content)
+  }
+  if (conflict.draft) {
+    say(`\nSaved draft: ${conflict.draft.record} (${conflict.draft.field})\nDraft revision: ${conflict.draft.revision}`)
+  }
+  if (conflict.receipt) {
+    say(`\nReceipt: head seq ${conflict.receipt.head_seq}`)
+    for (const file of conflict.receipt.files) say(`- ${file.path} · seq ${file.seq}`)
+  }
 }
 
 // Open the board and dispatch the command.
@@ -55,11 +79,11 @@ async function dispatch(
   opts: Record<string, unknown>,
   cli: BoardCliOptions,
 ): Promise<void> {
-  const ctx = ctxOf(cmd, cli.program)
+  const ctx = ctxOf(cmd)
   // `board:` is read INSIDE the work, not beside it: which board this is is only settled by
   // `useBoard` a line below, and a field read before that names the last board this process
   // had open (#407).
-  const data = await runAction(ctx, {}, async () => {
+  const data = await runAction(cli, async () => {
     const found = resolveBoard(move, { board: ctx.board, dir: ctx.dir, cwd: cli.cwd, installHint: cli.installHint })
     const conflict = move.startsWith('conflict-')
     const check = ['update', 'update-questions', 'reject'].includes(move) ? await confirmRunnerBinding(found.board) : undefined
@@ -77,7 +101,7 @@ async function dispatch(
       }
       if (move === 'conflict-show') {
         const conflict = conflictShow(found.board, args[0]!)
-        if (!ctx.json) say(JSON.stringify(conflict, null, 2))
+        showConflict(conflict)
         return { board: found.board, conflict }
       }
       let resolution: unknown
@@ -125,17 +149,17 @@ async function cloudCard(task: string | null, opts: Record<string, unknown>): Pr
     agent: runAgent() ?? (insideRun() || executionOf() ? 'agent' : undefined),
   }
   if (task) {
-    const link = linkedProject(KANBAN, REPO_ROOT)
+    const link = linkedProject(REPO_ROOT)
     if (!link.ok) throw new BoardError(creationError(link.error), { kind: 'refused' })
     if (link.value) {
-      const checked = await creationProject(KANBAN, REPO_ROOT, task)
+      const checked = await creationProject(REPO_ROOT, task)
       if (!checked.ok) throw new BoardError(creationError(checked.error), { kind: 'refused' })
     }
     const made = await createTask(task, said)
     if (!made.ok) throw new BoardError(creationError(`Cloud did not make the task: ${made.error}`), { kind: 'refused' })
     return { opts: { ...opts, id: made.value.number, fromTask: made.value.from.key } }
   }
-  const checked = await creationProject(KANBAN, REPO_ROOT)
+  const checked = await creationProject(REPO_ROOT)
   if (!checked.ok) throw new BoardError(creationError(checked.error), { kind: 'refused' })
   const requestId = run?.sessionId ?? crypto.randomUUID()
   const slot = String(opts.slug ?? opts.title)
@@ -208,7 +232,7 @@ export function declareBoardMoves(program: Command, cli: BoardCliOptions, groups
         'untouched — those have their own moves.',
     )
     .option('--title <title>', 'what the card is called')
-    .option('--status <status>', STATUSES.join(' | '), value => oneOf(STATUSES)(normalizeCardStatus(value)))
+    .option('--status <status>', STATUSES.join(' | '), oneOf(STATUSES))
     .option('--blocked-by <ids>', 'ids of open cards this one waits on', collectList)
     .option('--related <ids>', 'ids of open cards this one relates to', collectList)
     .option('--add-blocked-by <ids>', 'append ids to blocked_by, keeping the ids already there', collectList)
@@ -217,7 +241,7 @@ export function declareBoardMoves(program: Command, cli: BoardCliOptions, groups
     .option('--source <ref>', "where it came from: a plan's path, plan:<id>, #<id> or a URL. Repeatable; \"\" clears the list", collect)
     .option('--add-source <ref>', 'append one source, keeping the ones already there. Repeatable', collect)
     .option('--slug <slug>', 'rename the file')
-    .option('--studio <id>', 'the studio it runs through. The card goes back to todo and is re-planned')
+    .option('--studio <id>', 'the Studio it runs through. Clears the previous Preview selection')
     .addOption(new Option('--cadence <cadence>').hideHelp())
     .action(async function (this: Command, id: number) {
       refuseRecurring(this)
@@ -236,7 +260,7 @@ export function declareBoardMoves(program: Command, cli: BoardCliOptions, groups
   move('validate', groups?.task)
     .argument('[id]', ID, cardId)
     .summary('validate card format and report file, line, and repair instructions')
-    .description('Check every open card, or all copies of a card when an id is given. Reads only; exits non-zero with detailed errors until the format is valid.')
+    .description('Check every open card, or all copies of a card when an id is given. Run any Studio preview build before checking its card. Exits non-zero on build or validation errors.')
     .action(async function (this: Command, id?: number) {
       await dispatch('validate', this, id === undefined ? [] : [String(id)], this.opts(), cli)
     })
@@ -320,12 +344,12 @@ export function buildBoardProgram(cli: BoardCliOptions): Command {
       'Write exactly ONE card: allocate its id, write its frontmatter and a body template, and index it. ' +
         'There is no separate id-reservation mode. --blocked-by and --related take ids of existing open ' +
         'cards; for a group, create the root first, then create each subtask related to its id (see ' +
-        '"Group tasks" in `akb guide add-task`). The script owns the frontmatter and writes the body ' +
+        '"Group tasks" in `$WILDCRANE_GUIDES_DIR/add-task.md`). The script owns the frontmatter and writes the body ' +
         'scaffold; fill only the body by hand. ' +
         'Without --id, Cloud assigns the number in the linked project (no source task required). ' +
         'A failed local write can resume the same creation without making another Cloud task. ' +
         'Missing or invalid project links and denied access exit with code 1 using the existing error envelope. ' +
-        '--body-file accepts a short draft or full card body. Invalid bodies fail before allocating a task or writing a card, with repair instructions. Cloud moves the card on by itself once ' +
+      '--body-file accepts a short draft or full card body. Run akb task validate to check the saved card. Cloud moves the card on by itself once ' +
         'it reaches the board: do not refine it here. ' +
         'Example: akb raw create --title "Add a delete command" --studio coding --body-file /tmp/delete-command.md',
     )
@@ -345,7 +369,7 @@ export function buildBoardProgram(cli: BoardCliOptions): Command {
   withQuestionOptions(withShared(program.command('update-questions', { hidden: true }))
     .argument('<id>', ID, cardId)
     .summary('edit open questions on a local card (compatibility)')
-    .description('For older Runner instructions. Use akb task update-questions.\nSee akb guide update-questions.'), questionOps)
+    .description('For older Runner instructions. Use akb task update-questions.\nSee $WILDCRANE_GUIDES_DIR/update-questions.md.'), questionOps)
     .action(async function (this: Command, id: number) {
       await dispatch('update-questions', this, [String(id)], { ops: questionOps }, cli)
     })
@@ -397,7 +421,7 @@ export function buildBoardProgram(cli: BoardCliOptions): Command {
     })
   if (cli.version) program.version(cli.version, '-v, --version', 'print the installed version')
 
-  declareRaw(program, { program: cli.program.replace(/ raw$/, ''), cwd: cli.cwd, installHint: cli.installHint })
+  declareRaw(program, { ...cli, program: cli.program.replace(/ raw$/, '') })
 
   assertEveryMoveDeclared(program)
   return program

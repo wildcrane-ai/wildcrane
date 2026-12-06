@@ -53,6 +53,8 @@ export const assetsFile = (task: string) => `assets/${task}.json`
 
 export const taskOfAssets = (path: string): string | null => /^assets\/(task_[0-9a-f]+)\.json$/.exec(path)?.[1] ?? null
 
+export const implementationDiscussionFile = (task: string) => `.sync/${task}.discussion.md`
+
 /** The board folder a studio is written to: its id as a board names one (`wf_builtin_coding` →
  *  `wf-builtin-coding`), so it never takes the place of a studio akb ships. */
 export const studioFolder = (id: string) => id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')

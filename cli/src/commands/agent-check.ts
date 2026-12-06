@@ -29,7 +29,7 @@ export function cmdAgentCheck(name: string): Record<string, unknown> {
     const said = run(copy.file, ['--version'])
     die(`${harness.label} at ${copy.file} failed to start: ${said.error ?? said.out.split('\n')[0] ?? 'no output'}`, { kind: 'agent-broken' })
   }
-  if (harness.name === 'dsh' && !dshFound(copy.file, binaryOnPath)) {
+  if (harness.name === 'dsh' && !dshFound(copy.file, binaryOnPath, copy.version)) {
     die(`${harness.label}: dsh-acp is installed, but the dsh it starts is not — install dsh beside it or on the PATH.`, { kind: 'agent-missing' })
   }
   if (harness.login) {

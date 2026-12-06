@@ -1,3 +1,4 @@
+import type { TaskAssetManifest, TaskAssetRef } from '../../../../preview-components/src/internal/task-assets'
 import { z } from 'zod'
 import { taskOnlyPreviews, type PreviewDefinition } from './preview-definitions.ts'
 
@@ -34,11 +35,10 @@ export function addPreviewsToPlan(previous: ReviewPlan | undefined, previews: re
   return flatReviewPlanSchema.parse({ rule: '', previews: [...reviewPreviewIds(previous), ...previews] })
 }
 export type ReviewStatus = 'blocked' | 'available' | 'running' | 'waiting_review' | 'approved' | 'done' | 'changes_requested' | 'superseded'
-export interface ReviewStage { id: string; status: ReviewStatus | 'ready'; revision: number; snapshot: Record<string, unknown> | null; preview?: string; previews?: string[]; question?: string; job?: string }
+export interface ReviewStage { id: string; status: ReviewStatus; revision: number; snapshot: Record<string, unknown> | null; preview?: string; previews?: string[]; question?: string; job?: string }
 
-/** Read stages in older responses and saved Runner state during an upgrade. */
 export function isWaitingReview(status: ReviewStage['status']): boolean {
-  return status === 'waiting_review' || status === 'ready'
+  return status === 'waiting_review'
 }
 export interface LegacyReviewApproval { stage: string; revision: number; starts: string[] }
 export interface PendingApproval { stage: string; revision: number; preview: string; question: string }
@@ -80,7 +80,7 @@ export function agentReview(review: AgentReview): AgentReview {
 export interface SavedPreviewInputs {
   body?: string | null
   sections: Record<string, { body: string; sources: string[] }>
-  assets: Record<string, { artifact: string; version?: number; status?: string; error?: string; dependencies?: string[] }>
+  assets: Record<string, TaskAssetRef> | TaskAssetManifest
 }
 
 export function reviewPreviewIds(plan: ReviewPlan | undefined): string[] {
@@ -256,7 +256,7 @@ interface ReviewBoundaryOptions {
 
 function reviewInstruction(authorization: ReviewAuthorization, review: AgentReview, delivery: boolean): string {
   switch (authorization.kind) {
-    case 'plan': return 'Planning only. Save needed Previews with --previews (use "" when none is needed).'
+    case 'plan': return 'Refinement only. Save needed Previews with --previews (use "" when none is needed).'
     case 'unreviewed': return 'No extra review. Complete the authorized work and Studio delivery checks.'
     case 'stages': return [
       'Work only on these unlocked stages: ' + authorization.nodes.map(node => node.id).join(', '),
@@ -266,7 +266,7 @@ function reviewInstruction(authorization: ReviewAuthorization, review: AgentRevi
       'Selected Previews: ' + (authorization.plan.previews.join(', ') || 'none'),
       delivery
         ? 'Complete the authorized work and follow Studio delivery checks.'
-        : 'Prepare the selected Previews for review. Follow akb guide update-questions for material decisions or when a later Preview depends on confirming an earlier one. Never ask just to confirm starting execution.',
+        : 'Prepare the selected Previews for review. Follow `$WILDCRANE_GUIDES_DIR/update-questions.md` for material decisions or when a later Preview depends on confirming an earlier one. Never ask just to confirm starting execution.',
       ...review.stages.filter(stage => stage.preview && (stage.status === 'approved' || stage.status === 'changes_requested'))
         .map(stage => `- ${stage.preview} · ${stage.id} · ${stage.status === 'approved' ? 'approved' : 'changes requested'}`),
     ].join('\n')
@@ -282,29 +282,40 @@ const reviewWriteRules = 'Sync content and assets before reporting a stage done.
 
 export function taskReviewBoundary(review: AgentReview, assigned?: readonly string[], options?: ReviewBoundaryOptions): string {
   const delivery = options?.phase === 'implement' || options?.phase === 'land'
+  const authorization = reviewAuthorization(review, assigned)
   return [
-    reviewInstruction(reviewAuthorization(review, assigned), review, delivery),
+    reviewInstruction(authorization, review, delivery),
     ...(Array.isArray(review.plan) ? [reviewWriteRules] : []),
   ].join('\n')
 }
 
+export function reviewPreviewDefinitions(definitions: readonly PreviewDefinition[], studio: readonly { id: string }[],
+  assigned?: readonly string[], authorization?: ReviewAuthorization): PreviewDefinition[] {
+  return taskOnlyPreviews(studio, definitions).filter(p =>
+    authorization?.kind !== 'stages' || !assigned || authorization.nodes.some(node => node.previews.includes(p.id)))
+}
+
+function reviewDefinitions(review: AgentReview, assigned: readonly string[] | undefined, studio: readonly { id: string }[],
+  authorization: ReviewAuthorization): string[] {
+  return reviewPreviewDefinitions(review.preview_definitions ?? [], studio, assigned, authorization)
+    .map(p => [
+      `<Preview id="${p.id}">`, p.instructions,
+      ...(p.components ? [`Allowed Preview Components: ${p.components.join(', ') || 'none'}.`] : []),
+      '</Preview>',
+    ].join('\n'))
+}
+
 export function reviewBoundary(review: AgentReview, assigned?: readonly string[], studio: readonly { id: string }[] = [],
   options?: ReviewBoundaryOptions): string {
-  const { preview_definitions = [], ...state } = agentReview(review)
+  const { preview_definitions: _definitions, ...state } = agentReview(review)
   const authorization = reviewAuthorization(review, assigned)
   const delivery = options?.phase === 'implement' || options?.phase === 'land'
   const details = isFlatReviewPlan(state.plan)
     ? { ...state, plan: { previews: state.plan.previews } } : state
-  const definitions = taskOnlyPreviews(studio, preview_definitions).filter(p =>
-    authorization.kind !== 'stages' || !assigned || authorization.nodes.some(node => node.previews.includes(p.id)))
   return [
     'Task review: ' + JSON.stringify(details),
     reviewInstruction(authorization, review, delivery),
-    ...definitions.map(p => [
-      `<Preview id="${p.id}">`, p.instructions,
-      ...(p.components ? [`Allowed Preview Components: ${p.components.join(', ') || 'none'}.`] : []),
-      '</Preview>',
-    ].join('\n')),
+    ...reviewDefinitions(review, assigned, studio, authorization),
     ...(Array.isArray(review.plan) ? [reviewWriteRules] : []),
   ].join('\n')
 }

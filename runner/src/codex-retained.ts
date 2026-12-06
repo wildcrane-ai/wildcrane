@@ -1,7 +1,8 @@
 import fs from 'node:fs'
-import { codexDiagnostic, initializeNative, leaseFile, nativeConnection, processIdentity, readPrivate, releaseNativeThread, writeLease, type NativeBackend, type ThreadLease } from './codex-native'
+import { leaseFile, nativeConnection, processIdentity, readPrivate, writeLease, type NativeBackend, type ThreadLease } from './codex-native'
+import { codexDiagnostic, initializeNative, releaseNativeThread } from '../../cli/src/lib/agent/harnesses/codex/native-rpc'
 import { accountGeneration, executorRecord } from './settings-control'
-import { obj, str } from '../../cli/src/lib/agent/wire/json'
+import { obj, str } from '../../cli/src/lib/agent/harnesses/shared/json'
 import { captureRunnerOutput } from './runner-log'
 
 captureRunnerOutput('worker', { source: 'codex' })

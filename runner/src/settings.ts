@@ -8,12 +8,13 @@ import { adoptLegacy, allow, disallow, refusal } from './folders'
 import { retireKanbanSkill } from './kanban-skill'
 import { runnerHome, machineId, machineName } from './home'
 import { LABELS, detectRuntimes, hints } from './runtimes'
-import { bundledAkb, shimDir } from './akb'
+import { standaloneAkb } from './launcher'
 import { RUNTIMES } from './api'
 import { signIn } from './signin'
 import { acceptAlphaUpdates, saveAlphaUpdates } from './preferences'
 import { stopExecutors } from './settings-control'
 import { pickFolder } from './settings-browser'
+import { registrationFailure } from './runner-log'
 import type { SettingsContext } from './settings-server'
 
 const failure = (call: { error: string; code?: string }) => ({ error: call.code ?? 'offline', message: call.error })
@@ -105,16 +106,11 @@ export async function removeFolder(project: string) {
   return { removed: true }
 }
 
-/** The `akb` an install prompt names by full path: Windows has no shim on the PATH. */
-function akbFile(): string | null {
-  try { return path.join(shimDir(bundledAkb()), process.platform === 'win32' ? 'akb.cmd' : 'akb') } catch { return null }
-}
-
 export async function connections(only?: unknown) {
   const one = RUNTIMES.find((name) => name === only)
   const found = await detectRuntimes(true, one)
   if (!one) notify()
-  return { akb: akbFile(), connections: found.map((r) => {
+  return { akb: standaloneAkb(), connections: found.map((r) => {
     const state: 'notInstalled' | 'signedOut' | 'ready' = !r.installed ? 'notInstalled' : r.loggedIn === false ? 'signedOut' : 'ready'
     return { name: r.name, label: LABELS[r.name], state, version: r.version ?? null, command: state === 'signedOut' ? hints(r.name).login ?? null : null }
   }) }
@@ -142,12 +138,19 @@ export async function settingsState(context: SettingsContext, retryTransport = f
   const account = { id: session.subject, name: session.name ?? session.handle, email: session.email }
   const subject = session.subject
   const [folders, workspaces, runner] = await Promise.all([api.listFolders(machineId()), all<Workspace>('/v1/workspaces'), api.readRunner()])
+  const registered = runner.ok ? runner.value.runner : null
+  const connected = registered?.connected === true && registered.machineId === base.machineId
+  const connectionError = connected ? undefined
+    : registered?.connected ? 'runner_elsewhere'
+      : !runner.ok ? runner.code ?? 'unreachable'
+        : registrationFailure()
+  const connection = { connected, connectionError }
   if (readSession()?.subject !== subject) return { ...base, signedIn: false }
-  if (!folders.ok) return { ...base, account, ...failure(folders) }
-  if (!workspaces.ok) return { ...base, account, ...failure(workspaces) }
+  if (!folders.ok) return { ...base, account, ...connection, ...failure(folders) }
+  if (!workspaces.ok) return { ...base, account, ...connection, ...failure(workspaces) }
   const lists = await Promise.all(workspaces.value.map((ws) => all<Project>(`/v1/projects?workspace=${encodeURIComponent(ws.id)}`)))
   const failed = lists.find((list) => !list.ok)
-  if (failed && !failed.ok) return { ...base, account, ...failure(failed) }
+  if (failed && !failed.ok) return { ...base, account, ...connection, ...failure(failed) }
   if (readSession()?.subject !== subject) return { ...base, signedIn: false }
   const projects = lists.flatMap((list) => list.ok ? list.value : [])
   const metadata = (id: string) => {
@@ -155,7 +158,7 @@ export async function settingsState(context: SettingsContext, retryTransport = f
     const workspace = workspaces.value.find((w) => w.id === project?.workspace)
     return { workspace: workspace?.id, workspace_name: workspace?.name }
   }
-  return { ...base, account, connected: runner.ok && runner.value.runner?.connected,
+  return { ...base, account, ...connection,
     workspaces: workspaces.value,
     projects: folders.value.folders.map((f) => ({ ...f, ...metadata(f.project), busy: kept(f.path), missing: !fs.existsSync(f.path) })),
     elsewhere: projects.filter((p) => !p.general && !folders.value.folders.some((f) => f.project === p.id)).map((p) => ({ project: p.id, name: p.name, ...metadata(p.id) })),

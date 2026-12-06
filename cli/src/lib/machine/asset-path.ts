@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { decodeFilePath, isAssetRef, isLegacyAssetRef, isTaskAssetRef, taskAssetPath } from '../../../../artifact-sdk/src/internal/task-assets'
+import { decodeFilePath, isAssetRef, isLegacyAssetRef, isTaskAssetRef, taskAssetPath } from '../../../../preview-components/src/internal/task-assets'
 import { assertBoardStatePath, realPathOf } from './project'
 
 const inside = (file: string, folder: string) => file.startsWith(folder + path.sep)

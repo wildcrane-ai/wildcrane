@@ -583,15 +583,11 @@ export function adoptDirectCard(sessionId: string, cardId: number): boolean {
       ? store.deliveries.find((d) => d.deliveryId === run.deliveryId && d.status === 'active')
       : undefined
     if (run.deliveryId && (!delivery || delivery.cardId !== null)) return false
-    // Where the card rests when the job ends without archiving it. `raw create` writes every
-    // card at `todo` and the caller takes this one straight to `implementing`; nothing plans
-    // it, so a cancel or a discard hands back a settled card rather than one to refine.
-    const idle = 'planned'
     run.cardId = cardId
-    run.priorStatus = idle
+    run.priorStatus = 'todo'
     if (!delivery) return true
     delivery.cardId = cardId
-    delivery.priorStatus = idle
+    delivery.priorStatus = 'todo'
     writeAudit(delivery, store.runs)
     return true
   })

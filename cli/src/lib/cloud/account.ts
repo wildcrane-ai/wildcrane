@@ -12,7 +12,7 @@ import { accessToken, clearSession, readSession, sessionFile } from './session'
 import type { CloudAccount } from './types'
 import { cloudProblem, invalidResponse, isRecord, readCloudJson, type CloudProblem } from './response'
 
-export type { CloudAccount, CloudMove, CloudState } from './types'
+export type { CloudAccount } from './types'
 
 interface SessionBody {
   session?: {

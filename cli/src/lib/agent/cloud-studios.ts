@@ -12,7 +12,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { tryLock } from '../lock'
-import { hashInput, safeStudioPath, skillFile, studioSkills, studioSource, STUDIO_FILE, VERSION_FILE, type StudioSkill } from '../shared/studio-files'
+import { hashInput, safeStudioPath, skillFile, studioSkills, studioDefinitionSource, studioFileBody, STUDIO_FILE, VERSION_FILE, type StudioSkill } from '../shared/studio-files'
 import { decodeStudioZip, isDigest, STUDIO_ZIP_LIMIT, type StudioPackage } from '../shared/studio-package'
 import { studioName } from '../shared/board-files.ts'
 import { packOfficial } from '../../../../official/pack.ts'
@@ -22,6 +22,7 @@ import { cloudConfigured } from '../cloud/config'
 import { readSession, sessionFile } from '../cloud/session'
 import { memoByFiles } from '../file-memo'
 import { machineHome } from '../machine/home'
+import { bundledCacheDirectory, materializeReadOnlyCache } from '../machine/read-only-cache'
 import { KANBAN } from '../paths'
 import type { SentContext } from './runtime-context'
 import { parseStudioFile, type StudioDef } from './studio-def'
@@ -73,7 +74,7 @@ const listFile = (project: string) => path.join(root(), 'lists', `${safe(project
 const pinFile = (task: string) => path.join(root(), 'tasks', `${safe(task)}.json`)
 const sessionDir = (task: string) => path.join(root(), 'sessions', safe(task))
 const sessionFileOf = (task: string, session: string) => path.join(sessionDir(task), createHash('sha256').update(session).digest('hex') + '.json')
-const skillDir = (id: string, version: number) => path.join(root(), 'bundles', safe(id) + '@' + version)
+const bundleName = (id: string, version: number) => safe(id) + '@' + version
 
 function readJson<T>(file: string): T | null {
   try {
@@ -163,25 +164,43 @@ export function studioSkillBlock(skills: StudioSkill[], folder: string): string 
 export function cachedStudioSkillBlock(held: HeldVersion): string {
   const skills = studioSkills(held.files)
   if (!skills.length) return ''
-  const folder = path.resolve(skillDir(held.id, held.version))
-  if (!fs.existsSync(folder)) {
-    const parent = path.dirname(folder)
-    fs.mkdirSync(parent, { recursive: true, mode: 0o700 })
-    const temp = fs.mkdtempSync(path.join(parent, '.studio-'))
-    try {
-      const prefixes = new Set(skills.map(({ name }) => 'skills/' + name + '/'))
-      for (const [file, text] of Object.entries(held.files)) {
-        if (!safeStudioPath(file) || !prefixes.has(file.split('/').slice(0, 2).join('/') + '/')) continue
-        const target = path.join(temp, file)
-        fs.mkdirSync(path.dirname(target), { recursive: true })
-        fs.writeFileSync(target, text, { flag: 'wx', mode: 0o444 })
-      }
-      try { fs.renameSync(temp, folder) } catch (error) { if (!fs.existsSync(folder)) throw error }
-    } finally {
-      fs.rmSync(temp, { recursive: true, force: true })
-    }
+  return studioSkillBlock(skills, materializeStudio(held))
+}
+
+const studioCache = () => bundledCacheDirectory('studios')
+
+export function materializeStudio(held: Pick<HeldVersion, 'id' | 'version' | 'files'>): string {
+  const folder = path.join(studioCache(), `${bundleName(held.id, held.version)}-${filesHash(held.files).slice(0, 8)}`)
+  const files = new Map(Object.entries(held.files).map(([file, text]) => {
+    if (!safeStudioPath(file)) throw new Error(`Invalid Studio file: ${file}`)
+    return [file, studioFileBody(file, text).bytes]
+  }))
+  return materializeReadOnlyCache(folder, files)
+}
+
+const versionParts = (file: string) => ({ id: file.slice(0, file.lastIndexOf('@')), version: Number(file.slice(file.lastIndexOf('@') + 1, -'.json'.length)) })
+
+export function repairStudioCaches(): void {
+  const task = workspaceTask()
+  const pin = task && activeStudioPin(task)
+  const referenced = process.env.WILDCRANE_STUDIO_DIR
+  let entries: string[]
+  try { entries = fs.readdirSync(studioCache()) } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    entries = []
   }
-  return studioSkillBlock(skills, folder)
+  if (referenced && path.dirname(referenced) === studioCache()) entries.push(path.basename(referenced))
+  const cached = new Set(entries.flatMap(name => /^(.*@[0-9]+)-[a-f0-9]{8}$/.exec(name)?.[1] ?? []))
+  if (pin) cached.add(bundleName(pin.studio, pin.version))
+  if (devFolder()) for (const { cloudId, version, files } of installedStudioFlows()) {
+    if (cached.has(bundleName(cloudId, version))) materializeStudio({ id: cloudId, version, files })
+  }
+  for (const file of jsonIn('versions')) {
+    const { id, version } = versionParts(file)
+    if (!cached.has(bundleName(id, version))) continue
+    const held = readVersion(id, version)
+    if (held) materializeStudio(held)
+  }
 }
 
 const jsonIn = (dir: string): string[] => {
@@ -220,22 +239,29 @@ export async function sweepVersions(ended: (task: string) => Promise<boolean | '
   }
   const versions = jsonIn('versions')
   const newest = new Map<string, number>()
-  const parts = (file: string) => ({ id: file.slice(0, file.lastIndexOf('@')), version: Number(file.slice(file.lastIndexOf('@') + 1, -'.json'.length)) })
   for (const file of versions) {
-    const { id, version } = parts(file)
+    const { id, version } = versionParts(file)
     if (version > (newest.get(id) ?? -1)) newest.set(id, version)
   }
-  const gone = versions.filter((file) => !keep.has(file) && newest.get(parts(file).id) !== parts(file).version)
+  const gone = versions.filter((file) => !keep.has(file) && newest.get(versionParts(file).id) !== versionParts(file).version)
   for (const file of gone) {
     fs.rmSync(path.join(root(), 'versions', file), { force: true })
-    const { id, version } = parts(file)
-    fs.rmSync(skillDir(id, version), { recursive: true, force: true })
+    const { id, version } = versionParts(file)
+    const bundle = bundleName(id, version)
+    fs.rmSync(path.join(root(), 'bundles', bundle), { recursive: true, force: true })
+    for (const entry of fs.readdirSync(root())) {
+      if (entry.startsWith(bundle + '-') && /^[a-f0-9]{8}$/.test(entry.slice(bundle.length + 1))) {
+        fs.rmSync(path.join(root(), entry), { recursive: true, force: true })
+      }
+    }
   }
   return gone
 }
 
 /** The Cloud project this board is kept for, or null. */
 export const boardProject = (): string | null => (KANBAN ? runnerProject(KANBAN) : null)
+
+export const listedWorkspace = (project: string): string | undefined => readJson<List>(listFile(project))?.workspace
 
 const devFolder = () => process.env[DEV]?.trim() || ''
 
@@ -389,10 +415,10 @@ function executionSnapshot(): StudioPin | undefined {
   } catch {}
 }
 
-export const activeStudioPin = (task: string) => executionSnapshot() ?? readPin(task)
+export const activeStudioPin = (task: string) => (task === workspaceTask() ? executionSnapshot() : undefined) ?? readPin(task)
 
-async function pinTask(task: string): Promise<Answer<HeldVersion>> {
-  const snapshot = executionSnapshot()
+export async function pinTaskStudio(task: string): Promise<Answer<HeldVersion>> {
+  const snapshot = task === workspaceTask() ? executionSnapshot() : undefined
   const pinned = snapshot && readVersion(snapshot.studio, snapshot.version)
   if (pinned) return { ok: true, value: pinned }
   const cached = sessionTaskStudios.get(task)
@@ -425,7 +451,7 @@ export async function syncStudios(force = false): Promise<void> {
   }
   try {
     if (task) {
-      const pinned = await pinTask(task)
+      const pinned = await pinTaskStudio(task)
       if (!pinned.ok) failed(pinned)
     }
     if (fresh && !force) {
@@ -469,13 +495,13 @@ export async function syncStudios(force = false): Promise<void> {
 
 const flowOf = (held: HeldVersion): CloudFlow | null => {
   const id = studioName(held.id)
-  const source = studioSource(held.files)
+  const source = studioDefinitionSource(held.files)
   const read = parseStudioFile(id, source, `the \`${id}\` studio`)
   if ('problem' in read) return null
-  return { def: read.def, cloudId: held.id, version: held.version, builtIn: held.id.startsWith('wf_builtin_'), files: { ...held.files, [STUDIO_FILE]: source } }
+  return { def: read.def, cloudId: held.id, version: held.version, builtIn: held.id.startsWith('wf_builtin_'), files: held.files }
 }
 
-function readFlows(): CloudFlow[] {
+function readInstalledFlows(): CloudFlow[] {
   const dev = devFolder()
   if (dev) {
     return packOfficial(dev, true).flatMap((w) => flowOf({ id: w.id, version: 1, name: w.name, names: w.names, files: w.files }) ?? [])
@@ -483,11 +509,16 @@ function readFlows(): CloudFlow[] {
   const project = boardProject()
   if (!project || !readSession()) return []
   const list = readJson<List>(listFile(project))?.studios ?? []
-  const flows = list.flatMap((w) => {
+  return list.flatMap((w) => {
     const held = readVersion(w.id, w.version)
     return held ? (flowOf(held) ?? []) : []
   })
-  const task = workspaceTask()
+}
+
+function readFlows(): CloudFlow[] {
+  const flows = readInstalledFlows()
+  if (devFolder()) return flows
+  const task = boardProject() && readSession() ? workspaceTask() : null
   const pin = task ? activeStudioPin(task) : null
   const pinned = pin && readVersion(pin.studio, pin.version)
   const mine = pinned && flowOf(pinned)
@@ -521,6 +552,7 @@ export const cloudStudioSources = sources
 /** The studios this board runs: the task's own version first, then official ones, then the
  *  workspace's own. Empty when none can be read. */
 export const cloudFlows = (): CloudFlow[] => flows()
+export const installedStudioFlows = memoByFiles(sources, readInstalledFlows)
 
 /** Every file of every studio's agents, `<agent>/<path>`, the first studio naming one winning;
  *  and whether that agent came with an official one. */

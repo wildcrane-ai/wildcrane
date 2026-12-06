@@ -4,7 +4,7 @@
 //   node render.mjs "/path/to/email.tsx"
 //
 // Writes <email>.html and <email>.txt beside it. Runtime: Node 18 or later and npm. Save it
-// from the Studio with `akb studio file coding scripts/render.mjs > render.mjs`.
+// from the Studio with `cp "$WILDCRANE_STUDIO_DIR/scripts/render.mjs" render.mjs`.
 // The first run installs React Email in the email/ directory beside the task's Asset folder.
 // Exit 1 is a failure, 2 a usage error.
 

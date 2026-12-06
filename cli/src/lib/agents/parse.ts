@@ -84,10 +84,6 @@ const OLD_ROLE_KEYS = ['lead', 'hook', 'stage', 'kind']
  *  and the word every flow asks for it by. */
 export const AGENT_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/
 
-/** Every documented `akb.*` key read below. Change it with the parser: test/agent-key-docs.test.ts
- *  holds the written key table to it. */
-export const AGENT_KEYS = ['when', 'after', 'stages', 'session', 'reads', 'memory', 'memoryFiles', 'i18n', 'components', 'icon', 'merges'] as const
-
 /** What `akb.reads` names (#1475): the new input whose arrival makes a scheduled agent due. */
 export const SCHEDULE_READS = ['archived-cards', 'chats', 'dismissals'] as const
 export type ScheduleReads = (typeof SCHEDULE_READS)[number]
@@ -132,7 +128,7 @@ export function parseSpecAgent(
   if (old.length) {
     return bad(
       `\`${name}\` declares ${old.map((key) => `\`akb.${key}\``).join(', ')}, which the board no longer reads — remove ` +
-        `${old.length > 1 ? 'them' : 'it'}. Define task Previews in STUDIO.md (\`akb guide update-studio\`).`,
+        `${old.length > 1 ? 'them' : 'it'}. Define task Previews in STUDIO.md (\`$WILDCRANE_GUIDES_DIR/update-studio.md\`).`,
       { keys: old },
     )
   }

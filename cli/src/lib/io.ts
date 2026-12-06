@@ -39,7 +39,7 @@ export class BoardError extends Error {
   }
 }
 
-// Where a move's prose lands while `--json` holds it aside.
+// Text buffered for a Runner receipt.
 export interface Sink {
   out: string[]
   warnings: string[]
@@ -48,10 +48,7 @@ export interface Sink {
 // The current sink. null means "straight to the console" — the terminal case.
 let sink: Sink | null = null
 
-// Hold everything printed from here on instead of writing it out, and hand back the box
-// it lands in. Used by --json, where the prose is one field of the answer rather than the
-// answer itself. The box fills as the move runs, so a move that refuses halfway still has
-// everything it said up to that point.
+// Collect command output for the final receipt.
 export function startCollecting(): Sink {
   sink = { out: [], warnings: [] }
   return sink

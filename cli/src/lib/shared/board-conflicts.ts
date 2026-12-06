@@ -122,7 +122,7 @@ export function conflictShow(board: string, id: string) {
 }
 export function conflictPrompt(board: string, work = 'Continue the original work from its saved position; preserve completed work.'): string {
   const records = conflictList(board)
-  return records.length ? ['Resolve these saved board content conflicts using `akb guide resolve-conflict` before continuing.',
+  return records.length ? ['Resolve these saved board content conflicts using `$WILDCRANE_GUIDES_DIR/resolve-conflict.md` before continuing.',
     ...records.map(r => `${r.id}: ${r.paths.join(', ')}`), work].filter(Boolean).join('\n') : ''
 }
 export function captureConflict(board: string, project: string, files: ConflictFile[]): ConflictRecord {
@@ -168,7 +168,6 @@ function resolutionOf(record: ConflictRecord, value: unknown): { path: string; c
         || ['blocked_by', 'related'].some(key => (fields[key] as unknown[]).some(v => !Number.isSafeInteger(v) || Number(v) < 1))) refuse(record, `Invalid card metadata: ${f.path}`, 'invalid-usage')
       const meta = parseFrontmatter(f.content).meta
       if (!meta?.title?.trim() || !STATUSES.includes(meta.status)) refuse(record, `Invalid card metadata: ${f.path}`, 'invalid-usage')
-      if (meta.status === 'planned' && meta.questions.length) refuse(record, 'A planned card cannot have open questions.', 'invalid-usage')
       const remote = parseFrontmatter(record.files.find(x => x.path === f.path)!.remote.content ?? '').meta
       for (const key of ['preview_approved', 'restored', 'archived', 'rejected'] as const) {
         const supplied = meta[key]
@@ -218,7 +217,7 @@ function confirmLocal(board: string, r: ConflictRecord): void {
 }
 export async function resolveConflict(board: string, project: string, id: string, expect: string, value: unknown, transport: ConflictTransport): Promise<{ id: string; state: ConflictRecord['state']; receipt: Receipt | null }> {
   const verifyScope = (r: ConflictRecord) => {
-    const current = linkedProject(board, stateRootOf(board))
+    const current = linkedProject(stateRootOf(board))
     if (!current.ok || current.value !== project || r.project !== project) refuse(r, 'The current project binding does not match this conflict.', 'cloud-refused')
     const shared = sharedMemory(board)
     if (r.files.some(f => f.remotePath !== (f.path.startsWith('memory/') && shared(f.path.slice('memory/'.length)) ? f.path : `projects/${project}/${f.path}`))) {

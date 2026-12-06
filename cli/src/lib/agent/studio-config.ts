@@ -43,7 +43,7 @@ export function studioConfigContext(
   id: string, project: string | null, action: string, read: (file: string) => string | undefined,
 ): string {
   const defaults = preferences(read(projectConfigFile)?.trim() ?? '')
-  const studio = preferences(studioConfigText(read(studioConfigFile(id)), read(legacyStudioRuleFile(id))))
+  const studio = id ? preferences(studioConfigText(read(studioConfigFile(id)), read(legacyStudioRuleFile(id)))) : []
   const effective = new Map<string | Preference, string>()
   for (const rule of [...defaults, ...studio]) {
     if (rule.projects && (!project || !rule.projects.includes(project))) continue

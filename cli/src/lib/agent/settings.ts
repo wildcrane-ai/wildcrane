@@ -103,18 +103,6 @@ export function specAgentEntries(): Record<string, SpecAgentEntry> {
   return saved
 }
 
-/** Drop one spec agent's entry entirely — its switch and whatever
- *  else it carried. Called when the agent itself is deleted: a settings block for an agent
- *  nobody has is a line the user can neither read nor reach. */
-export function forgetSpecAgent(name: string): Saved {
-  return writeConfig((cfg) => {
-    const block = { ...configBlock(cfg.specAgents) }
-    delete block[name]
-    if (Object.keys(block).length) cfg.specAgents = block
-    else delete cfg.specAgents
-  })
-}
-
 /** Read the config, apply one change, write it back — the shared body of every setter,
  *  here and in ./runtimes.ts. A file that won't parse fails the save instead of overwriting
  *  it: losing the user's settings is worse than a failed save. */

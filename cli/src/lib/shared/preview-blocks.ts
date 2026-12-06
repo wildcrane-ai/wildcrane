@@ -44,36 +44,52 @@ export function agentSectionOffset(source: string): number {
   return /^<!--[ \t]*agent[ \t]*-->/m.exec(withoutCode(source))?.index ?? source.length
 }
 
-/** Definition and task results share exactly the same delimiters. */
-export function parsePreviewBlocks(source: string, file = 'STUDIO.md') {
-  const blocks: PreviewBlock[] = [], problems: SourceProblem[] = []
-  const masked = withoutCode(source)
+/** Validate Preview tags in task results. */
+export function parsePreviewBlocks(source: string, file = 'card') {
+  const problems: SourceProblem[] = []
+  const blocks = extractPreviewBlocks(source, (offset, id, code, message, hint) => {
+    problems.push({ file, ...sourcePosition(source, offset), path: id ? `previews.${id}` : 'previews', code, message, hint })
+  })
+  return { blocks, problems }
+}
+
+type PreviewProblem = (offset: number, id: string, code: string, message: string, hint: string) => void
+
+export function extractPreviewBlocks(source: string, report?: PreviewProblem): PreviewBlock[] {
+  const blocks: PreviewBlock[] = []
   let open: { id: string; start: number; content: number } | undefined
   const seen = new Set<string>()
-  const fail = (offset: number, id: string, code: string, message: string, hint: string) => problems.push({ file, ...sourcePosition(source, offset), path: id ? `previews.${id}` : 'previews', code, message, hint })
-  for (const tag of masked.matchAll(/<\/?Preview\b[^>]*(?:>|$)/g)) {
-    const offset = tag.index!, text = tag[0]
+  for (const tag of withoutCode(source).matchAll(/(?<!\\)(\\*)(<\/?Preview\b[^<>]*>?)/g)) {
+    const escapes = tag[1]!, text = tag[2]!
+    if (escapes.length % 2) continue
+    const offset = tag.index + escapes.length
     const closing = /^<\/Preview\s*>$/.test(text)
     if (closing) {
-      if (!open) fail(offset, '', 'preview-unexpected-close', 'Preview has no opening tag', 'Remove it or restore its opening tag.')
-      else {
-        const instructions = source.slice(open.content, offset).trim()
-        if (!instructions) fail(open.start, open.id, 'preview-empty', `Preview ${open.id} is empty`, 'Describe the requested output inside the block.')
-        blocks.push({ id: open.id, instructions, start: open.start, end: offset + text.length })
-        open = undefined
+      if (!open) {
+        report?.(offset, '', 'preview-unexpected-close', 'Preview has no opening tag', 'Remove it or restore its opening tag.')
+        continue
       }
+      const instructions = source.slice(open.content, offset).trim()
+      if (!instructions) report?.(open.start, open.id, 'preview-empty', `Preview ${open.id} is empty`, 'Describe the requested output inside the block.')
+      else if (PREVIEW_ID.test(open.id) && !seen.has(open.id)) {
+        blocks.push({ id: open.id, instructions, start: open.start, end: offset + text.length })
+        seen.add(open.id)
+      }
+      open = undefined
       continue
     }
     const opening = /^<Preview\s+id=(?:"([^"]*)"|'([^']*)')\s*>$/.exec(text)
     if (!opening || open) {
-      fail(offset, open?.id ?? '', 'preview-tag', 'Malformed or nested Preview tag', 'Use one non-nested <Preview id="stable-id"> block with only id.')
-      continue
+      report?.(offset, open?.id ?? '', 'preview-tag', 'Malformed or nested Preview tag', 'Use one non-nested <Preview id="stable-id"> block with only id. Use backticks for literal tags.')
     }
+    // An unclosed opening must not consume a later complete block.
+    if (!opening) continue
     const id = opening[1] ?? opening[2]!
-    if (!PREVIEW_ID.test(id) || seen.has(id)) fail(offset, id, 'preview-id', `Invalid or repeated Preview ID ${id}`, 'Use a unique lowercase ID with digits and dashes.')
-    seen.add(id)
+    if (!PREVIEW_ID.test(id) || seen.has(id)) {
+      report?.(offset, id, 'preview-id', `Invalid or repeated Preview ID ${id}`, 'Use a unique lowercase ID with digits and dashes.')
+    }
     open = { id, start: offset, content: offset + text.length }
   }
-  if (open) fail(open.start, open.id, 'preview-unclosed', `Preview ${open.id} is not closed`, 'Add </Preview> after this block.')
-  return { blocks, problems }
+  if (open) report?.(open.start, open.id, 'preview-unclosed', `Preview ${open.id} is not closed`, 'Add </Preview> after this block or use backticks for literal text.')
+  return blocks
 }

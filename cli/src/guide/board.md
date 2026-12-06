@@ -14,7 +14,7 @@ docs/kanban/
 ├── rules/          `config.md` — project defaults; `studios/<studio>/config.md` — Studio configuration
 │                   `<agent>.md` — project background-task instructions, set with
 │                   `akb studio instructions`
-└── modules.md      one line per module — `akb guide module-map` writes it
+└── modules.md      one line per module — `$WILDCRANE_GUIDES_DIR/module-map.md` writes it
 ```
 
 ## Task ID
@@ -31,17 +31,24 @@ Find commands with `akb help`, then read the matching subcommand's `--help`.
 
 ## Content conflicts
 
-For synchronization conflicts, follow `akb guide resolve-conflict`.
+For synchronization conflicts, follow `$WILDCRANE_GUIDES_DIR/resolve-conflict.md`.
 
 ## Inside a board run
 
 A board run carries `KANBAN_RUN` in its environment. Never unset or bypass it (for example
 `env -u KANBAN_RUN`): when a command only prints a flow, follow the printed flow.
 
+## Task actions
+
+Open cards use `todo` before implementation and `implementing` during implementation.
+A saved task without selected Previews goes to Waiting Review. A task with selected Previews
+can start its first refinement. In Waiting Review, answer open questions in task chat and
+execute when blockers and active work have cleared.
+
 ## Group task
 
 A group lives in `todo/<id>-<slug>/`: `root.md` tracks the whole job and each subtask is its
-own card beside it; `akb guide add-task` says how to build one. The root's `## Todo` lists the
+own card beside it; `$WILDCRANE_GUIDES_DIR/add-task.md` says how to build one. The root's `## Todo` lists the
 subtasks, one line each ending in `#<subid>`: archiving a subtask ticks its line, rejecting
 one strikes it through, and resolving the last line archives the root in the same run, with
 any open question or unticked todo of its own. A board a Runner keeps leaves that close to
@@ -50,18 +57,19 @@ only closed by hand.
 
 ## Task context
 
-Use `akb task show <task>` for the current card, Review, Preview references and saved materials.
-Check the current Studio instructions, shared rules and project and Studio configurations before
-working. Read linked files, applicable Preview definitions, component documentation and memory
-as needed. Write results in matching Preview blocks and preserve unrelated work. When reading scoped
-preferences for a specific output, match its configuration to the current action and the task's
-project (`akb task show <id> --json`).
+Use the supplied card, Review, Studio instructions, shared rules and configuration. Re-read the card
+on disk before editing. For missing context, use `akb task context <id> --action <action>`.
+Use the supplied `Project`, `Asset folder`, and custom Preview definitions. Use `akb task show <id>`
+only for missing task details.
+Read applicable Studio Preview definitions, files under `$WILDCRANE_DOCS_DIR/components`, and memory as needed.
+Write results in matching Preview blocks and preserve unrelated work. Match scoped preferences to
+the current action and `Project`.
 
-Save task assets in the `Asset folder` shown by `akb task show <id>`.
-In the card, reference a file by its path within that folder, for example `asset:home.html`.
+Save task assets in the `Asset folder` and reference them by their path within it, for example
+`asset:home.html`.
 
 Reread configuration before Land and after a Setup answer. Studio preferences override project
-defaults for the same key. Ask through `akb guide update-questions` when a required Setup choice
+defaults for the same key. Ask through `$WILDCRANE_GUIDES_DIR/update-questions.md` when a required Setup choice
 first matters. Pause the dependent action and use declared defaults for optional choices.
 Check required credentials on the executing Runner without printing secrets. Use a read-only
 check when available. If missing or invalid, ask the user to configure them locally or follow
@@ -69,6 +77,6 @@ the Studio's fallback. Keep credentials out of cards, configuration, synced file
 
 ## Preview selection
 
-- **Read the Studio first**: before choosing Previews, read its `STUDIO.md` (`akb studio file <studio> STUDIO.md`), relevant linked files, and its configuration (`akb studio rule <studio>`).
+- **Read the Studio first**: before choosing Previews, read its instructions, relevant linked files, and configuration. For another Studio, use the cached folder shown by `akb studio list` and read the matching board configuration.
 - **Built-in Previews first**: match deliverables that need review to the Studio's built-in Previews; never replace a built-in Preview with a custom one or mix a built-in Preview's deliverable into a custom Preview.
 - **Custom Previews as fallback**: define a custom Preview only when built-in Previews cannot cover a deliverable that needs review, and leave general task plans in the card or goal body unless the Studio defines a Preview for them.

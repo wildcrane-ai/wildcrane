@@ -1,0 +1,49 @@
+# Write a Studio
+
+A Studio is a reusable way to do one kind of work. Write its instructions and review points in a `STUDIO.md` file.
+
+## Create the definition
+
+Put `STUDIO.md` at the root of its folder. YAML frontmatter sets the name, description and optional Previews. YAML key order sets Preview order. Use `## Work` and `## Land` for the workflow and delivery. Write Preview guidance in Markdown wherever it fits, including under an optional `## Previews` heading.
+
+```markdown
+---
+name: Release notes
+description: Draft release notes from changes shipping with a release.
+previews:
+  draft:
+    title: {en: Release notes draft, zh: 发布说明草稿}
+    description: {en: Review the draft before delivery., zh: 交付前审阅正文。}
+---
+
+## Work
+
+Read the changes shipping with this release. Group user-visible changes by topic.
+
+## Land
+
+Save the approved draft to release-notes.md.
+
+## Previews
+
+### draft
+
+Show the complete Markdown draft with links to the changes it describes.
+```
+
+## Add supporting files
+
+Link instructions or examples using relative paths inside the Studio folder. Put reusable skills in `skills/<name>/SKILL.md`. Keep the instructions for this kind of work in the Studio and use [Preview components](/docs/previews) to decide how the output appears in review. If the Studio needs no Previews, omit the YAML map and the guidance.
+
+## Validate and create
+
+Run these from a project connected to the workspace where you want to use the Studio. Replace `./release-notes` with the folder containing your definition.
+
+```sh
+akb studio validate ./release-notes
+akb studio create ./release-notes --request-id create-release-notes
+akb studio list
+```
+
+> [!TIP]
+> Once it is available in the workspace, select it for a new task and choose which Previews to review. To start from an existing definition, run `akb studio clone <id> <folder>` and edit the new folder. The built-in **Studio Builder** can also help draft the definition and try it on a representative task.

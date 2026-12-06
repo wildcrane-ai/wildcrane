@@ -6,25 +6,27 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Writable } from 'node:stream'
 
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import type { McpServer as Server } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 
 import { readSession } from '../../cli/src/lib/cloud/session'
-import { akbHome, bundledAkb, shimDir } from './akb'
+import { probeRunner, runnerSocketPath } from '../../cli/src/lib/machine/runner'
 import * as api from './api'
 import { kept } from './cache'
-import { launch, provenNewer } from './launcher'
+import { launch, standaloneAkb } from './launcher'
 import { WEB_URL, taskUrl } from './urls'
 import { refusal } from './folders'
 import { machineId, runnerHome, useRunnerHome } from './home'
 import { linesFor } from './i18n'
 import { pluginInfo, type PluginInfo } from './plugin-version'
 import { EXIT_ALREADY_RUNNING, EXIT_OUTDATED, VERSION } from './protocol'
-import { versionDir } from './update'
 import * as settings from './settings'
 import { closeSettings, openSettings } from './settings-server'
 import { captureRunnerOutput } from './runner-log'
+
+// The bundled SDK needs its CommonJS entry to initialize Zod before its protocol schemas.
+const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js') as typeof import('@modelcontextprotocol/sdk/server/mcp.js')
+const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js') as typeof import('@modelcontextprotocol/sdk/server/stdio.js')
 
 export type Host = 'claude-code' | 'codex' | 'cursor' | 'dsh' | 'zcode' | 'kimi' | 'grok' | 'opencode' | 'antigravity'
 
@@ -123,25 +125,21 @@ async function draftOf(id: string) {
 let runner: { close(): Promise<void>; renew(): void } | null = null
 /** `outdated`: Cloud refused this Runner and it could not update; it stays off until the host restarts. */
 let runnerState: 'off' | 'already-running' | 'running' | 'outdated' = 'off'
+let runnerRetryAt = 0
 let host: Host = 'claude-code'
-/** This plugin's `akb` for a session the Runner did not start. */
-let akbFile: string | null = null
-
-/** A session started by hand has no Runner to put `akb` on its PATH (#187): the fixed folder
- *  hooks/session.mjs names, not a version's, on the newest Runner that ran here. Windows stays out. */
-function writeShim(): void {
-  if (process.env.WILDCRANE_JOB) return
-  try {
-    const proven = provenNewer(VERSION)
-    const akb = proven ? bundledAkb(path.join(versionDir(proven), 'dist')) : bundledAkb()
-    akbFile = path.join(shimDir({ ...akb, shim: akbHome() }), process.platform === 'win32' ? 'akb.cmd' : 'akb')
-  } catch (e) {
-    process.stderr.write(`wildcrane: could not write the akb shim: ${e instanceof Error ? e.message : String(e)}\n`)
-  }
-}
 
 function run(): void {
-  if (runner || runnerState === 'outdated' || runnerState === 'already-running' || process.env.WILDCRANE_JOB || !readSession()) return
+  if (runner || runnerState === 'outdated' || process.env.WILDCRANE_JOB || !readSession() || Date.now() < runnerRetryAt) return
+  if (runnerState === 'already-running') {
+    runnerRetryAt = Date.now() + 30_000
+    void probeRunner(runnerSocketPath()).then(held => {
+      if (held !== 'ENOENT' && held !== 'ECONNREFUSED') return
+      runnerState = 'off'
+      runnerRetryAt = 0
+      run()
+    })
+    return
+  }
   runnerState = 'running'
   const abort = new AbortController()
   const entry = path.join(path.dirname(fileURLToPath(import.meta.url)), 'runner.mjs')
@@ -150,20 +148,22 @@ function run(): void {
     signal: abort.signal, quiet: true, kind: host,
     onSpawn: (send) => { renew = () => send('renew') },
     onMessage: (message) => {
-      if (message.type === 'connected') { runnerState = 'running'; writeShim() }
+      if (message.type === 'connected') runnerState = 'running'
     },
   })
   runner = { close: async () => { abort.abort(); await done }, renew: () => renew() }
-  void done.then((code) => {
+  const exited = (code?: number) => {
     runner = null
     runnerState = code === EXIT_OUTDATED ? 'outdated' : code === EXIT_ALREADY_RUNNING ? 'already-running' : 'off'
-  })
+    runnerRetryAt = Date.now() + 30_000
+  }
+  void done.then(exited, () => exited())
 }
 
 /** This folder's project, when it was added. */
 const folderOf = settings.folderOf
 
-const DSH_UPDATE = 'run `dsh plugin --profile web add wildcrane-dsh@latest` in a terminal, then restart dsh'
+const DSH_UPDATE = 'run `dsh plugin --profile web add -w wildcrane-dsh@latest` in a terminal, then restart `dsh web`'
 const KIMI_UPDATE = 'run `/plugins` in Kimi Code, update WildCrane, then restart Kimi Code'
 const GROK_UPDATE = 'run `grok plugin update wildcrane` in a terminal, then reopen the Grok Build session'
 const OPENCODE_UPDATE = 'run `npx --yes wildcrane-opencode@latest update`, then reopen OpenCode. Pinned versions stay pinned; see the plugin README to change the pin'
@@ -301,8 +301,9 @@ const pathOf = (given: string | undefined, meta: Meta) => given || Object.keys(m
 const SIGNED_OUT = { error: 'signed_out', message: 'Not signed in to WildCrane. Call wildcrane_open_settings to open settings and sign in, then try again.' }
 const jobDraft = () => ({ ...text({ error: 'runner_managed_draft', message: 'Use `akb goal` in the current web discussion to work with its draft.' }), isError: true })
 
-export function server(): McpServer {
-  const instructions = host !== 'claude-code' && akbFile ? `Run \`${akbFile}\` for every \`akb\` command.` : undefined
+export function server(): Server {
+  const entry = process.env.WILDCRANE_JOB ? null : standaloneAkb()
+  const instructions = host !== 'claude-code' && entry ? `Run the executable at \`${entry}\` for every \`akb\` command. Quote the path in shell commands.` : undefined
   const mcp = new McpServer({ name: 'wildcrane', version: VERSION }, { instructions })
   mcp.registerTool('wildcrane_open_settings', {
     description: '在当前电脑打开 WildCrane 设置，管理登录、项目文件夹和 AI 工具状态。参数仅预填上下文，不授予目录权限。用户要求设置时调用。',
@@ -345,10 +346,11 @@ export function server(): McpServer {
         const name = list.ok ? list.value.folders.find((f) => f.project === draft.project)?.name : undefined
         project = { name: name ?? draft.project, board: boardUrl(draft.project) }
       }
+      const akb = standaloneAkb()
       return text({
         ...draft,
         project,
-        ...(akbFile ? { akb: akbFile } : {}),
+        ...(akb ? { akb } : {}),
         ...(project ? {} : { note: 'This folder is not a WildCrane project: goals go to General. The user can ask to add it.' }),
       })
     })
@@ -371,8 +373,8 @@ export function server(): McpServer {
     }, async ({ path: given }, extra) => {
       const dir = pathOf(given, extra._meta as Meta)
       const now = await state(dir || os.homedir())
-      const found = (await settings.connections()).connections
-      const akb = akbFile ? { akb: akbFile } : {}
+      const { connections: found, akb: entry } = await settings.connections()
+      const akb = !process.env.WILDCRANE_JOB && entry ? { akb: entry } : {}
       if (!now.signedIn) return text({ signedIn: false, ...akb, signing: settings.signingState(), connections: found })
       const recent = (await chats()).chats.map((c) => ({ title: c.title, goals: c.goals, at: c.at, dir: c.dir, url: discussionUrl(c.discussion) }))
       const { next: _, ...rest } = now
@@ -387,7 +389,6 @@ export async function main(as: Host = 'claude-code'): Promise<void> {
   host = as
   useRunnerHome()
   captureRunnerOutput('launcher', { source: host }, true)
-  writeShim()
   // stdout carries the protocol: whatever else the Runner prints goes to stderr.
   const write = process.stdout.write.bind(process.stdout)
   const out = new Writable({ write: (chunk, encoding, done) => void write(chunk, encoding, done) })

@@ -14,25 +14,24 @@ npm install -g wildcrane@latest
 
 Still on the old `ai4kanban` package? Run `npm uninstall -g ai4kanban` first; both install `akb`.
 
-Run `akb help` for commands and `akb guide` for studios.
+Run `akb help` for commands. In an agent session, read workflow guides under `$WILDCRANE_GUIDES_DIR`, product docs at `$WILDCRANE_DOCS_DIR/index.md`, and Studio instructions at `$WILDCRANE_STUDIO_DIR/STUDIO.md`. These paths point to read-only files.
 
 通过插件连接云端项目。`akb install` 和整个 `akb skill` 命令树已移除；kanban 技能由 Runner 在绑定目录时写入项目。
 `akb update` 只修复已有看板并检查 CLI 新版本，不安装技能或钩子。
 
 ## 在对话里操作 WildCrane
 
-顶层 `task`、`goal`、`workspace`、`project`、`runner` 支持 `--json`。归档或移除当前 Runner 任务时，命令可以先在本机受理，再由 Runner 同步。
+命令输出简洁的纯文本。关联任务由 Cloud 确认归档，当前 Runner 任务的移除可先在本机受理，再由 Runner 同步。
 
 ```sh
 akb task list [--project <id> | --workspace <id>] [--status <status>]
 akb task show <task>
 akb task create <request...> [--project <id>] [--studio <id>]
-akb task approve <task> [--comment <text>]
 akb task chat <task> <message...>
 akb task archive <task>
 akb task remove <task> [reason...]
 akb task restore <task>
-akb task resume <task> [--json]
+akb task resume <task>
 akb task stop <task>
 akb task comment <task> <text...>
 akb workspace list
@@ -43,12 +42,11 @@ akb runner list [--workspace <id>]
 | 命令 | 云端接口 | 成功输出 |
 | --- | --- | --- |
 | `task list` | `GET /v1/tasks?project=&status=` | 每行 `WC-12  running  <标题>` |
-| `task show` | `GET /v1/tasks/{id}` + `/card` | 标题、状态、流程、网页链接，再接卡片正文 |
+| `task show` | `GET /v1/tasks/{id}` + `/card` | 标题、状态、Studio、网页链接、项目 ID（如有）、卡片正文和自定义 Preview 定义 |
 | `task create` | `POST /v1/tasks`（`source: api`，`run: true`，启动卡片准备） | `Created WC-13: <标题>  <网页链接>`，随后显示实际状态 |
-| `task approve` | `POST /v1/tasks/{id}/decisions`，`decision: approve` 带当前 `review_revision` | `Approved WC-12.` |
 | `task chat` | `POST /v1/tasks/{id}/chat`，`body: <message>` | `Sent to WC-12.`，等同网页任务页的对话框 |
-| `task archive` | `POST /v1/tasks/{id}/archive` | Cloud 确认后显示已归档，当前 Runner 任务可处于待同步。 |
-| `task remove` | `POST /v1/tasks/{id}/cancel`，`reason` 可选 | Cloud 确认后显示已移除，当前 Runner 任务可处于待同步。 |
+| `task archive` | `POST /v1/tasks/{id}/archive` | Cloud 确认或本地归档成功后显示 `Archive: archived`，成功重试也显示相同回执。 |
+| `task remove` | `POST /v1/tasks/{id}/cancel`，`reason` 可选 | Cloud 确认后显示已移除，当前 Runner 任务待同步时显示 `Removal: pending_sync`。 |
 | `task restore` | `POST /v1/tasks/{id}/restore`，无需请求体 | `Restored WC-12. Status: stopped.` |
 | `task resume` / `stop` | `POST /v1/tasks/{id}/resume` / `stop` | 显示续跑已排队或启动，以及停止已请求或完成。 |
 | `task comment` | `POST /v1/tasks/{id}/comments` | `Commented on WC-12.` |
@@ -61,21 +59,21 @@ akb runner list [--workspace <id>]
 - **`--studio`**：创建时必填，使用 `akb studio list` 显示的名字；省略返回 `no_studio`，不创建任务。
 - **项目位置**：`--board` 优先，其次为 `AI4KANBAN_BOARD`、`--dir`、当前目录。看板使用其所属项目的关联；目录向上查找 `.akb/base.json`。共享参数可放在命令前后，相对路径以调用目录为准；读取关联不初始化或修改看板。
 - **显式选择**：`task list` 的 `--project` 优先于 `--workspace`，否则推导项目；`task create` 的 `--project` 优先；`runner list` 的 `--workspace` 优先，否则取所选项目的工作区。`project list` 仍列出全部可见项目，仅用 `--workspace` 筛选。
-- **完整列表**：`task list` 自动读完所有页，保持范围、状态筛选和服务端顺序。文字每个任务一行；JSON 的 `data` 包含全部任务，`next` 为 `null`，空列表为 `data: []`。后续页失败仍非零退出，沿用错误封装，不输出成功的部分列表；任务越多，等待越久。
+- **完整列表**：`task list` 自动读完所有页，保持范围、状态筛选和服务端顺序。每个任务一行。任一页读取失败时以非零状态退出，整批读取成功后才输出列表。
 - **无关联项目**：需要推导项目却未找到有效关联时，返回 `no_project`，不会退回原执行目录；完整 key/id 或显式项目、工作区无需位置关联。
-- **错误**：失败以非零退出。终端和 JSON 都显示 Cloud 错误码及原因。JSON 的 `error.retryable` 表明是否属于暂时失败。待同步和已受理的后台操作以实际状态返回。
+- **错误**：失败以非零退出。终端显示 Cloud 错误码及原因。待同步和已受理的后台操作以实际状态返回。
 
 ### 创建任务与恢复
 
 `akb task create <request...> [--project <id>] [--studio <id>]` 创建任务并异步准备可审阅卡片。
 请求可包含中文和多行验收项；无本地看板时，使用 `--project` 指定目标。
-无法确定工作台时提示 `--studio` 用法，不创建空任务。
+无法确定工作室时提示 `--studio` 用法，不创建空任务。
 
-成功回执保留任务编号、标题及网页链接，随后显示 `Status: <云端状态>`；`--json` 沿用现有封装及任务字段。
+成功回执保留任务编号、标题及网页链接，随后显示 `Status: <云端状态>`。
 `queued` 表示等待执行，`running` 表示正在执行，均不表示正文已经生成；`failed` 同时显示失败原因。
 使用 `akb task show <task>` 回读状态和正文，在任务页审阅生成结果；后续创建失败从原任务查看原因。
 
-`akb task resume <task> [--json]` 与网页的 Resume 按钮使用同一 Cloud 接口，恢复可继续的已停止或失败任务。
+`akb task resume <task>` 与网页的 Resume 按钮使用同一 Cloud 接口，恢复可继续的已停止或失败任务。
 例如在关联项目中运行 `akb task resume 1198`。Cloud 受理后返回 `queued` 或 `running`，拒绝时显示原因并以非零状态退出。
 历史创建未提交且尚无卡片的任务也从原任务继续准备卡片。
 保留编号与聊天，不批量自动启动历史任务。已有有效卡片的任务继续当前流程，不重复创建卡片。
@@ -94,11 +92,11 @@ akb task resume WC-13
 
 ```sh
 akb task restore WC-12
-akb task restore 12 --dir /work/project --json
+akb task restore 12 --dir /work/project
 ```
 
 `akb task restore <task>` 将原任务放回看板，保留编号、内容、成果和历史，不启动执行。
-`<task>`、位置选项、登录要求及 `--json` 沿用本节公共规则；不需要本机 Runner 在线。
+`<task>`、位置选项和登录要求 沿用本节公共规则；不需要本机 Runner 在线。
 
 | 恢复前 | 恢复后的状态 |
 | --- | --- |
@@ -107,7 +105,7 @@ akb task restore 12 --dir /work/project --json
 | 其他已移除任务 | `stopped` |
 | 已完成且卡片可恢复 | `stopped` |
 
-成功文字为 `Restored <key>. Status: <status>.`；`--json` 返回 `{"ok":true, …Task}`。
+成功时显示 `Restored <key>. Status: <status>.`。
 任务与卡片位置、标记及索引一致后才返回成功；Runner 联网后同步回本机。
 恢复不会回退已落地代码、下游任务或已清除的依赖，也不会复活过期附件。
 
@@ -134,19 +132,18 @@ akb task restore 12 --dir /work/project --json
 | 未登录 | `signed_out` | Not signed in to WildCrane Cloud. Sign in from Configuration → Cloud in the WildCrane app, then try again. |
 | 登录过期 | `expired` | Your WildCrane Cloud sign-in has expired. Sign in again from Configuration → Cloud in the WildCrane app, then try again. |
 | 无法连接 | `unreachable` | Could not reach WildCrane Cloud. Check your connection and try again. |
-| 未选择工作台 | `no_studio` | Choose --studio from akb studio list. |
+| 未选择工作室 | `no_studio` | Choose --studio from akb studio list. |
 | 无法确定项目 | `no_project` | Pick a project with --project: `<prj_… WC 名称>, …` |
 | 只写编号却无关联项目 | `no_project` | Write the full task key, like WC-12, or run this in a linked folder. |
-| 云端拒绝 | 云端的 `code` | 云端返回的 `message`，如任务不存在、当前状态不能批准 |
+| 云端拒绝 | 云端的 `code` | 云端返回的 `message`，如任务不存在或当前状态无法恢复 |
 
 参数缺失按现有用法错误处理。未登录时不读写任何本地文件。
 
 ```sh
-akb task list --dir /work/project-b --status running --json
+akb task list --dir /work/project-b --status running
 akb task show 12 --board /work/project-b/.akb/kanban
 akb runner list --dir /work/project-b
 akb task create "Add a dark mode toggle" --studio coding
-akb task approve WC-13 --comment "Looks right"
 akb task chat WC-13 "Keep the toggle in Settings only"
 akb task remove WC-13 "Not needed this quarter"
 ```
@@ -156,12 +153,15 @@ akb task remove WC-13 "Not needed this quarter"
 目标包含结果和 `## Done when` 验收清单：
 
 ```sh
-akb goal new --title <title> --body-file <file> [--studio <id>] [--review <flow> | --review-file <file>] [--preview-definitions-file <file>]
-akb goal save --id <goal> [--title <title>] [--body-file <file>] [--studio <id>] [--review <flow> | --review-file <file>] [--preview-definitions-file <file>]
+akb goal new --title <title> (--body <markdown> | --body-file <path>) [--studio <id>] [--previews <ids>] [--preview-definitions-file <file>]
+akb goal save --id <goal> [--title <title>] [--body <markdown> | --body-file <path>] [--studio <id>] [--previews <ids>] [--preview-definitions-file <file>]
 akb goal drop --id <goal>
 akb goal start --id <goal>
-akb guide discuss-goal
 ```
+
+会话内的讨论指引见 `$WILDCRANE_GUIDES_DIR/discuss-goal.md`。在终端可用 `akb guide discuss-goal` 打印指南。
+
+将多行 Markdown 作为一个 `--body` 参数传入，或用 `--body-file` 读取已有文件。更新时省略两者会保留原正文。
 
 保存只更新草稿。网页讨论中，`start` 在本轮回复结束后发起任务，Runner 通过 `KANBAN_GOALS` 传递包含 `workspace?`、`studios` 和 `goals` 的草稿文件。外部会话中，`start` 立即发起并返回讨论链接。每个讨论最多保留 10 个目标。
 
@@ -169,9 +169,7 @@ akb guide discuss-goal
 
 ## 软件故障根因定位
 
-需要定位软件故障的根因与修复方向时，读取 `akb guide troubleshoot`。
-此命令只输出指南，不执行排查或修改代码，无需额外参数或配置。
-`akb --json guide troubleshoot` 返回 `guide: "troubleshoot"` 和 `text`，沿用现有 JSON 结果封装。
+需要定位软件故障的根因与修复方向时，读取 `$WILDCRANE_GUIDES_DIR/troubleshoot.md`。在终端可用 `akb guide troubleshoot` 打印指南。
 
 
 ## 本地任务与运行
@@ -186,9 +184,9 @@ akb guide discuss-goal
 
 在 Runner 维护的关联看板上，`task update`、当前会话任务的 `task update-questions`、关联项目会话的 `goal new|save|drop|start`，以及兼容命令 `raw update|update-questions|reject`，写入前会确认本机 Runner 在线、当前账号已授权该目录，且 Cloud 绑定与本地项目一致。Runner 作业中的 `task create --source "#<任务号>" --slug <slug>`、独立本地看板和离线排查沿用现有路径。
 
-校验失败以 `1` 退出。`--json` 返回 `{ "ok": false, "error": { "kind": "runner-required", "code": "…", "message": "…" } }`，`message` 为英文恢复提示。
+校验失败以 `1` 退出，并显示错误码和英文恢复提示。
 
-| `error.code` | 恢复方式 |
+| 错误码 | 恢复方式 |
 | --- | --- |
 | `runner-offline` | 运行 `wildcrane-runner` 或重开 WildCrane 插件 |
 | `runner-signed-out` | 在 WildCrane 设置中登录项目所属账号 |
@@ -199,26 +197,26 @@ akb guide discuss-goal
 
 ## Preview
 
-`akb studio previews [--studio <id>] [--json]` 列出 Studio 声明的 Preview ID 和制作说明。任务会话按需制作产物，审阅与批准使用 `akb task review` 和 `akb task approve`。
+任务会话从 `$WILDCRANE_STUDIO_DIR/STUDIO.md` 读取审阅指引，从 `$WILDCRANE_DOCS_DIR/components/index.md` 查阅组件用法。`akb studio previews [--studio <id>]` 列出 Preview ID、标题与说明。`akb task review <task>` 查看审阅状态并选择 Preview，审阅决定在网页任务页提交。
 
 ## 完成交付
 
-所属交付的当前运行登记自己的工作台步骤。最后一步同时结束交付并归档，返回既有归档交接。
+所属交付的当前运行登记自己的工作室步骤。最后一步同时结束交付并归档，返回既有归档交接。
 
 ```sh
-akb delivery complete <id> [--commit <sha> --branch <name>] --json
-akb delivery cancel <id> --json
+akb delivery complete <id> [--commit <sha> --branch <name>]
+akb delivery cancel <id>
 ```
 
 `id` 接受卡片或交付编号。软件步骤提供已合入的完整 40 或 64 位提交号和目标分支，两项必须同时提供。
 Builder 自行创建分支和 worktree、处理冲突、检查并合入，登记接口校验参数和归属。
-文件步骤沿用工作台的成果清单与文件存在性校验，无需 Git。
+文件步骤沿用工作室的成果清单与文件存在性校验，无需 Git。
 
-完成返回 `{ "ok": true, "deliveryId": "...", "finished": false }`，最后一步的 `finished` 为 `true`，并附上归档交接。
+完成后显示交付进展，最后一步显示交付已完成。
 同一运行重复登记相同结果返回原结果。结果不同、参数错误、运行不拥有当前步骤或成果不齐时非零退出，交付保留供恢复。
 成功退出的运行仍须完成登记。归档中断后可重试同一结果。
 
 `cancel` 停止运行并结束交付，保留磁盘成果。使用 `akb task resume <task>` 恢复 Cloud 任务，Runner 会接续原有交付。
 交付外仍可使用 `akb task archive <task>` 手动归档。`delivery conflict`、`delivery blocked` 和 `delivery discard` 已移除。
 
-工作台只存于云端（#409）：`akb studio list` 列出当前工作区可用的工作台，各版本缓存在本机 `studios/`；`akb studio validate <文件夹>` 检查一个工作台文件夹，`akb studio file <studio> <path>` 读取工作台文件，`akb studio preview <card> --folder <draft> --base <baseline>` 冻结待审阅版本。
+`akb studio list` 列出当前工作区可用的工作室及其缓存目录。任务会话从 `$WILDCRANE_STUDIO_DIR` 读取固定版本的文件，终端可用 `akb studio file <studio> <path>` 打印文件。`akb studio validate <folder>` 校验本地工作室目录。`akb studio preview <card> --folder <draft> --base <baseline>` 生成差异和原文 Asset 标签，新建工作室用 `--base empty`。审阅通过后校验并发布本地草稿目录。

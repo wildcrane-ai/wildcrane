@@ -9,20 +9,20 @@
 // BEFORE the record is written, so a card another machine is holding — or a workspace this
 // machine cannot reach — refuses the run and leaves nothing behind (#398).
 
-import { deliveryPhase } from './env'
+import { deliveryPhase, TASK_IMAGES_ENV } from './env'
 import { randomUUID } from 'node:crypto'
 
 import { spawnWatcher } from './launch'
-import { claimRunPictures, returnRunPictures } from './pictures'
+import { claimRunPictures, copyRunPictures, returnRunPictures } from './pictures'
 import { deliveryFor, pendingDeliveryRun } from './deliveries'
 import { readRuns } from './store'
 import { buildRun } from './prompts'
 import { NEEDS_CLOUD, NOT_DOWNLOADED, pinMissing, studiosReachable } from './cloud-studios'
 import { cardStudioId, noStudioMessage, studioFor } from './studios'
 import { carriedSession, closeRun, markSpawned, openResume, openRun, peekRun, preparePlanningCarry, type ResumeOptions } from './sessions'
-import type { CodexStopVerification } from './wire/codex-verify'
+import type { CodexStopVerification } from './harnesses/codex/verify'
 import { runRuntimeById } from './runtimes'
-import { ExecutionError } from './wire/failures'
+import { ExecutionError } from './harnesses/shared/failures'
 import { executionOf } from '../cloud/execution'
 import { isSessionMissingFailure } from './retry'
 import { refusal, retiredStudioRun, type AgentRequest, type RunRecord, type RunRefusal } from './types'
@@ -81,7 +81,12 @@ export function startSubRun(parentId: string, prompt: string, runtime?: string):
  *  file itself names a path on this machine, and these come from a browser, so it is dropped
  *  rather than followed. */
 export function runAsk(req: AgentRequest, sessionId: string): AgentRequest {
+  const staged = process.env[TASK_IMAGES_ENV]
+  delete process.env[TASK_IMAGES_ENV]
+  const execution = executionOf()
+  const files: unknown = staged && execution?.card !== undefined && execution.card === req.id ? JSON.parse(staged) : undefined
   const pictures = claimRunPictures(req.box, sessionId, req.shots)
+  if (Array.isArray(files) && files.every(file => typeof file === 'string')) pictures.push(...copyRunPictures(sessionId, files))
   return {
     ...req,
     box: undefined,

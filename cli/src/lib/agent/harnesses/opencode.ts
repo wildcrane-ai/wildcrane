@@ -1,7 +1,10 @@
+import { installedCommand } from './shared/planning'
+import { protocolTransport } from './transport'
 import { join } from 'node:path'
-import { createAcpClient } from '../wire'
-import { home, modelsIn, obj } from './models'
-import { machineFile, MCP_CONFIG, type Harness } from './types'
+import { acpSelect, advertisedFork, createAcpClient, missingSessionService } from './shared/acp'
+import { applyAcpReasoning, reasoningFallback } from './shared/acp-reasoning'
+import { home, modelChoices, modelsIn, obj, output, reasoningChoices, reasoningSetting, str, versionAtLeast } from './models'
+import { machineFile, type Harness } from './types'
 
 // OpenCode, reached through ACP: `opencode acp` holds the conversation over stdin and stdout,
 // driven by the same wire/acp.ts client dsh and grok run on. The session is opened with the
@@ -9,26 +12,63 @@ import { machineFile, MCP_CONFIG, type Harness } from './types'
 //
 // Nothing about permissions: OpenCode writes inside the project and runs its commands without
 // asking, and refuses what lies outside it.
+// OpenCode can wrap a missing fork source in a generic session service error.
+const openFork = advertisedFork('OpenCode', { isMissingSource: missingSessionService })
+
+async function openCodeModels(binary: string, signal: AbortSignal) {
+  const [version, verbose] = await Promise.all([output(binary, ['--version'], signal), output(binary, ['models', '--verbose'], signal)])
+  const supportsEffort = versionAtLeast(version, [1, 18, 30])
+  const chunks = verbose.split(/^([^\s/]+\/\S+)\s*$/m)
+  const models = []
+  for (let i = 1; i < chunks.length; i += 2) {
+    const id = chunks[i]!
+    let model = {}
+    try { model = obj(JSON.parse(chunks[i + 1] ?? '')) } catch {}
+    const { name, variants } = obj(model)
+    const reasoning = supportsEffort ? reasoningChoices(Object.keys(obj(variants))) : []
+    models.push({ id, name: str(name) || id, ...(reasoning.length ? { reasoning } : {}) })
+  }
+  if (models.length) return { models }
+  const plain = await output(binary, ['models'], signal)
+  return { models: modelChoices(plain.split(/\r?\n/).map(line => line.trim()).filter(line => /^\S+\/\S+$/.test(line))) }
+}
+
 export const OPENCODE: Harness = {
   name: 'opencode',
+  protocolFork: true,
   label: 'OpenCode',
   icon: '/agents/opencode.svg',
   command: 'opencode acp',
-
-  // Nothing, ever: what a harness returns here is appended after `acp`, which rejects it.
-  extraArgs() {
+  idleTimeoutMs: 16 * 60_000,
+  capabilities: {
+    resumes: true, forks: 'acp_advertised', earlyResume: 'persists_at_open', loginProbe: false,
+    stopsOnRateLimit: false, models: 'command', images: { mode: 'protocol' },
+    reports: ['cost', 'tokens', 'model', 'context'], contextRequires: 'usage_update',
+    costAccounting: 'per_turn', replyImages: false,
+    costSources: [{ source: 'upstream', accounting: 'session_cumulative' }],
+  },
+  buildSessionArgs() {
     return []
   },
-
-  resumes: true,
-
-  // Which conversation to carry on is said inside it, as `session/load`.
-  resumeArgs() {
-    return []
+  createTransport({ argv, values, forkSource, localize }) {
+    const command = localize(argv)
+    const transport = (source?: string) =>
+      protocolTransport(command, createAcpClient({
+        costKey: 'opencode', model: values.model, requireNativeImages: true,
+        fork: source ? { source, open: openFork } : undefined,
+        extend: () => ({
+          async configure(session, id, config, _initialized, log) {
+            const effort = values.reasoning
+            if (!effort) return
+            if (acpSelect(config, 'model').current !== values.model || !await applyAcpReasoning(session, id, config, 'effort', effort)) {
+              log(`[board] ${reasoningFallback('OpenCode', effort)}\n`)
+            }
+          },
+        }),
+      }))
+    return { ...transport(forkSource), ...(forkSource ? { fallback: () => transport() } : {}) }
   },
 
-  // No key box: OpenCode talks to any provider and each has its own key, so one box would be
-  // the wrong key for most people. Its runs use whatever `opencode auth login` saved.
   settings: [
     {
       key: 'model',
@@ -38,26 +78,27 @@ export const OPENCODE: Harness = {
       placeholder: 'anthropic/claude-opus-5',
       help: "Written as provider/model, and chosen as the run's session opens. Empty runs the agent's default. A wrong id fails the run; the log says why.",
     },
-    MCP_CONFIG,
+    reasoningSetting,
   ],
 
   // OpenCode caches the whole models.dev catalogue — two hundred-odd providers, thousands of
   // models, nearly all of them unreachable from this machine. What is offered is cut down to
   // the providers `opencode auth login` has saved a login for, which is the same cut
   // OpenCode's own picker makes, and each id is qualified the way the session takes it.
-  models() {
+  discoverModels({ allowProbe, signal, binary }) {
+    if (allowProbe) return openCodeModels(binary ?? installedCommand(OPENCODE).argv[0], signal)
     const cache = process.env.XDG_CACHE_HOME || home('.cache')
     const data = process.env.XDG_DATA_HOME || home('.local', 'share')
     const mine = modelsIn(join(data, 'opencode', 'auth.json'), (auth) => Object.keys(obj(auth)))
-    if (!mine.length) return []
-    return modelsIn(
+    if (!mine.length) return { models: [] }
+    return { models: modelChoices(modelsIn(
       join(cache, 'opencode', 'models.json'),
       (catalogue) =>
         mine.flatMap((provider) =>
           Object.keys(obj(obj(obj(catalogue)[provider]).models)).map((model) => `${provider}/${model}`),
         ),
       mine.join(' '),
-    )
+    )) }
   },
 
   env: () => ({ ...process.env }),
@@ -76,22 +117,12 @@ export const OPENCODE: Harness = {
     return { env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...own, instructions }) } }
   },
 
-  // All four come out of the conversation (agent/wire/acp.ts). A blank cost is a real answer:
+  // All four come out of the conversation (shared/acp.ts). A blank cost is a real answer:
   // OpenCode prices off the models.dev catalogue, which rates free and plan models at zero.
-  reports: ['cost', 'tokens', 'model', 'context'],
 
   // OpenCode retries a 429 itself and no switch turns that off, so the card is held meanwhile.
-  stopsOnRateLimit: false,
-
-  client: (values) => createAcpClient({ tool: 'opencode', model: values.model, mcpConfig: values.mcpConfig }),
-
-  adoptsSessionId: false,
 
   // Killed right after `session/new`, a fresh `opencode acp` reopens the id.
-  savesSessionAtOpen: true,
-
-  // Its own file reading opens a picture from a path written into the words.
-  images: { as: 'message' },
 
   // No login probe: OpenCode's free models need no sign-in, so a machine with no saved
   // credential is not logged out.

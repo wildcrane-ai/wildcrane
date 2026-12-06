@@ -62,6 +62,7 @@ function buildCard(id: number, file: string, relFromTodo: string): Card | null {
     related: meta.related,
     questions: meta.questions,
     studio: meta.studio,
+    previews: meta.previews,
     modules: meta.modules,
     body: body.replace(/^\n+/, '').replace(/\s+$/, ''),
     todos: countTodos(todoSection(body)),
@@ -187,7 +188,7 @@ export function findCard(id: number): Card | null {
 // Where the card came from (#1306). Only the single-card read: resolving reads plans and cards.
 function attachSources(card: Card): void {
   try {
-    const { meta, body } = parseFrontmatter(fs.readFileSync(path.join(TODO, card.relPath), 'utf8'))
+    const { meta } = parseFrontmatter(fs.readFileSync(path.join(TODO, card.relPath), 'utf8'))
     const sources = meta ? cardSources(meta) : []
     if (sources.length) card.sources = sources
   } catch {

@@ -1,22 +1,5 @@
-// The flows, shipped with the command.
-//
-// They used to be `references/*.md` inside the folder installed into each project — a
-// thousand lines of instructions copied per project, going stale the moment they were
-// copied, and only upgradable by re-installing. They live here now: bundled into the one
-// built file, so upgrading `akb` upgrades every flow in every project at once, and the
-// folder a project holds is a short note that points here.
-//
-// The markdown is still markdown — the bundler inlines each file as a string
-// (`loader: {'.md': 'text'}` in scripts/build.mjs). Edit the `.md`, not a string literal.
-//
-// Two doors onto the same text:
-//   - `akb guide <topic>` — ask for one by name,
-//   - a printed flow (`akb <action> --print`) — the guides that action needs, printed in
-//     full beside the board's own facts, so the agent needs one command and not two.
-//
-// Whichever text comes out, `docs/kanban` in it is swapped for the board's real path
-// (`boardText`), so an agent on a board beside `docs/` writes into that board's own
-// `memory/`.
+import { createHash } from 'node:crypto'
+import path from 'node:path'
 
 import addTask from '../guide/add-task.md'
 import archive from '../guide/archive.md'
@@ -47,6 +30,9 @@ import writePrompt from '../guide/write-prompt.md'
 import writing from '../guide/writing.md'
 
 import { boardText } from './paths'
+import { GUIDE_TOPICS } from './shared/guide-topics'
+import { bundledCacheDirectory, materializeReadOnlyCache } from './machine/read-only-cache'
+import { SKILL_VERSION } from '../version'
 
 /** One flow: the name it is asked for by, the one line the list shows, and the text. */
 export interface Guide {
@@ -56,38 +42,50 @@ export interface Guide {
   text: string
 }
 
-export const GUIDES: Guide[] = [
-  { name: 'board', when: 'how this board works — layout, memory, the rules every flow stands on', text: board },
-  { name: 'writing', when: "write a card body — its format, and the rules every card is held to", text: writing },
-  { name: 'add-task', when: 'turn one idea into a card', text: addTask },
-  { name: 'follow-up', when: 'place additional work and prepare context for a follow-up card', text: followUp },
-  { name: 'discuss-goal', when: 'help decide what is worth building, and shape it into goals to start as tasks', text: discussGoal },
-  { name: 'troubleshoot', when: 'Find the cause of a software failure and how to fix it.', text: troubleshoot },
-  { name: 'card-chat', when: "answer a card's conversation, and act on what each turn settles", text: cardChat },
-  { name: 'task-ui-en', when: 'look up task-page buttons in English', text: taskUiEn },
-  { name: 'task-ui-zh', when: 'look up task-page buttons in Chinese', text: taskUiZh },
-  { name: 'update-studio', when: "change one of this workspace's studios so new tasks run the new version", text: updateStudio },
-  { name: 'implement', when: 'build a settled card and stop cleanly on an execution blocker', text: implement },
-  { name: 'settle-background', when: 'finish this task’s remaining background work', text: settleBackground },
-  { name: 'archive', when: 'finish a task — write its shipped line, then take it off the board', text: archive },
-  { name: 'update-questions', when: 'decide what to ask the user, and write the question', text: updateQuestions },
-  { name: 'refine', when: 'plan one card until it can be built', text: refine },
-  { name: 'revise', when: 'make the one change to a card the user asked for', text: revise },
-  { name: 'resolve-conflict', when: 'read and explicitly resolve saved board content conflicts', text: resolveConflict },
-  { name: 'resolve', when: "apply the user's answers to a card's open questions", text: resolve },
-  { name: 'prune-memory', when: 'compress the memory set back to what helps planning', text: pruneMemory },
-  { name: 'review-memory', when: 'read what the conversations settled, and write it into memory', text: reviewMemory },
-  { name: 'describe-project', when: 'rewrite the description of what the project is today', text: describeProject },
-  { name: 'review-rejections', when: 'learn what the user does not want from their reasons for removing tasks', text: reviewRejections },
-  { name: 'follow-up-decision', when: 'decide whether a suggestion should proceed', text: followUpDecision },
-  { name: 'reflect', when: 'propose the work just-completed cards leave behind', text: reflect },
-  { name: 'write-agent', when: 'create or change an agent, including one built from a skill — its AGENT.md, files, memory, and how to check it', text: writeAgent },
-  { name: 'write-prompt', when: "write or change any prompt's text — an agent, a skill, a guide, or a prompt in code", text: writePrompt },
-  { name: 'module-map', when: 'write or rebuild docs/kanban/modules.md', text: moduleMap },
-]
+const sources = {
+  'board': { when: 'how this board works — layout, memory, the rules every flow stands on', text: board },
+  'writing': { when: "write a card body — its format, and the rules every card is held to", text: writing },
+  'add-task': { when: 'turn one idea into a card', text: addTask },
+  'follow-up': { when: 'place additional work and prepare context for a follow-up card', text: followUp },
+  'discuss-goal': { when: 'help decide what is worth building, and shape it into goals to start as tasks', text: discussGoal },
+  'troubleshoot': { when: 'Find the cause of a software failure and how to fix it.', text: troubleshoot },
+  'card-chat': { when: "answer a card's conversation, and act on what each turn settles", text: cardChat },
+  'task-ui-en': { when: 'look up task-page buttons in English', text: taskUiEn },
+  'task-ui-zh': { when: 'look up task-page buttons in Chinese', text: taskUiZh },
+  'update-studio': { when: "change one of this workspace's studios so new tasks run the new version", text: updateStudio },
+  'implement': { when: 'build a settled card and stop cleanly on an execution blocker', text: implement },
+  'settle-background': { when: 'finish this task’s remaining background work', text: settleBackground },
+  'archive': { when: 'finish a task — write its shipped line, then take it off the board', text: archive },
+  'update-questions': { when: 'decide what to ask the user, and write the question', text: updateQuestions },
+  'refine': { when: 'plan one card until it can be built', text: refine },
+  'revise': { when: 'make the one change to a card the user asked for', text: revise },
+  'resolve-conflict': { when: 'read and explicitly resolve saved board content conflicts', text: resolveConflict },
+  'resolve': { when: "apply the user's answers to a card's open questions", text: resolve },
+  'prune-memory': { when: 'compress the memory set back to what helps planning', text: pruneMemory },
+  'review-memory': { when: 'read what the conversations settled, and write it into memory', text: reviewMemory },
+  'describe-project': { when: 'rewrite the project description and goal suggestions', text: describeProject },
+  'review-rejections': { when: 'learn what the user does not want from their reasons for removing tasks', text: reviewRejections },
+  'follow-up-decision': { when: 'decide whether a suggestion should proceed', text: followUpDecision },
+  'reflect': { when: 'propose the work just-completed cards leave behind', text: reflect },
+  'write-agent': { when: 'create or change an agent, including one built from a skill — its AGENT.md, files, memory, and how to check it', text: writeAgent },
+  'write-prompt': { when: "write or change any prompt's text — an agent, a skill, a guide, or a prompt in code", text: writePrompt },
+  'module-map': { when: 'write or rebuild docs/kanban/modules.md', text: moduleMap },
+} satisfies Record<typeof GUIDE_TOPICS[number], Omit<Guide, 'name'>>
+
+export const GUIDES: Guide[] = GUIDE_TOPICS.map(name => ({ name, ...sources[name] }))
 
 /** The names this board answers to. */
 export const guideNames = (): string[] => GUIDES.map((g) => g.name)
+
+const guideSources = GUIDES.map(({ name, text }) => [`${name}.md`, text] as const)
+const guideHash = createHash('sha256').update(JSON.stringify(guideSources)).digest('hex').slice(0, 12)
+const guidesDirectory = () => bundledCacheDirectory(`guides@${SKILL_VERSION}-${guideHash}`)
+export const guidePath = (name: typeof GUIDE_TOPICS[number]) => path.join(guidesDirectory(), `${name}.md`)
+
+export function materializeGuides(): string {
+  const files = new Map(guideSources.map(([file, text]) => [file, Buffer.from(text)]))
+  return materializeReadOnlyCache(guidesDirectory(), files)
+}
 
 /** One flow as this board reads it, spelling this board's own path. */
 export function findGuide(name: string): Guide | null {

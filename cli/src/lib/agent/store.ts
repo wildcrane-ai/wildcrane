@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { forgetFileMemos, memoByFiles } from '../file-memo'
-import { normalizeCardStatus } from '../frontmatter'
+import { STATUSES } from '../frontmatter'
 import { pidAlive, withLock } from '../lock'
 import { die, SESSIONS, SESSIONS_DIR, SESSIONS_LOCK } from '../paths'
 import { insideRun } from './env'
@@ -178,6 +178,7 @@ function parseStore(): Store {
       costUsd: typeof entry.costUsd === 'number' && entry.costUsd >= 0 ? entry.costUsd : undefined,
       sessionCostUsd: typeof entry.sessionCostUsd === 'number' && entry.sessionCostUsd >= 0 ? entry.sessionCostUsd : undefined,
       sessionCostFrom: typeof entry.sessionCostFrom === 'number' && entry.sessionCostFrom >= 0 ? entry.sessionCostFrom : undefined,
+      costSource: entry.costSource === 'runtime_rate' || entry.costSource === 'upstream' || entry.costSource === 'built_in_rate' ? entry.costSource : undefined,
       costIncomplete: entry.costIncomplete === true || undefined,
       usage: asUsage(entry.usage),
       // How full the window was at the run's last request (#675). Whitelisted like
@@ -214,7 +215,7 @@ function parseStore(): Store {
         && [entry.formatRepair.cardIds, entry.formatRepair.changedIds, entry.formatRepair.existingIds].every((ids) => Array.isArray(ids) && ids.every(Number.isInteger))
         ? entry.formatRepair : undefined,
       retry: readRetry(entry.retry, !!executionOf(entry.cloudExecution ?? null)),
-      priorStatus: typeof entry.priorStatus === 'string' ? normalizeCardStatus(entry.priorStatus) : undefined,
+      priorStatus: typeof entry.priorStatus === 'string' && STATUSES.includes(entry.priorStatus) ? entry.priorStatus : undefined,
       // The pictures the create sheet handed this run (#517), as paths in its own folder.
       pictures: readPictures(entry.pictures),
       stopping: entry.stopping === true ? true : undefined,
@@ -388,7 +389,7 @@ export function readDeliveryRow(raw: unknown): DeliveryRecord | null {
     // What each round of answers concluded (#637). A delivery from before this has none,
     // and a round nothing judged is a round the board will not guess at.
     answers: readAnswers(entry.answers),
-    priorStatus: typeof entry.priorStatus === 'string' && entry.priorStatus ? normalizeCardStatus(entry.priorStatus) : undefined,
+    priorStatus: typeof entry.priorStatus === 'string' && STATUSES.includes(entry.priorStatus) ? entry.priorStatus : undefined,
     commitMode:
       entry.commitMode === 'auto' || entry.commitMode === 'manual' || entry.commitMode === 'files'
         ? entry.commitMode
@@ -424,7 +425,8 @@ function readStudio(raw: unknown): FrozenStudio | undefined {
   if (!id) return undefined
   const previews = (Array.isArray(box.previews) ? box.previews : []).flatMap(one => {
     const p = one as Record<string, unknown>
-    return typeof p?.id === 'string' && typeof p.instructions === 'string' ? [{ id: p.id, instructions: p.instructions }] : []
+    if (typeof p?.id !== 'string') return []
+    return [{ id: p.id, ...(typeof p.instructions === 'string' ? { instructions: p.instructions } : {}) }]
   })
   return { id, name: typeof box.name === 'string' ? box.name : '', needsArtifact: box.needsArtifact === true, ...(typeof box.allowedFollowUps === 'string' ? { allowedFollowUps: box.allowedFollowUps } : {}), previews, rules: typeof box.rules === 'string' ? box.rules : '' }
 }

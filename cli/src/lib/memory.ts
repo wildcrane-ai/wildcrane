@@ -30,8 +30,7 @@ export const PLANNER = 'planner'
  *  and last (#212), the rejection review `rejected.md` (#929, #1497). */
 export const PLANNER_MEMORY_FILES = ['decisions.md', 'rejected.md', 'redesign.md'] as const
 
-/** The board's own record — what it did, and what the project is. Not an agent's. */
-export const BOARD_MEMORY_FILES = ['readme.md', 'project.md'] as const
+export const BOARD_MEMORY_FILES = ['readme.md', 'project.md', 'goal-suggestions.md'] as const
 
 // Each starter is a short header telling the next reader what the file is for; the flows
 // fill in the rest over time. Plain language, to match the skill.
@@ -65,6 +64,7 @@ before proposing so you don't re-suggest them.
 What the project is today, from its users' side. Rewritten whole by \`akb memory describe-project\`;
 edits here do not last.
 `,
+  'goal-suggestions.md': '# Goal suggestions\n',
 }
 
 const setOf = (names: readonly string[]): Record<string, string> =>

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/{main,*-main,plugin-start,akb-proxy,codex-backend,codex-proxy,codex-retained}.ts",
+    "src/settings-app.tsx",
+    "test/*.test.ts",
+    "test/fixtures/flow-host.ts"
+  ],
+  "project": ["src/**/*.{ts,tsx,css}"],
+  "include": ["exports", "types"],
+  "ignoreExportsUsedInFile": true,
+  "ignoreIssues": {
+    // The Web package also imports these components.
+    "src/ui/**": ["exports", "types"]
+  }
+}

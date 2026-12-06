@@ -12,15 +12,6 @@ export type CommitHookState =
   /** The repository runs its hooks from `core.hooksPath`, which is the user's to keep. */
   | 'hooks-path'
 
-/** The commit guard in one project. */
-export interface CommitHook {
-  state: CommitHookState
-  /** The hook git would run, repo-relative. Absent outside a git repository. */
-  path?: string
-  /** The one line to add by hand, on the two states the board writes nothing. */
-  line?: string
-}
-
 /** What one install did about the commit guard. Both fields absent when there was nothing
  *  to do — a project that is not a git repository. */
 export interface CommitHookResult {

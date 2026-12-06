@@ -1,0 +1,5 @@
+{
+  "scripts": {
+    "prepack": "node ../../scripts/pack-skills.mjs video-audio-localization video-subtitles-static video-overlay-burn-in"
+  }
+}

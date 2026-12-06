@@ -16,12 +16,7 @@ export const studioFor = (id: string | undefined) => studioById(id ?? '')
 export const studioFileProblems = () => boardStudioDefs().problems
 export function noStudioMessage(id: string | undefined): string {
   const name = heldStudioName(id ?? '') || id
-  return !id || !studios().length ? (translating() ? '先安装一个工作台' : 'Install a studio first.') : translating() ? `此任务的工作台「${name}」未安装` : `This task's studio "${name}" is not installed.`
-}
-export function requireStudio(id: string | undefined): Studio {
-  const flow = studioFor(id)
-  if (!flow) die(noStudioMessage(id), { kind: 'no-studio', studio: id ?? '' })
-  return flow!
+  return !id || !studios().length ? (translating() ? '先安装一个工作室' : 'Install a studio first.') : translating() ? `此任务的工作室「${name}」未安装` : `This task's studio "${name}" is not installed.`
 }
 export function knownStudio(id: string): string {
   const flow = studioById(id.trim())

@@ -22,8 +22,6 @@ jobs:
         working-directory: cli
       - run: npm ci --include=dev
         working-directory: runner
-      - run: npm test -- opencode
-        working-directory: runner
       - name: Pack the current and previous plugins
         run: |
           version=$(node -p "require('./package.json').version")

@@ -24,6 +24,18 @@ export function keepSecrets(runtime: string, given: Record<string, string | null
   }
   if (Object.keys(held).length) all[runtime] = held
   else delete all[runtime]
+  writeAll(all)
+}
+
+export function removeSecrets(ids: readonly string[]): void {
+  const all = readAll()
+  const found = ids.filter(id => Object.hasOwn(all, id))
+  if (!found.length) return
+  for (const id of found) delete all[id]
+  writeAll(all)
+}
+
+function writeAll(all: ReturnType<typeof readAll>): void {
   fs.mkdirSync(runnerHome(), { recursive: true, mode: 0o700 })
   const file = runtimeCredentialsFile()
   const temp = `${file}.${process.pid}.tmp`

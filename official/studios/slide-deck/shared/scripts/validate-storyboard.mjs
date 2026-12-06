@@ -4,7 +4,7 @@
 //   node scripts/validate-storyboard.mjs <card asset folder>/storyboard.json [--json]
 //
 // Runtime: Node 18 or later, nothing else. Save it with
-// `akb studio file slide-deck shared/scripts/validate-storyboard.mjs > validate-storyboard.mjs`.
+// `cp "$WILDCRANE_STUDIO_DIR/shared/scripts/validate-storyboard.mjs" validate-storyboard.mjs`.
 // Paths are relative to the storyboard JSON. Exit 0 for a valid file, 1 for
 // diagnostics, and 2 for a usage error.
 

@@ -30,8 +30,8 @@ and that judgement is the whole job.
   `- ❌ **<mistake>** → ✅ <what the design should be instead, one line>.`, written as guidance
   for future tasks, not a history of the fix. Both go in the folder of the module each
   conversation is listed with. Each conversation names its `studio` and
-  involved `previews`. Read `akb studio file <studio> STUDIO.md`; when it has a memory policy,
-  follow it for settled feedback on the affected Previews, preserving its scopes. Without a
+  involved `previews`. Use the cached folders shown by `akb studio list` to read each Studio’s
+  `STUDIO.md` and apply its memory policy to the affected Previews, preserving its scopes. Without a
   Preview memory policy, create no Preview memory; retain planner/module memory duties.
   Distill settled feedback into reusable preferences (dos) and corrections (don'ts), retaining
   their scope; never copy raw reviews.

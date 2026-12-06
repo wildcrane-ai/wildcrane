@@ -10,6 +10,7 @@
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
+import { RUNNER_RECEIPT_ENV } from './lib/agent/env'
 import { runAgent } from './lib/agent-cli'
 import { commandWord, rawArgv, runBoard } from './lib/board-cli'
 import { shellWord } from './lib/paths'
@@ -17,6 +18,12 @@ import { SKILL_VERSION } from './version'
 
 // What `bin/ai4kanban.mjs` loads.
 export { rawArgv, runAgent, runBoard }
+
+export function takeRunnerReceipt(): boolean {
+  const enabled = process.env[RUNNER_RECEIPT_ENV] === '1'
+  delete process.env[RUNNER_RECEIPT_ENV]
+  return enabled
+}
 
 const SELF = fileURLToPath(import.meta.url)
 
@@ -34,6 +41,7 @@ function invokedDirectly(): boolean {
 }
 
 if (invokedDirectly()) {
+  const runnerReceipt = takeRunnerReceipt()
   const argv = process.argv.slice(2)
   const program = `node ${shellWord(SELF)}`
   const word = commandWord(argv)
@@ -42,7 +50,7 @@ if (invokedDirectly()) {
     'review-dismissals', 'describe-project', 'version'])
   // Older callers also address board moves directly on the bundled rules.
   const result = legacy.has(word)
-    ? runBoard(argv, { program, version: `wildcrane ${SKILL_VERSION}` })
-    : runAgent(argv, { program })
+    ? runBoard(argv, { program, runnerReceipt, version: `wildcrane ${SKILL_VERSION}` })
+    : runAgent(argv, { program, runnerReceipt })
   void result.then((code) => { process.exitCode = code })
 }

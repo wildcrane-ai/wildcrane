@@ -5,7 +5,7 @@ import path from 'node:path'
 
 import { locateArchived } from '../cards'
 import { parseFrontmatter } from '../frontmatter'
-import { parsePreviewBlocks } from '../shared/preview-blocks'
+import { extractPreviewBlocks } from '../shared/preview-blocks'
 import { readTaskChat } from './task-chats'
 
 /** One archived card the review is handed. */
@@ -87,7 +87,7 @@ function handed(key: string, messages: ChatMessage[], card: ArchivedCard): ChatT
     card: { id: card.id, title: card.title },
     modules: [...new Set(card.modules)],
     studio: card.studio,
-    previews: [...new Set([...card.previews, ...parsePreviewBlocks(card.body).blocks.map(p => p.id)])],
+    previews: [...new Set([...card.previews, ...extractPreviewBlocks(card.body).map(p => p.id)])],
     summary: closed(summaryOf(card.body)),
     settled: closed(settledBy(card.body)),
     transcript: trimmed(messages),

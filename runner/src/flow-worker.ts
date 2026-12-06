@@ -272,7 +272,7 @@ export async function reclaimFlowWorkers(machine: string, given?: Deps, only?: s
             if (!fs.existsSync(board)) continue
             const deps = given ?? defaultDeps(machine)
             if (!(await flowRunEvidence({ task: job.task, cloudTask: job.task, project: job.project,
-              cwd: folder.cwd, board, number: job.number ?? null, studio: job.studio ?? job.flow?.studio ?? null },
+              cwd: folder.cwd, board, number: job.number ?? null },
             job, { ...deps, machineId: machine, akb: deps.akb() })).stopped) continue
             const saved = readCheckpoint(worker.id)
             if (saved && (!saved.mark || !processesStopped(saved.mark, saved.process))) continue

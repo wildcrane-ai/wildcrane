@@ -1,0 +1,806 @@
+import { frameScreenshot, frameVideo, frameWeb, parsePreviewFrame, type PreviewFrame } from './frame-variants';
+import { legacyDevicePreview } from './legacy-device-preview';
+import type { AccessCandidate, AccessRequest, AssetAccess, AssetInfo, EntryInfo } from './asset-store';
+import type { BridgeContext } from './bridge-context';
+import { delimitedOf, documentExtension, modelOf, textLang, TEXT_LIMIT, workbookExtension } from './asset-formats';
+import { OFFICE_TYPES, PDF } from './document';
+import { fileNameOf, relativeFileReference, splitFileReference } from './file-references';
+import { manifestOf, mapReferences, referencesOf, type Found, type Manifest } from './manifest';
+import { bundleBaseTag, hasHyperframeRoot, prependToHead, previewBundleUrl } from './hyperframe-document';
+import { canvasSize, previewCanvasSize } from './preview-canvas';
+import { parseCues } from './format/captions';
+import { schemaProblem } from './schema';
+import { parseShots, shotsProblem, storyboardShots, type Shot } from './format/compare';
+import { readShotList, validateShotList, type ReadYaml, type VideoShot } from './format/shots';
+import { AssetPreparing, type CaptionFile, type CompareSides, type CompareSpec, type ComponentSpec, type Drawn, type MockupView } from './mockup-tag';
+import { assetRef, decodeFilePath, isAssetRef, isLegacyAssetRef, isTaskAssetRef, relativeAssetRef, taskAssetPath, cardAssetPath, isTaskAssetPath, type TaskAssetManifest, type TaskAssetRef } from './task-assets';
+import { GLB } from './references';
+import { imageSize, parseStoryboard, type StoryboardFrame, type StoryboardFrameView, type StoryboardView } from './storyboard';
+
+export type ArtifactVersion = { version: number; content: unknown; file: { url: string; content_type: string } | null; component?: { name: string; version: string } | null; asset?: AssetInfo; pathRef?: { path: string; revision: number; route: string } };
+export type Artifact = { id: string; type: string; name: string; latest_version: number | null; versions: ArtifactVersion[] };
+export type SharedComponent = { schema: unknown; url: string; references?: Manifest['references'] };
+export type Shared = { artifacts: Artifact[]; card: { assets: Record<string, TaskAssetRef>; pathAssets?: TaskAssetManifest; path?: string } | null };
+export type FileCacheKey = { scope: string; artifactId: string; version: number };
+export type Services = {
+  accessAsset?: (url: string, options: AccessRequest) => Promise<AssetAccess>;
+  readYaml: ReadYaml;
+  readFile: (url: string, cacheKey?: FileCacheKey, signal?: AbortSignal) => Promise<Blob>;
+  preparingDelay?: (error: unknown) => number | undefined;
+  saveVersion: (id: string, content: unknown) => Promise<{ version: number }>;
+  savePath?: (entry: NonNullable<ArtifactVersion['pathRef']>, content: unknown) => Promise<{ revision: number }>;
+  errorCode: (error: unknown) => string;
+  locale: BridgeContext['locale'];
+  copy: { card: { mockup: { missing: (name: string) => string; undrawn: (name: string, why: string) => string; previewFailed: string }; compare: { nested: string }; save: Record<'invalid' | 'tooLarge' | 'closed' | 'refused' | 'offline' | 'failed', string> } };
+};
+
+type Ref = { art: Artifact; version: ArtifactVersion };
+export type OverlayAudioRead = (signal: AbortSignal) => Promise<ArrayBuffer>;
+export type VideoOverlayFile = { html: string; audioOfSrc: (src: string) => OverlayAudioRead | undefined };
+export type LoadVideoOverlay = () => Promise<VideoOverlayFile | null>;
+export type LoadVideoShots = () => Promise<VideoShot[] | null>;
+
+const urls = new WeakMap<Blob, string>();
+const urlOf = (blob: Blob) => {
+  let url = urls.get(blob);
+  if (!url) urls.set(blob, (url = URL.createObjectURL(blob)));
+  return url;
+};
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const entryOf = (asset: AssetInfo | undefined) => asset?.layout === 'file' ? asset.entry : asset?.entries[asset.entrypoint];
+
+function readyCandidate(candidates: AccessCandidate[]) {
+  const ready = candidates.find(c => c.state === 'ready');
+  if (ready) return ready;
+  const wait = Math.min(...candidates.flatMap(c => c.state === 'preparing' ? [c.retry_after_ms] : []));
+  if (Number.isFinite(wait)) throw new AssetPreparing(wait);
+}
+
+function recover<T>(error: unknown, fallback: T): T {
+  if (error instanceof AssetPreparing) throw error;
+  return fallback;
+}
+
+/** What a component may do on this page: `saved` runs after a save landed; no `component` reader, no component. */
+export type Host = {
+  component: ((art: Artifact, v: ArtifactVersion) => Promise<SharedComponent>) | null;
+  canSave: boolean;
+  saved: () => void;
+  /** An artifact not yet in hand: still being read, or its read failed. */
+  status?: (id: string) => "loading" | "failed" | undefined;
+  /** Permission-isolated cache scope for persistent local file caching. */
+  cacheScope?: string;
+  assetRoute?: string;
+};
+
+export { textLang } from './asset-formats';
+
+const SAVE_LIMIT = 256 * 1024;
+export class Previews {
+  private byId: Map<string, Artifact>;
+  private paths = new Map<string, TaskAssetRef>();
+  constructor(
+    private shared: Shared,
+    private host: Host,
+    private services: Services,
+  ) {
+    this.byId = new Map(shared.artifacts.map((a) => [a.id, a]));
+    const manifest = shared.card?.pathAssets;
+    if (!manifest || !host.assetRoute) return;
+    for (const [path, entry] of Object.entries(manifest.entries)) {
+      if (!entry.source) { this.paths.set(path, { error: entry.error }); continue; }
+      const revision = manifest.revision;
+      const id = path;
+      const query = new URLSearchParams({ path, rev: String(revision) });
+      const selected = entry.variants[entry.default_variant ?? 'original'];
+      const content_type = selected?.content_type ?? entry.source.content_type;
+      if (selected?.sha256) query.set('sha256', selected.sha256);
+      const file = { url: `${host.assetRoute}/assets/file?${query}`, content_type };
+      const asset: AssetInfo = entry.preview_scope
+        ? { layout: 'manifest', entrypoint: path, entries: { [path]: entry } }
+        : { layout: 'file', entry };
+      this.byId.set(id, { id, name: path, type: entry.kind, latest_version: revision,
+        versions: [{ version: revision, file, asset, content: null, component: entry.component,
+          pathRef: { path, revision, route: host.assetRoute } }] });
+      this.paths.set(path, { artifact: id, version: revision, error: entry.error, dependencies: entry.dependencies });
+    }
+  }
+
+  private blobs = new Map<string, Promise<Blob>>();
+  private async readFile(url: string, cacheKey?: FileCacheKey) {
+    try {
+      return await this.services.readFile(url, cacheKey);
+    } catch (error) {
+      const wait = this.services.preparingDelay?.(error);
+      if (wait !== undefined) throw new AssetPreparing(wait);
+      throw error;
+    }
+  }
+
+  private blobOf(art: Artifact, version: ArtifactVersion): Promise<Blob> {
+    const file = version.file!;
+    const scope = this.host.cacheScope;
+    const key = scope ? JSON.stringify([art.id, version.version]) : file.url;
+    let value = this.blobs.get(key);
+    if (!value) {
+      const cacheKey = scope ? { scope, artifactId: art.id, version: version.version } : undefined;
+      value = this.readFile(file.url, cacheKey).catch(error => { this.blobs.delete(key); throw error; });
+      this.blobs.set(key, value);
+    }
+    return value;
+  }
+
+  private resource(art: Artifact, v: ArtifactVersion) {
+    const blob = () => v.file
+      ? this.blobOf(art, v).then(value => value.type === v.file!.content_type ? value : value.slice(0, value.size, v.file!.content_type))
+      : Promise.resolve(new Blob([JSON.stringify(v.content, null, 2)], { type: 'application/json' }));
+    return {
+      context: async (): Promise<BridgeContext> => {
+        const file = v.file ? { data: await (await blob()).arrayBuffer(), contentType: v.file.content_type } : undefined;
+        return { artifact: { type: art.type, name: art.name, version: v.version, ...(file ? { file } : { content: v.content }),
+          ...(v.pathRef && file && /(?:^application\/json$|\+json$)/.test(file.contentType)
+            ? { content: JSON.parse(new TextDecoder().decode(file.data)) } : {}) }, readOnly: !this.host.canSave, locale: this.services.locale, theme: 'light' };
+      },
+      text: async (field: string) => {
+        if (v.file) return (await blob()).text();
+        if (isObj(v.content) && typeof v.content[field] === 'string') return v.content[field] as string;
+        return typeof v.content === 'string' ? v.content : null;
+      },
+      json: async () => {
+        if (v.file) return JSON.parse(await (await blob()).text()) as unknown;
+        return typeof v.content === 'string' ? JSON.parse(v.content) as unknown : v.content;
+      },
+      blob,
+    };
+  }
+
+  private textOf(v: ArtifactVersion, field: string) {
+    const art = [...this.byId.values()].find(a => a.versions.includes(v))!;
+    return this.resource(art, v).text(field);
+  }
+  private accessOf(v: ArtifactVersion, options: AccessRequest) {
+    if (v.asset && v.file && this.services.accessAsset) return () => this.services.accessAsset!(v.file!.url, options);
+  }
+
+  private async bundlePage(version: ArtifactVersion) {
+    if (version.asset?.layout !== 'manifest') return;
+    const access = this.accessOf(version, { mode: 'bundle' });
+    const url = readyCandidate((await access?.())?.candidates ?? [])?.url;
+    return previewBundleUrl(url)?.href;
+  }
+
+  private originalBlob(v: ArtifactVersion, entry: EntryInfo) {
+    if (!v.file || entry.variants.original?.state !== 'ready') return;
+    const [route, suffix] = v.file.url.split('?', 2);
+    const query = new URLSearchParams(suffix);
+    query.set('variant', 'original');
+    if (v.pathRef) query.set('sha256', entry.source.sha256);
+    else query.delete('sha256');
+    return this.readFile(route + '?' + query);
+  }
+
+  private fileOf(art: Artifact, v: ArtifactVersion, name?: string) {
+    const entry = entryOf(v.asset);
+    const original = entry?.default_variant && entry.default_variant !== 'original' && entry.variants.original?.state === 'ready'
+      ? entry : undefined;
+    const filename = name ?? withExt(
+      v.pathRef?.path.split('/').at(-1) ?? (isTaskAssetRef(art.name) ? fileNameOf(art.name) : art.name),
+      original?.source.content_type ?? v.file?.content_type ?? 'application/json',
+    );
+    return { name: filename, load: async () => {
+      const bytes = original && this.originalBlob(v, original);
+      return urlOf(await (bytes ?? this.resource(art, v).blob()));
+    } };
+  }
+
+  protected relative(src: string, owner: string): string {
+    if (isTaskAssetPath(owner) && this.paths.has(owner)) {
+      if (/^(?:[a-z][\w+.-]*:|\/|#)/i.test(src)) return '';
+      const [name, suffix] = splitFileReference(src);
+      const next = relativeFileReference(decodeFilePath(name), owner);
+      return isTaskAssetPath(next) && next.split('/')[0] === owner.split('/')[0] ? next + suffix : '';
+    }
+    if (isAssetRef(src)) return '';
+    if (this.byId.has(src) || isLegacyAssetRef(src) || /^[a-z][\w+.-]*:/i.test(src)) return src;
+    if (isTaskAssetRef(owner)) {
+      const resolved = relativeAssetRef(src, owner);
+      if (!resolved) return '';
+      if (this.shared.card?.assets[resolved]) return resolved;
+      if (isLegacyAssetRef(owner)) return owner.split('/').slice(0, 2).join('/') + '/' + taskAssetPath(resolved);
+      return resolved;
+    }
+    return this.shared.card?.assets[src] ? src : relativeFileReference(src, owner);
+  }
+
+  /** The version shown: the one `card.assets` pins, else the latest. */
+  private ref(id: string, version?: number): Ref | null {
+    const assets = this.shared.card?.assets ?? {};
+    const pin = assets[id] ?? Object.values(assets).find(ref => ref.artifact === id);
+    const art = this.byId.get(pin?.artifact ?? id);
+    const n = version ?? pin?.version ?? art?.latest_version;
+    const v = art?.versions.find((x) => x.version === n);
+    return art && v ? { art, version: v } : null;
+  }
+
+  private pinOfSrc(src: string) {
+    const [source] = splitFileReference(src);
+    const assets = this.shared.card?.assets;
+    if (this.paths.has(source)) return this.paths.get(source);
+    if (this.paths.size) {
+      const file = taskAssetPath(source.endsWith('/') ? source.slice(0, -1) : source);
+      if (file !== null) {
+        const key = 'files/' + file;
+        if (!source.endsWith('/')) return this.paths.get(key) ?? assets?.[source];
+        const selected = this.paths.get(key + '/index.html') ?? this.paths.get(key + '/index.htm');
+        if (selected) return selected;
+      } else if (!/^(?:[a-z][\w+.-]*:|\/|#)/i.test(source)) {
+        const key = cardAssetPath(source, this.shared.card?.path ?? '');
+        if (key && this.paths.has(key)) return this.paths.get(key);
+      }
+    }
+    if (assets && Object.hasOwn(assets, src)) return assets[src];
+    if (!isTaskAssetRef(source)) return undefined;
+    const file = taskAssetPath(source);
+    return file === null || !assets ? undefined : assets[assetRef(file)]
+      ?? Object.entries(assets).find(([key]) => taskAssetPath(key) === file)?.[1];
+  }
+
+  /** The artifact a body path names, through `card.assets`. */
+  refOfSrc(src: string): Ref | null {
+    const at = this.pinOfSrc(src);
+    return at ? at.artifact ? this.ref(at.artifact, at.version) : null : this.ref(src);
+  }
+
+  attachmentOfSrc(src: string, image = false) {
+    const pin = this.pinOfSrc(src);
+    if (!pin?.artifact) return undefined;
+    const ref = this.ref(pin.artifact, pin.version);
+    if (!ref || (image && !ref.version.file?.content_type.startsWith('image/'))) return undefined;
+    return this.fileOf(ref.art, ref.version, fileNameOf(src));
+  }
+
+  /** The artifact ids the body reaches, so the rest can be listed after it. */
+  referenced(srcs: string[]): Set<string> {
+    const ids = new Set<string>();
+    const visit = (src: string) => {
+      const ref = this.refOfSrc(src);
+      if (!ref || ids.has(ref.art.id)) return;
+      ids.add(ref.art.id);
+      for (const child of innerIds(ref)) visit(this.relative(child, ref.art.name));
+    };
+    for (const src of srcs) visit(src);
+    // 文件形式的分镜无需额外读取就能从同步清单识别其依赖。
+    for (const pin of Object.values(this.shared.card?.assets ?? {})) if (pin.artifact) ids.add(pin.artifact);
+    return ids;
+  }
+
+  unreferenced(srcs: string[]): Artifact[] {
+    const used = this.referenced(srcs);
+    const inner = new Set(this.shared.artifacts.flatMap((a) => (used.has(a.id) ? [] : innerIdsOf(this.ref(a.id)))));
+    return this.shared.artifacts.filter((a) => !used.has(a.id) && !inner.has(a.id));
+  }
+
+  missing(src: string, label?: string): MockupView {
+    return { src, error: this.services.copy.card.mockup.missing(label || fileNameOf(src)) };
+  }
+
+  private absent(id: string | undefined, src: string, label?: string): MockupView {
+    const status = id ? this.host.status?.(id) : undefined;
+    if (status === "loading") return { src, loading: true };
+    if (status === "failed") return { src, error: this.services.copy.card.mockup.previewFailed };
+    return this.missing(src, label);
+  }
+
+  // One view per path or id, so a re-render never starts a load again.
+  private views = new Map<string, MockupView>();
+  private once(key: string, make: () => MockupView): MockupView {
+    let v = this.views.get(key);
+    if (!v) this.views.set(key, (v = make()));
+    return v;
+  }
+
+  /** What a body path draws as. */
+  viewOfSrc(src: string, label?: string, frame?: PreviewFrame): MockupView {
+    frame = parsePreviewFrame(frame);
+    return this.once(`src:${src}:${frame ?? ""}`, () => {
+      const why = this.pinOfSrc(src)?.error;
+      const ref = this.refOfSrc(src);
+      if (!ref && why) return { src, error: this.services.copy.card.mockup.undrawn(label || fileNameOf(src), why) };
+      if (!ref) return this.absent(this.pinOfSrc(src)?.artifact, src, label);
+      const view = this.viewOf(ref, src, frame);
+      return why ? { ...view, notice: why } : view;
+    });
+  }
+
+  private overlays = new Map<string, LoadVideoOverlay>();
+
+  videoOverlayOfSrc(src: string | undefined): LoadVideoOverlay | undefined {
+    if (!src) return;
+    const ref = this.refOfSrc(src);
+    if (ref?.art.type !== 'html') return;
+    let load = this.overlays.get(src);
+    if (!load) {
+      const { art, version } = ref;
+      let page: Promise<VideoOverlayFile | null> | undefined;
+      load = () => page ??= (async () => {
+        const text = await this.resource(art, version).text('html');
+        if (text === null) return null;
+        const base = previewBundleUrl(await this.bundlePage(version));
+        const html = base ? prependToHead(text, bundleBaseTag(base)) : text;
+        const readers = new Map<string, OverlayAudioRead>();
+        const audio = new Map<string, OverlayAudioRead>();
+        const assets = this.shared.card?.assets ?? {};
+        for (const { src, overlayAudio } of this.fileReferences(manifestOf('html'), text, art, version)) {
+          if (!overlayAudio || audio.has(src)) continue;
+          const path = splitFileReference(src)[0];
+          const key = this.byId.has(path) || isTaskAssetRef(art.name) || isTaskAssetPath(art.name) ? this.relative(path, art.name)
+            : relativeFileReference(decodeFilePath(path), art.name);
+          const pin = this.pinOfSrc(key) ?? Object.values(assets).find(ref => ref.artifact === key);
+          if (!pin?.artifact) continue;
+          const file = this.ref(pin.artifact, pin.version)?.version.file;
+          if (!file?.content_type.startsWith('audio/')) continue;
+          let read = readers.get(file.url);
+          if (!read) {
+            read = async signal => (await this.services.readFile(file.url, undefined, signal)).arrayBuffer();
+            readers.set(file.url, read);
+          }
+          audio.set(src, read);
+        }
+        return { html, audioOfSrc: (source: string) => audio.get(source) };
+      })().catch(() => null);
+      this.overlays.set(src, load);
+    }
+    return load;
+  }
+
+  captionsOfSrc(src: string): CaptionFile {
+    const pin = this.pinOfSrc(src);
+    const ref = this.refOfSrc(src);
+    if (!ref?.version.file) return pin?.artifact && this.host.status?.(pin.artifact) === 'loading' ? { src, loading: true } : { src };
+    const { art, version } = ref;
+    return {
+      src,
+      download: this.fileOf(art, version, fileNameOf(src)),
+      load: () => this.blobOf(art, version).then(blob => blob.text()).then(parseCues).catch(error => recover(error, [])),
+    };
+  }
+
+  private shots = new Map<string, LoadVideoShots>();
+
+  videoShotsOfSrc(src: string): LoadVideoShots {
+    let load = this.shots.get(src);
+    if (!load) {
+      load = async () => {
+        const ref = this.refOfSrc(src);
+        if (!ref) return null;
+        const { art, version } = ref;
+        const resource = this.resource(art, version);
+        try {
+          const data = Array.isArray(version.content) ? version.content
+            : readShotList((await resource.text('shots')) ?? '', src, this.services.readYaml);
+          return validateShotList(data).shots ?? null;
+        } catch (error) {
+          return recover(error, null);
+        }
+      };
+      this.shots.set(src, load);
+    }
+    return load;
+  }
+
+  viewOfArtifact(id: string): MockupView {
+    return this.once(`id:${id}`, () => {
+      const ref = this.ref(id);
+      return ref ? this.viewOf(ref, ref.art.name) : this.absent(id, id);
+    });
+  }
+
+  private viewOf(ref: Ref, src: string, frame?: PreviewFrame): MockupView {
+    const view = this.drawOf(ref, src, frame);
+    return view.component || view.error !== undefined ? view : { ...view, download: view.document?.file ?? view.delimited?.file ?? view.model?.file ?? this.fileOf(ref.art, ref.version) };
+  }
+
+  private pageKey(art: Artifact, version: ArtifactVersion) {
+    const entries = this.shared.card?.pathAssets?.entries;
+    const path = version.pathRef?.path;
+    const entry = path ? entries?.[path] : undefined;
+    if (!path || !entry?.source) return JSON.stringify([this.host.cacheScope, art.id, version.version]);
+
+    // The manifest revision advances for every file. A page only depends on the files in its scope.
+    const scope = entry.preview_scope;
+    const files = [...new Set([path, ...(scope?.paths ?? [])])].sort().map(name => {
+      const file = entries?.[name];
+      if (!file?.source) return [name, file?.error];
+      const variant = file.default_variant ?? 'original';
+      const selected = file.variants[variant];
+      return [name, selected?.sha256 ?? file.source.sha256, selected?.content_type ?? file.source.content_type];
+    });
+    return JSON.stringify([this.host.cacheScope, art.id, scope?.prefix, files]);
+  }
+
+  private drawOf({ art, version: v }: Ref, src: string, requestedFrame?: PreviewFrame): MockupView {
+    const failed = (): Drawn => ({ src, error: this.services.copy.card.mockup.previewFailed });
+    const guard = (load: () => Promise<Drawn>) => () => load().catch(error => recover(error, failed()));
+    if (art.type.startsWith("@")) return { src, component: this.componentOf(art, v) };
+    const resource = this.resource(art, v);
+    switch (art.type) {
+      case "html": {
+        const entry = entryOf(v.asset);
+        const variant = entry?.default_variant ?? 'original';
+        const size = canvasSize(entry?.variants[variant]?.meta?.canvas_size)
+          ?? (variant === 'original' && /^text\/html\b/i.test(entry?.source.content_type ?? '') ? canvasSize(entry?.source.meta?.canvas_size) : undefined);
+        const frame = !size && frameWeb(src, requestedFrame) && !entry?.source.meta?.native_bundle ? requestedFrame : undefined;
+        const motion = frame === 'motion';
+        const canHaveLegacy = variant === 'preview' && !entry?.variants[variant]?.meta?.rendered_page;
+        return {
+          src,
+          canvasSize: size,
+          frame,
+          deferred: {
+            screen: true,
+            pageKey: JSON.stringify([this.pageKey(art, v), frame]),
+            load: guard(async () => {
+              const legacyText = !motion && canHaveLegacy ? await resource.text("html") : null;
+              const legacyDevice = legacyText ? legacyDevicePreview(legacyText) : undefined;
+              if (legacyDevice) return { src, doc: legacyDevice.desktop, scripts: true, legacyDevice, frame: frame ?? 'responsive' };
+              const page = await this.bundlePage(v);
+              if (v.asset?.layout === 'manifest' && !page) return failed();
+              const asPage = () => ({ src, page, renewPage: () => this.bundlePage(v), scripts: true, canvasSize: size, frame: motion ? undefined : frame });
+              if (page && !motion) return asPage();
+              const text = legacyText ?? await resource.text("html");
+              if (text === null) return failed();
+              const canvas = size ?? previewCanvasSize(text);
+              if (motion && !canvas) {
+                if (entry?.variants[variant]?.meta?.motion_preview === true) return { src, doc: text, scripts: true, frame, bundleBase: page };
+                if (hasHyperframeRoot(text)) return failed();
+              }
+              return page ? asPage() : { src, doc: text, scripts: true, canvasSize: canvas, frame: canvas || motion ? undefined : frame };
+            }),
+          },
+        };
+      }
+      case "image":
+      case "video": {
+        if (!v.file) return this.missing(src, art.name);
+        const mediaAccess = this.accessOf(v, { sources: ['local','cloud'] });
+        const kind = v.file.content_type.startsWith('audio/') ? 'audio' : 'video';
+        if (mediaAccess) return {
+          src, deferred: { screen: false, load: async () => art.type === 'image'
+            ? { src, imageAccess: mediaAccess } : { src, mediaAccess: { kind, load: mediaAccess } } },
+        };
+        return {
+          src,
+          deferred: {
+            screen: false,
+            load: guard(async () => {
+              const href = urlOf(await resource.blob());
+              if (art.type === "image") return { src, image: href };
+              return { src, media: { kind: v.file!.content_type.startsWith("audio/") ? "audio" : "video", href } };
+            }),
+          },
+        };
+      }
+      case "markdown":
+        return {
+          src,
+          deferred: {
+            screen: false,
+            load: guard(async () => {
+              const text = await resource.text("markdown");
+              if (text === null) return failed();
+              return { src, article: { text: await this.withImages(text, art, v), href: urlOf(new Blob([text], { type: "text/markdown" })) } };
+            }),
+          },
+        };
+      case "storyboard":
+        return { src, storyboard: async () => this.storyboard(art, src, await this.storyboardData({ art, version: v }), requestedFrame) };
+      case "compare":
+        return { src, compare: { label: src, aLabel: '', bLabel: '', load: async () => {
+          const data = await resource.json();
+          if (!isObj(data)) throw new Error(this.services.copy.card.mockup.previewFailed);
+          return this.compareOf(data, src, v.pathRef?.path ?? src).load();
+        } } };
+      default: {
+        const file = v.file;
+        const documentName = [art.name, src].find(documentExtension);
+        const mime = file?.content_type.split(';')[0]!.trim().toLowerCase();
+        if (file && (documentName || mime === PDF || Object.values(OFFICE_TYPES).some(type => type === mime))) {
+          const native = mime === PDF || documentExtension(documentName ?? '') === ".pdf";
+          const name = fileNameOf(documentName ?? withExt(art.name, mime!));
+          const entry = v.asset?.layout === 'file' ? v.asset.entry : undefined;
+          const converted = !native && entry?.default_variant && entry.variants[entry.default_variant]?.content_type === PDF;
+          const load = converted || native ? () => this.blobOf(art, v) : null;
+          return { src, document: { file: this.fileOf(art, v, name), load } };
+        }
+        const model = modelOf(src) ?? modelOf(art.name);
+        if (file && (model || mime === GLB)) {
+          const name = fileNameOf(model?.name ?? withExt(art.name, GLB));
+          const format = model?.format ?? "glb";
+          return { src, model: { file: this.fileOf(art, v, name), format, load: () => this.blobOf(art, v) } };
+        }
+        if (file && [src, art.name].some(workbookExtension)) {
+          return { src, workbook: { file: this.fileOf(art, v), load: () => this.blobOf(art, v) } };
+        }
+        const delimited = delimitedOf(art.name) ?? delimitedOf(fileNameOf(src));
+        if (file && delimited) {
+          return { src, delimited: {
+            file: this.fileOf(art, v, delimited.name),
+            delimiter: delimited.delimiter,
+            load: async () => {
+              const blob = await this.blobOf(art, v);
+              if (blob.size > 3 * TEXT_LIMIT + 3) return { text: null };
+              const data = await blob.arrayBuffer();
+              const [first, second] = new Uint8Array(data, 0, Math.min(2, data.byteLength));
+              const encoding = first === 0xff && second === 0xfe ? "utf-16le"
+                : first === 0xfe && second === 0xff ? "utf-16be" : "utf-8";
+              try {
+                const text = new TextDecoder(encoding, { fatal: true }).decode(data);
+                return { text: text.length <= TEXT_LIMIT ? text : null };
+              } catch {
+                return { error: "encoding" };
+              }
+            },
+          } };
+        }
+        const lang = textLang(src, art.name, v.file?.content_type);
+        if (lang === null) return { src, file: this.fileOf(art, v) };
+        return {
+          src,
+          deferred: {
+            screen: false,
+            load: guard(async () => {
+              const text = (await resource.text("")) ?? JSON.stringify(v.content, null, 2);
+              if (text.length > TEXT_LIMIT) return { src, file: this.fileOf(art, v) };
+              return { src, code: { text, lang, href: urlOf(new Blob([text], { type: "text/plain" })) } };
+            }),
+          },
+        };
+      }
+    }
+  }
+
+  /** Framed when a component is pinned and still published; the file to download otherwise. */
+  private componentOf(art: Artifact, v: ArtifactVersion): ComponentSpec {
+    const pin = v.component;
+    const { component, canSave, saved } = this.host;
+    let schema: unknown = null;
+    return {
+      file: this.fileOf(art, v),
+      load: async () => {
+        if (!pin || !component) throw new Error("no component");
+        const [meta, context] = await Promise.all([component(art, v), this.resource(art, v).context()]);
+        schema = meta.schema;
+        const files = this.filesOf({ name: art.name, types: [art.type], references: meta.references }, context.artifact.content, art, v);
+        return { url: meta.url, context: files.size ? { ...context, files: await this.contents(files) } : context };
+      },
+      save: canSave
+        ? async (content) => {
+            const t = this.services.copy.card.save;
+            let text: string | undefined;
+            try {
+              text = JSON.stringify(content);
+            } catch {
+              /* unserializable: refused below */
+            }
+            if (text === undefined) throw new Error(t.invalid);
+            if (new TextEncoder().encode(text).length > SAVE_LIMIT) throw new Error(t.tooLarge);
+            if (schemaProblem(schema, JSON.parse(text))) throw new Error(t.invalid);
+            try {
+              const decoded = JSON.parse(text);
+              const made = v.pathRef && this.services.savePath
+                ? { version: (await this.services.savePath(v.pathRef, decoded)).revision }
+                : await this.services.saveVersion(art.id, decoded);
+              saved();
+              return { version: made.version };
+            } catch (e) {
+              const code = this.services.errorCode(e);
+              throw new Error(
+                code === "conflict" ? t.closed
+                : code === "owner_only" || code === "not_found" || code === "unauthenticated" ? t.refused
+                : code === "payload_too_large" ? t.tooLarge
+                : code === "bad_request" ? t.invalid
+                : code === "offline" ? t.offline
+                : t.failed,
+              );
+            }
+          }
+        : null,
+    };
+  }
+
+  private async side(ref: Ref): Promise<Drawn | StoryboardView | null> {
+    const view = this.viewOf(ref, ref.art.name);
+    if (view.storyboard) {
+      const parsed = await this.storyboardData(ref);
+      return parsed?.slides ? null : this.storyboard(ref.art, view.src, parsed);
+    }
+    if (view.deferred) {
+      const drawn = await view.deferred.load();
+      if (!drawn.mediaAccess && !drawn.imageAccess) return drawn;
+      const access = this.accessOf(ref.version, { sources: ['cloud'] });
+      const candidates = (await access?.())?.candidates ?? [];
+      const ready = readyCandidate(candidates);
+      if (!ready) return null;
+      return drawn.mediaAccess ? { src: drawn.src, media: { kind: drawn.mediaAccess.kind, href: ready.url } }
+        : { src: drawn.src, image: ready.url };
+    }
+    return view;
+  }
+
+  /** What an arrangement holds at `src`: the view an Asset would draw, or the note refusing nesting. */
+  private arranged(src: string, nest: string[], frame?: PreviewFrame): MockupView {
+    const type = this.refOfSrc(src)?.art.type;
+    return type && nest.includes(type) ? { src, error: this.services.copy.card.compare.nested } : this.viewOfSrc(src, undefined, frame);
+  }
+
+  private compareOf(c: Record<string, unknown>, src: string, owner: string): CompareSpec {
+    const s = (k: string) => (typeof c[k] === "string" ? (c[k] as string) : "");
+    return this.compare({ a: s("a"), b: s("b"), shots: c.shots, label: s("label") || src, aLabel: s("a-label") || s("a_label") || s("aLabel"), bLabel: s("b-label") || s("b_label") || s("bLabel") }, (x) => this.relative(x, owner));
+  }
+
+  /** A `<Compare>` tag's sides, by body path. */
+  compareOfTag(tag: { a: string; b: string; shots: string; label: string; aLabel: string; bLabel: string; frame?: PreviewFrame }): CompareSpec {
+    return this.once(`cmp:${JSON.stringify(tag)}`, () => ({ src: tag.a, compare: this.compare(tag, path => path) })).compare!;
+  }
+
+  private compare(
+    t: { a: string; b: string; shots: unknown; label: string; aLabel: string; bLabel: string; frame?: PreviewFrame },
+    srcOf: (x: string) => string,
+  ): CompareSpec {
+    return {
+      label: t.label,
+      aLabel: t.aLabel,
+      bLabel: t.bLabel,
+      load: async () => {
+        // Matching images and videos have a specialized layout; web previews register playback after loading.
+        const aSrc = srcOf(t.a);
+        const bSrc = srcOf(t.b);
+        const names = [aSrc, bSrc];
+        const requested = parsePreviewFrame(t.frame);
+        const frame = !t.shots && names.some(src => frameWeb(src, requested)) && names.every(src =>
+          frameWeb(src, requested) || (requested === 'motion' ? frameVideo(src) : frameScreenshot(src)))
+          ? requested : undefined;
+        const sides = (): { sides: [MockupView, MockupView] } => ({ sides: [this.arranged(aSrc, ["compare"], frame), this.arranged(bSrc, ["compare"], frame)] });
+        const aRef = this.refOfSrc(aSrc);
+        const bRef = this.refOfSrc(bSrc);
+        if (!aRef || !bRef) return sides();
+        const ta = aRef.art.type;
+        const tb = bRef.art.type;
+        if (!(ta === tb ? ta === "image" || ta === "video" : ta === "video" && tb === "storyboard")) return sides();
+        const [left, right] = await Promise.allSettled([this.side(aRef), this.side(bRef)]);
+        const values = [left, right].flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+        if (values.includes(null)) return sides();
+        const errors = [left, right].flatMap(result => result.status === 'rejected' ? [result.reason as unknown] : []);
+        const waits = errors.flatMap(error => error instanceof AssetPreparing ? [error.retryAfterMs] : []);
+        if (waits.length) {
+          if (errors.length > waits.length || values.some(side => side && "error" in side && side.error !== undefined)) return sides();
+          throw new AssetPreparing(Math.max(...waits));
+        }
+        if (left.status === 'rejected') throw left.reason;
+        if (right.status === 'rejected') throw right.reason;
+        const { value: a } = left;
+        const { value: b } = right;
+        if (!a || !b) return sides();
+        const out: CompareSides = { a: "storyboard" in a ? { src: t.a, error: this.services.copy.card.mockup.previewFailed } : a, b };
+        if (out.a.error !== undefined || ("error" in b && b.error !== undefined)) return out;
+        if (Array.isArray(t.shots)) {
+          if (!shotsProblem(t.shots)) out.shots = t.shots as Shot[];
+        } else if (typeof t.shots === "string" && t.shots) {
+          const ref = this.refOfSrc(srcOf(t.shots));
+          if (ref?.art.type === "storyboard") out.breakdown = await this.storyboard(ref.art, ref.art.name, await this.storyboardData(ref));
+          else if (ref) {
+            const list = Array.isArray(ref.version.content) ? (shotsProblem(ref.version.content) ? null : (ref.version.content as Shot[]))
+              : parseShots((await this.textOf(ref.version, "shots")) ?? "", t.shots, this.services.readYaml);
+            if (list) out.shots = list;
+          }
+        }
+        if (!out.shots && !out.breakdown && "storyboard" in b && b.shots) out.shots = storyboardShots({ shots: b.shots });
+        return out;
+      },
+    };
+  }
+
+  protected fileReferences(manifest: Manifest | undefined, content: unknown, _art: Artifact, _version: ArtifactVersion) {
+    return referencesOf(manifest, content);
+  }
+
+  /** The files `content` names, as its manifest declares, each by the reference written there. */
+  private filesOf(manifest: Manifest | undefined, content: unknown, art: Artifact, version: ArtifactVersion, filter?: (found: Found) => boolean): Map<string, Ref> {
+    const files = new Map<string, Ref>();
+    for (const found of this.fileReferences(manifest, content, art, version)) {
+      if (filter && !filter(found)) continue;
+      const { src, text } = found;
+      const ref = this.ref(this.relative(text ? splitFileReference(src)[0] : src, art.name));
+      if (ref?.version.file && !files.has(src)) files.set(src, ref);
+    }
+    return files;
+  }
+
+  private async contents(files: Map<string, Ref>): Promise<Record<string, { data: ArrayBuffer; contentType: string }>> {
+    const out: Record<string, { data: ArrayBuffer; contentType: string }> = {};
+    await Promise.all([...files].map(async ([src, ref]) => { out[src] = { data: await (await this.blobOf(ref.art, ref.version)).arrayBuffer(), contentType: ref.version.file!.content_type }; }));
+    return out;
+  }
+
+  /** A document with the pictures it names swapped for blob URLs; one it cannot reach keeps its path. */
+  private async withImages(text: string, art: Artifact, version: ArtifactVersion): Promise<string> {
+    const manifest = manifestOf(art.type);
+    const files = this.filesOf(manifest, text, art, version);
+    if (!files.size) return text;
+    const urls = new Map<string, string>();
+    await Promise.all([...files].map(async ([src, ref]) => { urls.set(src, urlOf(await this.blobOf(ref.art, ref.version))); }));
+    return mapReferences(manifest, text, src => urls.get(src) ?? src) as string;
+  }
+
+  private storyboardData({ art, version }: Ref) {
+    return this.resource(art, version).json().then(parseStoryboard);
+  }
+
+  private async storyboard(art: Artifact, src: string, parsed: ReturnType<typeof parseStoryboard>, variant?: PreviewFrame): Promise<StoryboardView> {
+    const frame = async (f: StoryboardFrame): Promise<StoryboardFrameView> => {
+      const ref = this.ref(this.relative(f.src, art.name));
+      const none: StoryboardFrameView = { src: f.src, alt: f.alt, href: null, ratio: null };
+      if (!ref) return none;
+      const file = this.fileOf(ref.art, ref.version);
+      const web = ref.art.type === "html";
+      if (ref.art.type !== "image" && !web) return { ...none, view: this.arranged(this.relative(f.src, art.name), ["compare", "storyboard"]) };
+      try {
+        if (web) {
+          const drawn = await this.drawOf(ref, f.src, variant).deferred?.load();
+          if (!drawn || drawn.error || !drawn.page && drawn.doc === undefined) return none;
+          return { ...none, href: ref.art.id, ratio: parsed!.size.width / parsed!.size.height, html: drawn, file };
+        }
+        if (!ref.version.file) return none;
+        const blob = await this.resource(ref.art, ref.version).blob();
+        const size = imageSize(new Uint8Array(await blob.slice(0, 64 * 1024).arrayBuffer()));
+        return { src: f.src, alt: f.alt, href: urlOf(blob), ratio: size && size.height > 0 ? size.width / size.height : null, file };
+      } catch (error) {
+        return recover(error, none);
+      }
+    };
+    const shots = parsed?.shots ? await Promise.all(parsed.shots.map(async (s) => ({ ...s, frames: await Promise.all(s.frames.map((f) => frame(f))) }))) : null;
+    const slides = parsed?.slides ? await Promise.all(parsed.slides.map(async (s) => ({ ...s, preview: await frame(s.preview) }))) : null;
+    const first = [...(slides?.map((s) => s.preview) ?? []), ...(shots?.flatMap((s) => s.frames) ?? [])].find((f) => f.ratio);
+    return { src, storyboard: true, ratio: first?.ratio ?? 16 / 9, size: parsed?.size ?? { width: 1920, height: 1080 }, shots, slides };
+  }
+}
+
+/** The artifact ids a JSON version draws inside itself, as its type's manifest declares. */
+function innerIds({ art, version }: Ref): string[] {
+  return referencesOf(manifestOf(art.type), version.content).map(ref => ref.src);
+}
+
+const innerIdsOf = (ref: Ref | null) => (ref ? innerIds(ref) : []);
+
+const EXTS: Record<string, string> = {
+  "application/json": "json",
+  [PDF]: "pdf",
+  [OFFICE_TYPES[".docx"]]: "docx",
+  [OFFICE_TYPES[".pptx"]]: "pptx",
+  "text/csv": "csv",
+  "text/plain": "txt",
+  "text/markdown": "md",
+  "text/html": "html",
+  "image/png": "png",
+  "image/jpeg": "jpeg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "image/svg+xml": "svg",
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+  "audio/mpeg": "mp3",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+  "application/zip": "zip",
+  [GLB]: "glb",
+};
+
+/** The name with the extension its content type implies, unless it already ends in one. */
+function withExt(name: string, contentType: string): string {
+  const ext = EXTS[contentType.split(";")[0]!.trim().toLowerCase()];
+  if (!ext) return name;
+  const has = name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
+  const same = has === ext || (ext === "jpeg" && has === "jpg") || (ext === "html" && has === "htm");
+  return same ? name : `${name}.${ext}`;
+}

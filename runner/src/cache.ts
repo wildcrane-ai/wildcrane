@@ -100,7 +100,6 @@ export function busy(dir: string): boolean {
   } catch { return false }
 }
 
-/** A job, unsent work or a paused delivery still holds the folder. */
 function conflicted(dir: string): boolean {
   try { return pendingConflicts(path.join(dir, '.akb', 'kanban')).length > 0 } catch { return true }
 }
@@ -172,8 +171,7 @@ export async function sweepCache(machineId: string, now = Date.now()): Promise<s
   }
   for (const e of cached) {
     const dir = path.join(cacheRoot(), e.name)
-    if (!e.isDirectory() || busy(dir)) continue
-    if (kept(dir) || fs.existsSync(path.join(dir, '.git'))) continue
+    if (!e.isDirectory() || kept(dir) || fs.existsSync(path.join(dir, '.git'))) continue
     const gone = access && !access.projects.has(e.name)
     if ((idle(dir, now) || gone) && !hasDeliveryWorkspaces(dir) && !fs.existsSync(path.join(akbDir(dir), 'handoffs'))) {
       fs.rmSync(dir, { recursive: true, force: true })

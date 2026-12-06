@@ -1,22 +1,25 @@
 # Task Asset Store
 
-An artifact version can publish inline content or an Asset. An Asset is a file entry or an immutable manifest of paths with an entrypoint. Each entry has an original source fingerprint, optional local handle, named variants, and a default variant. Variant names and derivation profiles are lowercase slugs. The `original` variant identifies the source bytes.
+Task files are addressed by task ID and canonical relative path. Card references using `asset:` or the same task's `.assets/<number>/` resolve under `files/`. Other board files resolve under `board/` relative to the board root. Hosted tools use `tools/`. Paths use slash-separated segments with no empty, dot or parent segments. URL parameters encode the path once. Runner synchronizes original bytes and keeps references relative to the files that contain them.
 
 ## Upload and publish
 
-Supply both `size` and `sha256` on `POST /v1/artifacts/{id}/uploads` to reuse verified bytes within the artifact's project. A reuse receipt has `id` and `reused: true` and can be published immediately. A concurrent writer receives `409 upload_pending` and `Retry-After`. For a new Blob, send the bytes using the upload receipt and complete multipart uploads before publishing. The service checks the whole content digest, including for multipart.
+Hash files locally and call `POST /v1/tasks/{task}/assets/uploads` once with the unique `{ sha256, size }` pairs. The batch reserves storage against the workspace payer. A `ready` response already has verified bytes. For `missing`, use the receipt's whole-file URL or numbered part URLs followed by its completion URL. For `pending`, wait the given interval and POST to `claim_url` until the bytes are ready or a new receipt is issued. Whole and multipart completion verify the content digest and size. Original bytes and variants share one project-level Blob pool.
 
-Publish `{ asset: AssetInput }` to `POST /v1/artifacts/{id}/versions`. Each variant names a completed upload or a derivation profile and parameters. Runners send `X-WildCrane-Machine` for registered local handles. A derived variant can become ready after its immutable version is published. Project usage counts a shared Blob once while a version or unexpired upload reservation holds it.
+Runner shares six concurrent requests across asset transfers in its process. It shares an in-flight transfer for a project and digest and stops queued work on a hard rejection from the effective account. Once the required Blobs are ready and local fingerprints still match, publish by path in one manifest update. A stale `base_revision` refuses the write. Read the current manifest before retrying. A board commit atomically replaces the board-managed paths and retains paths owned by API callers and tools. A failed discovery can carry an error alongside the last readable entry.
+
+- `GET /v1/tasks/{task}/assets/manifest` returns `{ revision, entries }`.
+- `entries[path].source.meta.image_size?` gives the original image's positive integer `width` and `height` in pixels before derivation.
+- `PATCH /v1/tasks/{task}/assets/manifest` accepts `{ base_revision, upsert?, remove? }`.
+- Card PUT, board commits and direct archive can also publish a manifest using `asset_sync: 2`. The write is `{ base_revision, entries }`. Use a JSON string for the board asset file or the archive asset file's `content`.
+- `PUT /v1/tasks/{task}/assets/content` saves editable component JSON against a path and revision.
 
 ## Read
 
-- `POST /v1/artifacts/{id}/versions/{version}/access` and its shared counterpart accept an empty object, or ordered `sources`, ordered `variants`, a manifest `path`, and `mode: "bundle"`. Candidates report `ready` with a URL, `preparing` with a retry delay, or `unavailable`.
-- `GET|HEAD …/file` accepts `path` and `variant`. It defaults to the manifest entrypoint and `default_variant ?? "original"`. It supports `ETag`, `Range` and `If-Range`. An unfinished variant returns `503` with `Retry-After`. A retired version returns `404`, including through a share link.
-- Bundle sessions serve a fixed manifest under `https://p-{session}.wildcraneusercontent.com/`, with cloud variants at their native paths. Relative HTML, module and media URLs resolve within the session.
-- A loopback candidate uses `GET|HEAD http://127.0.0.1:47821/v1/task-assets/{handle}?ticket=…`. The Runner checks the ticket against the version, entry, account, machine and workbench origin, and checks the file fingerprint before reading a range.
+Task and shared asset endpoints accept `POST …/assets/access` with `{ path, rev, mode?, sources?, variants? }`. The candidates are ready, preparing or unavailable. Shares expose the files reached by the shared card and their declared dependencies. `GET|HEAD …/assets/file?path=&rev=&variant=&sha256=&ticket=` supports ETags and byte ranges. Use `path` and `rev` on every read. Unready variants may return `503` with `Retry-After`.
 
-## Extend
+Bundle sessions use a separate origin and serve native relative URLs within the entry's declared bundle. A ticket remains valid through an unrelated manifest revision while the bundle's scope and served files match. Reads also check the ticket expiry and current access. Local candidates use the Runner's loopback service, which verifies the machine, origin, path grant and file fingerprint before serving bytes.
 
-`BlobDriver` provides object stat, streaming reads and writes, multipart operations and removal. R2 is the default driver. A Runner `AssetPlugin` plans ingestion and registers named derivations with capability probes. The Runner claims supported profiles, renews its lease while it works, and uploads the result with its derivation ID and lease. FFmpeg supplies the built-in image, audio and video profiles. LibreOffice supplies Office PDF previews.
+Transcription and stem separation take `audio: { task, path, sha256 }`. Transcription lookup uses the same triple. Stem outputs are task paths. Independent inline Artifacts continue to use their own IDs and version history.
 
-The request and response models are available in [OpenAPI](../../cloud/openapi.json).
+See [OpenAPI](../../cloud/openapi.json) for the request and response models and [cutover](task-asset-cutover.md) for migration.

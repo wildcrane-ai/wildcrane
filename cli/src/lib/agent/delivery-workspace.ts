@@ -13,29 +13,6 @@ export function checkoutAt(dir: string): boolean {
   return !!root && fs.realpathSync(root) === fs.realpathSync(dir)
 }
 
-function gitStatusSummary(dir: string): string | undefined {
-  const porcelain = git(['status', '--porcelain'], dir)
-  if (porcelain === null) return undefined
-  const count = porcelain.split('\n').filter(Boolean).length
-  return count ? `dirty (${count} ${count === 1 ? 'change' : 'changes'})` : 'clean'
-}
-
-export function gitCheckoutSummary(dir: string): string | undefined {
-  if (!checkoutAt(dir)) return undefined
-  const branch = git(['symbolic-ref', '--quiet', '--short', 'HEAD'], dir)?.trim()
-  const head = git(['rev-parse', '--short', 'HEAD'], dir)?.trim()
-  const checkout = branch ? (head ? `${branch}@${head}` : branch) : head ? `HEAD@${head}` : 'detached HEAD'
-  return [checkout, gitStatusSummary(dir)].filter(Boolean).join(', ')
-}
-
-export function gitWorktreeStatus(dir: string): string | undefined {
-  return checkoutAt(dir) ? gitStatusSummary(dir) : undefined
-}
-
-export function branchHeadCommit(dir: string, branch: string): string | undefined {
-  return git(['rev-parse', '--verify', `refs/heads/${branch}`], dir)?.trim() || undefined
-}
-
 export function verifiedWorkspace(project: string, saved: Workspace, runCwd?: string): string | undefined {
   if (!saved.worktree) return
   try {

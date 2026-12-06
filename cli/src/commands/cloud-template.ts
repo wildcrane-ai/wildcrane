@@ -9,6 +9,7 @@ import { accessToken, CLOUD_ACCESS_HINTS } from '../lib/cloud/session'
 import { BoardError, say } from '../lib/io'
 import { cloudBytes, cloudError, cloudProblem, hasText, invalidResponse, isRecord, readCloudJson, requireResponse, type CloudProblem } from '../lib/cloud/response'
 import { die } from '../lib/paths'
+import { OG_POSTER_BYTES, OG_POSTER_SIZE_ERROR, POSTER_BYTES } from '../lib/shared/template-poster'
 import type { MoveResult } from '../lib/types'
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -43,6 +44,7 @@ interface WebsiteMeta {
 
 interface TemplateMeta {
   name: string
+  category: string
   title: string
   summary: string
   description: string
@@ -165,23 +167,27 @@ export async function templateTags(opts: { category?: string }, program: string)
   return { category: cat, tags }
 }
 
-/** `akb template search --category <category> --tags <tags> [--limit N] [words…]` */
 export async function templateSearch(
-  opts: { category?: string; tags?: string; limit?: string; words: string[] },
+  opts: { category?: string; tags?: string; access?: string; limit?: string; words: string[] },
   program: string,
 ): Promise<MoveResult> {
-  const line = `${program} template search --category <category> --tags <tag[,tag]> [--limit N] [topic words…]`
-  const cat = category(opts.category, line)
+  const line = `${program} template search [--category <cat[,cat]>] [--tags <tag[,tag]>] [--access free|pro] [--limit <1-20>] [words...]`
+  const cats = (opts.category ?? '').split(',').map(c => c.trim()).filter(Boolean)
+  for (const cat of cats) category(cat, line)
   const tags = (opts.tags ?? '').split(',').map((t) => t.trim()).filter(Boolean)
-  if (tags.length === 0) usage('Missing --tags.', line)
-  const query = new URLSearchParams({ category: cat, tags: tags.join(',') })
+  if (opts.access !== undefined && opts.access !== 'free' && opts.access !== 'pro') usage('--access must be free or pro.', line)
+  if (opts.limit !== undefined && !/^(?:[1-9]|1[0-9]|20)$/.test(opts.limit)) usage('--limit must be between 1 and 20.', line)
+  const query = new URLSearchParams()
+  if (cats.length) query.set('category', cats.join(','))
+  if (tags.length) query.set('tags', tags.join(','))
+  if (opts.access) query.set('access', opts.access)
   if (opts.words.length > 0) query.set('q', opts.words.join(' '))
   if (opts.limit) query.set('limit', opts.limit)
   const { templates } = await asJson<{ templates: TemplateMeta[] }>(await ask(`?${query}`, {}, WITHOUT))
   if (templates.length === 0) say('No template matches.')
   for (const t of templates) {
     const scope = t.website?.scope
-    const details = [t.access, scope, t.revision ? `rev ${t.revision}` : undefined].filter(Boolean).join(', ')
+    const details = [t.category, t.access, scope, t.revision ? `rev ${t.revision}` : undefined].filter(Boolean).join(', ')
     say(`${t.name} — ${t.title} [${details}]`)
     say(`  ${t.summary}`)
     if (t.pageUrl) say(`  page: ${t.pageUrl}`)
@@ -299,10 +305,10 @@ export async function templateSource(name: string, opts: { to?: string }): Promi
 
 // ---- publishing ---------------------------------------------------------------------
 
-/** `akb template publish <dir> [--preview <file>]… [--evidence <file>]… [--replace]` */
+/** `akb template publish <dir> [--poster <file>] [--preview <file>]… [--evidence <file>]… [--replace]` */
 export async function templatePublish(
   dir: string,
-  opts: { preview: string[]; evidence: string[]; replace?: boolean },
+  opts: { poster?: string; preview: string[]; evidence: string[]; replace?: boolean },
 ): Promise<MoveResult> {
   const root = path.resolve(dir)
   const manifest = path.join(root, 'template.md')
@@ -311,6 +317,19 @@ export async function templatePublish(
   const files = walk(root)
   const total = files.reduce((sum, f) => sum + fs.statSync(path.join(root, f)).size, 0)
   if (total > MAX_BYTES) refuse('The template’s files exceed 50 MB.')
+  const poster = opts.poster
+  if (poster !== undefined) {
+    const stat = fs.statSync(poster, { throwIfNoEntry: false })
+    if (!stat?.isFile()) refuse(`${poster} must be a file.`)
+    const relative = path.relative(fs.realpathSync(root), fs.realpathSync(poster))
+    if (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) {
+      refuse(`${poster} is inside the template folder. Move the poster outside it.`)
+    }
+    const og = meta.category === 'og'
+    if (!stat.size || stat.size > (og ? OG_POSTER_BYTES : POSTER_BYTES)) {
+      refuse(og ? OG_POSTER_SIZE_ERROR : 'The poster must be a non-empty image, at most 2 MiB.')
+    }
+  }
   for (const extra of [...opts.preview, ...opts.evidence]) {
     if (!fs.existsSync(extra)) refuse(`${extra} does not exist.`)
     if (path.resolve(extra).startsWith(root + path.sep)) {
@@ -325,18 +344,21 @@ export async function templatePublish(
   form.set('meta', JSON.stringify({ ...meta, replace: !!opts.replace }))
   const add = (kind: string, name: string, file: string) =>
     form.append(`${kind}:${name}`, new Blob([fs.readFileSync(file)]), path.basename(name))
+  if (poster !== undefined) form.set('poster', new Blob([fs.readFileSync(poster)]), path.basename(poster))
   for (const f of files) add('files', f, path.join(root, f))
   for (const f of opts.preview) add('previews', path.basename(f), f)
   for (const f of opts.evidence) add('evidence', path.basename(f), f)
 
-  const done = requireResponse(await asJson<{ name: string; replaced: boolean }>(await ask('', { method: 'POST', body: form })),
-    'a template publication receipt', value => value.name === meta.name && typeof value.replaced === 'boolean')
+  const done = requireResponse(await asJson<{ name: string; replaced: boolean; poster?: string | null }>(await ask('', { method: 'POST', body: form })),
+    'a template publication receipt', value => value.name === meta.name && typeof value.replaced === 'boolean'
+      && (value.poster == null || hasText(value.poster)))
   say(
     done.replaced
       ? `Replaced ${done.name}: ${files.length} files.`
       : `Published ${done.name}: ${files.length} files.`,
   )
-  return { name: done.name, replaced: done.replaced, files }
+  if (done.poster) say(`poster: ${done.poster}`)
+  return { name: done.name, replaced: done.replaced, files, ...(done.poster !== undefined && { poster: done.poster }) }
 }
 
 /** `akb template delete <name>` — maintainers only. */

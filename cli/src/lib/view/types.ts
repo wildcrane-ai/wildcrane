@@ -8,13 +8,15 @@
 // Where a shape here overlaps one the writing side uses, this is the one that travels: the
 // writers read a card's `Meta` (../types.ts), readers read a `Card`.
 
-/** The planning and implementation state saved on an open card. */
-export type CardStatus = 'todo' | 'planned' | 'implementing'
+/** The implementation state saved on an open card. */
+export type CardStatus = 'todo' | 'implementing'
 
 export type QuestionMode = 'single' | 'multi' | 'confirm'
 
 /** One open question on a card, including older text-only questions. */
 export interface Question {
+  /** Persists through card edits. Rewriting a question creates a new ID. */
+  id?: string
   /** The question itself. */
   text: string
   /** Absent on a plain question. */
@@ -237,6 +239,7 @@ export interface Card {
    *  Empty on a card that names none and on a board that picks no studios, and both read
    *  as the default studio. */
   studio: string
+  previews?: string[]
   /** The parts of the product this card touches (names from `docs/kanban/modules.md`). */
   modules: string[]
   /** The card body below the frontmatter (markdown). */
@@ -308,16 +311,6 @@ export interface WriteResult {
    *  language — one of `RunRefusalKind`. */
   reason?: string
   args?: Record<string, string>
-}
-
-/** What turning an older board's recurring cards into scheduled agents did (#1414). */
-export interface RecurringMigration {
-  /** The cards that became agents. */
-  agents: { card: string; agent: string; studio: string; on: boolean; cadence: string }[]
-  /** Cards removed without a run. */
-  removed: string[]
-  /** The cards left where they were, each with why. The next pass tries them again. */
-  failed: { card: string; why: string }[]
 }
 
 // ---- the project's memory --------------------------------------------------

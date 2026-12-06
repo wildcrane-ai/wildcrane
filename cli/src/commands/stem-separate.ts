@@ -1,8 +1,10 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { isTaskAssetPath } from '../../../preview-components/src/internal/task-assets'
+import { readTaskAssetManifest, taskAssetRoute } from '../lib/cloud/path-assets-api'
 import { audioCloudCall, uploadAudio } from '../lib/cloud/audio-assets'
 import { audioOutputPath, encodeMp3, prepareAudio } from '../lib/cloud/audio-file'
 import { invalidResponse, requireResponse } from '../lib/cloud/response'
@@ -17,7 +19,8 @@ const route = '/v1/stem-separations'
 const fail = (message: string, code = 'bad_request', retryable?: boolean) =>
   new BoardError(message, { code, kind: code, retryable })
 const isAudioFile = (value: AudioFile | undefined) =>
-  !!value && /^art_[0-9a-z_]{1,64}$/.test(value.artifact) && Number.isSafeInteger(value.version) && value.version > 0
+  !!value && ('task' in value ? /^task_[0-9a-z_]{1,64}$/.test(value.task) && isTaskAssetPath(value.path) && /^[0-9a-f]{64}$/.test(value.sha256)
+    : /^art_[0-9a-z_]{1,64}$/.test(value.artifact) && Number.isSafeInteger(value.version) && value.version > 0)
 
 async function poll(id: string): Promise<Extract<StemSeparationJob, { status: 'done' }>> {
   const deadline = Date.now() + 35 * 60_000
@@ -50,8 +53,13 @@ async function poll(id: string): Promise<Extract<StemSeparationJob, { status: 'd
 }
 
 async function download(audio: AudioFile, target: string): Promise<void> {
-  const bytes = await audioCloudCall(() => call<Uint8Array>('GET', `/v1/artifacts/${audio.artifact}/versions/${audio.version}/file`,
-    undefined, undefined, { maxDownloadBytes: STEM_MAX_BYTES }))
+  const url = 'task' in audio ? await (async () => {
+    const manifest = await audioCloudCall(() => readTaskAssetManifest(audio.task))
+    const query = new URLSearchParams({ path: audio.path, rev: String(manifest.revision), variant: 'original', sha256: audio.sha256 })
+    return taskAssetRoute(audio.task) + '/file?' + query
+  })() : `/v1/artifacts/${audio.artifact}/versions/${audio.version}/file`
+  const bytes = await audioCloudCall(() => call<Uint8Array>('GET', url, undefined, undefined, { maxDownloadBytes: STEM_MAX_BYTES }))
+  if ('sha256' in audio && createHash('sha256').update(bytes).digest('hex') !== audio.sha256) throw fail('The separated audio changed.', 'invalid_response')
   await writeFile(target, bytes)
 }
 
@@ -103,8 +111,8 @@ export async function cmdStemSeparate(media: string | undefined, options: Option
       await rename(vocalsTemp, vocalsPath)
       await rename(backgroundTemp, backgroundPath)
       say(`Vocals: ${vocalsPath}\nBackground: ${backgroundPath} (WildCrane API $${usage.apiCharge.amountUsd})`)
-      return { id, duration_ms: result.duration_ms, vocals: { path: vocalsPath, ...result.vocals },
-        background: { path: backgroundPath, ...result.background } }
+      return { id, duration_ms: result.duration_ms, vocals: { ...result.vocals, ...( 'path' in result.vocals ? { assetPath: result.vocals.path } : {}), path: vocalsPath },
+        background: { ...result.background, ...(result.background && 'path' in result.background ? { assetPath: result.background.path } : {}), path: backgroundPath } }
     } finally {
       await Promise.allSettled([rm(scratch, { recursive: true, force: true }), rm(vocalsTemp, { force: true }), rm(backgroundTemp, { force: true })])
     }

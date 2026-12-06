@@ -1,0 +1,5 @@
+{
+  "scripts": {
+    "prepack": "node ../../scripts/pack-skills.mjs sprite-animation sprite-animation-code"
+  }
+}

@@ -1,17 +1,28 @@
+import { materializeDocs } from '../lib/docs'
+import { cardAssetPath, isPathAssetManifest } from '../../../preview-components/src/internal/task-assets'
 import { hasInPlaceArchiveCommit, landingOf, recordDeliveryArchive } from '../lib/agent/delivery-archive'
 import { cleanupCodingWorkspace } from '../lib/studios/coding-delivery'
 import { isCodingStudio } from '../lib/shared/board-files'
 import { lockDeliveryProject } from '../lib/agent/delivery-workspace'
-import { DELIVERY_ID_ENV, deliveryPhase, insideRun, SAVED_PREVIEW_FILE_ENV } from '../lib/agent/env'
+import { CONTEXT_HISTORY_FILE_ENV, DELIVERY_ID_ENV, deliveryPhase, insideRun, SAVED_PREVIEW_FILE_ENV, taskReviewContext } from '../lib/agent/env'
+import { activeStudioPin, materializeStudio, missingStudioVersion, pinTaskStudio, readVersion } from '../lib/agent/cloud-studios'
+import { buildTaskContext, taskDeliveryContext, type ContextAction } from '../lib/agent/context'
+import { deliveryCwd } from '../lib/agent/commit-mode'
+import { boardCommand } from '../lib/agent/command'
+import { cardFileOf } from '../lib/agent/prompts'
+import { cardStudioId } from '../lib/agent/studios'
+import { listedStudioVersion } from '../lib/agent/studio-shared'
+import { reviewFingerprint } from '../lib/agent/runtime-context'
 import { runAgent } from '../lib/agent/project-agent'
 import { activeDelivery, endedDelivery, findDelivery } from '../lib/agent/deliveries'
 import { taskChatFile } from '../lib/agent/task-chats'
-import { mergePreviewDefinitions, previewDefinitionsSchema } from '../lib/shared/preview-definitions'
-import { addPreviewsToPlan, agentReview, isFlatReviewPlan, reviewAuthorization, reviewPlanFromOptions, type SavedPreviewInputs, type TaskReview } from '../lib/shared/review-plan'
+import { runnerHome } from '../lib/machine/runner'
+import { formatPreviewDefinitions, mergePreviewDefinitions, previewDefinitionsSchema } from '../lib/shared/preview-definitions'
+import { addPreviewsToPlan, agentReview, isFlatReviewPlan, reviewAuthorization, reviewPlanFromOptions, reviewPreviewIds, type SavedPreviewInputs, type TaskReview } from '../lib/shared/review-plan'
 // `akb task`, `workspace`, `project`, `runner` (#550): the signed-in account's WildCrane tasks, read
 // and changed from any chat.
 
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -22,14 +33,14 @@ import { confirmRunnerBinding } from '../lib/cloud/runner-binding'
 import { cloudStudio, linkedProject, numberOf, runnerProject, workspaceTask, type CardFields } from '../lib/cloud/tasks'
 import { executionOf } from '../lib/cloud/execution'
 import { prepareLocalArchiveInput } from '../lib/cloud/archive'
-import { BOARD_LINK_HINT, resolveBoard, useBoard } from '../lib/board-cli'
+import { BOARD_LINK_HINT, resolveBoard, selectBoard, useBoard } from '../lib/board-cli'
 import { locate, locateArchived } from '../lib/cards'
 import { peekRun } from '../lib/agent/sessions'
 import { withCreationLock } from '../lib/agent/creation-lock'
 import { withBoardLock } from '../lib/lock'
 import { readRemoval, writeRemoval, type TaskOperationResult } from '../lib/cloud/task-operation'
 import type { ArchiveInput } from '../lib/shared/delivery-evidence'
-import { assetsFile, legacyStudioRuleFile, projectConfigFile, studioConfigFile, studioName } from '../lib/shared/board-files'
+import { assetsFile, implementationDiscussionFile, legacyStudioRuleFile, projectConfigFile, studioConfigFile, studioName } from '../lib/shared/board-files'
 import { withSyncLock, type BoardFile } from '../lib/shared/board-conflicts'
 import { cmdRemove, recoveredArchiveHandoff } from './remove'
 import { updateCardQuestions } from './card'
@@ -37,7 +48,7 @@ import { BoardError, say, warn } from '../lib/io'
 import { runnerBoardRoot } from '../lib/machine/project'
 import { cloudError, cloudProblem, hasText, invalidResponse, isRecord, readCloudJson, requireResponse } from '../lib/cloud/response'
 import { ASSETS, die, REPO_ROOT, projectRootOf, setBoardDir, shellWord } from '../lib/paths'
-import { parsePreviewBlocks } from '../lib/shared/preview-blocks'
+import { extractPreviewBlocks } from '../lib/shared/preview-blocks'
 import { parseFrontmatter } from '../lib/frontmatter'
 import { readQuestionOps } from '../lib/questions'
 import { applyQuestionOps, questionPositions, QuestionOpError } from '../lib/question-ops'
@@ -141,12 +152,12 @@ function linked(location: TaskLocation): string | null {
   const cwd = location.cwd ?? process.cwd()
   const board = location.board ?? (process.env.AI4KANBAN_BOARD?.trim() || null)
   if (board) {
-    const link = linkedProject('', projectRootOf(path.resolve(cwd, board)))
+    const link = linkedProject(projectRootOf(path.resolve(cwd, board)))
     return link.ok ? link.value : null
   }
   for (let dir = path.resolve(cwd, location.dir ?? '.'); ; dir = path.dirname(dir)) {
     if (fs.existsSync(path.join(dir, '.akb', 'base.json'))) {
-      const link = linkedProject('', dir)
+      const link = linkedProject(dir)
       return link.ok ? link.value : null
     }
     if (path.dirname(dir) === dir) return null
@@ -193,11 +204,13 @@ function readableFile(file?: string): string | null {
   } catch { return null }
 }
 
-function taskFiles(task: Task, board: string | null, location: TaskLocation) {
+function taskFiles(task: Pick<Task, 'id' | 'project' | 'studio'>, board: string | null, location: TaskLocation, contextOnly = false) {
   const local = board && runnerProject(board) === task.project ? localTaskRecord(board, task.id) : null
   const chat_file = /^task_[\w-]+$/.test(task.id) ? readableFile(taskChatFile(task.id)) : null
   if (!local) return { card_file: null, asset_folder: null, chat_file, discussion_file: null, approved_inputs_file: null, delivery: null, config_files: [] }
-  useBoard({ root: projectRootOf(local.board), board: local.board, named: true }, false, true)
+  const foundBoard = { root: projectRootOf(local.board), board: local.board, named: true }
+  if (contextOnly) selectBoard(foundBoard, false)
+  else useBoard(foundBoard, false, true)
   const found = (fs.existsSync(path.join(local.board, 'todo')) && locate(local.number)) || locateArchived(local.number)
   const card_file = found ? readableFile(found.kind === 'group' ? path.join(found.target, 'root.md') : found.target) : null
   const active = activeDelivery(local.number)
@@ -210,7 +223,8 @@ function taskFiles(task: Task, board: string | null, location: TaskLocation) {
     card_file,
     asset_folder: path.join(ASSETS, String(local.number)),
     chat_file,
-    discussion_file: readableFile(path.join(local.board, '.sync', `${local.task}.discussion`, 'discussion.md')),
+    discussion_file: readableFile(path.join(local.board, implementationDiscussionFile(local.task)))
+      ?? readableFile(path.join(local.board, '.sync', `${local.task}.discussion`, 'discussion.md')),
     approved_inputs_file: current ? readableFile(process.env[SAVED_PREVIEW_FILE_ENV]) : null,
     delivery: delivery ? {
       id: delivery.deliveryId, status: delivery.status, landing: delivery.landing ?? null,
@@ -218,23 +232,6 @@ function taskFiles(task: Task, board: string | null, location: TaskLocation) {
     } : null,
     config_files,
   }
-}
-
-function approvedPreviewFiles(snapshot: Record<string, unknown> | null, id: string): Record<string, unknown> {
-  const evidence = snapshot?.evidence
-  const content = isRecord(evidence) && isRecord(evidence.content) ? evidence.content[id] : undefined
-  const frozen = Array.isArray(snapshot?.previews) ? snapshot.previews.find(preview => isRecord(preview) && preview.id === id) : undefined
-  const files = isRecord(frozen) && isRecord(frozen.assets) ? { ...frozen.assets } : {}
-  if (isRecord(evidence) && isRecord(content) && Array.isArray(content.sources)) {
-    const assets = isRecord(evidence.assets) ? evidence.assets : {}
-    const dependencies = isRecord(evidence.dependencies) ? evidence.dependencies : {}
-    for (const source of content.sources) {
-      if (typeof source !== 'string') continue
-      const pin = Object.hasOwn(assets, source) ? assets[source] : Object.hasOwn(dependencies, source) ? dependencies[source] : null
-      if (pin) files[source] = pin
-    }
-  }
-  return files
 }
 
 function showReview(task: Task, card: string) {
@@ -260,7 +257,7 @@ function showReview(task: Task, card: string) {
   }
 
   const inputs = task.preview_inputs
-  const blocks = parsePreviewBlocks(card).blocks
+  const blocks = extractPreviewBlocks(parseFrontmatter(card).body)
   const approved = [...stages.values()].filter(stage => stage.status === 'approved').map(stage => ({
     stage, previews: stage.previews ?? nodes.get(stage.id)?.previews ?? (stage.preview ? [stage.preview] : []),
   }))
@@ -271,24 +268,27 @@ function showReview(task: Task, card: string) {
   for (const id of previews) {
     say(`- ${id}`)
     for (const source of inputs?.sections?.[id]?.sources ?? []) {
-      const pin = inputs?.assets?.[source]
-      say(`  - ${source}${pin?.version === undefined ? '' : ` · saved version ${pin.version}`}${pin?.status ? ` · ${pin.status}` : ''}`)
+      const assets = inputs?.assets
+      const path = cardAssetPath(source, '')
+      const pin = isPathAssetManifest(assets) ? path ? assets.entries[path] : undefined : assets?.[source]
+      const version = pin && 'version' in pin ? pin.version : undefined
+      say(`  - ${source}${version === undefined ? '' : ` · current version ${version}`}${pin?.error ? ` · ${pin.error}` : ''}`)
     }
     for (const { stage, previews } of approved) {
-      if (!previews.includes(id)) continue
-      for (const [source, pin] of Object.entries(approvedPreviewFiles(stage.snapshot, id))) {
-        if (isRecord(pin) && typeof pin.version === 'number') say(`  - ${source} · approved version ${pin.version} · ${stage.id}`)
-      }
+      if (previews.includes(id)) say(`  - Approved · ${stage.id}`)
     }
   }
 }
 
-export async function taskShow(id: string, location: TaskLocation = {}): Promise<MoveResult> {
-  const task = await cloud<Task>('GET', `/v1/tasks/${enc(await taskRef(id, location))}`)
-  requireTask(task)
+async function readTask(id: string, location: TaskLocation): Promise<Task> {
+  const task = requireTask(await cloud<Task>('GET', `/v1/tasks/${enc(await taskRef(id, location))}`))
   if (task.studio != null && (!isRecord(task.studio) || !hasText(task.studio.name))) {
     throw cloudError(invalidResponse('the task’s Studio'))
   }
+  return task
+}
+
+async function readTaskCard(task: Task): Promise<{ body: string } | null> {
   let card: { body: string } | null = null
   if (task.studio) {
     try {
@@ -298,6 +298,77 @@ export async function taskShow(id: string, location: TaskLocation = {}): Promise
       if (!(error instanceof BoardError) || error.details.code !== 'not_found' || (task.card_version ?? 0) > 0) throw error
     }
   }
+  return card
+}
+
+export async function taskContext(id: string, action: ContextAction, location: TaskLocation) {
+  process.env.AI4KANBAN_HOME ??= runnerHome()
+  const current = workspaceTask()
+  const localBoard = current ? runnerTaskBoard(location) : null
+  const local = current && localBoard && localTaskRecord(localBoard, current)
+  const localRun = current && (id.trim() === current || local && id.trim() === String(local.number))
+  if (localRun && !local) return refuse(`Cannot find the current task’s local card. Use \`akb task show ${current}\`.`, 'local_card_unavailable')
+  const number = /^#?(\d+)$/.exec(id.trim())?.[1]
+  if (!current && action !== 'card-chat' && number && !linked(location)) {
+    const selected = resolveBoard('task context', { board: location.board, dir: location.dir ?? null,
+      cwd: location.cwd ?? process.cwd(), installHint: BOARD_LINK_HINT })
+    if (!runnerProject(selected.board)) {
+      selectBoard(selected, !!location.dir)
+      const cardId = Number(number)
+      const card = cardFileOf(cardId, true)
+      if (!card) return refuse(`No card #${cardId} on this board.`, 'local_card_unavailable')
+      const phase = deliveryPhase()
+      const delivery = action === 'implement' || action === 'resolve' ? activeDelivery(cardId) : undefined
+      return buildTaskContext({ ref: number, action, board: selected.board, project: null,
+        assetFolder: path.join(ASSETS, String(cardId)), card, body: fs.readFileSync(card, 'utf8'), phase, frozenStudio: delivery?.studio,
+        reviewPhase: action === 'resolve' && delivery ? 'implement' : undefined,
+        studio: delivery?.studio ? undefined : listedStudioVersion(cardStudioId(cardId)),
+        delivery: delivery && taskDeliveryContext(cardId, delivery, deliveryCwd(delivery), boardCommand()),
+      })
+    }
+  }
+  const task = localRun ? null : await readTask(id, location)
+  const taskId = task?.id ?? current!
+  const ref = task?.key ?? taskId
+  const selectedBoard = localRun ? localBoard : linkedBoard(location)
+  const boardProject = selectedBoard ? runnerProject(selectedBoard) : null
+  const project = localRun ? boardProject : task?.project ?? null
+  const board = boardProject && boardProject === project ? selectedBoard : null
+  const pin = activeStudioPin(taskId)
+  const studioId = task ? task.studio?.id : pin?.studio
+  let studio = pin && pin.studio === studioId ? readVersion(pin.studio, pin.version) : null
+  if (!studio) {
+    if (localRun) return refuse(pin ? missingStudioVersion(pin) : 'The task Studio version is not downloaded.', 'studio_version_missing')
+    if (!studioId) return refuse(`Task ${ref} has no Studio.`, 'studio_version_missing')
+    const loaded = await pinTaskStudio(taskId)
+    if (!loaded.ok) return refuse(loaded.error, loaded.code ?? 'studio_version_missing')
+    studio = loaded.value
+  }
+  const files = taskFiles({ id: taskId, project: project ?? undefined, studio: { id: studio.id, name: studio.name } }, board, location, true)
+  const body = files.card_file ? fs.readFileSync(files.card_file, 'utf8') : task ? (await readTaskCard(task))?.body ?? '' : ''
+  const state = localRun ? taskReviewContext() : undefined
+  const review = task?.review ?? state?.review
+  const phase = localRun ? deliveryPhase() : undefined
+  const delivery = files.delivery && files.delivery.status === 'active' && (action === 'implement' || action === 'resolve')
+    ? findDelivery(files.delivery.id) : undefined
+  const stagedHistory = localRun && process.env[CONTEXT_HISTORY_FILE_ENV]
+  let history = files.chat_file
+  if (stagedHistory) {
+    const absolute = path.resolve(stagedHistory)
+    history = readableFile(absolute) ?? refuse(`Cannot read chat history: ${absolute}`, 'unreadable_context_file')
+  }
+  return buildTaskContext({ ref, action, board, project, assetFolder: files.asset_folder, card: files.card_file, body, studio,
+    review, previewDefinitions: task?.preview_definitions, assigned: state?.assigned, phase,
+    reviewPhase: action === 'resolve' && phase === 'resolve' ? 'implement' : undefined,
+    delivery: delivery && taskDeliveryContext(delivery.cardId!, delivery, deliveryCwd(delivery), boardCommand()),
+    reviewFingerprint: state?.fingerprint ?? (task?.review ? reviewFingerprint(task.review) : undefined),
+    history, transcript: files.discussion_file, approvedInputs: files.approved_inputs_file,
+  })
+}
+
+export async function taskShow(id: string, location: TaskLocation = {}): Promise<MoveResult> {
+  const task = await readTask(id, location)
+  const card = await readTaskCard(task)
   const board = linkedBoard(location)
   const removal = board && /^task_[\w-]+$/.test(task.id) ? readRemoval(board, task.id) : null
   const archive = board ? archiveReceipt(board, task.id) : null
@@ -307,6 +378,7 @@ export async function taskShow(id: string, location: TaskLocation = {}): Promise
   const files = taskFiles(task, board, location)
   say(`${task.key}  ${task.title}`)
   say(`${task.status}${task.studio ? `  ${task.studio.name}` : ''}  ${taskUrl(task.key)}`)
+  if (task.project) say(`Project: ${task.project}`)
   if (files.card_file || task.studio) say(`Card file: ${files.card_file ?? 'unavailable on this computer'}`)
   if (files.asset_folder) say(`Asset folder: ${files.asset_folder}`)
   if (card) say(`\n${card.body.trim()}`)
@@ -331,16 +403,19 @@ export async function taskShow(id: string, location: TaskLocation = {}): Promise
   say(`- Recent task chat: ${files.chat_file ?? `no local file; use \`akb task chat ${task.key}\``}`)
   if (files.discussion_file) say(`- Source discussion: ${files.discussion_file}`)
   if (task.studio?.id) {
+    const pin = activeStudioPin(task.id)
+    const held = pin?.studio === task.studio.id ? readVersion(pin.studio, pin.version) : null
+    const studioDir = held ? materializeStudio(held) : undefined
+    const componentDocsDir = path.join(materializeDocs(), 'components')
     const studio = studioName(task.studio.id)
     say(`\n## Studio\n- ${task.studio.name} · ${studio}`)
-    say(`- Instructions and Preview definitions: \`akb studio file ${studio} STUDIO.md\`; check \`shared/RULES.md\` if present.`)
-    say(`- Component documentation: \`akb raw components --studio ${studio} --docs\`.`)
-    say(`- Shared configuration: \`akb studio rule ${studio}\`.`)
+    if (studioDir) say(`- Studio files: ${studioDir} (read STUDIO.md and shared/RULES.md if present).`)
+    else say(`- Studio files unavailable. Load the pinned version with \`akb task context ${task.key} --action card-chat\`.`)
+    say(`- Component documentation: ${componentDocsDir}.`)
     for (const file of files.config_files) say(`- Configuration file: ${file}`)
-    if (task.preview_definitions?.length || task.review?.preview_definitions?.length) {
-      say(`- Custom Preview definitions: \`akb task show ${task.key} --json\`.`)
-    }
   }
+  const definitions = formatPreviewDefinitions(mergePreviewDefinitions(task.review?.preview_definitions ?? [], task.preview_definitions ?? []))
+  if (definitions) say(`\n${definitions}`)
   if (sync) say(`${sync.kind === 'remove' ? 'Removal' : 'Archive'}: ${sync.status}${'code' in sync && sync.code ? ` [${sync.code}] ${sync.message ?? ''}` : ''}.`)
   return { ...taskReceipt(task), card, local_context: files, card_read_status: card ? 'available' : task.studio ? 'not_generated' : 'no_studio', ...(sync ? { sync } : {}) }
 }
@@ -430,7 +505,7 @@ async function createFollowUp(title: string, request: string, opts: TaskCreateOp
     return refuse('A Runner follow-up needs --source "#<card-number>" and a short English --slug.', 'bad_args')
   }
   if ([opts.studio, opts.project, opts.previews, opts.previewDefinitionsFile].some(value => value !== undefined)) {
-    return refuse('A follow-up uses the source project and Studio and starts with planning.', 'bad_args')
+    return refuse('A follow-up uses the source project and Studio and starts with refinement.', 'bad_args')
   }
   const current = execution.card === Number(number) ? workspaceTask() : null
   const ref = current ?? await taskRef(number, location)
@@ -504,8 +579,45 @@ export async function taskReview(id: string, opts: ReviewOptions = {}, location:
     }
   }
   const { review } = taskReceipt(task)
-  say(JSON.stringify(review, null, 2))
+  if (review == null) {
+    say('No review.\nPreviews: not selected')
+  } else {
+    showTaskReview(review)
+  }
   return { review }
+}
+
+function showTaskReview(review: TaskReview | ReturnType<typeof agentReview>): void {
+  if ('revision' in review) say(`Revision: ${review.revision}`)
+  const selected = reviewPreviewIds(review.plan)
+  say(`Previews: ${selected.join(', ') || (review.plan == null ? 'not selected' : 'none selected (explicit)')}`)
+  if (isFlatReviewPlan(review.plan) && review.plan.rule) say(`Review rule: ${review.plan.rule}`)
+  const nodes = new Map(Array.isArray(review.plan) ? review.plan.map(node => [node.id, node]) : [])
+  for (const stage of review.stages) {
+    const node = nodes.get(stage.id)
+    const previews = stage.previews ?? (stage.preview ? [stage.preview] : node?.previews ?? [])
+    say(`- ${stage.id} · ${stage.status}${previews.length ? ` · Previews: ${previews.join(', ')}` : ''}${node?.after.length ? ` · after ${node.after.join(', ')}` : ''}${'revision' in stage ? ` · revision ${stage.revision}` : ''}`)
+    if (stage.snapshot) {
+      const { kind, body, evidence } = stage.snapshot
+      say(`  Snapshot${typeof kind === 'string' ? `: ${kind}` : ' saved'}`)
+      if (isRecord(evidence) && isRecord(evidence.assets)) {
+        const assets = isPathAssetManifest(evidence.assets) ? evidence.assets.entries : evidence.assets
+        for (const [file, pin] of Object.entries(assets)) {
+          const details = isRecord(pin) ? [pin.artifact, typeof pin.version === 'number' && `version ${pin.version}`, pin.error] : []
+          say(`  - ${[file, ...details].filter(hasText).join(' · ')}`)
+        }
+      }
+      if (typeof body === 'string' && body) say(body)
+    }
+  }
+  const approvals = review.approvals ?? []
+  if (approvals.length) say('Pending approvals:')
+  for (const approval of approvals) {
+    const revision = 'revision' in approval ? ` · revision ${approval.revision}` : ''
+    say('question' in approval
+      ? `- ${approval.stage} · ${approval.preview}${revision} · ${approval.question}`
+      : `- ${approval.stage}${revision}${approval.starts.length ? ` · starts ${approval.starts.join(', ')}` : ''}`)
+  }
 }
 
 export async function taskUpdateQuestions(id: string, typed: Typed[], location: TaskLocation = {}): Promise<MoveResult> {
@@ -549,7 +661,7 @@ export async function taskUpdateQuestions(id: string, typed: Typed[], location: 
   let changes: string[]
   let open: number
   try {
-    const done = applyQuestionOps(meta.questions, ops)
+    const done = applyQuestionOps(meta.questions, ops, randomUUID)
     changes = done.changes
     open = done.questions.length
   } catch (e) {
@@ -610,13 +722,13 @@ function localTaskTarget(location: TaskLocation) {
   return board ? localTaskRecord(board, task) : null
 }
 
-function linkedBoard(location: TaskLocation, strict = false): string | null {
+export function linkedBoard(location: TaskLocation, strict = false): string | null {
   const cwd = location.cwd ?? process.cwd()
   const named = location.board ?? process.env.AI4KANBAN_BOARD
   const projectOf = (board: string) => {
     if (!strict) return runnerProject(board)
     if (path.basename(board) !== 'kanban' || path.basename(path.dirname(board)) !== '.akb') return null
-    const link = linkedProject(board, path.resolve(board, '../..'))
+    const link = linkedProject(path.resolve(board, '../..'))
     if (!link.ok) return refuse(`${link.error} Restore the Runner's project link before archiving.`, 'invalid_link')
     return link.value
   }
@@ -654,6 +766,11 @@ function archiveReceipt(board: string, task: string): TaskOperationResult | null
   } catch { return null }
 }
 
+function archived(receipt: MoveResult): MoveResult {
+  say('Archive: archived')
+  return { ...receipt, archive_status: 'archived' }
+}
+
 export async function taskArchive(asked: string, location: TaskLocation = {}): Promise<MoveResult> {
   const ref = asked.trim()
   const board = linkedBoard(location, true)
@@ -688,18 +805,18 @@ export async function taskArchive(asked: string, location: TaskLocation = {}): P
       if (delivery?.targetBranch && (!hasInPlaceArchiveCommit(number) || !landingOf(delivery))) {
         return refuse('The saved implementation commit could not be verified on the target branch.', 'conflict')
       }
-      const archived = locateArchived(number)
-      if (archived && !locate(number)) {
-        const file = archived.kind === 'group' ? path.join(archived.target, 'root.md') : archived.target
+      const existing = locateArchived(number)
+      if (existing && !locate(number)) {
+        const file = existing.kind === 'group' ? path.join(existing.target, 'root.md') : existing.target
         const { meta } = parseFrontmatter(fs.readFileSync(file, 'utf8'))
         if (!meta?.archived || meta.rejected) return refuse('This task is not eligible for archive.', 'conflict')
-        const receipt = activeDelivery(number) ? recoveredArchiveHandoff(number) : { archived_to: path.relative(found.root, archived.target) }
+        const receipt = activeDelivery(number) ? recoveredArchiveHandoff(number) : { archived_to: path.relative(found.root, existing.target) }
         recordDeliveryArchive(number, session, boundDelivery)
-        return { ...receipt, archive_status: 'archived' }
+        return archived(receipt)
       }
       const result = cmdRemove(number, 'completed', { archivingTask: true })
       recordDeliveryArchive(number, session, boundDelivery)
-      return { ...result, archive_status: 'archived' }
+      return archived(result)
     }))
   }
   const target = currentRef ? current.task : await taskRef(ref, location)
@@ -709,12 +826,11 @@ export async function taskArchive(asked: string, location: TaskLocation = {}): P
     say(`Archived ${result.key}.`)
     return result
   }
-  const archived = (task: Task) => ({ task: task.id, archive_status: 'archived' })
   const project = board && runnerProject(board)
-  if (!board || !project) return archived(await archive(target))
+  if (!board || !project) return archived({ task: (await archive(target)).id })
   const task = requireTask(await cloud<Task>('GET', `/v1/tasks/${enc(target)}`))
   const number = numberOf(task.key)
-  if (project !== task.project || !Number.isSafeInteger(number)) return archived(await archive(task.id))
+  if (project !== task.project || !Number.isSafeInteger(number)) return archived({ task: (await archive(task.id)).id })
 
   const { prepare, delivery, landing, file, land } = await withSyncLock(board, async () => {
     setBoardDir(board, path.resolve(board, '../..'))
@@ -758,7 +874,7 @@ export async function taskArchive(asked: string, location: TaskLocation = {}): P
       if (warning) warn(warning)
     } finally { release?.() }
   }
-  return archived(result)
+  return archived({ task: result.id })
 }
 
 export async function taskRemove(asked: string, reason: string, location: TaskLocation = {}, discard = false): Promise<MoveResult> {
@@ -774,12 +890,12 @@ export async function taskRemove(asked: string, reason: string, location: TaskLo
     const queuePending = (held: ReturnType<typeof readRemoval>) => {
       if (held?.status !== 'pending') writeRemoval(local.board, local.task, { status: 'pending', reason: text, discard: true })
       const pending = held?.status === 'pending' && held.code ? operationStatus(held) : null
-      say(`Removal queued for Runner synchronization.${pending && pending.status !== 'confirmed' ? ` [${pending.code}] ${pending.message}` : ''}`)
+      say(`Removal: pending_sync · queued for Runner synchronization${pending && pending.status !== 'confirmed' ? ` [${pending.code}] ${pending.message}` : ''}`)
       return { task: local.task, board: local.board, remove_status: 'pending_sync', ...(pending ? { sync: pending } : {}) }
     }
     const checkStatus = (held: NonNullable<ReturnType<typeof readRemoval>>, current: Task): MoveResult | null => {
       if (held.status === 'confirmed' && current.status === 'cancelled') {
-        say('Removal confirmed by Cloud.')
+        say('Removal: removed · confirmed by Cloud')
         return { task: local.task, remove_status: 'removed' }
       }
       if (held.status === 'rejected' && (current.status === 'done' || current.status === 'cancelled')) {

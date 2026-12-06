@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import { die } from './paths'
 import { AGENT_NAME } from './agents/parse'
 import { QUESTION_EDIT_LIMITS } from './question-ops'
@@ -78,7 +80,7 @@ export function collectQuestions(order: Typed[]): Question[] {
       addToDraft(q, key, value)
     }
   }
-  return out.map(finalizeDraft)
+  return out.map(draft => ({ ...finalizeDraft(draft), id: randomUUID() }))
 }
 
 function missingChoices(text: string): never {

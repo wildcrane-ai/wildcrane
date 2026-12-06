@@ -10,7 +10,7 @@ import zlib from 'node:zlib'
 
 import { say } from '../lib/io'
 import { die } from '../lib/paths'
-import { NEEDS_CLOUD, boardProject, cloudFlows, isStudioFiles, isStudioVersion, loadWorkspaceStudio, readStudioMetadata, studioVerification, studiosReachable, studioSkillBlock, type StudioFiles } from '../lib/agent/cloud-studios'
+import { NEEDS_CLOUD, boardProject, cloudFlows, installedStudioFlows, materializeStudio, isStudioFiles, isStudioVersion, loadWorkspaceStudio, readStudioMetadata, studioVerification, studiosReachable, studioSkillBlock, type StudioFiles } from '../lib/agent/cloud-studios'
 import {
   studioById,
   studioFileProblems,
@@ -18,10 +18,11 @@ import {
 } from '../lib/agent/studios'
 import type { MoveResult } from '../lib/types'
 import { readStudioFolder } from '../lib/agent/studio-folder'
-import { checkStudioFiles, cloneFiles, isAboutFile, PUBLICATION_FILE, VERSION_FILE, versionText, STUDIO_FILE, studioFilesProblems, studioSkills, hashInput, formatStudioProblem, studioSource, STUDIO_CATALOG_FILE } from '../lib/shared/studio-files'
+import { checkStudioFiles, cloneFiles, isAboutFile, PUBLICATION_FILE, VERSION_FILE, versionText, studioFilesProblems, studioSkills, hashInput, formatStudioProblem, studioDefinitionFiles, studioPublicationFiles } from '../lib/shared/studio-files'
 import { studioName } from '../lib/shared/board-files'
 import { call, workspaceTask, type CloudCall } from '../lib/cloud/tasks'
 import { cloudError, hasText, requireResponse, temporaryCloudFailure } from '../lib/cloud/response'
+import { isRuleRevision, readWorkspaceStudioRules } from '../lib/agent/studio-rules-cache'
 import { taskReviewContext } from '../lib/agent/env'
 import { reviewAllows, reviewAuthorization } from '../lib/shared/review-plan'
 
@@ -36,42 +37,44 @@ const found = (id: string) => {
   return flow!
 }
 
+export function showStudioCatalog(rows: readonly { id: string; name: string; description?: string; previews?: readonly { id: string }[]; folder?: string }[]): void {
+  const oneLine = (text: string) => text.trim().replace(/\s+/g, ' ')
+  for (const { id, name, description, previews, folder } of rows) {
+    say([id, oneLine(name), description && oneLine(description),
+      previews?.length && `Previews: ${previews.map(p => p.id).join(', ')}`, folder].filter(Boolean).join(' · '))
+  }
+}
+
 export function cmdStudioList(): MoveResult {
   if (!studiosReachable().ok) die(NEEDS_CLOUD, 'needs-cloud')
-  const rows = studios()
-  const result = { studios: rows.map(({ id, name, names, icon, needsArtifact, previews, description, builtIn }) =>
-    ({ id, name, names, icon, needsArtifact, previews, description, builtIn })), problems: studioFileProblems() }
+  const rows = installedStudioFlows().map(({ cloudId, version, files, def, builtIn }) =>
+    ({ ...def, builtIn, folder: materializeStudio({ id: cloudId, version, files }) }))
+  const result = { studios: rows.map(({ id, name, names, icon, needsArtifact, previews, description, builtIn, category, maturity = 'stable', featuredPreviews, folder }) =>
+    ({ id, name, names, icon, needsArtifact, previews, description, builtIn, category, maturity, featuredPreviews, folder })), problems: studioFileProblems() }
   const { cached, problem } = studioVerification()
-  if (!problem || cached) for (const flow of rows) say(`${flow.id}  ${flow.name}  ${flow.previews.map(p => p.id).join(', ')}`)
+  if (!problem || cached) showStudioCatalog(rows)
   if (problem) throw cloudError({ ...problem, message: `Cloud Studio verification failed. ${cached ? 'Showing cached Studios.' : 'No cached Studio list is available.'} ${problem.message}` },
     { details: { ...result, cached, offline: problem.retryable } })
   return result
-
 }
 
-export function cmdStudioDiagram(_id: string, _card: string, _folder?: string): MoveResult {
-  die('Freeze a Studio draft with akb studio preview <card> --folder <draft> --base <baseline>.', 'bad-args')
-}
-
-/** `akb raw studio validate <folder>` (#622): every problem in a studio folder, the agents it
- *  names but does not hold read from the board. */
+/** Report Studio file and reference problems. */
 export function cmdStudioValidate(folder: string): MoveResult {
   const dir = path.resolve(folder)
   if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) die(`${folder} is not a folder`, 'bad-args')
   let files: StudioFiles
   try { files = readStudioFolder(dir) } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    die(reason, { kind: 'studio-problems', problems: [{ file: folder, reason, hint: 'Use a Studio folder with regular UTF-8 files within the size limits.' }] })
+    const problem = { file: folder, reason, hint: 'Use a Studio folder with regular UTF-8 files within the size limits.' }
+    die(formatStudioProblem(problem), { kind: 'studio-problems', bare: true, problems: [problem] })
   }
   let builtin = false
   try { builtin = JSON.parse(files[VERSION_FILE] ?? 'null')?.id?.startsWith('wf_builtin_') === true } catch {}
   const problems = studioFilesProblems(files, builtin)
   if (problems.length) die(problems.map((p) => `! ${p.file}:${p.line ?? 1}:${p.column ?? 1} ${p.path ?? ""} ${p.code ?? "studio-file"}: ${p.reason}. ${p.hint ?? ""}`).join('\n'), { kind: 'studio-problems', bare: true, problems })
   say(`${folder}: no problems`)
-  const checked = checkStudioFiles(files, builtin)
-  const fingerprint = checked.ok ? crypto.createHash('sha256').update(hashInput({ ...checked.files, ...(files[VERSION_FILE] ? { [VERSION_FILE]: files[VERSION_FILE] } : {}) })).digest('hex') : null
   const skillContext = studioSkillBlock(studioSkills(files), dir)
-  return { folder: dir, problems, fingerprint, ...(skillContext ? { skillContext } : {}) }
+  return { folder: dir, problems, ...(skillContext ? { skillContext } : {}) }
 }
 
 const cloudIdOf = (id: string): string | undefined => cloudFlows().find((f) => studioName(f.cloudId) === id)?.cloudId
@@ -86,9 +89,7 @@ async function currentStudio(id: string) {
   const read = await loadWorkspaceStudio(cloudId!)
   const held = requireResponse(cloudOk(read, read.ok || read.code !== 'not_found' ? undefined : 'no-such-studio'),
     'the Studio version and files', value => value.id === cloudId && isStudioVersion(value.version) && isStudioFiles(value.files))
-  const { [STUDIO_CATALOG_FILE]: _catalog, ...files } = held.files
-  files[STUDIO_FILE] = studioSource(held.files)
-  return { ...held, files }
+  return { ...held, files: studioDefinitionFiles(held.files) }
 }
 
 function emptyStudioFolder(dir: string): boolean {
@@ -153,10 +154,10 @@ export async function cmdStudioClone(id: string, folder: string, name?: string):
 
 interface PublishOptions { dryRun?: boolean; requestId?: string; workspace?: string }
 
-function publicationFiles(dir: string): StudioFiles {
+function publicationFiles(dir: string) {
   const checked = checkStudioFiles(readStudioFolder(dir))
   if (!checked.ok) die(formatStudioProblem(checked), { kind: 'bad-studio', problems: checked.problems })
-  return (checked as { files: StudioFiles }).files
+  return checked as Extract<typeof checked, { ok: true }>
 }
 
 interface Publication {
@@ -197,7 +198,7 @@ async function publishFolder(dir: string, route: string, body: Publication['body
 export async function cmdStudioCreate(folder: string, opts: PublishOptions): Promise<MoveResult> {
   if (!opts.requestId) die('--request-id is required', 'bad-args')
   const dir = path.resolve(folder)
-  const files = publicationFiles(dir)
+  const { files } = publicationFiles(dir)
   const workspace = opts.workspace ?? (await cloudScope()).workspace
   return publishFolder(dir, '/v1/studios', { files, workspace }, opts.requestId)
 }
@@ -210,12 +211,13 @@ export async function cmdStudioPush(folder: string, opts: PublishOptions): Promi
   if (!pulled?.id || !Number.isInteger(pulled.version) || pulled.version < 1) die(`${folder} has no valid version.json; pull again.`, 'bad-args')
   const { id, version } = pulled!
   if (id.startsWith('wf_builtin_')) die('Copy this studio before editing it.', 'studio-read-only')
-  const files = publicationFiles(dir)
+  const { files, def } = publicationFiles(dir)
   if (!fs.existsSync(path.join(dir, PUBLICATION_FILE)) && !opts.requestId) {
     const now = await readStudioMetadata(id)
     const digest = now.ok ? now.value.package?.filesSha256 ?? (isStudioFiles(now.value.files)
       ? crypto.createHash('sha256').update(hashInput(Object.fromEntries(Object.entries(now.value.files).filter(([file]) => file !== VERSION_FILE)))).digest('hex') : undefined) : undefined
-    if (now.ok && now.value.version === version && digest === crypto.createHash('sha256').update(hashInput(files)).digest('hex')) {
+    const packed = studioPublicationFiles(files, def)
+    if (now.ok && now.value.version === version && digest === crypto.createHash('sha256').update(hashInput(packed)).digest('hex')) {
       say(`${studioName(id)} is unchanged (v${version}).`)
       return { id: studioName(id), version, changed: false, ...(opts.dryRun ? { dryRun: true } : {}) }
     }
@@ -258,15 +260,11 @@ function cloudOk<T>(res: CloudCall<T>, kind?: string): T {
 
 const enc = encodeURIComponent
 
-async function cloudScope(): Promise<{ project: string; workspace: string }> {
+export async function cloudScope(): Promise<{ project: string; workspace: string }> {
   const project = boardProject()
   if (!project) die('This board is not linked to a Cloud project.', 'needs-cloud')
   const held = cloudOk(await call<{ workspace: string }>('GET', `/v1/projects/${enc(project)}`))
   return { project, workspace: requireResponse(held, 'the Studio workspace', value => hasText(value.workspace)).workspace }
-}
-
-interface WorkspaceRules {
-  studios: { id: string; rule?: string; revision?: number }[]
 }
 
 /** `akb studio rule <studio>`: shared Studio configuration. */
@@ -277,8 +275,7 @@ export async function cmdStudioRule(name: string, opts: NoteOptions & { revision
     die('--revision must be a nonnegative integer', 'bad-args')
   }
   const { workspace } = await cloudScope()
-  const held = requireResponse(cloudOk(await call<WorkspaceRules>('GET', `/v1/workspaces/${enc(workspace)}/studio-rules`)),
-    'the workspace’s Studio rules', value => Array.isArray(value.studios))
+  const held = cloudOk(await readWorkspaceStudioRules(workspace))
   const flow = held.studios.find((w) => studioName(w.id) === name)
   if (!flow) {
     die(`no studio called "${name}" here. There are: ${held.studios.map((w) => studioName(w.id)).join(', ')}.`, {
@@ -287,13 +284,18 @@ export async function cmdStudioRule(name: string, opts: NoteOptions & { revision
     })
   }
   if (rule === undefined) {
-    const now = flow!.rule ?? ''
+    const now = flow!.rule
+    say(`Revision: ${flow!.revision}`)
     say(now || `${name} has no rules`)
     return { studio: name, rule: now, revision: flow!.revision }
   }
-  const saved = requireResponse(cloudOk(await call<{ id: string; rule: string; revision?: number }>('PUT', `/v1/workspaces/${enc(workspace)}/studios/${enc(flow!.id)}/rule`, { rule, revision: expected ?? flow!.revision })),
-    'the saved Studio rules', value => value.id === flow!.id && value.rule === rule)
-  say(`${rule ? 'saved' : 'cleared'} the rules of ${name}`)
+  const result = await call<{ id: string; rule: string; revision: number }>('PUT',
+    `/v1/workspaces/${enc(workspace)}/studios/${enc(flow!.id)}/rule`, { rule, revision: expected ?? flow!.revision })
+  if (!result.ok && result.status === 409) result.error += ' Run `akb update`, reread the cached rule and revision, and merge again.'
+  const saved = requireResponse(cloudOk(result), 'the saved Studio rules', value =>
+    value.id === flow!.id && value.rule === rule && isRuleRevision(value.revision))
+  say(`${rule ? 'Saved' : 'Cleared'} the rules of ${name}.`)
+  say(`Revision: ${saved.revision}`)
   return { studio: name, rule, revision: saved.revision }
 }
 

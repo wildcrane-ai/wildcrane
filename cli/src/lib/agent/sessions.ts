@@ -1,8 +1,8 @@
 import { DELIVERY_ID_ENV, deliveryPhase } from './env'
-import { idleStopConfirmed, stoppedCleanupConfirmed } from './wire/codex-background-types'
-import { hasLiveCodexExecution, verifyCodexStopState, verifyCodexStopStateSync, type CodexStopVerification, type CodexVerifyInput } from './wire/codex-verify'
+import { idleStopConfirmed, stoppedCleanupConfirmed } from './harnesses/shared/cleanup'
+import { hasLiveCodexExecution, verifyCodexStopState, verifyCodexStopStateSync, type CodexStopVerification, type CodexVerifyInput } from './harnesses/codex/verify'
 import { connectionStopped, stopConnection } from './connection-process'
-import { ExecutionError } from './wire/failures'
+import { ExecutionError } from './harnesses/shared/failures'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -204,7 +204,7 @@ function reap(runs: RunRecord[], reaped: RunRecord[] = [], restore: RunRecord[] 
     // off leaves the delivery ACTIVE and unfinished, and a review cut off stops and asks
     // (#302).
     if (r.deliveryId && r.action !== 'sub') reaped.push({ ...r })
-    if (r.harness !== 'antigravity') dropSpec(r.sessionId)
+    if (r.harness !== 'antigravity' && !hasUnsentGrokForkPrompt(r)) dropSpec(r.sessionId)
     changed = true
   }
   return changed
@@ -276,7 +276,7 @@ async function restoreCardStatus(run: RunRecord): Promise<void> {
   }
   const card = cardNow(run.cardId)
   if (!card) return // archived or rejected — nothing to restore
-  await setCardStatus(run.cardId, card.questions > 0 ? 'todo' : run.priorStatus ?? 'todo')
+  await setCardStatus(run.cardId, run.priorStatus ?? 'todo')
 }
 
 async function releaseCard(delivery: DeliveryRecord): Promise<void> {
@@ -284,7 +284,7 @@ async function releaseCard(delivery: DeliveryRecord): Promise<void> {
   if (delivery.cardId === null) return
   const card = cardNow(delivery.cardId)
   if (card?.status !== 'implementing') return
-  await setCardStatus(delivery.cardId, card.questions > 0 ? 'todo' : delivery.priorStatus ?? 'planned')
+  await setCardStatus(delivery.cardId, delivery.priorStatus ?? 'todo')
 }
 
 // The pruner's own stamp (#514), written at the close rather than by the agent mid-flow:
@@ -456,7 +456,8 @@ function manualRecoveryEvidence(
 ) {
   const failure = run.failure ?? run.retry?.pending?.failure
   const missingSession = isSessionMissingFailure(failure)
-  const session = missingSession ? undefined : resumeSessionId(run)
+  const canRetryOriginal = run.harness === 'antigravity' && failure?.code === 'session_not_found'
+  const session = missingSession && !canRetryOriginal ? undefined : resumeSessionId(run)
   const evidence = runRecoveryEvidence(run, session, failure, allRuns, codex)
   if (!run.managedProcess && failure?.code === 'idle_timeout' && evidence.stopped && !run.blocker && !run.cleanup?.kept?.length && run.harness !== 'codex') {
     return { ...evidence, unconfirmedCleanup: false }
@@ -1042,9 +1043,10 @@ export function carriedSession(
     }
     return fresh(`${harnessLabel(own.harness)} cannot ${found.fork ? 'copy a session' : 'continue an earlier session'}`)
   }
+  const forkNote = own.harness === 'dsh' ? 'checking DSH session fork support' : "started from a copy of the discussion's session"
   return {
     note: resumeId
-      ? found.fork ? "started from a copy of the discussion's session" : "continuing the task's session"
+      ? found.fork ? forkNote : "continuing the task's session"
       : 'continuing the session this card was last planned in',
     carried: { plan: (cwd, sessionId) => plan(cwd, sessionId)!, fork: found.fork, continues: found.session.resumeId },
   }
@@ -1150,7 +1152,7 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
   if (isLand && opts?.fresh === true) {
     return refusal('runSessionMissing', 'Land must resume the original Implement session.')
   }
-  const recoverMissing = !isLand && !!build && !opts?.requireSession
+  const recoverMissing = prev.harness !== 'antigravity' && !isLand && !!build && !opts?.requireSession
   const forced = !isLand && (opts?.fresh === true || recoverMissing && missingRunSession(prev))
   const requireSession = !forced && !automatic && (isLand || !!build || options === true || opts?.requireSession === true)
   const manual = requireSession ? 'session' : forced ? 'fresh' : undefined
@@ -1319,6 +1321,7 @@ async function resumeHeld(
   codex?: CodexStopVerification,
 ): Promise<{ run: RunRecord; spec: RunSpec } | RunRefusal> {
   const retry = fresh?.retry === true
+  const pendingGrokFork = !fresh && hasUnsentGrokForkPrompt(prev) ? readSpec(prev.sessionId) : null
   const record: RunRecord = {
     sessionId,
     cloudExecution: executionOf(),
@@ -1348,6 +1351,7 @@ async function resumeHeld(
       : {
           resumeId: plan.resumeId ?? undefined,
           resumedFrom: prev.sessionId,
+          ...(pendingGrokFork ? { continues: prev.continues } : {}),
           // Taken now: the run being continued is dropped once this one starts (#1483).
           sessionCostFrom: reportsSessionTotal(prev.harness) ? prev.sessionCostUsd ?? prev.sessionCostFrom : undefined,
           ...(prev.retry && prev.result ? { result: prev.result } : {}),
@@ -1437,19 +1441,22 @@ async function resumeHeld(
   const inherited = readAsks(prev.sessionId)
   if (inherited.refines.length) writeAsks(sessionId, inherited)
   clearAsks(prev.sessionId)
-  if (retry && prev.pictures?.length) {
+  const pendingZcode = !fresh && hasUnsentZcodePictures(prev)
+    ? readSpec(prev.sessionId) : null
+  if ((retry || pendingZcode || pendingGrokFork) && prev.pictures?.length) {
     record.pictures = moveRunPictures(prev.sessionId, sessionId, prev.pictures)
     patch(sessionId, (r) => {
       r.pictures = record.pictures
     })
   }
-  // AGy can persist an empty conversation before saving its first prompt.
-  const pendingAgY = prev.harness === 'antigravity' && !prev.submitted && !prev.result
-    ? readSpec(prev.sessionId) : null
-  const prompt = fresh?.prompt ?? pendingAgY?.prompt ?? ''
-  const studioAtLaunch = !!fresh || !pendingAgY?.prompt || pendingAgY.studioAtLaunch === true
+  // Antigravity and Grok forks can persist the session before the first task prompt.
+  const pending = pendingZcode ?? pendingGrokFork ?? (prev.harness === 'antigravity' && !prev.submitted && !prev.result
+    ? readSpec(prev.sessionId) : null)
+  const prompt = fresh?.prompt ?? pending?.prompt ?? ''
+  const again = fresh?.again ?? pendingGrokFork?.again
+  const studioAtLaunch = !!fresh || !pending?.prompt || pending.studioAtLaunch === true
   const spec: RunSpec = { sessionId, plan, prompt, studioAtLaunch, missingSessionRecovery,
-    ...(fresh?.notes.length ? { notes: fresh.notes } : {}), ...(fresh?.again ? { again: fresh.again } : {}) }
+    ...(fresh?.notes.length ? { notes: fresh.notes } : {}), ...(again ? { again } : {}) }
   writeSpec(spec)
   dropSpec(prev.sessionId)
   // A resume spawns a process and works like any other run, so it counts as one — and
@@ -1457,23 +1464,6 @@ async function resumeHeld(
   reportRun('started', record.harness, isCustomAgent(record.agent))
   reportBoardNumbers(() => customAgentsOn().length)
   return { run: record, spec }
-}
-
-/** Take a run off the record with its log: one the board started again as another run
- *  (#1304), so the list keeps a single row for the step. */
-export function forgetRun(sessionId: string): void {
-  const gone = withRuns((runs) => {
-    const at = runs.findIndex((r) => r.sessionId === sessionId && r.status !== 'running')
-    return at < 0 ? undefined : runs.splice(at, 1)[0]
-  })
-  if (!gone) return
-  clearAsks(sessionId)
-  try {
-    fs.unlinkSync(gone.logPath)
-    fs.rmSync(eventsPathOf(gone.sessionId), { force: true })
-  } catch {
-    // already pruned, or never written
-  }
 }
 
 export function askForRefine(sessionId: string, ask: RefineAsk): 'queued' | 'already' | 'no-run' {
@@ -1544,6 +1534,14 @@ export function patch(sessionId: string, change: (run: RunRecord) => void): RunR
   })
 }
 
+function hasUnsentZcodePictures(run: RunRecord): boolean {
+  return run.harness === 'zcode' && !run.submitted && !!run.pictures?.length
+}
+
+function hasUnsentGrokForkPrompt(run: RunRecord): boolean {
+  return run.harness === 'grok' && run.continues?.fork === true && !!run.resumeId && !run.submitted && !run.result
+}
+
 /** One run as it stands right now, without reaping or locking. */
 export function peekRun(sessionId: string): RunRecord | undefined {
   return readRuns().find((r) => r.sessionId === sessionId)
@@ -1605,7 +1603,8 @@ export async function closeRun(
   recordMemoryReview(closed)
   recordReflection(closed)
   recordProjectDescription(closed)
-  if (closed.status === 'done' || closed.harness !== 'antigravity' && !closed.retry?.pending) dropSpec(sessionId)
+  if (closed.status === 'done' || closed.harness !== 'antigravity' && !closed.retry?.pending
+    && !hasUnsentZcodePictures(closed) && !hasUnsentGrokForkPrompt(closed)) dropSpec(sessionId)
   pruneLogs()
 }
 

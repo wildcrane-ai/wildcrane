@@ -5,7 +5,7 @@ import { lstat, mkdir, open, readFile, realpath, rename, writeFile } from 'node:
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { assetHandle } from '../../artifact-sdk/src/internal/asset-store'
+import { assetHandle } from '../../preview-components/src/internal/asset-store'
 import { rangeResponse } from '../../shared/asset-range'
 import { machineId, runnerHome } from './home'
 import { resolveLocalAsset } from './api'
@@ -56,6 +56,8 @@ export async function serveLocalAsset(req: IncomingMessage, res: ServerResponse,
   if (!origin || !assetHandle.test(handle) || !assetHandle.test(ticket)) return void res.writeHead(403).end()
   const grant = await resolveLocalAsset(machineId(), handle, ticket, origin)
   if (!grant.ok) return void res.writeHead(403).end()
+  const revision = new URL(req.url ?? '/', 'http://localhost').searchParams.get('rev')
+  if (grant.value.revision !== undefined && revision !== String(grant.value.revision)) return void res.writeHead(403).end()
   res.setHeader('vary','Origin')
   res.setHeader('access-control-allow-origin',origin)
   res.setHeader('access-control-allow-methods','GET, HEAD, OPTIONS')

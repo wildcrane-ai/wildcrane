@@ -2,93 +2,52 @@
 name: Video clone
 names:
   zh: 视频克隆
-description: Breaks down reference videos and makes reusable clones with your content.
-summaries:
-  zh: 先拆解参考视频，再仿制并存成模板。
-  en: Break down a reference video, then clone it.
+description:
+  en: Recreate a reference as a complete editable video project and rendered MP4.
+  zh: 根据参考原片制作完整的可编辑视频工程和 MP4 成片。
 needsArtifact: true
 icon: video-clone
 previews:
-  clone-storyboard:
+  format:
     icon: storyboard
     title:
-      en: Clone storyboard
-      zh: 复刻分镜
+      en: Breakdown and estimate
+      zh: 节奏拆解与费用
     description:
-      en: Compare the source breakdown against your new storyboard.
-      zh: 将原片拆解与你的新分镜逐镜对照审阅。
-  video-template:
-    icon: template
+      en: Review the source beats, how each will be recreated, and estimated generation costs.
+      zh: 分段审阅原片节奏、复刻方式和预计生成费用。
+  video:
+    icon: video
     title:
-      en: Video template
-      zh: 视频模板
+      en: Video
+      zh: 成片
     description:
-      en: Review the rendered clone and reusable template.
-      zh: 审阅仿制视频成片与可复用模板。
+      en: Compare the rendered recreation with the complete reference video.
+      zh: 对照完整原片审阅复刻成片。
+category: audio-video
 ---
 
 ## Planning
 
-- **Select Previews** with `akb task review <task> --previews <ids>` and prepare independent outputs directly.
-- **Confirm prerequisites** when a template needs a confirmed breakdown and clone storyboard. Save both drafts and their assets in `clone-storyboard`, then ask for confirmation using `--mode confirm` (see `akb guide update-questions`). After confirmation, use the current confirmed drafts for `video-template`, including paid generation and rendering.
-- **Start execution** through the existing task entry point.
+- **Split by reference**: Keep one reference video on one card. For multiple references, follow `$WILDCRANE_GUIDES_DIR/add-task.md` to create a group with one child card per video.
+- **Review plan**: Select `format,video` and prepare `format` first. Use `--mode confirm` for the breakdown and any estimated generation cost (see `$WILDCRANE_GUIDES_DIR/update-questions.md`). Wait for confirmation before starting production or paid generation.
 
 ## Work
 
-- **Request**: make only the requested breakdown, clone draft, template or revision; reuse existing files and feedback instead of restarting the whole production.
-- **On resume**, preserve pinned files, review evidence, and unaffected drafts and cached clips. Save and reconfirm changes to a confirmed prerequisite before resuming dependent production.
-
-### Terms
-
-- **Craft**: how the source is made, reproduced in the template code — beat cuts and lengths, camera moves, motion and easing, layout, transitions, type scale, the role each colour plays, where sounds land, and how product UI is shown — redrawn or captured, cropped to which module, placed where and how it moves.
-- **Content**: what the source says and whose it is, replaced by the user's — copy, data, product screens, footage, brand names, logos, illustrations, music, voice, typefaces and brand colours. When unsure, content is whatever must change if the same craft told another story.
-- **Props**: generic system UI that is neither, such as windows, browser chrome and file pickers.
-
-### Quality
-
-- **Evidence first**: read the video itself — cut points, sampled frames, audio beats — rather than guessing from a few stills.
-- **Default choices**: pick technical choices yourself; explain only those needed for review and ask only for what the user owns.
-- **Free only**: besides `akb image`, `akb tts` and `akb music`, use only tools and libraries free for commercial use; never one that needs a paid plan or a company license.
-- **Never ship the source's content**: stand in for content the user has not supplied with labelled placeholders; draw props faithfully.
-- **Craft first**: match beats, timing, motion, element alignment and cursor landing points; pixel-exact output is not the goal.
-- **Rebuild, don't paste**: when the source draws its UI, redraw the few modules of the user's product a beat needs, centred, so every frame stays clean; a screenshot is only a reference. A beat that moves in the source never becomes a still.
-
-### Files
-
-Save files in the task's Asset folder and use `asset:<file>` in the card. Save the template in the folder named on the card when supplied. When the card names a video outside that folder, copy it in first; with no video, or none of the user's content to fill it, ask for it.
+- **Reference**: Use a playable video from the task's Asset folder. Follow the [reference acquisition skill](skills/reference-acquisition/SKILL.md) for a supplied link or delegated search. Ask for the source if none is available.
+- **Production**: Choose suitable methods for the reference, including live action, talking heads and AI-generated footage. Combine MP4 footage, HyperFrames for coded animation, and HTML overlays for captions, stickers or UI as needed. Use the user's assets or original placeholders for branding, copy and media.
+- **Revisions**: Reuse accepted assets. Update the affected parts of the project, re-render the MP4 and refresh the video comparison.
 
 ## Land
 
-Deliver the requested comparison and reusable files from the task's asset folder or the folder
-specified on the card. For a template, check the render against the source, record the render
-command and template path, and name any remaining differences by beat. Complete delivery after
-any required final review and publish only when requested.
+Publish the approved editable project to the template catalog and deliver the rendered MP4 from the task's Asset folder or the requested destination. Follow the [video delivery guide](references/video.md) and record the template name, download command and MP4 path.
 
 ## Previews
 
-<Preview id="clone-storyboard">
+### format
 
-Break down the source and draft a clone that tells the user's story with its craft; preserve every beat needed to build the template.
+Follow the [breakdown guide](references/format.md). Show the source in one video `<Asset>` with `format.yaml` for segment playback and notes. Include the estimated cost for any paid generation.
 
-## Steps
+### video
 
-- **Drafts**: write two storyboards in the files folder, following `akb studio file video-clone references/storyboard-contract.md` and passing `scripts/validate-storyboard.mjs`: `breakdown.json` takes the source apart, one shot per beat with its source frame, and in details its motion, props, content slot, transition and sound, marking the skeleton beats the video cannot lose; `clone.json` tells the user's content beat by beat, so its story holds on its own. Show both on the card as one `<Compare>`: the source video as `a`, `clone.json` as `b` and `breakdown.json` as `shots`.
-- **Music**: in the drafts, also follow `akb studio file video-clone shared/music.md`.
-- **Changes**: a changed beat changes in both drafts.
-
-</Preview>
-
-<Preview id="video-template">
-
-Build or revise the template from the current breakdown and clone storyboard. Prepare missing working drafts and music cues when starting from supplied materials. Reproduce the source's craft with the user's content.
-
-## Steps
-
-- **Recipe**: write the format (size, frame rate, length, fonts, colours) to `recipe.md` in the files folder; it is your working file, never shown on the card.
-- **Template**: build a project that renders `clone.json` beat by beat, picking for each motion an animation library that fits its style; one project may combine several. The beat table and all content live in one file, holding the user's content from the start, so a beat can be removed or reordered and the content swapped without code changes; the code holds only craft and props. Its `template.md` states that the content in that file is to be replaced with the user's own and that the template reproduces only the source's craft.
-- **Cached clips**: render each beat to its own cached clip and splice the clips into the full video; a change re-renders only the clips it touches.
-- **Check**: render it once and compare it with the source beat by beat side by side on rhythm, motion and layout, and check every on-screen step makes sense to a viewer. A beat that misses the source's structure means the template is wrong: fix it and render again, never hand over the breakdown instead.
-- **Music**: in the template and check, also follow `akb studio file video-clone shared/music.md`.
-- **Card**: inside this Preview block, show only the clone against the source as a `<Compare>` with `breakdown.json` as `shots`, and each difference left in one line, naming its beat id; append a ticked todo with the template folder's absolute path and, in backticks, its render command.
-
-</Preview>
+Follow the [video guide](references/video.md). Show the full source and rendered MP4 in one video `<Compare>`.

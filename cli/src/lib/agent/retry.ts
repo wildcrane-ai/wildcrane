@@ -229,7 +229,9 @@ export function planRetry(
   if (!Number.isSafeInteger(attempt) || attempt < 1) return { pause: 'unsafe' }
   const of = MAX_RETRY_ATTEMPTS
   if (failure.code === 'completed_operation_failed') return { pause: task ? 'manual' : 'unsafe' }
-  if (['provider_refused', 'executable_missing', 'execution_blocked', 'unauthenticated', 'quota_exhausted', 'insufficient_quota'].includes(failure.code ?? '')
+  if (failure.code === 'dsh_rate_limited') return { pause: 'manual' }
+  if (failure.code === 'antigravity_cancelled') return { pause: 'stopped' }
+  if (['provider_refused', 'credential_missing', 'executable_missing', 'execution_blocked', 'unauthenticated', 'quota_exhausted', 'insufficient_quota', 'antigravity_rate_limited', 'permission_denied', 'invalid_model'].includes(failure.code ?? '')
     || failure.source === 'runtime' && /\b(?:401 unauthorized|please (?:log in|login|sign in)|authentication failed|permission denied|(?:credits?|quota) (?:is |has been )?(?:exhausted|exceeded)|invalid model selection)\b/i.test(failure.summary)) {
     return { pause: 'authorization' }
   }

@@ -16,8 +16,13 @@ export function boardCommand(): string {
   return program + (BOARD_FLAG || ` --dir ${shellWord(REPO_ROOT)}`)
 }
 
+export function docsNote(): string {
+  return `Read product documentation from \`$WILDCRANE_DOCS_DIR/index.md\` as needed.`
+}
+
 /** Map the guides' command to this run's executable and board. */
 export function commandNote(command: string): string {
-  if (command === 'akb') return 'Find commands with `akb help`, then read the matching subcommand’s `--help`.'
-  return `Find commands with \`${command} help\`, then read the matching subcommand’s \`--help\`. In guides, use \`${command}\` for \`akb\`.`
+  const help = `Find commands with \`${command} help\`, then read the matching subcommand’s \`--help\`.`
+  const alias = command === 'akb' ? '' : ` In guides, use \`${command}\` for \`akb\`.`
+  return `${help}${alias} ${docsNote()}`
 }

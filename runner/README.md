@@ -10,7 +10,8 @@ npm install -g wildcrane-runner
 wildcrane-runner
 ```
 
-首次启动会打开浏览器登录。独立 Runner 与插件内的 Runner 每分钟检查云端指定版本，
+首次启动会打开浏览器登录。独立 Runner 与插件内的 Runner 在启动时检查云端指定版本。
+在线时 Stable 每 15 分钟检查一次，开启 Alpha 后每分钟检查一次，空闲时切换后约 5 秒内检查。
 下载成功后自动保存交接并替换 Runner，恢复任务和对话，独立执行中的任务继续运行。
 新版启动失败或两分钟内未连上云端时，自动退回刚才运行的版本，五分钟后可重试同一版本。
 旧安装需更新一次启动器。终端安装使用 `npm install -g wildcrane-runner@latest`，插件安装使用
@@ -65,20 +66,20 @@ Codex 由 Runner 管理原生 App Server，任务直接连接；Runner 更新或
 
 ## Development
 
-`npm install` here (it builds `dist/`), `npm test`, `npm run lint`. The Runner bundles the CLI's
+Run `npm install` to build `dist/`, `npm run lint` to check types, and `npm test` to check self-update. The Runner bundles the CLI's
 harness, session and Realtime code from `../cli/src`, and the CLI itself into `dist/akb/`, so
 `cli/` needs its own `npm install`.
 Releasing: [`docs/deploy.md`](../docs/deploy.md).
 
 ## 插件目标草稿
 
-dsh、Grok Build、Antigravity CLI 和 OpenCode 使用 `wildcrane_draft_read({ path?, discussionId? })` 读取讨论、目标和工作台，并获得讨论地址。用返回的 `akb` 配合 `WILDCRANE_DISCUSSION` 编辑目标。其他宿主由 `akb` 识别会话。用户在网页审阅和启动目标。
+dsh、Grok Build、Antigravity CLI 和 OpenCode 使用 `wildcrane_draft_read({ path?, discussionId? })` 读取讨论、目标和工作室，并获得讨论地址。用返回的 `akb` 配合 `WILDCRANE_DISCUSSION` 编辑目标。其他宿主由 `akb` 识别会话。用户在网页审阅和启动目标。
 
-`wildcrane_status({ path? })` 另返回 `akb`：本插件 `akb` 的绝对路径，登录与否都有；本机未能写好时省略。不支持 MCP 说明的宿主（如 dsh）用它运行 `akb task`，无需打开讨论。
+`wildcrane_draft_read({ path?, discussionId? })` 和 `wildcrane_status({ path? })` 在入口可用时返回 `akb`。本机设置的 `POST /api/connections` 返回同一绝对路径，无法提供时返回 `null`。入口位于 WildCrane 主目录的 `bin/cli/akb`，Windows 为 `bin/cli/akb.cmd`。Runner 会话通过 `PATH` 使用启动时绑定的 CLI 版本。
 
 ```text
 wildcrane_status({ path: "/Users/me/app" })
-→ { "signedIn": false, "akb": "/Users/me/.wildcrane/bin/akb/akb", "signing": null, "connections": [...] }
+→ { "signedIn": false, "akb": "/Users/me/.wildcrane/bin/cli/akb", "signing": null, "connections": [...] }
 ```
 
 Runner（含启动器的更新与下载、它启动的看板命令）与其启动的 Agent 优先继承 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY` 及其小写变量。缺少这些变量时，macOS 上使用系统已启用的手动 HTTP、HTTPS、SOCKS 代理与绕过列表，每分钟及每个任务前重新读取，开关或修改代理无需重启；不执行 PAC。其他平台通过启动 Runner 的环境配置代理。无代理配置时保持直连。连接恢复后以最终执行结果收尾；可选 MCP 错误保留在日志中，不单独使任务失败。

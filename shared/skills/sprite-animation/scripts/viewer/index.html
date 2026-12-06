@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sprite preview</title>
+  <link rel="stylesheet" href="./viewer.css">
+  <script defer src="./data.js"></script>
+  <script defer src="./viewer.js"></script>
+</head>
+<body>
+  <header id="standalone-controls" hidden>
+    <select id="action"></select>
+    <select id="speed"></select>
+    <button id="play" type="button"></button>
+  </header>
+  <main class="stage" id="stage">
+    <div class="surface">
+      <canvas id="sprite" role="img" aria-label="Sprite frame" aria-keyshortcuts="Space ArrowLeft ArrowRight" tabindex="0" hidden></canvas>
+      <p class="status" id="status" role="status"></p>
+    </div>
+    <div class="frame-controls" id="frame-controls" role="group" aria-label="Frame controls" hidden>
+      <button id="previous-frame" type="button" aria-label="Previous frame">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6" /></svg>
+      </button>
+      <button id="next-frame" type="button" aria-label="Next frame">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6" /></svg>
+      </button>
+      <span id="frame-count"></span>
+    </div>
+  </main>
+</body>
+</html>

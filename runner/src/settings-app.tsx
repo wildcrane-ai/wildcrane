@@ -27,10 +27,33 @@ const words = {
 type Lang = keyof typeof words
 type Words = (typeof words)[Lang]
 
+const runnerErrors: Record<Lang, Record<string, string>> = {
+  zh: {
+    daily_write_budget_reached: '云端已达到每日写入上限，将自动重试。',
+    runner_elsewhere: 'Runner 已连接到另一台电脑。',
+    runner_outdated: '需要更新 Runner。',
+    unreachable: '无法访问 WildCrane 云端。',
+    service_unavailable: 'WildCrane 云端暂时不可用。',
+    unauthenticated: '云端无法验证登录状态。',
+    stopped: 'Runner 尚未连接或已停止。',
+    refused: '云端拒绝了 Runner 连接。',
+  },
+  en: {
+    daily_write_budget_reached: 'Cloud reached its daily write limit. The Runner will retry.',
+    runner_elsewhere: 'The Runner is connected on another computer.',
+    runner_outdated: 'Update the Runner to connect.',
+    unreachable: 'WildCrane Cloud could not be reached.',
+    service_unavailable: 'WildCrane Cloud is temporarily unavailable.',
+    unauthenticated: 'Cloud could not verify your sign-in.',
+    stopped: 'The Runner has yet to connect or has stopped.',
+    refused: 'Cloud refused the Runner connection.',
+  },
+}
+
 interface Project { project: string; name: string; path?: string; workspace?: string; workspace_name?: string; missing?: boolean }
 interface State {
   machine?: string; signedIn?: boolean; signing?: { failed: string | null; url: string | null }
-  account?: { id?: string; name?: string; email?: string }; connected?: boolean; error?: string
+  account?: { id?: string; name?: string; email?: string }; connected?: boolean; connectionError?: string; error?: string
   projects?: Project[]; elsewhere?: Project[]; workspaces?: { id: string; name: string; role?: string }[]
   context?: { project?: string; path?: string }; acceptAlphaUpdates?: boolean
 }
@@ -291,6 +314,9 @@ function App() {
             <span className={cn('size-1.5 rounded-full', state.connected ? 'bg-nb-mint' : 'bg-nb-ink/25')} />
             <FiMonitor size={12} /> {state.connected ? t.connected : t.noComputer}
           </div>
+          {!state.connected && <p className="mt-1 text-[12px] text-nb-ink-soft" role="status">
+            {runnerErrors[lang][state.connectionError ?? 'stopped'] ?? runnerErrors[lang].refused}
+          </p>}
         </div>
         <SignOut t={t} state={state} message={message} onOpenChange={opened} onDone={async () => { setTools(null); await refresh() }} />
       </div>

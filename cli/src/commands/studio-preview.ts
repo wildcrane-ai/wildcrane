@@ -1,10 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { parseReview, type StudioReview } from '../../../artifact-sdk/src/internal/format/studio'
 import { readStudioFolder } from '../lib/agent/studio-folder'
-import { checkStudioFiles, hashInput, VERSION_FILE, formatStudioProblem, type StudioFiles } from '../lib/shared/studio-files'
+import { checkStudioFiles, STUDIO_FILE, VERSION_FILE, formatStudioProblem, type StudioFiles } from '../lib/shared/studio-files'
 import { locate } from '../lib/cards'
 import { ASSETS, die } from '../lib/paths'
 import { translating } from '../lib/agent/language'
@@ -20,12 +19,12 @@ const readVersion = (files: StudioFiles) => {
   throw Error('version.json: invalid Studio version')
 }
 function readFolder(folder: string, baseline = false) {
-  const root = fs.realpathSync(folder)
-  const files = readStudioFolder(root)
-  const checked = checkStudioFiles(files, readVersion(files)?.id.startsWith('wf_builtin_') === true, { allowLegacySections: baseline, allowLegacyPreviewCopy: baseline })
+  const files = readStudioFolder(folder)
+  const version = readVersion(files)
+  const checked = checkStudioFiles(files, version?.id.startsWith('wf_builtin_') === true, { allowLegacySections: baseline, allowLegacyPreviewCopy: baseline, allowLegacyDescription: baseline })
   if (!checked.ok) die(`${folder}/${formatStudioProblem(checked)}`, 'studio-problems')
-  const fingerprint = createHash('sha256').update(hashInput({ ...checked.files, ...(files[VERSION_FILE] ? { [VERSION_FILE]: files[VERSION_FILE]! } : {}) })).digest('hex')
-  return { files, def: checked.def, fingerprint }
+  delete files[VERSION_FILE]
+  return { files, version }
 }
 function unified(before: string | null, after: string | null, file: string, folder: string): string {
   const a = path.join(folder, 'a'), b = path.join(folder, 'b')
@@ -41,36 +40,38 @@ export async function cmdStudioPreview(id: number, opts: { folder: string; base:
   let moved = false
   try {
     const draft = readFolder(path.resolve(opts.folder)), base = opts.base === 'empty' ? null : readFolder(path.resolve(opts.base), true)
-    const version = readVersion(draft.files), baseVersion = base && readVersion(base.files)
-    if (base ? !version || !baseVersion || JSON.stringify(version) !== JSON.stringify(baseVersion) : version !== null) throw Error('version.json: existing Studios need matching baseline and draft versions; use --base empty only for a new Studio without version.json')
+    const version = draft.version, baseVersion = base?.version
+    if (base ? !version || !baseVersion || version.id !== baseVersion.id || version.version !== baseVersion.version : version !== null) throw Error('version.json: existing Studios need matching baseline and draft versions; use --base empty only for a new Studio without version.json')
     fs.mkdirSync(staging, { recursive: true })
-    const review: StudioReview = { version: 2, base: base && baseVersion ? { ...baseVersion, fingerprint: base.fingerprint } : null, fingerprint: draft.fingerprint, files: [] }
-    const save = (file: string, bytes: string | Buffer) => {
+    const saveAsset = (file: string, source: string, label: string) => {
       const target = path.join(staging, file)
-      fs.mkdirSync(path.dirname(target), { recursive: true }); fs.writeFileSync(target, bytes)
-      return file
+      fs.mkdirSync(path.dirname(target), { recursive: true })
+      fs.writeFileSync(target, source)
+      return `<Asset src="asset:studio-review/${file}" label="${label}" />`
     }
-    if (version) review.versionFile = draft.files[VERSION_FILE]
-    const paths = [...new Set([...Object.keys(base?.files ?? {}), ...Object.keys(draft.files)])].filter(p => p !== VERSION_FILE).sort()
-    for (const [i, file] of paths.entries()) {
+    const assetsFor = (file: string, diff: string, source: string) => {
       const before = base && Object.hasOwn(base.files, file) ? base.files[file]! : null
       const after = Object.hasOwn(draft.files, file) ? draft.files[file]! : null
-      review.files.push({ path: file, before: before === null ? null : save(`files/${i}/before.txt`, before), after: after === null ? null : save(`files/${i}/after.txt`, after), ...(before !== after ? { diff: save(`files/${i}/change.diff`, unified(before, after, file, staging)) } : {}) })
+      if (file !== STUDIO_FILE && before === after) return null
+
+      const tags = []
+      if (before !== after) tags.push(saveAsset(diff, unified(before, after, file, staging), file))
+      if (after !== null) tags.push(saveAsset(source, after, file))
+      return tags.join('\n\n')
     }
+    const source = `${STUDIO_FILE}.txt`
+    const tag = assetsFor(STUDIO_FILE, `${STUDIO_FILE}.diff`, source)!
+    const paths = [...new Set([...Object.keys(base?.files ?? {}), ...Object.keys(draft.files)])].sort()
+    const attachments = paths.filter(file => file !== STUDIO_FILE).flatMap((file, i) =>
+      assetsFor(file, `files/${i}/change.diff`, `files/${i}/after.txt`) ?? [])
+    const items = attachments.join('\n\n')
+    const files = attachments.length >= 3 ? `<Set label="${translating() ? '附属文件' : 'Files'}">\n\n${items}\n\n</Set>` : items
     for (const p of ['a', 'b']) fs.rmSync(path.join(staging, p), { force: true })
-    if (!parseReview(review)) throw Error('generated review is invalid')
-    save('review.json', JSON.stringify(review, null, 2) + '\n')
     fs.mkdirSync(path.dirname(destination), { recursive: true })
     if (fs.existsSync(destination)) { fs.renameSync(destination, backup); moved = true }
     fs.renameSync(staging, destination); fs.rmSync(backup, { recursive: true, force: true })
-    const tag = `<Studio src="asset:studio-review/review.json" />`
-    const prefix = 'asset:studio-review/'
-    const attachments = review.files.filter(f => f.path !== 'STUDIO.md' && f.diff)
-    const asset = (src: string, label: string) => `<Asset src="${prefix}${src}" label="${label.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}" />`
-    const items = attachments.flatMap(f => [asset(f.diff!, f.path), ...(f.after ? [asset(f.after, f.path)] : [])]).join('\n\n')
-    const files = attachments.length >= 3 ? `<Set label="${translating() ? '附属文件' : 'Files'}">\n\n${items}\n\n</Set>` : items
     say([tag, files].filter(Boolean).join('\n\n'))
-    return { file: path.join(destination, 'review.json'), tag, files }
+    return { file: path.join(destination, source), tag, files }
   } catch (error) {
     if (moved && !fs.existsSync(destination)) fs.renameSync(backup, destination)
     if (error && typeof error === 'object' && 'kind' in error) throw error

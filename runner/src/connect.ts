@@ -15,6 +15,7 @@ import { readSession } from '../../cli/src/lib/cloud/session'
 import { askDueAgents, nextMinute } from './agents'
 import { followAkb, sweepAkb } from './akb-version'
 import * as api from './api'
+import { startAssetDerivations } from './asset-derivations'
 import { SWEEP_MS, sweepCache, sweepStudios } from './cache'
 import { pruneChats, reviewChats } from './chats'
 import { watchBoards, type BoardWatch } from './board-watch'
@@ -84,7 +85,11 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
   let redetect = false
   let preparing = false
   let attempts = 0
+  let registeredAt = 0
+  let retryRegistrationAt = 0
+  const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_MS
   let live: LiveConnection | null = null
+  let derivations: ReturnType<typeof startAssetDerivations> | undefined
   let presence: Presence | null = null
   let boards: BoardWatch | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -116,9 +121,14 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
 
   /** Tell Cloud where things stand, and hear which akb to run. */
   const register = async () => {
-    const answer = await api.register(registration!)
+    const derivationProfiles = await derivations?.currentProfiles().catch(() => undefined)
+    const answer = await api.register({ ...registration!, derivationProfiles })
     logSync('registration', { ok: answer.ok, ...(!answer.ok ? { code: answer.code, error: answer.error } : {}) })
-    if (answer.ok) void followAkb(answer.value.akb)
+    if (answer.ok) {
+      registeredAt = Date.now()
+      void followAkb(answer.value.akb)
+      if (answer.value.runner?.derivationsReady) derivations?.wake()
+    }
     return answer
   }
 
@@ -223,20 +233,24 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
   const tick = async () => {
     if (closed || !ownsExecution) return
     if (!validAccount()) return finish({ reason: 'refused', message: '账号已退出或切换。' })
+    if (retryRegistrationAt > Date.now()) return schedule(retryRegistrationAt - Date.now())
+    const previousRegistration = registration
     if (!registration || redetect) { redetect = false; registration = await options.registration() }
     else {
       const was = registration.runtimes
       const runtimes = await refreshModels(was)
-      if (registration.runtimes === was) registration = { ...registration, runtimes }
+      if (registration.runtimes === was && JSON.stringify(runtimes) !== JSON.stringify(was)) registration = { ...registration, runtimes }
     }
     if (!swept) {
       swept = true
       void sweep()
     }
-    const answer = await register()
+    const answer = !connected || previousRegistration !== registration || Date.now() - registeredAt >= heartbeatMs
+      ? await register() : null
     if (closed) return
-    if (!answer.ok) {
-      const retry = api.temporaryCloudFailure(answer)
+    if (answer && !answer.ok) {
+      const budget = answer.code === 'daily_write_budget_reached'
+      const retry = budget || api.temporaryCloudFailure(answer)
       logRunner('runner', retry ? 'reconnecting' : 'connection_refused',
         { ...logFields(), stage: 'registration', code: answer.code ?? 'unreachable', status: answer.status })
       if (answer.code === 'runner_elsewhere') {
@@ -248,7 +262,9 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
       connected = false
       options.onReconnecting?.()
       status(t.reconnecting())
-      return schedule(BACKOFF_MS[Math.min(attempts++, BACKOFF_MS.length - 1)]!)
+      const delay = budget ? 5 * 60_000 : BACKOFF_MS[Math.min(attempts++, BACKOFF_MS.length - 1)]!
+      retryRegistrationAt = Date.now() + delay
+      return schedule(delay)
     }
     attempts = 0
     if (!connected) {
@@ -256,6 +272,7 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
       logRunner('runner', 'connected', { ...logFields(), stage: 'registration' })
       status(idle())
       options.onConnected?.()
+      derivations ??= startAssetDerivations(registration.machineId)
       openLive()
       presence ??= keepPresence(registration.machineId, undefined, (job) => {
         replyHint(job, 'presence')
@@ -269,7 +286,8 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
     await readJobs()
     if (!live?.joined()) boards?.pullAll()
 
-    schedule(live?.joined() ? options.heartbeatMs ?? HEARTBEAT_MS : Math.min(options.pollMs ?? POLL_MS, options.heartbeatMs ?? HEARTBEAT_MS))
+    const untilHeartbeat = Math.max(0, registeredAt + heartbeatMs - Date.now())
+    schedule(live?.joined() ? untilHeartbeat : Math.min(options.pollMs ?? POLL_MS, untilHeartbeat))
   }
 
   const openLive = () => {
@@ -279,6 +297,10 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
     live = connectCloudLive({
       topic: `runner:${subject}`,
       onHint: (payload) => {
+        if (payload.assetDerivations === true) {
+          derivations?.wake()
+          return
+        }
         if (payload.schedule === true) {
           void agentsDue()
           return
@@ -301,12 +323,14 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
         }
       },
       onReady: (firstTime) => {
+        derivations?.wake()
         if (!firstTime) void agentsDue()
         void sweep()
         void readJobs('reconnected')
         boards?.pullAll()
       },
       onState: (state, reason) => {
+        derivations?.realtime(state === 'joined')
         logRunner('runner', state === 'joined' ? 'connected' : 'reconnecting', { ...logFields(), stage: 'realtime', code: reason })
         console.info('reply-dispatch', { event: state, reason, at: new Date().toISOString() })
       },
@@ -520,6 +544,7 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
       clearInterval(modelsTimer)
       stopModels()
       clearInterval(sweepTimer)
+      derivations?.stop()
       live?.close()
       presence?.close()
       boards?.close()

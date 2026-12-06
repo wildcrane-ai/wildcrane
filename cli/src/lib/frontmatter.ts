@@ -10,9 +10,9 @@ import { normalizeQuestion, parseQuestionsBlock } from './question-block.ts'
 import { hasOptions } from './view/rules.ts'
 import type { Meta, Question } from './types.ts'
 
-export const STATUSES = ['todo', 'planned', 'implementing']
+export const STATUSES = ['todo', 'implementing']
 
-export const normalizeCardStatus = (status: string): string => status === 'ready' ? 'planned' : status
+const currentStatus = (status: string) => status === 'planned' || status === 'ready' ? 'todo' : status
 
 /** Upgrade the header on write without changing the body or other metadata. */
 export function normalizeCardFrontmatter(text: string): string {
@@ -24,7 +24,7 @@ export function normalizeCardFrontmatter(text: string): string {
       while (i + 1 < end && /^[ \t]+\S/.test(lines[i + 1]!)) i++
       continue
     }
-    header.push(lines[i]!.replace(/^(status:[ \t]*)(['"]?)ready\2([ \t]*\r?)$/, '$1$2planned$2$3'))
+    header.push(lines[i]!.replace(/^(status:[ \t]*)(['"]?)(?:planned|ready)\2([ \t]*\r?)$/, '$1$2todo$2$3'))
   }
   return end ? [lines[0], ...header, ...lines.slice(end)].join('\n') : text
 }
@@ -34,7 +34,7 @@ export function normalizeCardFrontmatter(text: string): string {
 export function serializeFrontmatter(m: Partial<Meta>): string {
   const out = ['---']
   out.push(`title: ${yamlScalar(m.title)}`)
-  const status = normalizeCardStatus(String(m.status))
+  const status = String(m.status)
   out.push(`status: ${STATUSES.includes(status) ? status : 'todo'}`)
   out.push(`blocked_by: [${(m.blocked_by || []).join(', ')}]`)
   out.push(`related: [${(m.related || []).join(', ')}]`)
@@ -63,11 +63,12 @@ export function serializeFrontmatter(m: Partial<Meta>): string {
     out.push('questions:')
     for (const raw of m.questions) {
       const q = normalizeQuestion(raw)
-      if (!q.mode && !q.agent) {
+      if (!q.mode && !q.agent && !q.id) {
         out.push(`  - ${yamlScalar(q.text)}`)
         continue
       }
       out.push(`  - question: ${yamlScalar(q.text)}`)
+      if (q.id) out.push(`    id: ${q.id}`)
       if (q.mode) out.push(`    mode: ${q.mode}`)
       if (hasOptions(q)) {
         out.push('    options:')
@@ -88,7 +89,7 @@ export function parseFrontmatter(text: string): { meta: Meta | null; body: strin
   let i = 1
   const fm: string[] = []
   while (i < lines.length && lines[i]!.trim() !== '---') {
-    fm.push(lines[i]!)
+    fm.push(lines[i]!.replace(/\r$/, ''))
     i++
   }
   if (i >= lines.length) return { meta: null, body: text }
@@ -138,7 +139,7 @@ export function parseFrontmatter(text: string): { meta: Meta | null; body: strin
   if (!Array.isArray(meta.questions)) {
     meta.questions = meta.questions ? [normalizeQuestion(meta.questions)] : ([] as Question[])
   }
-  if (typeof meta.status === 'string') meta.status = normalizeCardStatus(meta.status)
+  if (typeof meta.status === 'string') meta.status = currentStatus(meta.status)
   // modules is an optional string list; a card written before this field parses as [].
   if (!Array.isArray(meta.modules)) meta.modules = []
   // Retired fields: `channels:` (#718), `decided:` (#1255), `verify:` (#1329), `release:`

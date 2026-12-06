@@ -1,4 +1,4 @@
-import type { AssetMeta, DerivationProfile, VariantName } from '../../../../artifact-sdk/src/internal/asset-store'
+import type { AssetMeta, DerivationProfile, VariantName } from '../../../../preview-components/src/internal/asset-store'
 
 export type AssetPlan = {
   upload_original: boolean

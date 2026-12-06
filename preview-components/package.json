@@ -1,0 +1,22 @@
+{
+  "name": "wildcrane-preview-components",
+  "version": "0.1.1",
+  "private": true,
+  "description": "WildCrane Preview Components and shared task asset handling.",
+  "license": "MIT",
+  "homepage": "https://wildcrane.ai/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wildcrane-ai/wildcrane.git",
+    "directory": "preview-components"
+  },
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "tsc -p .",
+    "lint": "tsc -p . --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

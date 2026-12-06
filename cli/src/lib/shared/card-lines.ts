@@ -1,4 +1,4 @@
-import { parsePreviewBlocks, sourcePosition } from './preview-blocks.ts'
+import { extractPreviewBlocks, sourcePosition } from './preview-blocks.ts'
 
 /** Structural lines only; examples and comments cannot introduce card sections. */
 export function scanCardLines(lines: string[], start = 0) {
@@ -28,7 +28,7 @@ export const cardHeading = /^ {0,3}#{1,2}[ \t]+/
 export const todoHeading = /^## Todo[ \t]*$/
 
 export function maskPreviewLines(text: string, visible: string[]): void {
-  for (const p of parsePreviewBlocks(text).blocks) {
+  for (const p of extractPreviewBlocks(text)) {
     const start = sourcePosition(text, p.start).line
     const end = sourcePosition(text, p.end).line
     visible.fill('', start, end - 1)

@@ -42,8 +42,8 @@ export function cloudStudio(name: string): string {
 
 export async function call<T>(
   method: 'GET' | 'POST' | 'PATCH' | 'PUT', route: string, body?: unknown, key?: string,
-  { allowResultError = false, downloadBytes, maxDownloadBytes, auth }: {
-    allowResultError?: boolean; downloadBytes?: number; maxDownloadBytes?: number; auth?: Extract<TokenResult, { ok: true }>
+  { allowResultError = false, downloadBytes, maxDownloadBytes, auth, signal }: {
+    signal?: AbortSignal; allowResultError?: boolean; downloadBytes?: number; maxDownloadBytes?: number; auth?: Extract<TokenResult, { ok: true }>
   } = {},
 ): Promise<CloudCall<T> & { replayed?: boolean }> {
   if (!cloudConfigured()) return { ok: false, error: NOT_CONFIGURED, code: 'bad_request' }
@@ -54,6 +54,7 @@ export async function call<T>(
       : { ok: false, error: token.reason === 'expired' ? 'Cloud sign-in has expired. Sign in again.' : 'This machine is not signed in to Cloud.', code: 'unauthenticated' }
   }
   let response: Response
+  const timeout = AbortSignal.timeout(body instanceof Blob ? 10 * 60_000 : 20_000)
   try {
     response = await fetch(`${cloudEndpoints().api}${route}`, {
       method,
@@ -63,7 +64,7 @@ export async function call<T>(
         ...(key ? { 'idempotency-key': key } : {}),
       },
       ...(body ? { body: body instanceof Blob ? body : JSON.stringify(body) } : {}),
-      signal: AbortSignal.timeout(body instanceof Blob ? 10 * 60_000 : 20_000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     })
   } catch (e) {
     return { ok: false, error: `Cloud could not be reached: ${e instanceof Error ? e.message : String(e)}`, code: 'unreachable', retryable: true }
@@ -148,29 +149,40 @@ export async function createTask(from: string, said: NewTask): Promise<Made> {
 export function runnerProject(board: string): string | null {
   const root = runnerBoardRoot(board)
   if (!root) return null
-  const linked = linkedProject(board, root)
+  const linked = linkedProject(root)
   return linked.ok ? linked.value : null
 }
 
 /** 严格读取 Runner 已有的项目关联，不猜测项目。 */
-export function linkedProject(board: string, root: string): CloudCall<string | null> {
+export function linkedProject(root: string): CloudCall<string | null> {
+  const binding = linkedBoard(root)
+  return binding.ok ? { ok: true, value: binding.value?.project ?? null } : binding
+}
+
+export function runnerWorkspace(board: string, project: string): string | undefined {
+  const root = runnerBoardRoot(board)
+  const binding = root && linkedBoard(root)
+  if (binding && binding.ok && binding.value?.project === project) return binding.value.workspace
+}
+
+function linkedBoard(root: string): CloudCall<{ project: string; workspace?: string } | null> {
   const file = path.join(root, '.akb', 'base.json')
   if (!fs.existsSync(file)) return { ok: true, value: null }
   try {
-    const base = JSON.parse(fs.readFileSync(file, 'utf8')) as { project?: unknown; files?: unknown }
+    const base = JSON.parse(fs.readFileSync(file, 'utf8')) as { project?: unknown; workspace?: unknown; files?: unknown }
     if (!base || typeof base !== 'object' || (base.project !== undefined && (typeof base.project !== 'string' || !base.project.trim()))
       || (base.files !== undefined && (!base.files || typeof base.files !== 'object' || Array.isArray(base.files)))) throw new Error()
     const projects = new Set(Object.keys(base.files ?? {}).flatMap((p) => /^projects\/([^/]+)\//.exec(p)?.[1] ?? []))
     if (typeof base.project === 'string') projects.add(base.project)
     if (projects.size !== 1) throw new Error()
-    return { ok: true, value: [...projects][0]! }
+    return { ok: true, value: { project: [...projects][0]!, workspace: typeof base.workspace === 'string' && base.workspace.trim() ? base.workspace : undefined } }
   } catch {
     return { ok: false, error: 'The project link is invalid or names multiple projects.', code: 'invalid-link' }
   }
 }
 
-export async function creationProject(board: string, root: string, task = workspaceTask()): Promise<CloudCall<string>> {
-  const link = linkedProject(board, root)
+export async function creationProject(root: string, task = workspaceTask()): Promise<CloudCall<string>> {
+  const link = linkedProject(root)
   if (!link.ok) return link
   let project = link.value
   if (task) {

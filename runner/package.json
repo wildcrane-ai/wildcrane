@@ -1,6 +1,6 @@
 {
   "name": "wildcrane-runner",
-  "version": "0.6.137",
+  "version": "0.6.150",
   "description": "WildCrane's Local Runner — connects this computer to WildCrane and runs its jobs on your local Claude Code, Codex, OpenCode or Cursor.",
   "license": "Apache-2.0",
   "homepage": "https://wildcrane.ai/",
@@ -30,6 +30,7 @@
     "prepare": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "npm run typecheck",
+    "dead-code": "knip --no-exit-code",
     "test": "node scripts/test.mjs",
     "release": "node scripts/publish.mjs"
   },
@@ -43,6 +44,7 @@
     "esbuild": "^0.28.2",
     "fflate": "0.8.2",
     "jsonc-parser": "^3.3.1",
+    "knip": "6.49.0",
     "node-diff3": "^3.2.1",
     "pdf-lib": "1.17.1",
     "radix-ui": "^1.8.1",
@@ -51,7 +53,6 @@
     "react-icons": "^5.7.0",
     "saxes": "6.0.0",
     "smol-toml": "^1.9.1",
-    "sucrase": "^3.35.0",
     "tailwind-merge": "^3.6.0",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.9.3",

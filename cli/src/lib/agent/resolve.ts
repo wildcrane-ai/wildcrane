@@ -1,3 +1,6 @@
+import { discoverHarnessModels, type ModelCatalog } from './harnesses/models'
+import { hasModelReasoning } from './harnesses/names'
+import { kimiReasoningModel } from './harnesses/kimi'
 // Turning the saved settings into one run.
 //
 // Everything a run takes from the board's settings is resolved here, in a single read:
@@ -17,13 +20,11 @@ import {
   type Harness,
   DEFAULT_HARNESS,
   MODEL_KEY,
-  type ImageInput,
   harnessByName,
   namesFlag,
-  uniqueIds,
 } from './harnesses'
-import { isFilled, providerFor } from './run-settings'
-import { commandOf, openLaunch, pinnedBy, sessionArgs, startableBinary } from './harnesses/launch'
+import { effectiveValues, isFilled, providerFor, settingArgs } from './run-settings'
+import { commandOf, pinnedBy, planHarnessTurn, resolveForkStrategy, sessionArgs, startableBinary, usesProtocolFork, type HarnessPlan } from './harnesses/launch'
 import { readStore } from './store'
 import { FLOWS, flowPath } from './flows'
 import { DISCUSSION_ROLE, hiddenRole, PLANNING_ROLE, roleForFlow } from './roles'
@@ -189,27 +190,31 @@ const runtimeOwner = (agent: string): string => {
 }
 
 function resolveHarness(ask: HarnessAsk = {}): ResolvedHarness {
+  if (ask.harness !== undefined && !harnessByName(ask.harness)) {
+    throw new Error(`Unsupported harness: ${ask.harness}.`)
+  }
   const cfg = safeConfig()
   const staleCommand = typeof cfg.command === 'string' && cfg.command.trim() ? true : undefined
   const agent = ask.agent ?? ''
   const execution = executionRuntimes()
-  const scoped = execution && [execution.default, ...Object.values(execution.picks)]
-  const list = scoped ?? readRuntimes(cfg)
+  const scoped = execution && [execution.default, ...Object.values(execution.picks)].filter(row => harnessByName(row.harness))
+  const list = execution && scoped
+    ? (scoped[0] === execution.default ? scoped : [...readRuntimes({}), ...scoped])
+    : readRuntimes(cfg)
   const owner = agent ? runtimeOwner(agent) : ''
   const picked = owner ? execution ? execution.picks[owner]?.id : runtimeOfAgent(owner, readAgentRuntime(cfg)) : undefined
   // `pin` wins over the board: a run already committed to a runtime spawns that runtime,
   // whatever the settings have been changed to since.
   const asked = ask.pin ?? picked
   const runtime = pickRuntime(list, asked, ask.harness)
-  const credentialId = scoped?.find(row => row === runtime)?.credentialId
+  const executionRuntime = scoped?.find(row => row === runtime)
+  const credentialId = executionRuntime?.credentialId
   const executionSecrets = execution && (credentialId ? readRuntimeCredentials(execution.credentialsFile)[credentialId] ?? {} : {})
   const unknownAgentRuntime =
     picked && !ask.pin && !list.some((r) => r.id === picked || r.harness === picked) ? picked : undefined
   const known = harnessByName(runtime.harness)
   const harness = known ?? DEFAULT_HARNESS
-  // Everything this run is: one row, with nothing inherited from a per-harness block. A
-  // harness name we don't ship runs the default, and then it is that harness's settings the
-  // row is read against.
+  // Only settings from a supported runtime can override the harness command.
   const command = commandOf(runtime.settings, harness)
   const { values, secretsSet, ignored } = readBlock(
     harness,
@@ -337,6 +342,7 @@ export interface RunPlan {
   /** The id this agent's CLI resumes by, when it's already known — the agent adopted the
    *  id we generated. Null when it mints its own mid-run; the renderer reports it. */
   resumeId: string | null
+  forkSource?: string
   /** The command that installs this agent's CLI — what to say when the spawn fails
    *  because the binary isn't there. */
   install: string
@@ -346,7 +352,7 @@ export interface RunPlan {
   cwd?: string
 }
 
-type ActiveRun = RunPlan & ReturnType<typeof openLaunch>
+type ActiveRun = HarnessPlan & Pick<RunPlan, 'cwd' | 'install'>
 
 /** Work out how to start a fresh run. `cwd` is the folder it works in — the project, or a
  *  delivery's own worktree (#303) — and `agent` is the one doing the run (agent/runner.ts),
@@ -366,7 +372,7 @@ export function planRun(
     harness: harness.name,
     runtime: runtime.id,
     ...(agent ? { agent } : {}),
-    ...sessionArgs(harness, splitCommand(command), resolved, cwd, { id: sessionId }),
+    ...sessionArgs(harness, splitCommand(command), resolved, cwd, { kind: 'start', id: sessionId }),
     install: harness.install,
     cwd,
     note: harnessNote(resolved),
@@ -392,12 +398,12 @@ export function planResume(
   if (!harnessByName(harnessName)) return null
   const resolved = resolveHarness({ agent, ...own, harness: harnessName })
   const { harness, command, runtime } = resolved
-  if (!harness.resumes || (resolved.executionSecrets && !runtime.id)) return null
+  if (!harness.capabilities.resumes || (resolved.executionSecrets && !runtime.id)) return null
   return {
     harness: harness.name,
     runtime: runtime.id,
     ...(agent ? { agent } : {}),
-    ...sessionArgs(harness, splitCommand(command), resolved, cwd, { resume: resumeId }),
+    ...sessionArgs(harness, splitCommand(command), resolved, cwd, { kind: 'resume', resumeId }),
     install: harness.install,
     cwd,
   }
@@ -416,12 +422,15 @@ export function planFork(
   if (!harnessByName(harnessName)) return null
   const resolved = resolveHarness({ agent, ...own, harness: harnessName })
   const { harness, command, runtime } = resolved
-  if (!harness.forkArgs || harness.name !== harnessName || (resolved.executionSecrets && !runtime.id)) return null
+  if (resolveForkStrategy(harness.name, resumeId) !== 'native' || harness.name !== harnessName || (resolved.executionSecrets && !runtime.id)) return null
+  const launch = sessionArgs(harness, splitCommand(command), resolved, cwd, { kind: 'fork', id: sessionId, resumeId })
+  if (typeof harness.protocolFork === 'function' && !harness.protocolFork(launch.argv, effectiveValues(harness, resolved))) return null
   return {
     harness: harness.name,
     runtime: runtime.id,
     ...(agent ? { agent } : {}),
-    ...sessionArgs(harness, splitCommand(command), resolved, cwd, { id: sessionId, resume: resumeId, fork: true }),
+    ...launch,
+    ...(usesProtocolFork(harness.name) ? { forkSource: resumeId } : {}),
     install: harness.install,
     cwd,
   }
@@ -431,12 +440,15 @@ export function planFork(
  *  because a plan is written to the board and an API key is not: the keys are read out of
  *  docs/kanban/.env here, into the child's environment and nowhere else. */
 export function openPlan(plan: RunPlan, images?: readonly string[]): ActiveRun {
+  if (!harnessByName(plan.harness)) throw new Error(`Unsupported harness: ${plan.harness}.`)
   const resolved = resolveHarness({ agent: plan.agent, pin: plan.runtime, harness: plan.harness })
   const { harness } = resolved
   const start = startableBinary(plan.argv[0] ?? '', harness, pinnedBy(resolved.runtime.settings, harness))
   return {
-    ...plan,
-    ...openLaunch(harness, [start.binary, ...plan.argv.slice(1)], {
+    cwd: plan.cwd, install: harness.install,
+    ...planHarnessTurn({
+      harness: harness.name, command: [start.binary, ...plan.argv.slice(1)],
+      session: { kind: 'saved', resumeId: plan.resumeId, forkSource: plan.forkSource },
       cwd: plan.cwd ?? REPO_ROOT, settings: resolved, secrets: runSecrets(resolved), language: runLanguage(), images, note: start.note,
     }),
   }
@@ -448,7 +460,7 @@ export function openPlan(plan: RunPlan, images?: readonly string[]): ActiveRun {
  *  (#443). */
 export function resumesUnder(harnessName: string | undefined): boolean {
   const harness = harnessByName(harnessName)
-  return !!harness && harness.resumes
+  return !!harness && harness.capabilities.resumes
 }
 
 /** Whether this build still ships the connector a run went on. */
@@ -457,14 +469,6 @@ export const shipsHarness = (harnessName: string | undefined): boolean => !!harn
 
 // The board's rows as a picker draws them. Each is read as itself — a row carries the whole
 // of what a run on it spawns, so which agent would be running is not part of the answer.
-
-/** How the harness ONE AGENT runs takes a picture on disk (#517) — the planner's for an Add
- *  task, the builder's for a **Start now**. Undefined for one that can't see a picture at
- *  all, which is what the create sheet turns a paste away on. `pin` is the runtime the run
- *  was started on instead (#518), whose connector then answers. */
-export function agentImages(agent?: string, pin?: string): ImageInput | undefined {
-  return resolveHarness({ agent, pin }).harness.images
-}
 
 /** The label an agent name reads as, for saying which agent a conversation belongs to. */
 export function harnessLabel(name: string): string {
@@ -476,7 +480,7 @@ export function harnessLabel(name: string): string {
  *  always be resumed — nothing had to be reported mid-run and nothing had to be saved. */
 export function adoptsSessionId(harnessName: string): boolean {
   const harness = harnessByName(harnessName)
-  return !!harness && harness.resumes && harness.adoptsSessionId
+  return !!harness && harness.capabilities.resumes && harness.capabilities.earlyResume === 'adopts_id'
 }
 
 // ---- what the Model box offers ---------------------------------------------
@@ -505,20 +509,35 @@ function modelsRun(): Map<string, string[]> {
   return ran
 }
 
-function mergeModels(harness: Harness | undefined, ran: string[]): string[] {
-  return uniqueIds([...(harness?.models?.() ?? []), ...ran])
+function selectedReasoningModel(resolved: ResolvedHarness, model = resolved.values[MODEL_KEY]): string | undefined {
+  if (resolved.harness.name !== 'kimi') return model
+  const values = { ...resolved.values, [MODEL_KEY]: model ?? '' }
+  return kimiReasoningModel([...splitCommand(resolved.command), ...settingArgs(resolved.harness, { ...resolved, values })], values)
 }
 
-/** A connector's settings with its Model box's list filled in. */
-function withModels(harness: Harness, settings: HarnessSetting[], ran: string[]): HarnessSetting[] {
-  const suggestions = mergeModels(harness, ran)
-  if (!suggestions.length) return settings
-  return settings.map((setting) => (setting.key === MODEL_KEY ? { ...setting, suggestions } : setting))
+export function reasoningModel(ask?: HarnessAsk, model?: string): string | undefined {
+  return selectedReasoningModel(resolveHarness(ask), model)
+}
+
+function withModels(resolved: ResolvedHarness, catalog: ModelCatalog | undefined): HarnessSetting[] {
+  const { settings, name } = resolved.harness
+  if (!catalog) return settings
+  const suggestions = catalog.models.map(({ id }) => id)
+  const model = selectedReasoningModel(resolved)
+  const levels = catalog.models.find(entry => entry.id === model)?.reasoning ?? (hasModelReasoning(name) ? undefined : catalog.defaultReasoning)
+  return settings.map(setting => {
+    if (setting.key === MODEL_KEY && suggestions.length) return { ...setting, suggestions }
+    if (setting.key === 'reasoning' && levels) {
+      const defaultChoice = setting.choices?.find(choice => choice.value === '')
+      return { ...setting, choices: defaultChoice ? [defaultChoice, ...levels.filter(choice => choice.value)] : levels }
+    }
+    return setting
+  })
 }
 
 /** The board's runtimes, every harness they can name, and which agent runs each flow —
  *  everything a front end needs to draw Configuration without keeping a list of its own. */
-export function agentInfo(): AgentInfo {
+export async function agentInfo(): Promise<AgentInfo> {
   // **Global default** — the first row, and what an agent naming no runtime runs.
   const { harness, command, isDefault, values, secretsSet, ignored, unknownName, staleCommand } =
     resolveHarness()
@@ -528,6 +547,25 @@ export function agentInfo(): AgentInfo {
   // time anything asks.
   const onPath = pathLookup()
   const ran = modelsRun()
+  const runtimes = readRuntimes()
+  const sources = new Map(HARNESSES.map(harness => [harness.name as string, { harness, command: commandOf({}, harness) }]))
+  for (const row of runtimes) {
+    const harness = harnessByName(row.harness)
+    if (!harness || !hasModelReasoning(harness.name)) continue
+    const command = commandOf(row.settings, harness)
+    const binary = commandBinary(command)
+    if (binary !== commandBinary(commandOf({}, harness))) sources.set(`${harness.name}:${binary}`, { harness, command })
+  }
+  const catalogs = new Map(await Promise.all([...sources].map(async ([key, { harness, command }]) => {
+    const { models } = harness.capabilities
+    return [key, await discoverHarnessModels(harness.name, {
+      allowProbe: (models === 'command' || models === 'app_server_probe' || models === 'acp_probe' && hasModelReasoning(harness.name)) && onPath(command),
+      ...(hasModelReasoning(harness.name) ? { binary: commandBinary(command) } : {}),
+      history: ran.get(harness.name),
+    })] as const
+  })))
+  const catalogOf = (name: Harness['name'], command: string) =>
+    catalogs.get(`${name}:${commandBinary(command)}`) ?? catalogs.get(name)
   const harnessOf = harnessLookup()
   return {
     name: harness.name,
@@ -547,7 +585,7 @@ export function agentInfo(): AgentInfo {
       // many agents fall back to **Global default**, and that answer is the board's picks and
       // nothing else.
       const named = Object.values(readAgentRuntime())
-      return readRuntimes().map((runtime) => runtimeView(runtime, onPath, ran, named))
+      return runtimes.map((runtime) => runtimeView(runtime, onPath, catalogOf, named))
     })(),
     // Every harness's own settings go down with them, not just the running one's: switching a
     // row's harness draws its list right away, without asking again. The gaps go too
@@ -557,7 +595,7 @@ export function agentInfo(): AgentInfo {
     //
     // `command` stays the harness's own, never a row's override.
     options: HARNESSES.map((option) => {
-      const { name, label, icon, command: cmd, settings, install } = option
+      const { name, label, icon, command: cmd, install } = option
       // …and what the first row on each harness is set to, for a screen that lists harnesses
       // rather than runtimes. A run never reads it: `runtimes` above is what one resolves from.
       const first = resolveHarness({ pin: name, harness: name })
@@ -570,7 +608,7 @@ export function agentInfo(): AgentInfo {
         label,
         icon,
         command: cmd,
-        settings: withModels(option, settings, ran.get(name) ?? []),
+        settings: withModels(first, catalogOf(name, first.command)),
         binary: commandBinary(spawns),
         installed: onPath(spawns),
         version: locate(option)?.version ?? null,
@@ -601,7 +639,7 @@ export function agentInfo(): AgentInfo {
 function runtimeView(
   runtime: Runtime,
   onPath: (command: string) => boolean,
-  ran: Map<string, string[]>,
+  catalogOf: (name: Harness['name'], command: string) => ModelCatalog | undefined,
   named: string[],
 ): RuntimeView {
   const resolved = resolveHarness({ pin: runtime.id })
@@ -618,7 +656,7 @@ function runtimeView(
     icon: harness.icon,
     unknownHarness: resolved.isDefault ? runtime.harness : undefined,
     agents: named.filter((pick) => pick === runtime.id).length,
-    settings: withModels(harness, harness.settings, ran.get(harness.name) ?? []),
+    settings: withModels(resolved, catalogOf(harness.name, command)),
     values,
     secretsSet,
     ignored,

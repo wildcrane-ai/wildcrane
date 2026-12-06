@@ -5,12 +5,30 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import type { SpawnOptions } from 'node:child_process'
+import { spawn, type SpawnOptions } from 'node:child_process'
 
 export interface Spawnable {
   command: string
   args: string[]
   options: SpawnOptions
+}
+
+export type LaunchPreparation = (args: string[], env: NodeJS.ProcessEnv, cwd: string, command: string) => (() => void) | undefined
+
+export function spawnPrepared(command: string, args: string[], options: SpawnOptions, prepare?: LaunchPreparation) {
+  const preparedArgs = prepare ? [...args] : args
+  const givenEnv = options.env ?? process.env
+  const env = prepare ? { ...givenEnv } : givenEnv
+  const clean = prepare?.(preparedArgs, env, path.resolve(String(options.cwd ?? process.cwd())), command)
+  try {
+    const start = spawnable(command, preparedArgs, { ...options, env })
+    const child = spawn(start.command, start.args, start.options)
+    if (clean) child.once('close', clean)
+    return child
+  } catch (error) {
+    clean?.()
+    throw error
+  }
 }
 
 const META = /([()\][%!^"`<>&|;, *?])/g

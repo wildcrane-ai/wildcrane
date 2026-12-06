@@ -1,4 +1,8 @@
-import { assetPath as validAssetPath } from '../../artifact-sdk/src/internal/asset-store'
+import { guidePath } from '../../cli/src/lib/guide'
+import type { TaskAssetManifest, TaskAssetWrite } from '../../preview-components/src/internal/task-assets'
+import { localPathOfAsset, preparePathAssets, readPathAssetManifest } from '../../cli/src/lib/cloud/prepare-path-assets'
+import { fetchPathAssets, placePathAssets, type PathCopies } from './path-assets'
+import { assetPath as validAssetPath } from '../../preview-components/src/internal/asset-store'
 import { planAsset } from './asset-plugins'
 import { registerLocalAsset } from './local-assets'
 import { ARCHIVE_COMPLETION_BATCH, type ArchiveCompletion, type ArchiveCompletionReceipt } from '../../cli/src/lib/shared/delivery-evidence'
@@ -7,16 +11,12 @@ import { readRemoval, taskOfRemoval, writeRemoval } from '../../cli/src/lib/clou
 import { stampLeavingIn } from '../../cli/src/lib/leaving'
 import { normalizeCardFrontmatter, parseFrontmatter } from '../../cli/src/lib/frontmatter'
 import { landArchiveMarker, landArchiveOwners, readLandArchiveOwner, restoreLandBlockers, writeLandArchiveOwner } from '../../cli/src/lib/shared/land-archives'
-import { parseStudioFile } from '../../cli/src/lib/agent/studio-def'
 // 按 seq 同步；仅自动合并无冲突修改，内容冲突留给当前任务 Agent。
 
-import { isAssetRef, isLegacyAssetRef } from '../../artifact-sdk/src/internal/task-assets'
-import type { Kind } from '../../artifact-sdk/src/internal/references'
-import { fileManifest, splitFileReference } from '../../artifact-sdk/src/internal/file-references'
-import { mapReferences } from '../../artifact-sdk/src/internal/manifest'
-
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { setTimeout as delay } from 'node:timers/promises'
+import { isAssetRef, isLegacyAssetRef } from '../../preview-components/src/internal/task-assets'
+import { bodyReferences, type Kind } from '../../preview-components/src/internal/references'
+import { fileManifest, splitFileReference } from '../../preview-components/src/internal/file-references'
+import { mapReferences } from '../../preview-components/src/internal/manifest'
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -27,9 +27,7 @@ import { captureConflict, conflictList, pendingConflicts, withSyncLock, type Con
 
 import { diff3Merge } from 'node-diff3'
 
-import { BOARD_FILE_LIMIT, assetsFile, cardFront, groupOfCard, isBoardPath, isSettingsPath, numberOfCard, studioName, taskOfAssets } from '../../cli/src/lib/shared/board-files.ts'
-import { studioContextBlocks } from '../../cli/src/lib/agent/studio-shared'
-import type { ContextBlock } from '../../cli/src/lib/agent/runtime-context'
+import { BOARD_FILE_LIMIT, assetsFile, cardFront, groupOfCard, isBoardPath, isSettingsPath, numberOfCard, taskOfAssets } from '../../cli/src/lib/shared/board-files.ts'
 import { describeTaskPreviewProblems } from '../../cli/src/lib/shared/task-preview-validation'
 import type { SourceProblem } from '../../cli/src/lib/shared/preview-blocks'
 import { migrateHistoricalArchive } from '../../cli/src/lib/shared/studio-migration'
@@ -37,11 +35,15 @@ import { makeFailure, type ExecutionFailure } from '../../cli/src/lib/agent/retr
 import { ensureProjectState, projectStateDir, realPathOf } from '../../cli/src/lib/machine/project'
 import { resolveBoardAsset } from '../../cli/src/lib/machine/asset-path'
 import { loadPublishedStudio, missingStudioVersion, readPin, readVersion, savePin, type StudioPin } from '../../cli/src/lib/agent/cloud-studios'
-import { safeStudioPath, studioSource } from '../../cli/src/lib/shared/studio-files'
+import { safeStudioPath } from '../../cli/src/lib/shared/studio-files'
 import * as api from './api'
 import type { Job } from './api'
-import { assetsOf, assetsText, bundleDigest, uploadTaskAssets, type AssetRecord, type Assets } from '../../cli/src/lib/cloud/task-assets-upload'
-import { busy, hold, kept as cacheKept, markUsed, markUnsent, unsent } from './cache'
+import { assetsOf, assetsText, bundleDigest, type AssetRecord, type Assets } from '../../cli/src/lib/cloud/task-assets-upload'
+import { kept as cacheKept, markUsed, markUnsent, unsent } from './cache'
+import { coordinateBoard } from './board-sync'
+import { allowedProjects } from './folders'
+import { runnerHome } from './home'
+import { syncStopped } from './sync-retry'
 import { keepOutOfGit } from './kanban-skill'
 import { sharedMemory, type Shared } from './memory-files'
 import { errno, logRunner } from './runner-log'
@@ -60,8 +62,6 @@ export interface TaskFolder {
   project: string
   /** The task's short number, which its card file starts with. */
   number: number | null
-  /** The task's studio, e.g. `wf_builtin_coding`. */
-  studio: string | null
   studioSnapshot?: StudioPin
   bindStudio?: (snapshot: StudioPin) => void
   materialIssues?: Record<string, string>
@@ -69,6 +69,9 @@ export interface TaskFolder {
 
 /** What this computer keeps of one task beside the board: its assets and its studio's tools. */
 interface Record_ extends AssetRecord {
+  pathCopies?: PathCopies
+  pathInterest?: string[]
+  pathAssetPush?: { revision: number; digest: string }
   task?: string
   number?: number
   /** Cloud removed its archived card or confirmed the task is gone. */
@@ -81,9 +84,7 @@ interface Record_ extends AssetRecord {
   /** Legacy agents placed on the board, by file hash. */
   agents?: { [path: string]: string }
   /** Its skills written into the project, by file hash, and the MCP servers its runs get (#2030). */
-  tools?: { skills: { [path: string]: string }; mcp: McpServers }
-  /** The task runs on akb's own studio and agents. */
-  builtin?: boolean
+  tools?: { skills: { [path: string]: string } }
 }
 
 /** What the board last read from Cloud, or wrote to it: each file by its path in the workspace's
@@ -99,7 +100,6 @@ interface Base {
   pendingAssets?: string[]
   pendingArchives?: Record<string, string>
   archiveReceipts?: Record<string, Omit<ArchiveCompletion, 'task'> & ArchiveCompletionReceipt & { pulled?: true }>
-  reconciledArchives?: unknown
   pendingRemovals?: string[]
   /** Recheck refused Preview drafts before applying Cloud changes to their files. */
   pendingPreviews?: string[]
@@ -128,13 +128,13 @@ function openBoard(projectDir: string): string {
 }
 
 /** A task runs only in its project's linked folder (#516). */
-export function openTaskFolder(job: Pick<Job, 'task' | 'project' | 'number' | 'studio' | 'flow'>, projectDir: string | null): TaskFolder {
+export function openTaskFolder(job: Pick<Job, 'task' | 'project' | 'number'>, projectDir: string | null): TaskFolder {
   const task = job.task ?? ''
   if (!TASK_ID.test(task)) throw new Error('This job names no task.')
   if (!job.project) throw new Error('This job names no project.')
   if (!projectDir) throw new Error(NO_FOLDER)
   const board = openBoard(projectDir)
-  return { task, cloudTask: task, board, cwd: projectDir, project: job.project, number: job.number ?? null, studio: job.studio ?? job.flow?.studio ?? null }
+  return { task, cloudTask: task, board, cwd: projectDir, project: job.project, number: job.number ?? null }
 }
 
 /** A periodic agent's folder (#2068): the project's board, where a reflect works for the first
@@ -151,7 +151,6 @@ export function openAgentFolder(job: Pick<Job, 'project' | 'agent'>, projectDir:
     cwd: projectDir,
     project: job.project,
     number: null,
-    studio: null,
   }
 }
 
@@ -159,12 +158,12 @@ export function openAgentFolder(job: Pick<Job, 'project' | 'agent'>, projectDir:
 export function openDiscussionFolder(job: Pick<Job, 'project'>, projectDir: string): TaskFolder {
   if (!job.project) throw new Error('This job names no project.')
   const board = openBoard(projectDir)
-  return { task: 'discussion', cloudTask: null, board, cwd: projectDir, project: job.project, number: null, studio: null }
+  return { task: 'discussion', cloudTask: null, board, cwd: projectDir, project: job.project, number: null }
 }
 
 /** The board itself, for no task: what a change made outside a job goes back as (#59). */
 const boardFolder = (ws: Pick<TaskFolder, 'board' | 'cwd' | 'project'>): TaskFolder =>
-  ({ task: 'board', cloudTask: null, board: ws.board, cwd: ws.cwd, project: ws.project, number: null, studio: null })
+  ({ task: 'board', cloudTask: null, board: ws.board, cwd: ws.cwd, project: ws.project, number: null })
 
 /** The board a project folder here keeps for Cloud, once read from it; null when never read. */
 export function keptBoard(cwd: string): TaskFolder | null {
@@ -174,56 +173,77 @@ export function keptBoard(cwd: string): TaskFolder | null {
   return base.head_seq === null || !project ? null : boardFolder({ board, cwd, project })
 }
 
-const turns = new Map<string, Promise<unknown>>()
-const writeTurns = new Map<string, Promise<unknown>>()
+const projectTurns = new Map<string, Promise<unknown>>()
+const taskTurns = new Map<string, Promise<unknown>>()
+const activeSyncs = new Set<Promise<unknown>>()
 
-type LockKind = 'folder' | 'writeTurn' | 'preparing'
-const lockScope = new AsyncLocalStorage<Record<LockKind, ReadonlySet<string>>>()
-
-function assertNotHolding(kind: LockKind, key: string) {
-  if (lockScope.getStore()?.[kind].has(key)) throw new Error(`Re-entrant ${kind} lock on ${key}`)
-}
-
-function enterScope<T>(kind: LockKind, key: string, work: () => Promise<T>): Promise<T> {
-  assertNotHolding(kind, key)
-  const current = lockScope.getStore()
-  const next: Record<LockKind, ReadonlySet<string>> = {
-    folder: current?.folder ?? new Set<string>(),
-    writeTurn: current?.writeTurn ?? new Set<string>(),
-    preparing: current?.preparing ?? new Set<string>(),
-  }
-  const updated = new Set(next[kind])
-  updated.add(key)
-  next[kind] = updated
-  return lockScope.run(next, work)
-}
-
-/** Serialize local board-push passes in this process without holding the cross-process lock across network I/O. */
-function inWriteTurn<T>(dir: string, work: () => Promise<T>): Promise<T> {
-  assertNotHolding('writeTurn', dir)
-  const run = () => enterScope('writeTurn', dir, work)
-  const next = (writeTurns.get(dir) ?? Promise.resolve()).then(run, run)
+function inTurn<T>(turns: Map<string, Promise<unknown>>, key: string, work: () => Promise<T>): Promise<T> {
+  const next = (turns.get(key) ?? Promise.resolve()).then(work)
   const held = next.catch(() => {})
-  writeTurns.set(dir, held)
-  void held.then(() => writeTurns.get(dir) === held && writeTurns.delete(dir))
+  turns.set(key, held)
+  void held.then(() => { if (turns.get(key) === held) turns.delete(key) })
   return next
 }
 
-/** One read or write of a folder's board at a time. */
-function inFolder<T>(dir: string, work: () => Promise<T>): Promise<T> {
-  assertNotHolding('folder', dir)
-  const queued = performance.now()
-  const run = async () => {
-    const started = performance.now()
-    logSync('board.start', { dir, waitMs: Math.round(started - queued) })
-    try { return await withSyncLock(path.join(dir, '.akb', 'kanban'), () => enterScope('folder', dir, work)) }
-    finally { logSync('board.end', { dir, ms: Math.round(performance.now() - started) }) }
+const inProject = <T>(ws: TaskFolder, work: () => Promise<T>) => inTurn(projectTurns, realPathOf(ws.cwd), work)
+const taskKeyPrefix = (ws: TaskFolder) => `${realPathOf(ws.cwd)}\0`
+const inTask = <T>(ws: TaskFolder, task: string, work: () => Promise<T>) => inTurn(taskTurns, taskKeyPrefix(ws) + task, work)
+const inFolderTask = <T>(ws: TaskFolder, work: () => Promise<T>) => inTask(ws, ws.cloudTask ?? ws.task, work)
+const boardPhase = <T>(ws: TaskFolder, work: () => Promise<T>) => inProject(ws, () => withSyncLock(ws.board, work))
+
+export async function drainBoardSync(): Promise<void> {
+  await Promise.allSettled(activeSyncs)
+}
+
+type PullMode = 'chat' | 'implement' | 'land'
+type Stopped = () => boolean
+type WriteJob = { id: string | null; machineId: string }
+type BoardAction = ['pull', string, PullMode?] | ['refresh'] | ['push', WriteJob] | ['pushBoard', string, string[]?]
+  | ['materials', Assets] | ['protectArchive', string] | ['confirmArchive', string]
+
+function syncBoard<T>(ws: TaskFolder, action: BoardAction, cancelled: T, stopped: Stopped | undefined, work: (stopped: Stopped) => Promise<T>): Promise<T> {
+  const ended = stopped ?? (() => false)
+  const request = () => {
+    const { bindStudio: _, ...folder } = ws
+    return { folder, action }
   }
-  const next = (turns.get(dir) ?? Promise.resolve()).then(run, run)
-  const held = next.catch(() => {})
-  turns.set(dir, held)
-  void held.then(() => turns.get(dir) === held && turns.delete(dir))
-  return next
+  return coordinateBoard<{ result: T; materialIssues?: TaskFolder['materialIssues'] }>(request, ended, { result: cancelled },
+    async () => {
+      const pending = Promise.resolve().then(() => ended() ? cancelled : work(ended))
+      activeSyncs.add(pending)
+      try { return { result: await pending } } finally { activeSyncs.delete(pending) }
+    }, snapshot => {
+      ws.studioSnapshot = snapshot
+      ws.bindStudio?.(snapshot)
+    }).then(({ result, materialIssues }) => {
+    if (materialIssues) ws.materialIssues = materialIssues
+    return result
+  })
+}
+
+export async function runBoardRequest(request: unknown, stopped: Stopped, bindStudio: (snapshot: StudioPin) => void) {
+  const { folder, action } = request as { folder: TaskFolder; action: BoardAction }
+  const cwd = realPathOf(folder.cwd)
+  const work = realPathOf(path.join(runnerHome(), 'work'))
+  if (!allowedProjects().some(dir => cwd === dir || cwd.startsWith(dir + path.sep)) && path.dirname(cwd) !== work) {
+    throw new Error('This Runner is not allowed to synchronize that folder.')
+  }
+  if (!TASK_ID.test(folder.task) || !TASK_ID.test(folder.project) || folder.cloudTask !== null && !TASK_ID.test(folder.cloudTask)
+      || folder.number !== null && !Number.isSafeInteger(folder.number)) throw new Error('Invalid board task or project.')
+  const ws = { ...folder, cwd, board: path.join(cwd, '.akb', 'kanban'), bindStudio }
+  const result = await (() => {
+    switch (action[0]) {
+      case 'pull': return pull(ws, action[1], stopped, action[2])
+      case 'refresh': return pullChanges(ws, stopped)
+      case 'push': return push(ws, action[1], stopped)
+      case 'pushBoard': return pushBoard(ws, action[1], action[2], stopped)
+      case 'materials': return pullMaterials(ws, action[1], stopped)
+      case 'protectArchive': return protectLandArchive(ws, action[1], stopped)
+      case 'confirmArchive': return confirmLandArchive(ws, action[1], stopped)
+      default: throw new Error('Unknown board synchronization operation.')
+    }
+  })()
+  return { result, materialIssues: ws.materialIssues }
 }
 
 const safe = (name: string) => name.replace(/[^\w.-]/g, '_') || 'default'
@@ -369,13 +389,12 @@ async function checkOrphanTasks(candidates: Iterable<string>, stopped?: () => bo
 async function verifyOrphanRecords(ws: TaskFolder, candidates: string[], options: {
   taskChat?: string
   stopped?: () => boolean
-  allowPrepared?: boolean
 } = {}): Promise<Set<string>> {
   if (!candidates.length || options.stopped?.()) return new Set()
   const confirmed = await checkOrphanTasks(candidates, options.stopped)
   if (!confirmed.size || options.stopped?.()) return new Set()
-  return inFolder(ws.cwd, async () => {
-    if (options.stopped?.() || (!options.allowPrepared && busy(preparationKey(ws)))) return new Set()
+  return boardPhase(ws, async () => {
+    if (options.stopped?.()) return new Set()
     const base = readBase(ws)
     if (base.project && base.project !== ws.project) return new Set()
     return cleanRecordsLocal(ws, base, { tasks: confirmed, taskChat: options.taskChat, confirmedOrphans: confirmed }).retired
@@ -477,8 +496,9 @@ function viewOf(ws: TaskFolder, base: Base, shared: Shared): Map<string, string>
 
 /** The files the task's assets list names, which are artifacts', not the board's. */
 function assetFiles(ws: TaskFolder, list: string | null | undefined, card = cardFile(ws)): Set<string> {
-  const at = (name: string) => { try { return assetPath(ws, name, card) } catch { return null } }
-  return new Set(Object.keys(assetsOf(list)).map(at).filter((f): f is string => !!f)
+  const manifest = readPathAssetManifest(list)
+  const at = (name: string) => { try { return manifest ? localPathOfAsset(ws, name) : assetPath(ws, name, card) } catch { return null } }
+  return new Set(Object.keys(manifest?.entries ?? assetsOf(list)).map(at).filter((f): f is string => !!f)
     .map((f) => path.relative(ws.board, f).split(path.sep).join('/')))
 }
 
@@ -487,10 +507,6 @@ const assetsListOf = (ws: TaskFolder, base: Base) => base.files[rootOf(ws) + ass
 const localFiles = (ws: TaskFolder, base: Base) => {
   const assets = new Set([...assetFiles(ws, assetsListOf(ws, base)), ...assetFiles(ws, readText(path.join(ws.board, assetsFile(ws.task))))])
   return filesUnder(ws.board, ws.board, path.join(ws.board, 'deliveries')).filter((p) => kept(p) && !assets.has(p))
-}
-
-export interface McpServers {
-  [name: string]: { command: string; args?: string[] }
 }
 
 /** Remove only unchanged files the legacy Runner recorded as its own. */
@@ -515,20 +531,6 @@ function removePlacedSkills(ws: TaskFolder, held: Record<string, string>): void 
       }
     }
   }
-}
-
-function studioMcp(files: Record<string, string>): McpServers {
-  try {
-    return (JSON.parse(files['mcp.json'] ?? '{}') as { mcpServers?: McpServers }).mcpServers ?? {}
-  } catch {
-    return {}
-  }
-}
-
-export const mcpServersOf = (ws: TaskFolder): McpServers => {
-  const pin = ws.studioSnapshot
-  const held = pin && readVersion(pin.studio, pin.version)
-  return held ? studioMcp(held.files) : readRecord(ws).tools?.mcp ?? {}
 }
 
 async function studioFiles(ws: TaskFolder): Promise<api.Call<Record<string, string>>> {
@@ -570,12 +572,9 @@ async function fetchStudioFiles(ws: TaskFolder): Promise<api.Call<Record<string,
 
 /** Apply the fetched Studio snapshot and remove files placed by earlier Runners. */
 function applyStudioFiles(ws: TaskFolder, record: Record_, files: Record<string, string> | null): void {
-  if (ws.cloudTask === ws.task) {
-    record.builtin = ws.studio?.startsWith('wf_builtin_') ?? false
-    if (files !== null) {
-      removePlacedSkills(ws, record.tools?.skills ?? {})
-      record.tools = { skills: {}, mcp: studioMcp(files) }
-    }
+  if (files !== null) {
+    removePlacedSkills(ws, record.tools?.skills ?? {})
+    delete record.tools
   }
   dropPlacedAgents(ws)
   for (const name of Object.keys(record.agents ?? {})) fs.rmSync(path.join(ws.board, name), { force: true })
@@ -613,8 +612,6 @@ export function cardAssetsDir(ws: TaskFolder, id: number): string {
 const isBoardBusy = (error: unknown): error is Error =>
   error instanceof Error && (error as { details?: { kind?: string } }).details?.kind === 'board-busy'
 
-const preparationStopped = { ok: false, code: 'stopped', error: 'Task preparation stopped.' } as const
-
 function catchBoardBusy<T>(work: () => Promise<api.Call<T>>): Promise<api.Call<T>> {
   return work().catch(error => {
     if (isBoardBusy(error)) return { ok: false, code: 'board-busy', error: error.message }
@@ -630,18 +627,18 @@ function catchBoardBusyPush(work: () => Promise<Pushed>): Promise<Pushed> {
 }
 
 /** Send local changes, refresh the board, then prepare the task's Studio and assets. */
-export function pull(ws: TaskFolder, machineId: string, stopped?: () => boolean, mode?: 'chat' | 'implement' | 'land'): Promise<api.Call<void>> {
-  if (mode === 'implement') ws.materialIssues = {}
-  const taskChat = mode === 'chat' ? ws.task : undefined
-  return catchBoardBusy(async () => {
-    if (mode === 'land') return prepareTask(ws, true, stopped, undefined, ws.task)
+export function pull(ws: TaskFolder, machineId: string, stopped?: Stopped, mode?: PullMode): Promise<api.Call<void>> {
+  return syncBoard<api.Call<void>>(ws, ['pull', machineId, mode], syncStopped, stopped, stopped => catchBoardBusy(async () => {
+    if (mode === 'implement') ws.materialIssues = {}
+    const taskChat = mode === 'chat' ? ws.task : undefined
+    if (mode === 'land') return inFolderTask(ws, () => prepareTask(ws, stopped, undefined, ws.task))
     for (let pass = 0; pass < 3; pass++) {
       const started = performance.now()
       const chatNumber = mode === 'chat' ? (ws.number ?? readRecord(ws).number ?? null) : undefined
       const sent = await sendBoard(boardFolder(ws), machineId, {
         taskChat, ...(mode === 'chat' ? { taskNumber: chatNumber } : {}),
-      }, { waitPrepared: true, stopped })
-      if (!sent.ok && sent.code === 'stopped') return preparationStopped
+      }, stopped)
+      if (!sent.ok && sent.code === 'stopped') return syncStopped
       logSync('board.push.done', { ms: Math.round(performance.now() - started), ok: sent.ok })
       let validation: ExecutionFailure | undefined
       if (!sent.ok) {
@@ -651,7 +648,7 @@ export function pull(ws: TaskFolder, machineId: string, stopped?: () => boolean,
         else if (refused?.failure?.source === 'validation') validation = refused.failure
         else if (refused && refused.blocking !== false) {
           if (sent.conflict) {
-            const prepared = await prepareConflictTask(ws, stopped)
+            const prepared = await inFolderTask(ws, () => prepareConflictTask(ws, stopped))
             if (!prepared.ok) return prepared
             if (prepared.value === 'resolved') continue
           }
@@ -660,9 +657,9 @@ export function pull(ws: TaskFolder, machineId: string, stopped?: () => boolean,
       }
       const readAt = performance.now()
       try {
-        const read = await prepareTask(ws, !!validation, stopped, taskChat)
+        const read = await inFolderTask(ws, () => prepareTask(ws, stopped, taskChat))
         if (!read.ok && read.code === 'board_content_conflict') {
-          const prepared = await prepareConflictTask(ws, stopped)
+          const prepared = await inFolderTask(ws, () => prepareConflictTask(ws, stopped))
           if (!prepared.ok) return prepared
           if (prepared.value === 'resolved') continue
         }
@@ -670,33 +667,35 @@ export function pull(ws: TaskFolder, machineId: string, stopped?: () => boolean,
       } finally { logSync('board.pull.done', { ms: Math.round(performance.now() - readAt) }) }
     }
     return { ok: false, code: 'board_content_conflict', error: 'Resolve the saved board content conflicts before refreshing.' }
-  })
+  }))
 }
 
 async function prepareConflictTask(ws: TaskFolder, stopped?: () => boolean): Promise<api.Call<'prepared' | 'resolved'>> {
   if (!ws.cloudTask) return { ok: true, value: 'prepared' }
   const refused = (error: string): Extract<api.Call<never>, { ok: false }> => ({ ok: false, code: 'conflict', error })
-  const checked = await inReadyFolder<api.Call<'prepared' | 'resolved'>>(ws, preparationStopped, async () => {
+  const checked = await boardPhase<api.Call<'prepared' | 'resolved'>>(ws, async () => {
+    if (stopped?.()) return syncStopped
     const conflicts = pendingConflicts(ws.board)
     if (!conflicts.length) return { ok: true, value: 'resolved' }
     if (conflicts.some(r => r.project !== ws.project)) return refused('The saved conflicts do not belong to this project.')
     return { ok: true, value: 'prepared' }
-  }, stopped)
+  })
   if (!checked.ok || checked.value === 'resolved') return checked
 
   const task = await api.readTask(ws.cloudTask)
   if (!task.ok) return task
-  if (stopped?.()) return preparationStopped
+  if (stopped?.()) return syncStopped
   if (task.value.project !== ws.project) return refused('This task no longer belongs to this project.')
   if (typeof task.value.request !== 'string') return refused('The actual task request could not be read.')
   const read = await readSyncedBoard(ws, null)
   if (!read.ok) return read
-  if (stopped?.()) return preparationStopped
+  if (stopped?.()) return syncStopped
   const studio = await fetchStudioFiles(ws)
   if (!studio.ok) return studio
-  if (stopped?.()) return preparationStopped
+  if (stopped?.()) return syncStopped
 
-  const planned = await inReadyFolder<api.Call<AssetPullPlan | 'resolved'>>(ws, preparationStopped, async () => {
+  const placed = await boardPhase<api.Call<'prepared' | 'resolved'>>(ws, async () => {
+    if (stopped?.()) return syncStopped
     const conflicts = pendingConflicts(ws.board)
     if (!conflicts.length) return { ok: true, value: 'resolved' }
     if (conflicts.some(r => r.project !== ws.project)) return refused('The saved conflicts do not belong to this project.')
@@ -724,36 +723,11 @@ async function prepareConflictTask(ws: TaskFolder, stopped?: () => boolean): Pro
     }
     if (missing && cards.length && !akbCardOf(ws)) return refused('The missing task card is part of the saved conflict batch. Resolve it before continuing.')
     if (changed) writeBase(ws, base)
-    const record = readRecord(ws)
-    const assets = assetsOf(readText(path.join(ws.board, assetsFile(ws.task))) ?? assetsListOf(ws, base))
-    return { ok: true, value: planPullAssets(ws, record, assets, true) }
-  }, stopped)
-  if (!planned.ok) return planned
-  if (planned.value === 'resolved') return { ok: true, value: 'resolved' }
-  const plan = planned.value
-
-  const downloaded = await downloadPlannedAssets(ws, plan, stopped)
-  if (!downloaded.ok) return downloaded
-
-  return inReadyFolder<api.Call<'prepared' | 'resolved'>>(ws, preparationStopped, async () => {
-    const base = readBase(ws)
-    if (base.project && base.project !== ws.project) return refused('The board project binding changed.')
-    const record = readRecord(ws)
-    applyStudioFiles(ws, record, studio.value)
-    const currentAssets = assetsOf(readText(path.join(ws.board, assetsFile(ws.task))) ?? assetsListOf(ws, base))
-    applyDownloadedAssets(ws, record, plan, downloaded.value, currentAssets)
-    writeRecord(ws, record)
     return { ok: true, value: 'prepared' }
-  }, stopped)
-}
-
-export const taskAssetsSynced = (ws: TaskFolder): boolean => !readBase(ws).pendingAssets?.includes(ws.task)
-
-/** The Cloud card version the folder last synced. */
-export function syncedCardVersion(ws: TaskFolder): number | null {
-  const base = readBase(ws)
-  const card = Object.entries(base.files).find(([p]) => p.startsWith(rootOf(ws) + 'todo/') && numberOfCard(p.slice(rootOf(ws).length)) === ws.number)
-  return card?.[1].seq ?? null
+  })
+  if (!placed.ok || placed.value === 'resolved') return placed
+  const prepared = await prepareTaskAssets(ws, stopped, {}, (_, record) => applyStudioFiles(ws, record, studio.value))
+  return prepared.ok ? placed : prepared
 }
 
 export function syncedArchive(ws: TaskFolder): Omit<ArchiveCompletion, 'task'> | undefined {
@@ -810,7 +784,7 @@ function observeConflicts(ws: TaskFolder, base: Base, files: api.BoardFile[], sh
   const pending = new Set(base.pendingPreviews)
   const conflicting = files.some(f => {
     const p = f.path.startsWith(root) ? f.path.slice(root.length) : f.path
-    if (privateArchive(p) || pending.has(p) || !kept(p) || remoteOf(ws, shared, p) !== f.path) return false
+    if (taskOfAssets(p) || privateArchive(p) || pending.has(p) || !kept(p) || remoteOf(ws, shared, p) !== f.path) return false
     return !!mergeFile(base.files[f.path]?.content ?? null, readText(path.join(ws.board, p)), f.content).conflict
   })
   if (!conflicting) return false
@@ -818,7 +792,7 @@ function observeConflicts(ws: TaskFolder, base: Base, files: api.BoardFile[], sh
   const candidates = new Set([...localFiles(ws, base), ...viewOf(ws, base, shared).keys()])
   const facts: ConflictFile[] = []
   for (const p of candidates) {
-    if (privateArchive(p) || pending.has(p)) continue
+    if (taskOfAssets(p) || privateArchive(p) || pending.has(p)) continue
     const remotePath = remoteOf(ws, shared, p)
     const before = base.files[remotePath]?.content ?? null
     const here = readText(path.join(ws.board, p))
@@ -840,29 +814,11 @@ async function readSyncedBoard(ws: TaskFolder, head: number | null) {
 }
 
 /** Between jobs, refresh the board without preparing a task. */
-export const pullChanges = (ws: TaskFolder): Promise<api.Call<void>> => catchBoardBusy(async () => {
-  if (busy(preparationKey(ws))) return { ok: true, value: undefined }
-  const snapshot = await inFolder(ws.cwd, async () => {
-    if (busy(preparationKey(ws))) return null
-    const base = readBase(ws)
-    if (base.head_seq === null || (base.project && base.project !== ws.project)) return null
-    return { base, cursor: base.head_seq }
-  })
-  if (!snapshot) return { ok: true, value: undefined }
-  const read = await readSyncedBoard(ws, snapshot.cursor)
-  if (!read.ok) return read
-  const confirmations = await readArchiveConfirmations(ws, snapshot.base, read.value.files)
-  const applied = await inFolder(ws.cwd, async () => {
-    const base = readBase(ws)
-    if (busy(preparationKey(ws)) || base.project && base.project !== ws.project || base.head_seq === null ||
-        base.head_seq < snapshot.cursor || base.head_seq > read.value.head_seq) return { ok: true as const, value: [] as string[] }
-    const result = reconcileBoard(ws, base, read.value, sharedMemory(ws.board), undefined, undefined, confirmations)
-    return result.ok ? { ok: true as const, value: result.value.orphanCandidates } : result
-  })
-  if (!applied.ok) return applied
-  if (applied.value.length) await verifyOrphanRecords(ws, applied.value)
-  return { ok: true, value: undefined }
-})
+export const pullChanges = (ws: TaskFolder, stopped?: Stopped): Promise<api.Call<void>> =>
+  syncBoard<api.Call<void>>(ws, ['refresh'], syncStopped, stopped, stopped => catchBoardBusy(async () => {
+    const refreshed = await refreshBoard(ws, stopped, undefined, undefined, true)
+    return refreshed.ok ? { ok: true, value: undefined } : refreshed
+  }))
 
 function matchingArchives(ws: TaskFolder, base: Base, files: api.BoardFile[]) {
   const root = rootOf(ws)
@@ -1026,7 +982,14 @@ function reconcileBoard(ws: TaskFolder, base: Base, board: { files: api.BoardFil
     if (!snapshot && kept(p) && remoteOf(ws, shared, p) === f.path) {
       const file = path.join(ws.board, p)
       const here = readText(file)
-      if (here !== f.content) {
+      if (taskOfAssets(p) && !privateArchive(p)) {
+        const next = here === (base.files[f.path]?.content ?? null) ? f.content
+          : mergeAssetManifest(base.files[f.path]?.content ?? null, here, f.content)
+        if (next !== here) {
+          if (next === null) fs.rmSync(file, { force: true })
+          else write(file, next)
+        }
+      } else if (here !== f.content) {
         const retiredArchive = f.content === null && !base.files[f.path] && p.startsWith('.archive/') &&
           numberOfCard(p) !== null && !heldArchives.has(p)
         if (retiredArchive && here !== null) {
@@ -1080,86 +1043,49 @@ function resetBoardSnapshot(ws: TaskFolder, base: Base, before: Base['files'], s
   }
 }
 
-async function prepareTask(ws: TaskFolder, preserveAssets: boolean, stopped?: () => boolean, taskChat?: string, landTask?: string): Promise<api.Call<void>> {
-  const before = await inReadyFolder<api.Call<Base>>(ws, preparationStopped, async () => {
-    const base = readBase(ws)
-    if (base.project && base.project !== ws.project) {
-      return { ok: false, code: 'board-busy', error: 'The board project binding changed. Try again.' }
-    }
-    return { ok: true, value: base }
-  }, stopped)
-  if (!before.ok) return before
+const bindingChanged = { ok: false, code: 'board-busy', error: 'The board project binding changed. Try again.' } as const
+const localChanged = { ok: false, code: 'local_changed', error: 'Local files changed during synchronization. Try again.' } as const
 
-  let workspace = before.value.workspace
-  if (workspace === undefined) {
-    const project = await api.readProject(ws.project)
-    if (!project.ok) return project
-    if (stopped?.()) return preparationStopped
-    workspace = project.value.workspace ?? null
-  }
-  const read = await readSyncedBoard(ws, before.value.head_seq)
-  if (!read.ok) return read
-  if (stopped?.()) return preparationStopped
-  const confirmations = await readArchiveConfirmations(ws, before.value, read.value.files)
-  if (stopped?.()) return preparationStopped
-
-  const reconciled = await inReadyFolder<api.Call<{ retired: boolean; orphanCandidates: string[] }>>(ws, preparationStopped, async () => {
-    const base = readBase(ws)
-    if (base.project && base.project !== ws.project ||
-        before.value.head_seq !== null && (base.head_seq === null || base.head_seq < before.value.head_seq)) {
-      return { ok: false, code: 'board-busy', error: 'The board changed while it was being read. Try again.' }
+async function refreshBoard(ws: TaskFolder, stopped?: Stopped, taskChat?: string, landTask?: string, changesOnly = false) {
+  const refreshed = await inProject(ws, async () => {
+    if (stopped?.()) return syncStopped
+    const before = readBase(ws)
+    if (changesOnly && (before.head_seq === null || before.project && before.project !== ws.project)) return { ok: true as const, value: null }
+    if (before.project && before.project !== ws.project) return bindingChanged
+    let workspace = before.workspace
+    if (workspace === undefined) {
+      const project = await api.readProject(ws.project)
+      if (!project.ok) return project
+      if (stopped?.()) return syncStopped
+      workspace = project.value.workspace ?? null
     }
-    if (base.workspace === undefined) base.workspace = workspace
-    const board = before.value.head_seq === null && base.head_seq !== null ||
-      base.head_seq !== null && base.head_seq > read.value.head_seq ? undefined : read.value
-    if (board) {
-      const refreshed = reconcileBoard(ws, base, board, sharedMemory(ws.board), taskChat, landTask, confirmations)
-      if (!refreshed.ok) return refreshed
-      return { ok: true, value: { retired: refreshed.value.retired.has(ws.task), orphanCandidates: refreshed.value.orphanCandidates } }
-    }
-    if (pendingConflicts(ws.board).length) {
-      return { ok: false, code: 'board_content_conflict', error: 'Resolve the saved board content conflicts before refreshing.' }
-    }
-    return { ok: true, value: { retired: false, orphanCandidates: [] } }
-  }, stopped)
-  if (!reconciled.ok) return reconciled
-
-  let retired = reconciled.value.retired
-  if (reconciled.value.orphanCandidates.length) {
-    const extraRetired = await verifyOrphanRecords(ws, reconciled.value.orphanCandidates, { taskChat, stopped })
-    if (stopped?.()) return preparationStopped
-    if (extraRetired.has(ws.task)) retired = true
-  }
-  if (retired) return { ok: true, value: undefined }
-
-  return prepareTaskFiles(ws, preserveAssets, stopped)
+    const read = await readSyncedBoard(ws, before.head_seq)
+    if (!read.ok) return read
+    if (stopped?.()) return syncStopped
+    if (before.head_seq !== null && before.head_seq > read.value.head_seq) return { ok: true as const, value: null }
+    const confirmations = await readArchiveConfirmations(ws, before, read.value.files)
+    return withSyncLock(ws.board, async () => {
+      if (stopped?.()) return syncStopped
+      const base = readBase(ws)
+      if (base.project && base.project !== ws.project || base.head_seq !== before.head_seq) return bindingChanged
+      if (base.workspace === undefined) base.workspace = workspace
+      return reconcileBoard(ws, base, read.value, sharedMemory(ws.board), taskChat, landTask, confirmations)
+    })
+  })
+  if (!refreshed.ok) return refreshed
+  if (!refreshed.value) return { ok: true as const, value: false }
+  const retired = await verifyOrphanRecords(ws, refreshed.value.orphanCandidates, { taskChat, stopped })
+  return stopped?.() ? syncStopped : { ok: true as const, value: retired.has(ws.task) || refreshed.value.retired.has(ws.task) }
 }
 
-async function prepareTaskFiles(ws: TaskFolder, preserveAssets: boolean, stopped?: () => boolean): Promise<api.Call<void>> {
+async function prepareTask(ws: TaskFolder, stopped?: Stopped, taskChat?: string, landTask?: string): Promise<api.Call<void>> {
+  const refreshed = await refreshBoard(ws, stopped, taskChat, landTask)
+  if (!refreshed.ok) return refreshed
+  if (refreshed.value) return { ok: true, value: undefined }
   const studio = await fetchStudioFiles(ws)
   if (!studio.ok) return studio
-  if (stopped?.()) return preparationStopped
-
-  const planned = await inReadyFolder<api.Call<AssetPullPlan>>(ws, preparationStopped, async () => {
-    const base = readBase(ws)
-    if (base.project && base.project !== ws.project) {
-      return { ok: false, code: 'board-busy', error: 'The board project binding changed. Try again.' }
-    }
-    const record = readRecord(ws)
-    return { ok: true, value: planPullAssets(ws, record, assetsOf(assetsListOf(ws, base)), preserveAssets) }
-  }, stopped)
-  if (!planned.ok) return planned
-
-  const downloaded = await downloadPlannedAssets(ws, planned.value, stopped)
-  if (!downloaded.ok) return downloaded
-
-  return inReadyFolder<api.Call<void>>(ws, preparationStopped, async () => {
-    const base = readBase(ws)
-    if (base.project && base.project !== ws.project) {
-      return { ok: false, code: 'board-busy', error: 'The board project binding changed. Try again.' }
-    }
+  return prepareTaskAssets(ws, stopped, {}, (base, record) => {
     const shared = sharedMemory(ws.board)
-    const record = readRecord(ws)
     applyStudioFiles(ws, record, studio.value)
     const studioShared = sharedMemory(ws.board)
     const previousView = viewOf(ws, base, shared)
@@ -1168,10 +1094,51 @@ async function prepareTaskFiles(ws: TaskFolder, preserveAssets: boolean, stopped
       const file = path.join(ws.board, p)
       if (readText(file) === (previousView.get(p) ?? null) && previousView.get(p) !== content) write(file, content)
     }
-    applyDownloadedAssets(ws, record, planned.value, downloaded.value, assetsOf(assetsListOf(ws, base)))
-    writeRecord(ws, record)
-    return { ok: true, value: undefined }
-  }, stopped)
+  })
+}
+
+async function prepareTaskAssets(ws: TaskFolder, stopped: Stopped | undefined, materials: Assets,
+  applyStudio?: (base: Base, record: Record_) => void): Promise<api.Call<void>> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const folder = { ...ws, materialIssues: ws.materialIssues && { ...ws.materialIssues } }
+    const snapshot = await boardPhase(ws, async () => {
+      if (stopped?.()) return syncStopped
+      const base = readBase(ws)
+      if (base.project && base.project !== ws.project) return bindingChanged
+      const files = taskAssetFiles(ws, base)
+      const record = readRecord(ws)
+      const text = files.listText ?? assetsListOf(ws, base)
+      const manifest = readPathAssetManifest(text)
+      const assets = { ...(manifest ? {} : assetsOf(text)), ...materials }
+      return { ok: true as const, files, record, manifest, identity: boardIdentity(ws), plan: planPullAssets(folder, record, assets) }
+    })
+    if (!snapshot.ok) return snapshot
+    const { files, record, identity, plan, manifest } = snapshot
+    const current = ws.cloudTask ? await api.readTaskAssetManifest(ws.cloudTask) : null
+    const desired = current?.ok ? current.value : manifest
+    const raw = desired ? await fetchPathAssets(folder, desired, record.pathCopies ?? {}, stopped) : null
+    if (raw && !raw.ok) return raw
+    if (current && !current.ok && !manifest && current.status !== 404) return current
+    const downloaded = desired && desired.revision > 0
+      ? { ok: true as const, value: { items: [], skipped: {} } }
+      : await downloadPlannedAssets(folder, plan, stopped)
+    if (!downloaded.ok) return downloaded
+    const applied = await boardPhase(ws, async () => {
+      if (stopped?.()) return syncStopped
+      const base = readBase(ws)
+      if (base.project && base.project !== ws.project || boardIdentity(ws) !== identity) return bindingChanged
+      if (!taskAssetFilesMatch(ws, base, files) || !isDeepStrictEqual(readRecord(ws), record)) return localChanged
+      applyStudio?.(base, record)
+      if (!desired || desired.revision === 0) applyDownloadedAssets(folder, record, plan, downloaded.value, plan.assets)
+      if (raw?.ok) placePathAssets(folder, raw.value, record.pathCopies ??= {})
+      writeRecord(ws, record)
+      indexTask(ws, record)
+      ws.materialIssues = folder.materialIssues
+      return { ok: true as const, value: undefined }
+    })
+    if (applied.ok || applied.code !== localChanged.code) return applied
+  }
+  return localChanged
 }
 
 /** `todo/README.md`, which Cloud never keeps, written again from the cards in `todo/`: each card
@@ -1204,7 +1171,7 @@ export const workspaceOf = (ws: TaskFolder): string | null => readBase(ws).works
 
 interface PlannedAssetDownload {
   name: string
-  ref: Assets[string]
+  ref: Extract<Assets[string], { artifact: string }>
   held: Record_['assets'][string] | undefined
   target: string
   expectedLocalHash: string | null
@@ -1212,20 +1179,18 @@ interface PlannedAssetDownload {
   kind: Kind | undefined
   needArtifact: boolean
   current: boolean
-  file: string
 }
 
 interface AssetPullPlan {
   assets: Assets
-  file: string
-  preserve: boolean
+  cardPath: string
   kept: Record_['assets']
   downloads: PlannedAssetDownload[]
 }
 
 interface DownloadedAsset {
   name: string
-  ref: Assets[string]
+  ref: Extract<Assets[string], { artifact: string }>
   held: Record_['assets'][string] | undefined
   target: string
   expectedLocalHash: string | null
@@ -1246,24 +1211,22 @@ interface AssetDownloadResult {
   skipped: Record_['assets']
 }
 
-function planPullAssets(ws: TaskFolder, record: Record_, assets: Assets, preserve = false): AssetPullPlan {
-  const file = cardFile(ws)
+function planPullAssets(ws: TaskFolder, record: Record_, assets: Assets): AssetPullPlan {
+  const cardPath = cardFile(ws)
   const kept: Record_['assets'] = {}
   const downloads: PlannedAssetDownload[] = []
   for (const [name, ref] of Object.entries(assets)) {
     const held = record.assets[name]
+    if (!ref.artifact) {
+      if (ws.materialIssues) ws.materialIssues[name] = ref.error ?? 'The attachment is unavailable.'
+      continue
+    }
     if (isAssetRef(name) && name.endsWith('/')) {
       if (held?.artifact === ref.artifact && held.version === ref.version) kept[name] = held
       continue
     }
-    // Implementation keeps usable files even when Cloud metadata is incomplete.
-    if (ref.error && !ref.version && !ws.materialIssues) {
-      if (held?.artifact === ref.artifact) kept[name] = held
-      continue
-    }
-    // One preview that cannot come down keeps its record; the next push names why (#516).
     let target: string | null
-    try { target = assetPath(ws, name, file) } catch (error) {
+    try { target = assetPath(ws, name, cardPath) } catch (error) {
       if (ws.materialIssues && error instanceof Error) ws.materialIssues[name] = error.message
       if (held) kept[name] = held
       continue
@@ -1271,35 +1234,31 @@ function planPullAssets(ws: TaskFolder, record: Record_, assets: Assets, preserv
     if (!target) continue
     const kind = held?.artifact === ref.artifact ? held.kind : undefined
     const version = ref.version
-    const localHash = hashFile(target)
+    let localHash: string | null
+    try { localHash = hashFile(target) } catch (error) {
+      if (ws.materialIssues && error instanceof Error) ws.materialIssues[name] = error.message
+      if (held) kept[name] = held
+      continue
+    }
     if (ws.materialIssues && localHash !== null) {
       if (held) kept[name] = held
       continue
     }
     if (ws.materialIssues?.[name]) { if (held) kept[name] = held; continue }
-    if (ws.materialIssues && (typeof ref.artifact !== 'string' || !/^art_[a-z0-9]+$/i.test(ref.artifact))) {
-      ws.materialIssues[name] = ref.error || 'Missing asset record.'
-      if (held) kept[name] = held
-      continue
-    }
     const unpublished = held?.artifact === ref.artifact && held.version > (version ?? 0)
-    if (preserve && localHash !== null && (unpublished || !held || localHash !== (held.localHash ?? held.hash))) {
+    if (localHash !== null && (unpublished || !held || localHash !== (held.localHash ?? held.hash))) {
       if (held) kept[name] = held
       continue
     }
     const current = held?.artifact === ref.artifact && held.version === version && localHash === (held.localHash ?? held.hash)
     const needArtifact = version === undefined || !kind || (!current && kind !== 'html')
-    if (!needArtifact && kind === 'html' && held?.artifact === ref.artifact && localHash !== null) {
-      kept[name] = { ...held, kind, version: version! }
-      continue
-    }
     if (!needArtifact && held?.artifact === ref.artifact && held.version === version && current) {
       kept[name] = { ...held, kind }
       continue
     }
-    downloads.push({ name, ref, held, target, expectedLocalHash: localHash, version, kind, needArtifact, current, file })
+    downloads.push({ name, ref, held, target, expectedLocalHash: localHash, version, kind, needArtifact, current })
   }
-  return { assets, file, preserve, kept, downloads }
+  return { assets, cardPath, kept, downloads }
 }
 
 async function downloadPlannedAssets(ws: TaskFolder, plan: AssetPullPlan, stopped?: () => boolean): Promise<api.Call<AssetDownloadResult>> {
@@ -1307,43 +1266,35 @@ async function downloadPlannedAssets(ws: TaskFolder, plan: AssetPullPlan, stoppe
   const skipped: Record_['assets'] = {}
   for (const item of plan.downloads) {
     if (stopped?.()) return { ok: false, code: 'stopped', error: 'Task preparation stopped.' }
-    const { name, ref, held, target, expectedLocalHash, file } = item
+    const { name, ref, held, target, expectedLocalHash } = item
     let { kind, version } = item
-    const unavailable = (failure: Extract<api.Call<unknown>, { ok: false }>) => {
-      if (!ws.materialIssues || ['unauthenticated', 'forbidden', 'unauthorized', 'permission_denied'].includes(failure.code ?? '')) return false
-      ws.materialIssues[name] = failure.error
+    const issue = (error: string) => {
+      if (ws.materialIssues) ws.materialIssues[name] = error
       if (held) skipped[name] = held
-      return true
     }
     if (item.needArtifact) {
       const latest = await api.readArtifact(ref.artifact)
-      if (!latest.ok && unavailable(latest)) continue
-      if (!latest.ok && latest.code === 'not_found') { if (held) skipped[name] = held; continue }
-      if (!latest.ok) return latest
-      version ??= latest.value.latest_version ?? 0
+      if (!latest.ok) { issue(latest.error); continue }
+      version ??= latest.value.latest_version ?? undefined
       kind = latest.value.type
-      if (!kind) {
-        const failure = { ok: false as const, code: 'bad_request', error: `${name}: 资源类型缺失` }
-        if (unavailable(failure)) continue
-        return failure
+    }
+    if (!kind || !version) { issue(ref.error ?? 'The attachment is unavailable.'); continue }
+    if (held?.artifact === ref.artifact && held.version === version && item.current) {
+      items.push({ name, ref, held, target, expectedLocalHash, kind, version, metadataOnly: true })
+      continue
+    }
+    let found = await api.readVersion(ref.artifact, version)
+    if (!found.ok && (found.code === 'not_found' || found.status === 404)) {
+      const latest = await api.readArtifact(ref.artifact)
+      if (latest.ok && latest.value.latest_version && latest.value.latest_version !== version) {
+        version = latest.value.latest_version
+        kind = latest.value.type
+        found = await api.readVersion(ref.artifact, version)
       }
     }
-    if (kind === 'html' && held?.artifact === ref.artifact && expectedLocalHash !== null) {
-      items.push({ name, ref, held, target, expectedLocalHash, kind, version: version!, metadataOnly: true })
-      continue
-    }
-    if (held?.artifact === ref.artifact && held.version === version && item.current) {
-      items.push({ name, ref, held, target, expectedLocalHash, kind: kind!, version: version!, metadataOnly: true })
-      continue
-    }
-    const found = await api.readVersion(ref.artifact, version!)
-    if (!found.ok && unavailable(found)) continue
-    if (!found.ok && found.code === 'not_found') { if (held) skipped[name] = held; continue }
-    if (!found.ok) return found
+    if (!found.ok) { issue(found.error); continue }
     const bytes = await versionBytes(found.value)
-    if (!bytes.ok && unavailable(bytes)) continue
-    if (!bytes.ok && bytes.code === 'not_found') { if (held) skipped[name] = held; continue }
-    if (!bytes.ok) return bytes
+    if (!bytes.ok) { issue(bytes.error); continue }
     let local = bytes.value
     const asset = found.value.asset
     if (asset?.layout === 'manifest') {
@@ -1382,7 +1333,7 @@ async function downloadPlannedAssets(ws: TaskFolder, plan: AssetPullPlan, stoppe
         const depName = Object.entries(plan.assets).find(([, r]) => r.artifact === refId)?.[0]
         if (!depName) return src
         let child: string | null = null
-        try { child = assetPath(ws, depName, file) } catch { /* 留作原引用。 */ }
+        try { child = assetPath(ws, depName, plan.cardPath) } catch { /* 留作原引用。 */ }
         if (!child) return src
         dependencies.push(depName)
         const relative = path.relative(path.dirname(target), child).split(path.sep)
@@ -1431,7 +1382,7 @@ function applyDownloadedAssets(ws: TaskFolder, record: Record_, plan: AssetPullP
     }
     let local = item.local!
     const currentLocalHash = hashFile(item.target)
-    if (item.held?.artifact === item.ref.artifact && item.held.version === item.version && !item.held.localHash && item.isJson) {
+    if (item.held && item.held.artifact === item.ref.artifact && item.held.version === item.version && !item.held.localHash && item.isJson) {
       const source = readText(item.target)
       if (source !== null) {
         // 旧记录没有本地哈希：确认内容等价后才补记，保留源码及尚未上传的修改。
@@ -1451,7 +1402,11 @@ function applyDownloadedAssets(ws: TaskFolder, record: Record_, plan: AssetPullP
       if (currentHeld ?? item.held) out[item.name] = (currentHeld ?? item.held)!
       continue
     }
-    write(item.target, local)
+    try { write(item.target, local) } catch (error) {
+      if (ws.materialIssues && error instanceof Error) ws.materialIssues[item.name] = error.message
+      if (currentHeld ?? item.held) out[item.name] = (currentHeld ?? item.held)!
+      continue
+    }
     children.push(...item.children ?? [])
     // 改写过引用的页面以本地内容为准，推送时据此认出它没变。
     const hash = hashOf(item.isStringData ? local : item.bytes!)
@@ -1466,26 +1421,11 @@ function applyDownloadedAssets(ws: TaskFolder, record: Record_, plan: AssetPullP
   record.assets = out
 }
 
-export async function pullMaterials(ws: TaskFolder, assets: Assets, stopped: () => boolean): Promise<api.Call<void>> {
-  return catchBoardBusy(async () => {
-    const planned = await inReadyFolder<api.Call<AssetPullPlan>>(ws, preparationStopped, async () => {
-      ws.materialIssues ??= {}
-      const record = readRecord(ws)
-      return { ok: true, value: planPullAssets(ws, record, { ...assetsOf(assetsListOf(ws, readBase(ws))), ...assets }, true) }
-    }, stopped)
-    if (!planned.ok) return planned
-
-    const downloaded = await downloadPlannedAssets(ws, planned.value, stopped)
-    if (!downloaded.ok) return downloaded
-
-    return inReadyFolder<api.Call<void>>(ws, preparationStopped, async () => {
-      const record = readRecord(ws)
-      applyDownloadedAssets(ws, record, planned.value, downloaded.value, { ...assetsOf(assetsListOf(ws, readBase(ws))), ...assets })
-      writeRecord(ws, record)
-      return { ok: true, value: undefined }
-    }, stopped)
-  })
-}
+export const pullMaterials = (ws: TaskFolder, assets: Assets, stopped: Stopped): Promise<api.Call<void>> =>
+  syncBoard<api.Call<void>>(ws, ['materials', assets], syncStopped, stopped, stopped => catchBoardBusy(() => inFolderTask(ws, () => {
+    ws.materialIssues ??= {}
+    return prepareTaskAssets(ws, stopped, assets)
+  })))
 
 export function localMaterials(ws: TaskFolder) {
   const card = cardFile(ws)
@@ -1506,7 +1446,7 @@ export async function readAsset(artifact: string, version: number, textField?: '
   return held.ok ? versionBytes(held.value,textField) : held
 }
 
-async function versionBytes(held: { content: unknown; file: { url: string } | null; asset?: import('../../artifact-sdk/src/internal/asset-store').AssetInfo }, textField?: 'html'): Promise<api.Call<Uint8Array>> {
+async function versionBytes(held: { content: unknown; file: { url: string } | null; asset?: import('../../preview-components/src/internal/asset-store').AssetInfo }, textField?: 'html'): Promise<api.Call<Uint8Array>> {
   if (held.file) {
     const asset = held.asset
     if (!asset) return { ok: false, code: 'not_found', error: 'This attachment was retired.' }
@@ -1528,64 +1468,32 @@ async function versionBytes(held: { content: unknown; file: { url: string } | nu
 export const undrawnPreviews = (ws: TaskFolder): string[] =>
   Object.entries(assetsOf(readText(path.join(ws.board, assetsFile(ws.task))))).flatMap(([key, ref]) => ref.error ? [`${key}: ${ref.error}`] : [])
 
-function previewFailure<T extends { code?: string; status?: number }>(
-  stage: 'create_artifact' | 'create_upload' | 'upload' | 'complete_upload' | 'commit_version', task: number | null, failure: T,
-): T {
-  logRunner('preview', 'failed', { stage, task, code: failure.code ?? 'unreachable', status: failure.status })
-  return failure
-}
-
 function finishedPreviewWrite(problem: { code?: string; error: string }): boolean {
   return problem.code === 'conflict' && /(?:^|: )This task has finished\.$/.test(problem.error)
 }
 
-function mergeAssetRecord(current: Record_, original: Record_, updated: Record_, ws: TaskFolder): boolean {
-  let changed = false
-  if (ws.cloudTask && ws.number && (current.task !== ws.cloudTask || current.number !== ws.number)) {
-    current.task = ws.cloudTask
-    current.number = ws.number
-    changed = true
-  }
-  for (const [key, value] of Object.entries(updated.assets)) {
-    if (isDeepStrictEqual(value, original.assets[key])) continue
-    const held = current.assets[key]
-    if (!held || isDeepStrictEqual(held, original.assets[key]) || (held.artifact === value.artifact && value.version > held.version)) {
-      current.assets[key] = value
-      changed = true
-    }
-  }
-  const orig = original.pendingAssets ?? {}
-  const next = updated.pendingAssets ?? {}
-  const held = current.pendingAssets ?? {}
-  for (const key of new Set([...Object.keys(orig), ...Object.keys(next)])) {
-    if (isDeepStrictEqual(orig[key], next[key]) || !isDeepStrictEqual(held[key], orig[key])) continue
-    if (!next[key]) delete held[key]
-    else held[key] = next[key]
-    changed = true
-  }
-  if (!Object.keys(held).length) delete current.pendingAssets
-  else current.pendingAssets = held
-  return changed
-}
-
-async function pushAssetsOffLock(ws: TaskFolder, file: string, body: string, record: Record_, before: Assets): Promise<api.Call<{ refs: Assets } | undefined>> {
+async function pushPathAssets(ws: TaskFolder, file: string, body: string, manifest: TaskAssetManifest & { transferScope?: string }) {
   const started = performance.now()
-  logSync('assets.start', { project: ws.project, task: ws.task, entries: Object.keys(record.assets).length })
-  if (ws.cloudTask && ws.number && (record.task !== ws.cloudTask || record.number !== ws.number)) {
-    record.task = ws.cloudTask
-    record.number = ws.number
-  }
-  const result = await uploadTaskAssets(ws, file, body, record, before, api, {
-    failed: (stage, problem) => { previewFailure(stage, ws.number, problem) },
+  const result = await preparePathAssets(ws, file, body, manifest, api.pathAssetTransfers, manifest.transferScope ?? workspaceOf(ws) ?? ws.project, {
     plan: planAsset,
     local: registerLocalAsset,
-    optionalAssetMissing: reason => {
-      logRunner('preview', 'optional_asset_missing', { task: ws.number, code: 'not_found' })
-      logSync('assets.optionalAssetMissing', { task: ws.task, reason })
-    },
+    optionalAssetMissing: reason => logSync('assets.optionalAssetMissing', { task: ws.task, reason }),
   })
   logSync('assets.end', { project: ws.project, task: ws.task, ms: Math.round(performance.now() - started) })
   return result
+}
+
+function mergeAssetManifest(base: string | null, mine: string | null, theirs: string | null): string | null {
+  if (readPathAssetManifest(theirs) || readPathAssetManifest(mine)) return mine === base ? theirs : mine
+  const before = assetsOf(base), local = assetsOf(mine), remote = assetsOf(theirs)
+  const merged: Assets = Object.create(null)
+  for (const key of new Set([...Object.keys(local), ...Object.keys(remote)])) {
+    const own = local[key], other = remote[key]
+    const next = isDeepStrictEqual(own, before[key]) ||
+      (own?.artifact && own.artifact === other?.artifact && own.version < other.version) ? other : own
+    if (next) merged[key] = next
+  }
+  return !Object.keys(merged).length && (mine === null || theirs === null) ? null : assetsText(merged)
 }
 
 /** Only unambiguous three-way changes can synchronize without a content decision. */
@@ -1603,68 +1511,17 @@ export function mergeFile(base: string | null, mine: string | null, theirs: stri
 
 const conflictFailure = (ws: TaskFolder, status?: number): Pushed => ({ ok: false, conflict: true, code: 'board_content_conflict',
   ...(status === undefined ? {} : { status }),
-  error: `Board content conflicts require explicit resolution: ${conflictList(ws.board).map(r => `${r.id} (${r.paths.join(', ')})`).join('; ')}. Read akb guide resolve-conflict.` })
+  error: `Board content conflicts require explicit resolution: ${conflictList(ws.board).map(r => `${r.id} (${r.paths.join(', ')})`).join('; ')}. Read ${guidePath('resolve-conflict')} on the Runner.` })
 
-interface SendAccess {
-  allowPrepared?: boolean
-  waitPrepared?: boolean
-  markUnsentIfPreparing?: boolean
-  stopped?: () => boolean
-}
+const pushStopped = { ...syncStopped, conflict: false } as const
 
-type LockResult<T> = { ok: true; value: T } | { ok: false; result: Pushed }
-
-async function lockSend<T>(ws: TaskFolder, access: SendAccess, work: () => T): Promise<LockResult<T>> {
-  if (!access.allowPrepared && access.waitPrepared) assertNotHolding('preparing', preparationKey(ws))
-  while (true) {
-    if (access.stopped?.()) return { ok: false, result: { ok: false, conflict: false, code: 'stopped', error: 'Task preparation stopped.' } }
-    const step = await inFolder(ws.cwd, async () => {
-      if (access.stopped?.()) return { status: 'stopped' as const }
-      if (!access.allowPrepared && busy(preparationKey(ws))) {
-        if (access.markUnsentIfPreparing) markUnsent(ws.cwd, true)
-        return { status: 'preparing' as const }
-      }
-      return { status: 'ok' as const, value: work() }
-    })
-    if (step.status === 'ok') return { ok: true, value: step.value }
-    if (step.status === 'stopped') return { ok: false, result: { ok: false, conflict: false, code: 'stopped', error: 'Task preparation stopped.' } }
-    if (!access.waitPrepared) return { ok: false, result: { ok: false, conflict: false, offline: true, error: 'Task content is still being prepared.' } }
-    await delay(100)
-  }
-}
-
-export const push = (ws: TaskFolder, job: { id: string; machineId: string }, stopped?: () => boolean): Promise<Pushed> =>
-  catchBoardBusyPush(() => sendMarked(ws, job, {}, { stopped }))
-
-const preparationKey = (ws: TaskFolder) => path.join(projectStateDir(ws.board), 'preparing')
-
-/** Wait outside the synchronization lock so the owner can publish and release it. */
-async function inReadyFolder<T>(ws: TaskFolder, cancelled: T, work: () => Promise<T>, stopped = () => false): Promise<T> {
-  assertNotHolding('preparing', preparationKey(ws))
-  while (!stopped()) {
-    const result = await inFolder(ws.cwd, async () => {
-      if (stopped()) return { value: cancelled }
-      if (!busy(preparationKey(ws))) return { value: await work() }
-    })
-    if (result) return result.value
-    await delay(100)
-  }
-  return cancelled
-}
-
-/** Preparation stays private to its task until its files can be sent. */
-export async function withBoard<T>(ws: TaskFolder, work: (send: (job: { id: string; machineId: string }) => Promise<Pushed>) => Promise<T>, stopped?: () => boolean): Promise<T | undefined> {
-  const key = preparationKey(ws)
-  const release = await inReadyFolder(ws, undefined, async () => hold(key), stopped)
-  if (!release) return
-  try {
-    if (!stopped?.()) return await enterScope('preparing', key, () => work(job => catchBoardBusyPush(() => sendMarked(ws, job, {}, { allowPrepared: true }))))
-  } finally { release() }
-}
+export const push = (ws: TaskFolder, job: WriteJob, stopped?: Stopped): Promise<Pushed> =>
+  syncBoard<Pushed>(ws, ['push', job], pushStopped, stopped, stopped => catchBoardBusyPush(() => sendMarked(ws, job, {}, stopped)))
 
 /** What changed on the board, for no job (#59). */
-export const pushBoard = (ws: TaskFolder, machineId: string, paths?: string[]): Promise<Pushed> =>
-  catchBoardBusyPush(() => sendBoard(ws, machineId, { paths }, { markUnsentIfPreparing: true }))
+export const pushBoard = (ws: TaskFolder, machineId: string, paths?: string[], stopped?: Stopped): Promise<Pushed> =>
+  syncBoard<Pushed>(ws, ['pushBoard', machineId, paths], pushStopped, stopped, stopped =>
+    catchBoardBusyPush(() => sendBoard(ws, machineId, { paths }, stopped)))
 
 function taskNumbersMap(ws: Pick<TaskFolder, 'board' | 'cwd'>): Map<number, string> {
   const map = new Map<number, string>()
@@ -1722,9 +1579,9 @@ function repairLandBlockers(ws: TaskFolder, base: Base, pending: ReadonlySet<num
   }
 }
 
-export function protectLandArchive(ws: TaskFolder, job: string, stopped: () => boolean): Promise<api.Call<void>> {
-  return catchBoardBusy(() => inFolder(ws.cwd, async () => {
-    if (stopped()) return { ok: false, code: 'stopped', error: 'Task preparation stopped.' }
+export function protectLandArchive(ws: TaskFolder, job: string, stopped: Stopped): Promise<api.Call<void>> {
+  return syncBoard<api.Call<void>>(ws, ['protectArchive', job], syncStopped, stopped, stopped => catchBoardBusy(() => inFolderTask(ws, () => boardPhase(ws, async () => {
+    if (stopped()) return syncStopped
     if (!ws.number) return { ok: true, value: undefined }
     const file = landArchiveMarker(ws.board, ws.task)
     if (!isDeepStrictEqual(readLandArchiveOwner(file), { job, number: ws.number })) {
@@ -1743,62 +1600,57 @@ export function protectLandArchive(ws: TaskFolder, job: string, stopped: () => b
       writeBase(ws, base)
     }
     return { ok: true, value: undefined }
-  }))
+  }))))
 }
 
-export const confirmLandArchive = (ws: Pick<TaskFolder, 'board' | 'cwd' | 'task'> & { number?: number | null }, job: string) => inFolder(ws.cwd, async () => {
-  const file = landArchiveMarker(ws.board, ws.task)
-  if (readLandArchiveOwner(file)?.job === job) fs.rmSync(file, { force: true })
-  if (ws.number) fs.rmSync(landArchiveMarker(ws.board, `unowned-${ws.number}`), { force: true })
-}).catch(error => { if (!isBoardBusy(error)) throw error })
+export const confirmLandArchive = (ws: TaskFolder, job: string, stopped?: Stopped) =>
+  syncBoard(ws, ['confirmArchive', job], undefined, stopped, stopped => inFolderTask(ws, () => boardPhase(ws, async () => {
+    if (stopped()) return
+    const file = landArchiveMarker(ws.board, ws.task)
+    if (readLandArchiveOwner(file)?.job === job) fs.rmSync(file, { force: true })
+    if (ws.number) fs.rmSync(landArchiveMarker(ws.board, `unowned-${ws.number}`), { force: true })
+  })).catch(error => { if (!isBoardBusy(error)) throw error }))
 
 type BoardWriteScope = { paths?: string[]; taskChat?: string; taskNumber?: number | null }
 
 /** Never before the board was first read: everything here would go up as new. */
-async function sendBoard(ws: TaskFolder, machineId: string, scope: BoardWriteScope, access: SendAccess = {}): Promise<Pushed> {
-  const once = (stepAccess: SendAccess) => inWriteTurn(ws.cwd, async () => {
-    const ready = await lockSend(ws, stepAccess, () => readBase(ws).head_seq !== null)
-    if (!ready.ok) return ready.result
-    if (!ready.value) return { ok: true as const, changed: false }
-    return runSendMarked(ws, { id: null, machineId }, scope, stepAccess)
-  })
-  if (!access.waitPrepared) return once(access)
-  assertNotHolding('preparing', preparationKey(ws))
-  while (!access.stopped?.()) {
-    if (busy(preparationKey(ws))) {
-      await delay(100)
-      continue
-    }
-    const result = await once({ ...access, waitPrepared: false })
-    if (!result.ok && result.offline && result.error === 'Task content is still being prepared.') {
-      await delay(100)
-      continue
-    }
-    return result
-  }
-  return { ok: false, conflict: false, code: 'stopped', error: 'Task preparation stopped.' }
+async function sendBoard(ws: TaskFolder, machineId: string, scope: BoardWriteScope, stopped: Stopped): Promise<Pushed> {
+  if (!await inProject(ws, async () => readBase(ws).head_seq !== null)) return { ok: true, changed: false }
+  return sendMarked(ws, { id: null, machineId }, scope, stopped)
 }
 
-function sendMarked(ws: TaskFolder, job: { id: string | null; machineId: string }, scope: BoardWriteScope = {}, access: SendAccess = {}): Promise<Pushed> {
-  return inWriteTurn(ws.cwd, () => runSendMarked(ws, job, scope, access))
+function sendMarked(ws: TaskFolder, job: WriteJob, scope: BoardWriteScope, stopped: Stopped): Promise<Pushed> {
+  const task = ws.cloudTask ?? scope.taskChat
+  const work = () => sendWithRetries(ws, job, scope, stopped)
+  return task ? inTask(ws, task, work) : work()
 }
 
-async function runSendMarked(ws: TaskFolder, job: { id: string | null; machineId: string }, scope: BoardWriteScope = {}, access: SendAccess = {}): Promise<Pushed> {
+async function sendWithRetries(ws: TaskFolder, job: WriteJob, scope: BoardWriteScope, stopped: Stopped): Promise<Pushed> {
   const fields = { stage: 'push', task: ws.number, job: job.id }
-  const fullBoardSync = !job.id && !ws.cloudTask && !scope.taskChat
-  const hadUnsent = !fullBoardSync && unsent(ws.cwd)
+  const hadUnsent = (!!job.id || !!ws.cloudTask || !!scope.taskChat) && unsent(ws.cwd)
+  let changed = false
   const state = { concurrentLocalEdit: false }
   try {
-    const precheck = await lockSend(ws, access, () => pendingConflicts(ws.board).length > 0)
-    if (!precheck.ok) return precheck.result
-    const pushed = precheck.value ? conflictFailure(ws) : await send(ws, job, scope, access, state)
+    let pushed: Pushed = pushStopped
+    for (let attempt = 0; attempt < 3 && !stopped(); attempt++) {
+      state.concurrentLocalEdit = false
+      try { pushed = await send(ws, job, scope, stopped, state) }
+      catch (error) {
+        if (!(error instanceof PushInterrupted)) throw error
+        pushed = { ...error.problem, ok: false, conflict: false, ...(error.problem.code === 'board-busy' ? { offline: true } : {}) }
+      }
+      if (pushed.ok) changed ||= pushed.changed
+      if (pushed.ok ? !state.concurrentLocalEdit : pushed.code !== 'local_changed') break
+    }
+    if (pushed.ok && state.concurrentLocalEdit) pushed = stopped() ? pushStopped : { ...localChanged, conflict: false }
     if (!pushed.ok) logRunner('board', 'failed', { ...fields, code: pushed.code ?? (pushed.offline ? 'unreachable' : 'unknown_error'), status: pushed.status })
-    await inFolder(ws.cwd, async () => {
+    await inProject(ws, async () => {
       const base = readBase(ws)
-      markUnsent(ws.cwd, hadUnsent || state.concurrentLocalEdit || !pushed.ok || !!base.pendingAssets?.length || !!base.pendingPreviews?.length
+      const scoped = !!job.id || !!ws.cloudTask || !!scope.taskChat
+      markUnsent(ws.cwd, hadUnsent || scoped && unsent(ws.cwd) || !pushed.ok || !!base.pendingAssets?.length || !!base.pendingPreviews?.length
         || !!Object.keys(base.pendingArchives ?? {}).length || !!base.pendingRemovals?.length || pendingLandArchives(ws, base).length > 0)
     })
-    return pushed
+    return pushed.ok ? { ok: true, changed } : pushed
   } catch (error) {
     logRunner('board', 'failed', { ...fields, code: errno(error) })
     throw error
@@ -1865,6 +1717,12 @@ function indexTask(ws: TaskFolder, record: Record_, card = cardFile(ws)): void {
       if (file) paths.add(file)
     } catch { /* Invalid references are reported by pushAssets. */ }
   }
+  for (const key of new Set([...Object.keys(record.pathCopies ?? {}), ...(record.pathInterest ?? [])])) {
+    try {
+      const file = localPathOfAsset(ws, key)
+      if (file) paths.add(file)
+    } catch { /* Invalid references are reported during transfer. */ }
+  }
   for (const file of [...paths]) {
     for (let dir = path.dirname(file); dir.startsWith(ws.cwd + path.sep); dir = path.dirname(dir)) paths.add(dir)
   }
@@ -1894,35 +1752,58 @@ function affectedTasks(ws: TaskFolder, paths: Iterable<string>): Set<string> {
   return tasks
 }
 
-async function send(ws: TaskFolder, job: { id: string | null; machineId: string }, { paths, taskChat, taskNumber }: BoardWriteScope, access: SendAccess = {},
-  state: { concurrentLocalEdit: boolean } = { concurrentLocalEdit: false }, retryRestore = true): Promise<Pushed> {
+class PushInterrupted extends Error {
+  constructor(readonly problem: { code: string; error: string }) { super(problem.error) }
+}
+
+/** Protect disk updates against explicit CLI operations. Network I/O stays outside this lock. */
+function pushPhase<T>(ws: TaskFolder, work: (base: Base) => T, stopped?: Stopped): Promise<T> {
+  return withSyncLock(ws.board, async () => {
+    if (stopped?.()) throw new PushInterrupted(syncStopped)
+    const base = readBase(ws)
+    if (base.project && base.project !== ws.project) throw new PushInterrupted(bindingChanged)
+    return work(base)
+  })
+}
+
+function taskAssetFiles(ws: TaskFolder, base: Base, cardFilePath = cardFile(ws)) {
+  const listPath = assetsFile(ws.task)
+  const remote = rootOf(ws) + listPath
+  return {
+    cardFilePath, cardText: readText(cardFilePath), listPath, listText: readText(path.join(ws.board, listPath)),
+    beforeManifestSeq: base.files[remote]?.seq ?? base.deleted?.[remote] ?? 0,
+  }
+}
+
+function taskAssetFilesMatch(ws: TaskFolder, base: Base, snapshot: ReturnType<typeof taskAssetFiles>): boolean {
+  const current = taskAssetFiles(ws, base, snapshot.cardFilePath)
+  return current.cardText === snapshot.cardText && current.listText === snapshot.listText && current.beforeManifestSeq === snapshot.beforeManifestSeq
+    && (current.cardText !== null || cardFile(ws) === snapshot.cardFilePath)
+}
+
+async function send(ws: TaskFolder, job: { id: string | null; machineId: string }, { paths, taskChat, taskNumber }: BoardWriteScope, stopped: Stopped,
+  state: { concurrentLocalEdit: boolean }, retryRestore = true): Promise<Pushed> {
   const fail = (error: string, conflict = false, code?: string, status?: number): Pushed =>
     ({ ok: false, conflict, error, code, ...(status === undefined ? {} : { status }), ...(api.temporaryCloudFailure({ code, status }) ? { offline: true } : {}) })
 
   const boardSync = !job.id && !ws.cloudTask
   const root = rootOf(ws)
 
-  interface AssetJob {
+  interface AssetJob extends ReturnType<typeof taskAssetFiles> {
     folder: TaskFolder
     card: string
-    cardFilePath: string
     cardText: string
-    listPath: string
-    listText: string | null
     before: Assets
-    beforeManifestSeq: number
     recordSnapshot: Record_
-    pullPlan: AssetPullPlan | null
+    recordText: string | null
     archive: boolean
     restoredAt: string | undefined
     baseHeadSeq: number | null
   }
 
-  const scanUnderLock = (checkExternal: boolean) => lockSend(ws, access, () => {
+  const scanLocal = (checkExternal: boolean) => inProject(ws, () => pushPhase(ws, base => {
     if (pendingConflicts(ws.board).length) return { kind: 'conflict' as const }
     const record = readRecord(ws)
-    const base = readBase(ws)
-    if (base.project && base.project !== ws.project) return { kind: 'projectChanged' as const }
     const singleTask = ws.cloudTask
       ? { task: ws.cloudTask, number: ws.number ?? record.number ?? null, chat: false }
       : taskChat
@@ -1935,8 +1816,7 @@ async function send(ws: TaskFolder, job: { id: string | null; machineId: string 
       || taskOfAssets(p) === singleTask.task
       || (singleTask.number !== null && (numberOfCard(p) === singleTask.number || groupOfCard(p) === singleTask.number)))
     const selected = effectivePaths && new Set([...effectivePaths, ...heldTaskPreviews])
-    const pendingArchives = new Map(Object.entries(base.pendingArchives ?? {}))
-    const names = selected ? new Set([...(base.pendingAssets ?? []), ...(fullBoardSync ? pendingArchives.keys() : [])]) : null
+    const names = selected ? new Set([...(base.pendingAssets ?? []), ...(fullBoardSync ? Object.keys(base.pendingArchives ?? {}) : [])]) : null
     if (selected) for (const task of affectedTasks(ws, selected)) names!.add(task)
     const cleaned = cleanRecordsLocal(ws, base, { tasks: singleTask ? [singleTask.task] : names ?? undefined, taskChat })
     const landChecks: { task: string; file: string; archived: string; marker: string | null }[] = []
@@ -1959,13 +1839,12 @@ async function send(ws: TaskFolder, job: { id: string | null; machineId: string 
       if (ownsArchive) continue
       protectedCards.add(number)
       protectedLists.add(assetsFile(knownTask ?? task))
-      pendingArchives.delete(knownTask ?? task)
     }
     if (checkExternal && (cleaned.orphanCandidates.length || landChecks.length)) {
       return { kind: 'precheck' as const, orphanCandidates: cleaned.orphanCandidates, landChecks }
     }
     const singleFolder = singleTask ? { ...ws, task: singleTask.task, cloudTask: singleTask.task, number: singleTask.number } : null
-    const singleRecord = singleFolder ? (ws.cloudTask ? record : readRecord(singleFolder)) : record
+    const singleRecord = singleFolder && singleFolder.task !== ws.task ? readRecord(singleFolder) : record
     if (cleaned.retired.has(singleFolder?.task ?? ws.task)) singleRecord.deleted = true
     const records = singleFolder ? [] : names ? [...names].map(task => `${task}.json`) : [...new Set([
       ...filesUnder(path.join(ws.board, '.sync')).filter(name => name.endsWith('.json') && !taskOfRemoval('.sync/' + name)),
@@ -1981,7 +1860,7 @@ async function send(ws: TaskFolder, job: { id: string | null; machineId: string 
         if (!known) return []
         const before = assetsOf(assetsListOf({ ...ws, task: known.task }, base))
         held = { task: known.task, number: known.number, deleted: known.deleted ?? (syncIndex(ws)?.retiring.has(known.task) ? true : undefined), assets: Object.fromEntries(Object.entries(before)
-          .map(([name, ref]) => [name, { artifact: ref.artifact, version: ref.version ?? 0, hash: '' }])) }
+          .flatMap(([name, ref]) => ref.artifact ? [[name, { artifact: ref.artifact, version: ref.version, hash: '' }]] : [])) }
         writeRecord({ ...ws, task: known.task }, held)
       }
       if (!held.task || !TASK_ID.test(held.task) || !held.number) return []
@@ -1989,7 +1868,7 @@ async function send(ws: TaskFolder, job: { id: string | null; machineId: string 
     })
     if (!syncIndex(ws)) taskIndexes.set(ws.cwd, newIndex(ws))
     const archives = new Map<string, string>()
-    const retryAssets = new Set(base.pendingAssets)
+    const pendingAssets = new Set(base.pendingAssets)
     const deferredCards = new Set<number>()
     const deferredLists = new Set<string>()
     repairLandBlockers(ws, base, pendingBlockers, selected)
@@ -2006,19 +1885,26 @@ async function send(ws: TaskFolder, job: { id: string | null; machineId: string 
       const card = cards?.get(item.folder.number!) ?? path.relative(ws.board, cardFile(item.folder)).split(path.sep).join('/')
       indexTask(item.folder, item.record, path.join(ws.board, card))
       selected?.add(card)
-      const before = assetsOf(assetsListOf(item.folder, base))
+      const files = taskAssetFiles(item.folder, base, path.join(ws.board, card))
+      const { cardText, listPath, listText } = files
+      const priorList = assetsListOf(item.folder, base)
+      const before = readPathAssetManifest(priorList) ? {} : assetsOf(priorList)
       const newer = Object.entries(before).some(([name, ref]) => {
         const held = item.record.assets[name]
-        return held?.artifact === ref.artifact && (ref.version ?? 0) > held.version
+        return !!held && held.artifact === ref.artifact && (ref.version ?? 0) > held.version
       })
-      const clean = () => Object.entries(item.record.assets).every(([name, entry]) => {
+      const clean = () => Object.entries(item.record.pathCopies ?? {}).every(([key, hash]) => {
+        try {
+          const file = localPathOfAsset(item.folder, key)
+          return !file || hashFile(file) === hash
+        } catch { return false }
+      }) && Object.entries(item.record.assets).every(([name, entry]) => {
         try {
           const file = assetPath(item.folder, name, path.join(ws.board, card))
           return !file || hashFile(file) === (entry.localHash ?? entry.hash)
         } catch { return false }
       })
       const archive = fullBoardSync && card.startsWith('.archive/') && !item.record.deleted
-      const listPath = assetsFile(item.folder.task)
       const syncedCard = base.files[root + card]?.content
       const restoredAt = syncedCard ? parseFrontmatter(syncedCard).meta?.restored : undefined
       if (item.record.previewClosedAt !== undefined) {
@@ -2027,9 +1913,6 @@ async function send(ws: TaskFolder, job: { id: string | null; machineId: string 
           writeRecord(item.folder, item.record)
         }
       }
-      const cardFilePath = path.join(ws.board, card)
-      const cardText = readText(cardFilePath)
-      const listText = readText(path.join(ws.board, listPath))
       if (item.record.assetsClosed && !card.startsWith('.archive/')) {
         delete item.record.assetsClosed
         writeRecord(item.folder, item.record)
@@ -2037,7 +1920,6 @@ async function send(ws: TaskFolder, job: { id: string | null; machineId: string 
       const unchangedBase = listText === (base.files[root + listPath]?.content ?? null)
         && cardText === syncedCard
       if (!singleTask && item.record.assetsClosed && card.startsWith('.archive/')) {
-        retryAssets.delete(item.folder.task)
         if (archive && unchangedBase) archives.set(item.folder.task, card)
         deferredCards.add(item.folder.number!)
         deferredLists.add(listPath)
@@ -2053,8 +1935,7 @@ async function send(ws: TaskFolder, job: { id: string | null; machineId: string 
         && receipt.path === card
         && receipt.seq === base.files[root + card]?.seq
         && receipt.assets_seq === (base.files[root + listPath]?.seq ?? base.deleted?.[root + listPath] ?? 0)
-      const archived = confirmedArchive || (!selected && readyArchive && !retryAssets.has(item.folder.task))
-      retryAssets.delete(item.folder.task)
+      const archived = confirmedArchive || (!selected && readyArchive && !pendingAssets.has(item.folder.task))
       if (!previewClosed && !archived && !item.record.deleted) {
         if (cardText === null) {
           if (item.folder.cloudTask && item.folder.number && (item.record.task !== item.folder.cloudTask || item.record.number !== item.folder.number)) {
@@ -2067,16 +1948,13 @@ async function send(ws: TaskFolder, job: { id: string | null; machineId: string 
           continue
         }
         assetJobs.push({
+          ...files,
           folder: item.folder,
           card,
-          cardFilePath,
           cardText,
-          listPath,
-          listText,
           before,
-          beforeManifestSeq: base.files[root + listPath]?.seq ?? base.deleted?.[root + listPath] ?? 0,
           recordSnapshot: structuredClone(item.record),
-          pullPlan: newer && clean() ? planPullAssets(item.folder, item.record, before, true) : null,
+          recordText: readText(recordFile(item.folder)),
           archive,
           restoredAt,
           baseHeadSeq: base.head_seq,
@@ -2093,10 +1971,9 @@ async function send(ws: TaskFolder, job: { id: string | null; machineId: string 
       singleFolder,
       fullBoardSync,
       selected,
-      pendingArchives,
       tasks,
       archives,
-      retryAssets,
+      identity: boardIdentity(ws),
       deferredCards,
       deferredLists,
       protectedCards,
@@ -2106,19 +1983,18 @@ async function send(ws: TaskFolder, job: { id: string | null; machineId: string 
       retiredCards: new Set(tasks.filter(item => item.record.deleted).map(item => item.folder.number)),
       retiredLists: new Set(tasks.filter(item => item.record.deleted).map(item => assetsFile(item.folder.task))),
     }
-  })
+  }, stopped))
 
   // Phase 1 & 2A: scan local state under short lock; only re-scan if orphan/land Cloud checks run.
-  let scan = await scanUnderLock(true)
-  if (!scan.ok) return scan.result
-  if (scan.value.kind === 'precheck') {
-    const { orphanCandidates, landChecks } = scan.value
+  let scan = await scanLocal(true)
+  if (scan.kind === 'precheck') {
+    const { orphanCandidates, landChecks } = scan
     const [confirmedOrphans, finishedLand] = await Promise.all([
-      checkOrphanTasks(orphanCandidates, access.stopped),
+      checkOrphanTasks(orphanCandidates, stopped),
       (async () => {
         const done = new Set<string>()
         for (let i = 0; i < landChecks.length; i += 8) {
-          if (access.stopped?.()) break
+          if (stopped?.()) break
           await Promise.all(landChecks.slice(i, i + 8).map(async item => {
             const current = await api.readTask(item.task)
             if (current.ok && (current.value.status === 'done' || current.value.status === 'cancelled')) done.add(item.file)
@@ -2128,9 +2004,7 @@ async function send(ws: TaskFolder, job: { id: string | null; machineId: string 
       })(),
     ])
     if (confirmedOrphans.size || finishedLand.size) {
-      const applied = await lockSend(ws, access, () => {
-        const base = readBase(ws)
-        if (base.project && base.project !== ws.project) return
+      await inProject(ws, () => pushPhase(ws, base => {
         if (confirmedOrphans.size) cleanRecordsLocal(ws, base, { tasks: confirmedOrphans, taskChat, confirmedOrphans })
         for (const item of landChecks) {
           if (!finishedLand.has(item.file) || readText(item.file) !== item.marker) continue
@@ -2138,52 +2012,73 @@ async function send(ws: TaskFolder, job: { id: string | null; machineId: string 
             fs.rmSync(item.file, { force: true })
           }
         }
-      })
-      if (!applied.ok) return applied.result
+      }, stopped))
     }
-    scan = await scanUnderLock(false)
-    if (!scan.ok) return scan.result
+    scan = await scanLocal(false)
   }
-  if (scan.value.kind === 'conflict') return conflictFailure(ws)
-  if (scan.value.kind === 'projectChanged') return fail('The board project binding changed. Try again.', false, 'board-busy')
-  if (scan.value.kind !== 'scanned') return fail('Board scan did not complete.', false, 'board-busy')
+  if (scan.kind === 'conflict') return conflictFailure(ws)
+  if (scan.kind !== 'scanned') return fail('Board scan did not complete.', false, 'board-busy')
 
   const {
-    singleTask, singleFolder, fullBoardSync, selected, pendingArchives, tasks, archives, retryAssets,
+    singleTask, singleFolder, fullBoardSync, selected, tasks, archives, identity,
     deferredCards, deferredLists, protectedCards, protectedLists, processed, assetJobs, retiredCards, retiredLists,
-  } = scan.value
+  } = scan
   const assetErrors: Record<string, SyncProblem> = {}
-  const assetLists = new Map<string, { local: string | null; content: string; cardFilePath: string; cardText: string; beforeManifestSeq: number; task: string; number: number }>()
-  const generatedAssets = new Set<string>()
-  const clearedAssets = new Set<string>()
-  for (const task of processed) if (!retryAssets.has(task)) clearedAssets.add(task)
+  const transferred = new Map<AssetJob, { recordText: string | null; write?: TaskAssetWrite; matches?: () => boolean }>()
+  const retryAssets = new Set<string>()
+  const clearedAssets = new Set(processed)
+  const excludedTasks = new Set<string>()
+  const excludedNumbers = new Set<number>()
+  const exclude = (task: string, number: number, busy = false) => {
+    if (excludedTasks.has(task)) return
+    excludedTasks.add(task)
+    excludedNumbers.add(number)
+    archives.delete(task)
+    clearedAssets.delete(task)
+    if (processed.delete(task)) {
+      retryAssets.add(task)
+      if (!busy) state.concurrentLocalEdit = true
+    }
+    delete assetErrors[task]
+  }
+
+  const assetPhase = <T>(work: (base: Base) => T) => inProject(ws, () => pushPhase(ws, base => {
+    if (boardIdentity(ws) !== identity) throw new PushInterrupted(bindingChanged)
+    return work(base)
+  }, stopped))
 
   // Phase 2B: run asset downloads, uploads and Office preview renders outside the lock.
-  for (const assetJob of assetJobs) {
-    let originalRecord = assetJob.recordSnapshot
-    let workRecord = structuredClone(originalRecord)
-    let assets: api.Call<{ refs: Assets } | undefined>
-    if (assetJob.pullPlan?.downloads.length) {
-      const downloaded = await downloadPlannedAssets(assetJob.folder, assetJob.pullPlan, access.stopped)
-      if (!downloaded.ok) {
-        assets = downloaded
-      } else {
-        const synced = await lockSend(ws, access, () => {
-          const base = readBase(ws)
-          if (base.project && base.project !== ws.project) return null
-          const currentRecord = readRecord(assetJob.folder)
-          applyDownloadedAssets(assetJob.folder, currentRecord, assetJob.pullPlan!, downloaded.value, assetsOf(assetsListOf(assetJob.folder, base)))
-          writeRecord(assetJob.folder, currentRecord)
-          return structuredClone(currentRecord)
+  const transfer = async (assetJob: AssetJob) => {
+    const folder = assetJob.folder
+    const stale = () => {
+      exclude(folder.task, folder.number!)
+      return { next: 'continue' as const }
+    }
+    const recordPath = recordFile(folder)
+    let expected = assetJob.recordText
+    const recordMatches = () => readText(recordPath) === expected
+    const inputMatches = (base: Base) => recordMatches() && taskAssetFilesMatch(folder, base, assetJob)
+    if (!(await assetPhase(inputMatches))) return stale()
+    const workRecord = assetJob.recordSnapshot
+    let assets: api.Call<{ write: TaskAssetWrite; matches: () => boolean } | undefined> = { ok: true, value: undefined }
+    const hasAssets = assetJob.listText !== null || bodyReferences(assetJob.cardText).some(ref => !ref.link || isAssetRef(ref.src) || isLegacyAssetRef(ref.src))
+    const current = hasAssets ? await api.readTaskAssetManifest(folder.task) : null
+    if (current && !current.ok) assets = current
+    if (current?.ok) {
+      const raw = await fetchPathAssets(folder, current.value, workRecord.pathCopies ?? {}, stopped)
+      if (!raw.ok) assets = raw
+      else {
+        const applied = await assetPhase(base => {
+          if (!inputMatches(base)) return false
+          placePathAssets(folder, raw.value, workRecord.pathCopies ??= {})
+          writeRecord(folder, workRecord)
+          expected = readText(recordPath)
+          return true
         })
-        if (!synced.ok) return synced.result
-        if (!synced.value) return fail('The board project binding changed. Try again.', false, 'board-busy')
-        originalRecord = synced.value
-        workRecord = structuredClone(originalRecord)
-        assets = await pushAssetsOffLock(assetJob.folder, assetJob.cardFilePath, assetJob.cardText, workRecord, assetJob.before)
+        if (!applied) return stale()
+        assets = await pushPathAssets(folder, assetJob.cardFilePath, assetJob.cardText, current.value)
+        if (!assets.ok && assets.code === localChanged.code) return stale()
       }
-    } else {
-      assets = await pushAssetsOffLock(assetJob.folder, assetJob.cardFilePath, assetJob.cardText, workRecord, assetJob.before)
     }
 
     let restoreRead: { board: { files: api.BoardFile[]; head_seq: number }; confirmations: Map<string, ArchiveVersion> } | undefined
@@ -2199,39 +2094,20 @@ async function send(ws: TaskFolder, job: { id: string | null; machineId: string 
       if (fullBoardSync) closedTaskCheck = await api.readTask(assetJob.folder.task)
     }
 
-    const applied = await lockSend(ws, access, () => {
-      const base = readBase(ws)
-      if (base.project && base.project !== ws.project) return { projectChanged: true as const }
-      const currentRecord = readRecord(assetJob.folder)
-      const recordChanged = mergeAssetRecord(currentRecord, originalRecord, workRecord, assetJob.folder)
-      if (recordChanged) writeRecord(assetJob.folder, currentRecord)
+    return assetPhase(base => {
+      if (!recordMatches()) return stale()
+      if (assets.ok && assets.value) workRecord.pathInterest = Object.keys(assets.value.write.entries).sort()
+      writeRecord(folder, workRecord)
+      indexTask(folder, workRecord)
+      if (!taskAssetFilesMatch(folder, base, assetJob)) return stale()
       if (assets.ok) {
-        const cardNow = readText(assetJob.cardFilePath)
-        const listNow = readText(path.join(ws.board, assetJob.listPath))
-        const seqNow = base.files[root + assetJob.listPath]?.seq ?? base.deleted?.[root + assetJob.listPath] ?? 0
-        if (cardNow !== assetJob.cardText || listNow !== assetJob.listText || seqNow !== assetJob.beforeManifestSeq) {
-          retryAssets.add(assetJob.folder.task)
-          clearedAssets.delete(assetJob.folder.task)
-          deferredCards.add(assetJob.folder.number!)
-          deferredLists.add(assetJob.listPath)
-          state.concurrentLocalEdit = true
-          return { next: 'continue' as const }
-        }
-        indexTask(assetJob.folder, currentRecord)
+        transferred.set(assetJob, { recordText: readText(recordPath), ...assets.value })
         if (assetJob.archive) archives.set(assetJob.folder.task, assetJob.card)
-        const refs = assets.value?.refs
-        if (refs && (listNow !== null || Object.keys(refs).length)) {
-          const content = isDeepStrictEqual(assetsOf(listNow), refs) && listNow !== null ? listNow : assetsText(refs)
-          assetLists.set(assetJob.listPath, {
-            local: listNow, content, cardFilePath: assetJob.cardFilePath, cardText: assetJob.cardText,
-            beforeManifestSeq: assetJob.beforeManifestSeq, task: assetJob.folder.task, number: assetJob.folder.number!,
-          })
-          for (const file of assetFiles(assetJob.folder, content, assetJob.cardFilePath)) generatedAssets.add(file)
-        }
         selected?.add(assetJob.listPath)
         return { next: 'continue' as const }
       }
-      if (restoreRead && matchingArchives(ws, base, restoreRead.board.files).some(move => move.number === assetJob.folder.number)) {
+      if (restoreRead && (base.head_seq ?? 0) <= restoreRead.board.head_seq
+          && matchingArchives(ws, base, restoreRead.board.files).some(move => move.number === assetJob.folder.number)) {
         const refreshed = reconcileBoard(ws, base, restoreRead.board, sharedMemory(ws.board), taskChat, undefined, restoreRead.confirmations)
         if (!refreshed.ok) return { next: 'conflict' as const }
         return { next: 'retry' as const, orphanCandidates: refreshed.value.orphanCandidates }
@@ -2240,471 +2116,499 @@ async function send(ws: TaskFolder, job: { id: string | null; machineId: string 
       if (job.id && ws.cloudTask && assets.failure) return { next: 'return' as const, result: { ok: false as const, conflict: false, error: assets.error, failure: assets.failure } }
       if (finishedPreviewWrite(assets)) {
         if (assetJob.card.startsWith('.archive/')) {
-          currentRecord.assetsClosed = true
-          writeRecord(assetJob.folder, currentRecord)
+          workRecord.assetsClosed = true
+          writeRecord(assetJob.folder, workRecord)
         }
         if (fullBoardSync && closedTaskCheck?.ok && (closedTaskCheck.value.status === 'done' || closedTaskCheck.value.status === 'cancelled')) {
-          currentRecord.previewClosedAt = assetJob.restoredAt ?? null
-          writeRecord(assetJob.folder, currentRecord)
+          workRecord.previewClosedAt = assetJob.restoredAt ?? null
+          writeRecord(assetJob.folder, workRecord)
         }
       } else {
         retryAssets.add(assetJob.folder.task)
         clearedAssets.delete(assetJob.folder.task)
         assetErrors[assetJob.folder.task] = { error: assets.error, failure: assets.failure, code: assets.code, ...(api.temporaryCloudFailure(assets) ? { offline: true } : {}) }
       }
+      transferred.set(assetJob, { recordText: readText(recordPath) })
       deferredCards.add(assetJob.folder.number!)
       deferredLists.add(assetJob.listPath)
       return { next: 'continue' as const }
     })
-    if (!applied.ok) return applied.result
-    if ('projectChanged' in applied.value && applied.value.projectChanged) return fail('The board project binding changed. Try again.', false, 'board-busy')
-    if (applied.value.next === 'conflict') return conflictFailure(ws)
-    if (applied.value.next === 'return') return applied.value.result
-    if (applied.value.next === 'retry') {
-      if (applied.value.orphanCandidates.length) await verifyOrphanRecords(ws, applied.value.orphanCandidates, { taskChat, stopped: access.stopped, allowPrepared: access.allowPrepared })
-      return send(ws, job, { paths, taskChat, taskNumber }, access, state, false)
-    }
   }
 
-  // Phase 3A: assemble board changes under short lock.
-  const built = await lockSend(ws, access, () => {
-    if (pendingConflicts(ws.board).length) return { kind: 'conflict' as const }
-    const base = readBase(ws)
-    if (base.project && base.project !== ws.project) return { kind: 'projectChanged' as const }
-    if (fullBoardSync) syncIndex(ws)!.ready = true
-    const scoped = selected && [...new Set([...selected].flatMap(p => {
-      if (!isBoardPath(p) && !fs.statSync(path.join(ws.board, p), { throwIfNoEntry: false })?.isDirectory()) return []
-      const file = path.join(ws.board, p)
-      return fs.statSync(file, { throwIfNoEntry: false })?.isDirectory() ? filesUnder(file, ws.board).filter(kept) : kept(p) ? [p] : []
-    }))].filter(p => fs.statSync(path.join(ws.board, p), { throwIfNoEntry: false })?.isFile())
-    for (const p of scoped ?? []) rememberDirectories(syncIndex(ws)!.directories, p)
-    const ownCardPath = singleFolder && singleFolder.number !== null
-      ? path.relative(ws.board, cardFile(singleFolder)).split(path.sep).join('/') : null
-    const ownArchived = !!ownCardPath?.startsWith('.archive/')
-    const ownGroup = singleTask && singleTask.number !== null ? (
-      (ownCardPath ? groupOfCard(ownCardPath) : null)
-      ?? Object.keys(base.files).flatMap(k => {
-        if (!k.startsWith(root)) return []
-        const rel = k.slice(root.length)
-        return numberOfCard(rel) === singleTask.number ? [groupOfCard(rel)] : []
-      }).find(g => g !== null) ?? null
-    ) : null
-    const outOfTaskScope = (p: string): boolean => {
-      if (!singleTask) return false
-      const assetTask = taskOfAssets(p)
-      if (assetTask !== null) return assetTask !== singleTask.task
-      const cardNum = numberOfCard(p), groupNum = groupOfCard(p)
-      if (cardNum === null) return false
-      if (singleTask.number === null) return true
-      if (cardNum === singleTask.number || groupNum === singleTask.number) return false
-      if (p.startsWith('.archive/') || singleTask.chat) return true
-      if (!fs.statSync(path.join(ws.board, p), { throwIfNoEntry: false })?.isFile()) return true
-      if (ownGroup !== null && cardNum === ownGroup) return false
-      if (ownArchived) {
-        const before = base.files[root + p]?.content
-        const meta = before ? parseFrontmatter(before).meta : null
-        if (meta && (meta.blocked_by.includes(singleTask.number) || meta.related.includes(singleTask.number))) return false
-      }
-      return true
-    }
-
-    // Drop any asset manifest whose card or manifest changed between Phase 2 and Phase 3.
-    for (const [listPath, entry] of [...assetLists]) {
-      const cardNow = readText(entry.cardFilePath)
-      const listNow = readText(path.join(ws.board, listPath))
-      const seqNow = base.files[root + listPath]?.seq ?? base.deleted?.[root + listPath] ?? 0
-      if (cardNow !== entry.cardText || listNow !== entry.local || seqNow !== entry.beforeManifestSeq) {
-        assetLists.delete(listPath)
-        retryAssets.add(entry.task)
-        clearedAssets.delete(entry.task)
-        deferredCards.add(entry.number)
-        deferredLists.add(listPath)
-        state.concurrentLocalEdit = true
-      }
-    }
-
-    const shared = sharedMemory(ws.board)
-    const clearedDeferredNumbers = new Set<number>()
-    const clearedDeferredLists = new Set<string>()
-    for (const item of tasks) {
-      if (processed.has(item.folder.task) && !deferredCards.has(item.folder.number!)) {
-        clearedDeferredNumbers.add(item.folder.number!)
-        clearedDeferredLists.add(assetsFile(item.folder.task))
-      }
-    }
-    const clearedDeferred = (p: string) => clearedDeferredLists.has(p) || clearedDeferredNumbers.has(numberOfCard(p) ?? -1)
-    const addedDeferred = new Set<string>()
-    const baseDeferred = new Set((base.deferred ?? []).filter(p => !clearedDeferred(p)))
-    const defer = (p: string) => {
-      if (outOfTaskScope(p)) return true
-      if (protectedCards.has(numberOfCard(p) ?? 0) || protectedCards.has(groupOfCard(p) ?? 0) || protectedLists.has(p)) return true
-      if (retiredCards.has(numberOfCard(p) ?? 0) || retiredLists.has(p)) { baseDeferred.add(p); addedDeferred.add(p); return true }
-      if (!fullBoardSync) return baseDeferred.has(p)
-      if (!deferredLists.has(p) && !deferredCards.has(numberOfCard(p) ?? 0)) return baseDeferred.has(p)
-      baseDeferred.add(p); addedDeferred.add(p)
-      return true
-    }
-    const previews: SourceProblem[] = []
-    const heldPreviews = new Set<string>()
-    const oversize = new Set<number>()
-    const local = new Set([...(scoped ?? localFiles(singleFolder ?? ws, base)), ...assetLists.keys()])
-    const localOf = new Map<string, string>()
-    const localBefore = new Map<string, string | null>()
-    const changes: api.BoardWrite[] = []
-    for (const p of local) {
-      if (defer(p) || generatedAssets.has(p)) continue
-      if (selected && tasks.some(item => assetFiles(item.folder, assetsListOf(item.folder, base)).has(p))) continue
-      const list = assetLists.get(p)
-      const original = list?.content ?? fs.readFileSync(path.join(ws.board, p), 'utf8')
-      const remote = remoteOf(ws, shared, p)
-      const held = base.files[remote]
-      const content = p.startsWith('.archive/') && numberOfCard(p) !== null ? migrateHistoricalArchive(original, held?.content) : original
-      if (content !== original && readText(path.join(ws.board, p)) === original) {
-        const backup = path.join(ws.board, '.sync', 'legacy-previews', hashOf(Buffer.from(original)), p)
-        write(backup, original)
-        write(path.join(ws.board, p), content)
-      }
-      localOf.set(remote, p)
-      localBefore.set(remote, list ? list.local : content)
-      if (held?.content === content && (!list || list.local === content)) continue
-      if (Buffer.byteLength(content) > BOARD_FILE_LIMIT) {
-        const error = `${p}:1 — File exceeds ${BOARD_FILE_LIMIT / 1024} KB. Move large results to assets and link them from the card.`
-        const number = numberOfCard(p)
-        if (number === null || number === singleTask?.number) return { kind: 'return' as const, result: { ok: false as const, conflict: false, error, failure: validationFailure(error, 'card_too_large') } }
-        previews.push({ file: p, line: 1, column: 1, code: 'card_too_large', path: '', message: error, hint: 'Shorten the card.' })
-        oversize.add(number)
-        heldPreviews.add(p)
-        continue
-      }
-      changes.push({
-        path: remote, content: numberOfCard(p) === null ? content : normalizeCardFrontmatter(content),
-        base_seq: held?.seq ?? base.deleted?.[remote] ?? 0,
-      })
-    }
-    const previous = selected ? new Set([...selected].flatMap(p => {
-      if (base.files[remoteOf(ws, shared, p)]) return [p]
-      if (!syncIndex(ws)?.directories.has(p) && !fs.statSync(path.join(ws.board, p), { throwIfNoEntry: false })?.isDirectory()) return []
-      return [...viewOf(ws, base, shared).keys()].filter(file => file.startsWith(p + '/'))
-    })) : viewOf(ws, base, shared).keys()
-    for (const p of previous) {
-      const remote = remoteOf(ws, shared, p)
-      if (!defer(p) && kept(p) && !localOf.has(remote) && base.files[remote]) {
-        localOf.set(remote, p)
-        localBefore.set(remote, null)
-        changes.push({ path: remote, content: null, base_seq: base.files[remote]!.seq })
-      }
-    }
-    // A project's copy of a file declared the workspace's would bring a deleted one back (#2099).
-    const memory = root + MEMORY
-    const stale = new Set(Object.keys(base.files).filter((p) => p.startsWith(memory) && shared(p.slice(memory.length))))
-    for (const p of stale) changes.push({ path: p, content: null, base_seq: base.files[p]!.seq })
-    const evaluatedPreviews = new Set((base.pendingPreviews ?? []).filter(p => !(
-      baseDeferred.has(p) || outOfTaskScope(p)
-      || protectedCards.has(numberOfCard(p) ?? 0) || protectedCards.has(groupOfCard(p) ?? 0) || protectedLists.has(p)
-      || (selected !== undefined && !selected.has(p))
-    )))
-    if (oversize.size) holdCardsLocal(ws, base, changes, localOf, heldPreviews, oversize)
-    return {
-      kind: 'ready' as const,
-      changes,
-      localOf,
-      localBefore,
-      stale,
-      previews,
-      heldPreviews,
-      evaluatedPreviews,
-      addedDeferred,
-      clearedDeferred,
-      baseHeadSeq: base.head_seq,
+  const jobs = assetJobs.values()
+  const workers = Array.from({ length: Math.min(assetJobs.length, 4) }, async () => {
+    for (const assetJob of jobs) {
+      if (stopped()) break
+      const result = await (singleTask ? transfer(assetJob) : inFolderTask(assetJob.folder, () => transfer(assetJob)))
+      if (result.next !== 'continue') return result
     }
   })
-  if (!built.ok) return built.result
-  if (built.value.kind === 'conflict') return conflictFailure(ws)
-  if (built.value.kind === 'projectChanged') return fail('The board project binding changed. Try again.', false, 'board-busy')
-  if (built.value.kind === 'return') return built.value.result
-
-  const {
-    changes, localOf, localBefore, stale, previews, heldPreviews, evaluatedPreviews,
-    addedDeferred, clearedDeferred, baseHeadSeq,
-  } = built.value
-
-  const applyPendingMeta = (base: Base): boolean => {
-    const nextDeferred = [...new Set([...(base.deferred ?? []).filter(p => !clearedDeferred(p)), ...addedDeferred])]
-    const nextPendingAssets = [...new Set([...(base.pendingAssets ?? []).filter(t => !clearedAssets.has(t)), ...retryAssets])]
-    const nextPendingPreviews = [...new Set([...heldPreviews, ...(base.pendingPreviews ?? []).filter(p => !evaluatedPreviews.has(p))])]
-    let dirty = false
-    if (!isDeepStrictEqual(nextDeferred, base.deferred ?? [])) { base.deferred = nextDeferred; dirty = true }
-    if (!isDeepStrictEqual(nextPendingAssets, base.pendingAssets ?? [])) { base.pendingAssets = nextPendingAssets; dirty = true }
-    if (!isDeepStrictEqual(nextPendingPreviews, base.pendingPreviews ?? [])) { base.pendingPreviews = nextPendingPreviews; dirty = true }
-    return dirty
+  for (const outcome of await Promise.allSettled(workers)) {
+    if (outcome.status === 'rejected') throw outcome.reason
+    const applied = outcome.value
+    if (applied?.next === 'conflict') return conflictFailure(ws)
+    if (applied?.next === 'return') return applied.result
+    if (applied?.next === 'retry') {
+      if (applied.orphanCandidates.length) await verifyOrphanRecords(ws, applied.orphanCandidates, { taskChat, stopped })
+      return send(ws, job, { paths, taskChat, taskNumber }, stopped, state, false)
+    }
   }
 
-  const finishSuccess = async (changed: boolean): Promise<Pushed> => {
-    if (!changed) {
-      const saved = await lockSend(ws, access, () => {
-        const base = readBase(ws)
-        if (base.project && base.project !== ws.project) return
-        if (applyPendingMeta(base)) writeBase(ws, base)
-      })
-      if (!saved.ok) return saved.result
-    }
-    let operations: Record<string, SyncProblem> = {}
-    if (fullBoardSync) {
-      const archived = await reconcileArchives(ws, archives, processed, assetErrors, job.machineId, access)
-      if (!archived.ok) return archived.result
-      const removed = await reconcileRemovals(ws, selected, access)
-      if (!removed.ok) return removed.result
-      operations = { ...archived.value, ...removed.value }
-      await lockSend(ws, access, () => {
-        const index = syncIndex(ws)
-        if (index) index.archivesReady = true
-      })
-    }
-    const reported = !singleTask ? previews : previews.filter(p => numberOfCard(p.file) === singleTask.number)
-    const allTasks = { ...assetErrors, ...operations }
-    const firstError = Object.values(allTasks)[0]
-    if (reported.length) {
-      const error = describeTaskPreviewProblems(reported)
-      return { ok: false, conflict: false, error, failure: validationFailure(error), previews: reported, tasks: assetErrors }
-    }
-    if (firstError && (boardSync || firstError.failure)) return { ok: false, conflict: false, ...firstError, tasks: allTasks }
-    return { ok: true, changed }
+  const submitted = await inProject(ws, submit)
+  if ('orphanCandidates' in submitted) {
+    await verifyOrphanRecords(ws, submitted.orphanCandidates, { taskChat, stopped })
+    return send(ws, job, { paths, taskChat, taskNumber }, stopped, state, false)
   }
+  return submitted
 
-  if (!changes.length) return finishSuccess(false)
-
-  // Phase 3B: commit loop outside lock with short-lock state updates.
-  type CommitCall = Awaited<ReturnType<typeof api.commitBoard>>
-  const commit = async (): Promise<CommitCall | { aborted: Pushed } | null> => {
-    while (changes.length) {
-      const sent = await api.commitBoard(ws.project, job.id, job.machineId, changes)
-      if (!sent.ok && sent.code === 'conflict' && sent.error === 'The current Land job must synchronize this archive.') {
-        const candidates = [...new Set(changes.flatMap(c => {
-          const p = localOf.get(c.path)
-          const n = p?.startsWith('.archive/') ? numberOfCard(p) : null
-          return n !== null && !(singleTask && !singleTask.chat && job.id && n === singleTask.number
-            && readLandArchiveOwner(landArchiveMarker(ws.board, singleTask.task))?.job === job.id) ? [n] : []
-        }))]
-        const doneNumbers = new Set<number>()
-        if (candidates.length > 1) {
-          const lookup = await lockSend(ws, access, () => candidates.map(n => ({ n, task: taskOfCardNumber(ws, n) })))
-          if (!lookup.ok) return { aborted: lookup.result }
-          for (const { n, task } of lookup.value) {
-            if (!task) continue
-            const current = await api.readTask(task)
-            if (current.ok && current.value.status === 'done') doneNumbers.add(n)
-          }
-        }
-        const isolated = await lockSend(ws, access, () => {
-          const base = readBase(ws)
-          if (base.project && base.project !== ws.project) return { projectChanged: true as const }
-          const shared = sharedMemory(ws.board)
-          const isolatedNumbers = new Set<number>()
-          const isolatedTasks = new Set<string>()
-          for (const n of candidates) {
-            if (doneNumbers.has(n)) continue
-            const task = taskOfCardNumber(ws, n)
-            writeLandArchiveOwner(landArchiveMarker(ws.board, task ?? `unowned-${n}`), { job: null, number: n })
-            isolatedNumbers.add(n)
-            protectedCards.add(n)
-            if (task) {
-              isolatedTasks.add(task)
-              protectedLists.add(assetsFile(task))
-              archives.delete(task)
-              pendingArchives.delete(task)
-              retryAssets.delete(task)
-            }
-          }
-          if (!isolatedNumbers.size) return { projectChanged: false as const, count: 0 }
-          const repaired = new Set<string>()
-          repairLandBlockers(ws, base, isolatedNumbers, repaired)
-          for (let i = changes.length - 1; i >= 0; i--) {
-            const file = localOf.get(changes[i]!.path)
-            if (!file) continue
-            const assetTask = taskOfAssets(file)
-            const cardNum = numberOfCard(file), groupNum = groupOfCard(file)
-            if ((assetTask && isolatedTasks.has(assetTask))
-                || (cardNum !== null && isolatedNumbers.has(cardNum))
-                || (groupNum !== null && isolatedNumbers.has(groupNum))) {
-              changes.splice(i, 1)
-            }
-          }
-          for (const file of repaired) {
-            if (heldPreviews.has(file) || protectedCards.has(numberOfCard(file) ?? 0) || protectedCards.has(groupOfCard(file) ?? 0) || protectedLists.has(file)
-                || retiredCards.has(numberOfCard(file) ?? 0) || retiredLists.has(file)
-                || (base.deferred?.includes(file) && !clearedDeferred(file))) continue
-            const content = readText(path.join(ws.board, file))
-            if (content === null || Buffer.byteLength(content) > BOARD_FILE_LIMIT) continue
-            const remote = remoteOf(ws, shared, file)
-            const held = base.files[remote]
-            localOf.set(remote, file)
-            localBefore.set(remote, content)
-            const entry = { path: remote, content: normalizeCardFrontmatter(content), base_seq: held?.seq ?? base.deleted?.[remote] ?? 0 }
-            const existing = changes.findIndex(c => c.path === remote)
-            if (held?.content === content) {
-              if (existing >= 0) changes.splice(existing, 1)
-            } else if (existing >= 0) changes[existing] = entry
-            else changes.push(entry)
-          }
-          return { projectChanged: false as const, count: isolatedNumbers.size }
-        })
-        if (!isolated.ok) return { aborted: isolated.result }
-        if (isolated.value.projectChanged) return { aborted: fail('The board project binding changed. Try again.', false, 'board-busy') }
-        if (isolated.value.count) continue
-      }
-      if (sent.ok || !sent.previewProblems?.length) return sent
-      logRunner('board', 'failed', { stage: 'push', task: ws.number, job: job.id, code: sent.code ?? 'bad_request', status: sent.status })
-      const problems = sent.previewProblems
-      const submitted = new Set(changes.filter(f => f.content !== null).map(f => localOf.get(f.path)))
-      if (problems.some(p => typeof p?.file !== 'string' || numberOfCard(p.file) === null || !submitted.has(p.file))) return sent
-      const numbers = new Set(problems.map(p => numberOfCard(p.file)))
-      for (const problem of problems) previews.push(problem)
-      const held = await lockSend(ws, access, () => {
-        const base = readBase(ws)
-        if (base.project && base.project !== ws.project) return
-        // Keep both sides of a move and the attachment pins with the refused card.
-        holdCardsLocal(ws, base, changes, localOf, heldPreviews, numbers)
-      })
-      if (!held.ok) return { aborted: held.result }
-      const own = previews.filter(p => numberOfCard(p.file) === singleTask?.number)
-      if (job.id && own.length) return { ...sent, error: describeTaskPreviewProblems(own) }
-    }
-    return null
-  }
-
-  let sent = await commit()
-  if (sent && 'aborted' in sent) return sent.aborted
-  if (sent === null) return finishSuccess(false)
-  if (!sent.ok && sent.files) {
-    const deletedCards = new Set(sent.files.filter(f => f.content === null && f.path.startsWith(root))
-      .map(f => numberOfCard(f.path.slice(root.length))).filter(number => number !== null))
-    if (retryRestore && deletedCards.size) {
-      const read = await readSyncedBoard(ws, baseHeadSeq)
-      if (read.ok) {
-        const confirmations = await readArchiveConfirmations(ws, readBase(ws), read.value.files)
-        const restored = await lockSend(ws, access, () => {
-          const base = readBase(ws)
-          if (base.project && base.project !== ws.project) return { action: 'none' as const }
-          if (!(matchingArchives(ws, base, read.value.files).some(card => deletedCards.has(card.number))
-              || boardSync && restoredCards(ws, base, read.value.files).some(card => deletedCards.has(card.number)))) {
-            return { action: 'none' as const }
-          }
-          const refreshed = reconcileBoard(ws, base, read.value, sharedMemory(ws.board), taskChat, undefined, confirmations)
-          if (!refreshed.ok) return { action: 'conflict' as const }
-          return { action: 'retry' as const, orphanCandidates: refreshed.value.orphanCandidates }
-        })
-        if (!restored.ok) return restored.result
-        if (restored.value.action === 'conflict') return conflictFailure(ws, sent.status)
-        if (restored.value.action === 'retry') {
-          if (restored.value.orphanCandidates.length) await verifyOrphanRecords(ws, restored.value.orphanCandidates, { taskChat, stopped: access.stopped, allowPrepared: access.allowPrepared })
-          return send(ws, job, { paths, taskChat, taskNumber }, access, state, false)
-        }
-      }
-    }
-    // Obsolete project copies cannot take ownership from shared memory.
-    for (const f of sent.files) if (stale.has(f.path)) {
-      const at = changes.findIndex(c => c.path === f.path)
-      if (at >= 0) changes.splice(at, 1)
-    }
-    if (!changes.length) return finishSuccess(false)
-    const sentFiles = sent.files
-    const sentStatus = sent.status
-    const merged = await lockSend(ws, access, () => {
+  async function submit(): Promise<Pushed | { orphanCandidates: string[] }> {
+    // Phase 3A: assemble board changes under short lock.
+    const built = await pushPhase(ws, base => {
       if (pendingConflicts(ws.board).length) return { kind: 'conflict' as const }
-      const base = readBase(ws)
-      if (base.project && base.project !== ws.project) return { kind: 'fail' as const, result: fail('The board project binding changed. Try again.', false, 'board-busy') }
-      if (changes.some(c => (base.files[c.path]?.seq ?? base.deleted?.[c.path] ?? 0) > c.base_seq)) {
-        return { kind: 'fail' as const, result: fail('Local board state changed during synchronization. Try again.', false, 'local_changed') }
+      if (boardIdentity(ws) !== identity) throw new PushInterrupted(bindingChanged)
+      const prefix = taskKeyPrefix(ws)
+      const index = syncIndex(ws)
+      // A sweep releases each task after transfer. Its batch can only use drafts that are still current.
+      for (const key of taskTurns.keys()) {
+        if (!key.startsWith(prefix)) continue
+        const task = key.slice(prefix.length)
+        if (task === singleTask?.task) continue
+        const number = index?.tasks.get(task)?.number ?? readRecord({ ...ws, task }).number
+        if (number) exclude(task, number, true)
+        else excludedTasks.add(task)
       }
-      const remote = new Map(sentFiles.map(f => [f.path, f]))
-      const facts: ConflictFile[] = changes.map(c => {
-        const theirs = remote.get(c.path) ?? { content: base.files[c.path]?.content ?? null, seq: c.base_seq }
-        const before = base.files[c.path]?.content ?? null
-        const resolved = mergeFile(before, c.content, theirs.content)
-        const p = localOf.get(c.path) ?? c.path.slice(root.length)
-        const lifecycle = remote.has(c.path) && theirs.content === null && c.content !== null && numberOfCard(p) !== null
-        const local = localBefore.get(c.path)
-        return { path: p, remotePath: c.path, base: { content: before, seq: c.base_seq }, local: { content: local === undefined ? c.content : local },
-          remote: { content: theirs.content, seq: theirs.seq }, automatic: { content: resolved.content }, conflicted: !!resolved.conflict || lifecycle,
-          reason: lifecycle ? 'lifecycle' : resolved.conflict ? before === null ? 'same-name-created' : c.content === null || theirs.content === null ? 'edit-delete' : 'both-modified' : null }
-      })
-      if (facts.some(f => f.conflicted)) {
-        captureConflict(ws.board, ws.project, facts)
-        return { kind: 'conflict' as const }
+      const assetLists = new Map<string, { local: string | null; content: string }>()
+      const assetPushes = new Map<string, { folder: TaskFolder; content: string; digest: string }>()
+      const generatedAssets = new Set<string>()
+      for (const [assetJob, { recordText, write, matches }] of transferred) {
+        const { folder, listPath, listText } = assetJob
+        if (excludedTasks.has(folder.task)) continue
+        if (!taskAssetFilesMatch(folder, base, assetJob) || readText(recordFile(folder)) !== recordText || matches && !matches()) {
+          exclude(folder.task, folder.number!)
+          continue
+        }
+        if (!write || listText === null && !Object.keys(write.entries).length) continue
+        const content = JSON.stringify(write, null, 2) + '\n'
+        for (const key of Object.keys(write.entries)) {
+          const file = localPathOfAsset(folder, key)
+          if (file) generatedAssets.add(path.relative(folder.board, file).split(path.sep).join('/'))
+        }
+        const digest = hashOf(JSON.stringify(write.entries))
+        const previous = assetJob.recordSnapshot.pathAssetPush
+        if (previous?.revision === write.base_revision && previous.digest === digest
+            && listText === base.files[root + listPath]?.content) continue
+        assetLists.set(listPath, { local: listText, content })
+        assetPushes.set(root + listPath, { folder, content, digest })
       }
-      if (facts.some(f => readText(path.join(ws.board, f.path)) !== f.local.content)) {
-        return { kind: 'fail' as const, result: fail('Local files changed during synchronization. Try again.', false, 'local_changed') }
+      const excluded = (p: string) => excludedNumbers.has(numberOfCard(p) ?? 0) || excludedTasks.has(taskOfAssets(p) ?? '')
+      if (fullBoardSync) syncIndex(ws)!.ready = true
+      const scoped = selected && [...new Set([...selected].flatMap(p => {
+        if (!isBoardPath(p) && !fs.statSync(path.join(ws.board, p), { throwIfNoEntry: false })?.isDirectory()) return []
+        const file = path.join(ws.board, p)
+        return fs.statSync(file, { throwIfNoEntry: false })?.isDirectory() ? filesUnder(file, ws.board).filter(kept) : kept(p) ? [p] : []
+      }))].filter(p => fs.statSync(path.join(ws.board, p), { throwIfNoEntry: false })?.isFile())
+      for (const p of scoped ?? []) rememberDirectories(syncIndex(ws)!.directories, p)
+      const ownCardPath = singleFolder && singleFolder.number !== null
+        ? path.relative(ws.board, cardFile(singleFolder)).split(path.sep).join('/') : null
+      const ownArchived = !!ownCardPath?.startsWith('.archive/')
+      const ownGroup = singleTask && singleTask.number !== null ? (
+        (ownCardPath ? groupOfCard(ownCardPath) : null)
+        ?? Object.keys(base.files).flatMap(k => {
+          if (!k.startsWith(root)) return []
+          const rel = k.slice(root.length)
+          return numberOfCard(rel) === singleTask.number ? [groupOfCard(rel)] : []
+        }).find(g => g !== null) ?? null
+      ) : null
+      const outOfTaskScope = (p: string): boolean => {
+        if (!singleTask) return false
+        const assetTask = taskOfAssets(p)
+        if (assetTask !== null) return assetTask !== singleTask.task
+        const cardNum = numberOfCard(p), groupNum = groupOfCard(p)
+        if (cardNum === null) return false
+        if (singleTask.number === null) return true
+        if (cardNum === singleTask.number || groupNum === singleTask.number) return false
+        if (p.startsWith('.archive/') || singleTask.chat) return true
+        if (!fs.statSync(path.join(ws.board, p), { throwIfNoEntry: false })?.isFile()) return true
+        if (ownGroup !== null && cardNum === ownGroup) return false
+        if (ownArchived) {
+          const before = base.files[root + p]?.content
+          const meta = before ? parseFrontmatter(before).meta : null
+          if (meta && (meta.blocked_by.includes(singleTask.number) || meta.related.includes(singleTask.number))) return false
+        }
+        return true
       }
-      for (const [i, f] of facts.entries()) {
-        const content = f.automatic!.content
-        changes[i] = { path: f.remotePath,
-          content: content !== null && numberOfCard(f.path) !== null ? normalizeCardFrontmatter(content) : content,
-          base_seq: f.remote.seq }
+
+      const shared = sharedMemory(ws.board)
+      const clearedDeferredNumbers = new Set<number>()
+      const clearedDeferredLists = new Set<string>()
+      for (const item of tasks) {
+        if (processed.has(item.folder.task) && !deferredCards.has(item.folder.number!)) {
+          clearedDeferredNumbers.add(item.folder.number!)
+          clearedDeferredLists.add(assetsFile(item.folder.task))
+        }
       }
-      return { kind: 'commit' as const, facts }
+      const clearedDeferred = (p: string) => clearedDeferredLists.has(p) || clearedDeferredNumbers.has(numberOfCard(p) ?? -1)
+      const addedDeferred = new Set<string>()
+      const baseDeferred = new Set((base.deferred ?? []).filter(p => !clearedDeferred(p)))
+      const defer = (p: string) => {
+        if (excluded(p) || outOfTaskScope(p)) return true
+        if (protectedCards.has(numberOfCard(p) ?? 0) || protectedCards.has(groupOfCard(p) ?? 0) || protectedLists.has(p)) return true
+        if (retiredCards.has(numberOfCard(p) ?? 0) || retiredLists.has(p)) { baseDeferred.add(p); addedDeferred.add(p); return true }
+        if (!fullBoardSync) return baseDeferred.has(p)
+        if (!deferredLists.has(p) && !deferredCards.has(numberOfCard(p) ?? 0)) return baseDeferred.has(p)
+        baseDeferred.add(p); addedDeferred.add(p)
+        return true
+      }
+      const previews: SourceProblem[] = []
+      const heldPreviews = new Set<string>()
+      const oversize = new Set<number>()
+      const local = new Set([...(scoped ?? localFiles(singleFolder ?? ws, base)), ...assetLists.keys()])
+      const localOf = new Map<string, string>()
+      const localBefore = new Map<string, string | null>()
+      const changes: api.BoardWrite[] = []
+      for (const p of local) {
+        if (defer(p) || generatedAssets.has(p)) continue
+        if (selected && tasks.some(item => assetFiles(item.folder, assetsListOf(item.folder, base)).has(p))) continue
+        const list = assetLists.get(p)
+        const original = list?.content ?? readText(path.join(ws.board, p))
+        if (original === null) continue
+        const remote = remoteOf(ws, shared, p)
+        const held = base.files[remote]
+        const content = p.startsWith('.archive/') && numberOfCard(p) !== null ? migrateHistoricalArchive(original, held?.content) : original
+        if (content !== original && readText(path.join(ws.board, p)) === original) {
+          const backup = path.join(ws.board, '.sync', 'legacy-previews', hashOf(Buffer.from(original)), p)
+          write(backup, original)
+          write(path.join(ws.board, p), content)
+        }
+        localOf.set(remote, p)
+        localBefore.set(remote, list ? list.local : content)
+        if (held?.content === content && (!list || list.local === content)) continue
+        if (Buffer.byteLength(content) > BOARD_FILE_LIMIT) {
+          const error = `${p}:1 — File exceeds ${BOARD_FILE_LIMIT / 1024} KB. Move large results to assets and link them from the card.`
+          const number = numberOfCard(p)
+          if (number === null || number === singleTask?.number) return { kind: 'return' as const, result: { ok: false as const, conflict: false, error, failure: validationFailure(error, 'card_too_large') } }
+          previews.push({ file: p, line: 1, column: 1, code: 'card_too_large', path: '', message: error, hint: 'Shorten the card.' })
+          oversize.add(number)
+          heldPreviews.add(p)
+          continue
+        }
+        changes.push({
+          path: remote, content: numberOfCard(p) === null ? content : normalizeCardFrontmatter(content),
+          base_seq: held?.seq ?? base.deleted?.[remote] ?? 0,
+        })
+      }
+      const previous = selected ? new Set([...selected].flatMap(p => {
+        if (base.files[remoteOf(ws, shared, p)]) return [p]
+        if (!syncIndex(ws)?.directories.has(p) && !fs.statSync(path.join(ws.board, p), { throwIfNoEntry: false })?.isDirectory()) return []
+        return [...viewOf(ws, base, shared).keys()].filter(file => file.startsWith(p + '/'))
+      })) : viewOf(ws, base, shared).keys()
+      for (const p of previous) {
+        const remote = remoteOf(ws, shared, p)
+        if (!defer(p) && kept(p) && !localOf.has(remote) && base.files[remote]) {
+          localOf.set(remote, p)
+          localBefore.set(remote, null)
+          changes.push({ path: remote, content: null, base_seq: base.files[remote]!.seq })
+        }
+      }
+      // A project's copy of a file declared the workspace's would bring a deleted one back (#2099).
+      const memory = root + MEMORY
+      const stale = new Set(Object.keys(base.files).filter((p) => p.startsWith(memory) && shared(p.slice(memory.length))))
+      for (const p of stale) changes.push({ path: p, content: null, base_seq: base.files[p]!.seq })
+      const evaluatedPreviews = new Set((base.pendingPreviews ?? []).filter(p => !(
+        baseDeferred.has(p) || excluded(p) || outOfTaskScope(p)
+        || protectedCards.has(numberOfCard(p) ?? 0) || protectedCards.has(groupOfCard(p) ?? 0) || protectedLists.has(p)
+        || (selected !== undefined && !selected.has(p))
+      )))
+      if (oversize.size) holdCardsLocal(ws, base, changes, localOf, heldPreviews, oversize)
+      return {
+        kind: 'ready' as const,
+        changes,
+        localOf,
+        localBefore,
+        assetPushes,
+        stale,
+        previews,
+        heldPreviews,
+        evaluatedPreviews,
+        addedDeferred,
+        clearedDeferred,
+        baseHeadSeq: base.head_seq,
+      }
+    }, stopped)
+    if (built.kind === 'conflict') return conflictFailure(ws)
+    if (built.kind === 'return') return built.result
+
+    const {
+      changes, localOf, localBefore, assetPushes, stale, previews, heldPreviews, evaluatedPreviews,
+      addedDeferred, clearedDeferred, baseHeadSeq,
+    } = built
+
+    const applyPendingMeta = (base: Base): boolean => {
+      const nextDeferred = [...new Set([...(base.deferred ?? []).filter(p => !clearedDeferred(p)), ...addedDeferred])]
+      const nextPendingAssets = [...new Set([...(base.pendingAssets ?? []).filter(t => !clearedAssets.has(t)), ...retryAssets])]
+      const nextPendingPreviews = [...new Set([...heldPreviews, ...(base.pendingPreviews ?? []).filter(p => !evaluatedPreviews.has(p))])]
+      let dirty = false
+      if (!isDeepStrictEqual(nextDeferred, base.deferred ?? [])) { base.deferred = nextDeferred; dirty = true }
+      if (!isDeepStrictEqual(nextPendingAssets, base.pendingAssets ?? [])) { base.pendingAssets = nextPendingAssets; dirty = true }
+      if (!isDeepStrictEqual(nextPendingPreviews, base.pendingPreviews ?? [])) { base.pendingPreviews = nextPendingPreviews; dirty = true }
+      return dirty
+    }
+
+    const finishSuccess = async (changed: boolean): Promise<Pushed> => {
+      if (!changed) {
+        await pushPhase(ws, base => {
+          if (applyPendingMeta(base)) writeBase(ws, base)
+        })
+      }
+      let operations: Record<string, SyncProblem> = {}
+      if (fullBoardSync && !stopped()) {
+        const archived = await reconcileArchives(ws, archives, processed, assetErrors, job.machineId, stopped, excludedTasks)
+        const removed = await reconcileRemovals(ws, selected, stopped, excludedTasks)
+        operations = { ...archived, ...removed }
+        await pushPhase(ws, () => {
+          const index = syncIndex(ws)
+          if (index) index.archivesReady = true
+        })
+      }
+      const reported = !singleTask ? previews : previews.filter(p => numberOfCard(p.file) === singleTask.number)
+      const allTasks = { ...assetErrors, ...operations }
+      const firstError = Object.values(allTasks)[0]
+      if (reported.length) {
+        const error = describeTaskPreviewProblems(reported)
+        return { ok: false, conflict: false, error, failure: validationFailure(error), previews: reported, tasks: assetErrors }
+      }
+      if (firstError && (boardSync || firstError.failure)) return { ok: false, conflict: false, ...firstError, tasks: allTasks }
+      return { ok: true, changed }
+    }
+
+    if (!changes.length) return finishSuccess(false)
+
+    const filesChanged = () => changes.some(c => {
+      const file = localOf.get(c.path)
+      return file !== undefined && readText(path.join(ws.board, file)) !== localBefore.get(c.path)
     })
-    if (!merged.ok) return merged.result
-    if (merged.value.kind === 'conflict') return conflictFailure(ws, sentStatus)
-    if (merged.value.kind === 'fail') return merged.value.result
-    const facts = merged.value.facts
-    sent = await commit()
-    if (sent && 'aborted' in sent) return sent.aborted
+    const retryLocal = () => new PushInterrupted(localChanged)
+
+    type CommitCall = Awaited<ReturnType<typeof api.commitBoard>>
+    const commit = async (): Promise<CommitCall | null> => {
+      while (changes.length) {
+        if (stopped()) throw new PushInterrupted(syncStopped)
+        if (filesChanged() || [...transferred.values()].some(held => held.matches && !held.matches())) throw retryLocal()
+        const sent = await api.commitBoard(ws.project, job.id, job.machineId, changes)
+        if (!sent.ok && sent.code === 'conflict' && sent.error === 'The current Land job must synchronize this archive.') {
+          const candidates = [...new Set(changes.flatMap(c => {
+            const p = localOf.get(c.path)
+            const n = p?.startsWith('.archive/') ? numberOfCard(p) : null
+            return n !== null && !(singleTask && !singleTask.chat && job.id && n === singleTask.number
+              && readLandArchiveOwner(landArchiveMarker(ws.board, singleTask.task))?.job === job.id) ? [n] : []
+          }))]
+          const doneNumbers = new Set<number>()
+          if (candidates.length > 1) {
+            for (const n of candidates) {
+              const task = taskOfCardNumber(ws, n)
+              if (!task) continue
+              const current = await api.readTask(task)
+              if (current.ok && current.value.status === 'done') doneNumbers.add(n)
+            }
+          }
+          const isolated = await pushPhase(ws, base => {
+            const shared = sharedMemory(ws.board)
+            const isolatedNumbers = new Set<number>()
+            const isolatedTasks = new Set<string>()
+            for (const n of candidates) {
+              if (doneNumbers.has(n)) continue
+              const task = taskOfCardNumber(ws, n)
+              writeLandArchiveOwner(landArchiveMarker(ws.board, task ?? `unowned-${n}`), { job: null, number: n })
+              isolatedNumbers.add(n)
+              protectedCards.add(n)
+              if (task) {
+                isolatedTasks.add(task)
+                protectedLists.add(assetsFile(task))
+                archives.delete(task)
+                retryAssets.delete(task)
+              }
+            }
+            if (!isolatedNumbers.size) return 0
+            const repaired = new Set<string>()
+            repairLandBlockers(ws, base, isolatedNumbers, repaired)
+            for (let i = changes.length - 1; i >= 0; i--) {
+              const file = localOf.get(changes[i]!.path)
+              if (!file) continue
+              const assetTask = taskOfAssets(file)
+              const cardNum = numberOfCard(file), groupNum = groupOfCard(file)
+              if ((assetTask && isolatedTasks.has(assetTask))
+                  || (cardNum !== null && isolatedNumbers.has(cardNum))
+                  || (groupNum !== null && isolatedNumbers.has(groupNum))) {
+                changes.splice(i, 1)
+              }
+            }
+            for (const file of repaired) {
+              if (heldPreviews.has(file) || excludedNumbers.has(numberOfCard(file) ?? 0)
+                  || protectedCards.has(numberOfCard(file) ?? 0) || protectedCards.has(groupOfCard(file) ?? 0) || protectedLists.has(file)
+                  || retiredCards.has(numberOfCard(file) ?? 0) || retiredLists.has(file)
+                  || (base.deferred?.includes(file) && !clearedDeferred(file))) continue
+              const content = readText(path.join(ws.board, file))
+              if (content === null || Buffer.byteLength(content) > BOARD_FILE_LIMIT) continue
+              const remote = remoteOf(ws, shared, file)
+              const held = base.files[remote]
+              localOf.set(remote, file)
+              localBefore.set(remote, content)
+              const entry = { path: remote, content: normalizeCardFrontmatter(content), base_seq: held?.seq ?? base.deleted?.[remote] ?? 0 }
+              const existing = changes.findIndex(c => c.path === remote)
+              if (held?.content === content) {
+                if (existing >= 0) changes.splice(existing, 1)
+              } else if (existing >= 0) changes[existing] = entry
+              else changes.push(entry)
+            }
+            return isolatedNumbers.size
+          })
+          if (isolated) continue
+        }
+        if (sent.ok || !sent.previewProblems?.length) return sent
+        logRunner('board', 'failed', { stage: 'push', task: ws.number, job: job.id, code: sent.code ?? 'bad_request', status: sent.status })
+        const problems = sent.previewProblems
+        const submitted = new Set(changes.filter(f => f.content !== null).map(f => localOf.get(f.path)))
+        if (problems.some(p => typeof p?.file !== 'string' || numberOfCard(p.file) === null || !submitted.has(p.file))) return sent
+        const numbers = new Set(problems.map(p => numberOfCard(p.file)))
+        for (const problem of problems) previews.push(problem)
+        await pushPhase(ws, base => {
+          if (filesChanged()) throw retryLocal()
+          // Keep both sides of a move and the attachment pins with the refused card.
+          holdCardsLocal(ws, base, changes, localOf, heldPreviews, numbers)
+        })
+        const own = previews.filter(p => numberOfCard(p.file) === singleTask?.number)
+        if (job.id && own.length) return { ...sent, error: describeTaskPreviewProblems(own) }
+      }
+      return null
+    }
+
+    let sent = await commit()
     if (sent === null) return finishSuccess(false)
     if (!sent.ok && sent.files) {
-      const conflictFiles = sent.files
-      const secondStatus = sent.status
-      const saved = await lockSend(ws, access, () => {
-        const remaining = facts.filter(f => !heldPreviews.has(f.path))
-        for (const f of remaining) {
-          const newer = conflictFiles.find(v => v.path === f.remotePath)
-          if (newer) { f.remote = { content: newer.content, seq: newer.seq }; f.conflicted = true; f.reason = 'both-modified' }
-        }
-        captureConflict(ws.board, ws.project, remaining)
-      })
-      if (!saved.ok) return saved.result
-      return conflictFailure(ws, secondStatus)
-    }
-  }
-  if (!sent.ok && sent.previewProblems?.length) return { ok: false, conflict: false, error: sent.error, code: sent.code, status: sent.status, failure: validationFailure(sent.error), previews: sent.previewProblems }
-  if (!sent.ok) return fail(sent.error, sent.code === 'version_conflict', sent.code, sent.status)
-
-  const committed = sent.value
-  const versions = new Map(Array.isArray(committed?.files) ? committed.files.filter(f => f && Number.isSafeInteger(f.seq) && f.seq >= 0)
-    .map(f => [f.path, f.seq]) : [])
-  if (!Number.isSafeInteger(committed?.head_seq) || changes.some(c => !versions.has(c.path) || versions.get(c.path) === 0 && c.content !== null)) {
-    const problem = invalidResponse('a board write receipt for every file')
-    return fail(problem.message, false, problem.code)
-  }
-
-  // Phase 3C: verify versions and write back committed changes under short lock.
-  const written = await lockSend(ws, access, () => {
-    const base = readBase(ws)
-    if (base.project && base.project !== ws.project) return false
-    // The base keeps its `head_seq`: what others wrote meanwhile is read at the next pull.
-    for (const c of changes) {
-      const seq = versions.get(c.path)!
-      const existingSeq = base.files[c.path]?.seq ?? base.deleted?.[c.path] ?? 0
-      if (existingSeq > seq) continue
-      base.deleted ??= {}
-      if (c.content === null) { delete base.files[c.path]; base.deleted[c.path] = seq }
-      else { base.files[c.path] = { seq, content: c.content }; delete base.deleted[c.path] }
-      const p = localOf.get(c.path)
-      if (p) {
-        if (readText(path.join(ws.board, p)) === localBefore.get(c.path)) {
-          if (c.content === null) fs.rmSync(path.join(ws.board, p), { force: true })
-          else write(path.join(ws.board, p), c.content)
-        } else {
-          state.concurrentLocalEdit = true
+      const deletedCards = new Set(sent.files.filter(f => f.content === null && f.path.startsWith(root))
+        .map(f => numberOfCard(f.path.slice(root.length))).filter(number => number !== null))
+      if (retryRestore && deletedCards.size) {
+        const read = await readSyncedBoard(ws, baseHeadSeq)
+        if (read.ok) {
+          const confirmations = await readArchiveConfirmations(ws, readBase(ws), read.value.files)
+          const restored = await pushPhase(ws, base => {
+            if (!(matchingArchives(ws, base, read.value.files).some(card => deletedCards.has(card.number))
+                || boardSync && restoredCards(ws, base, read.value.files).some(card => deletedCards.has(card.number)))) {
+              return { action: 'none' as const }
+            }
+            const refreshed = reconcileBoard(ws, base, read.value, sharedMemory(ws.board), taskChat, undefined, confirmations)
+            if (!refreshed.ok) return { action: 'conflict' as const }
+            return { action: 'retry' as const, orphanCandidates: refreshed.value.orphanCandidates }
+          })
+          if (restored.action === 'conflict') return conflictFailure(ws, sent.status)
+          if (restored.action === 'retry') return { orphanCandidates: restored.orphanCandidates }
         }
       }
+      // Obsolete project copies cannot take ownership from shared memory.
+      for (const f of sent.files) if (stale.has(f.path)) {
+        const at = changes.findIndex(c => c.path === f.path)
+        if (at >= 0) changes.splice(at, 1)
+      }
+      if (!changes.length) return finishSuccess(false)
+      const sentFiles = sent.files
+      const sentStatus = sent.status
+      const merged = await pushPhase(ws, base => {
+        if (pendingConflicts(ws.board).length) return { kind: 'conflict' as const }
+        if (filesChanged() || changes.some(c => (base.files[c.path]?.seq ?? base.deleted?.[c.path] ?? 0) !== c.base_seq)) throw retryLocal()
+        const remote = new Map(sentFiles.map(f => [f.path, f]))
+        const facts: ConflictFile[] = changes.map(c => {
+          const theirs = remote.get(c.path) ?? { content: base.files[c.path]?.content ?? null, seq: c.base_seq }
+          const before = base.files[c.path]?.content ?? null
+          const p = localOf.get(c.path) ?? c.path.slice(root.length)
+          const resolved = taskOfAssets(p) ? { content: mergeAssetManifest(before, c.content, theirs.content) }
+            : mergeFile(before, c.content, theirs.content)
+          const lifecycle = remote.has(c.path) && theirs.content === null && c.content !== null && numberOfCard(p) !== null
+          const local = localBefore.get(c.path)
+          return { path: p, remotePath: c.path, base: { content: before, seq: c.base_seq }, local: { content: local === undefined ? c.content : local },
+            remote: { content: theirs.content, seq: theirs.seq }, automatic: { content: resolved.content }, conflicted: !!resolved.conflict || lifecycle,
+            reason: lifecycle ? 'lifecycle' : resolved.conflict ? before === null ? 'same-name-created' : c.content === null || theirs.content === null ? 'edit-delete' : 'both-modified' : null }
+        })
+        if (facts.some(f => f.conflicted)) {
+          captureConflict(ws.board, ws.project, facts)
+          return { kind: 'conflict' as const }
+        }
+        for (const [i, f] of facts.entries()) {
+          const content = f.automatic!.content
+          changes[i] = { path: f.remotePath,
+            content: content !== null && numberOfCard(f.path) !== null ? normalizeCardFrontmatter(content) : content,
+            base_seq: f.remote.seq }
+        }
+        return { kind: 'commit' as const, facts }
+      })
+      if (merged.kind === 'conflict') return conflictFailure(ws, sentStatus)
+      const facts = merged.facts
+      sent = await commit()
+      if (sent === null) return finishSuccess(false)
+      if (!sent.ok && sent.files) {
+        const conflictFiles = sent.files
+        const secondStatus = sent.status
+        await pushPhase(ws, () => {
+          if (filesChanged()) throw retryLocal()
+          const remaining = facts.filter(f => !heldPreviews.has(f.path) && !taskOfAssets(f.path))
+          for (const f of remaining) {
+            const newer = conflictFiles.find(v => v.path === f.remotePath)
+            if (newer) { f.remote = { content: newer.content, seq: newer.seq }; f.conflicted = true; f.reason = 'both-modified' }
+          }
+          if (remaining.some(f => f.conflicted)) captureConflict(ws.board, ws.project, remaining)
+        })
+        if (sent.files.every(file => taskOfAssets(file.path.slice(root.length)))) throw retryLocal()
+        return conflictFailure(ws, secondStatus)
+      }
     }
-    applyPendingMeta(base)
-    writeBase(ws, base)
-    return true
-  })
-  if (!written.ok) return written.result
-  if (!written.value) return fail('The board project binding changed. Try again.', false, 'board-busy')
-  return finishSuccess(true)
+    if (!sent.ok && sent.previewProblems?.length) return { ok: false, conflict: false, error: sent.error, code: sent.code, status: sent.status, failure: validationFailure(sent.error), previews: sent.previewProblems }
+    if (!sent.ok) return fail(sent.error, sent.code === 'version_conflict', sent.code, sent.status)
+
+    const committed = sent.value
+    const versions = new Map(Array.isArray(committed?.files) ? committed.files.filter(f => f && Number.isSafeInteger(f.seq) && f.seq >= 0)
+      .map(f => [f.path, f]) : [])
+    if (!Number.isSafeInteger(committed?.head_seq) || changes.some(c => !versions.has(c.path) || versions.get(c.path)?.seq === 0 && c.content !== null)) {
+      const problem = invalidResponse('a board write receipt for every file')
+      return fail(problem.message, false, problem.code)
+    }
+
+    // Phase 3C: verify versions and write back committed changes under short lock.
+    await pushPhase(ws, base => {
+      // The base keeps its `head_seq`: what others wrote meanwhile is read at the next pull.
+      for (const c of changes) {
+        const saved = versions.get(c.path)!
+        const { seq } = saved
+        const assetPush = assetPushes.get(c.path)
+        const manifest = assetPush?.content === c.content && readPathAssetManifest(saved.content ?? null)
+        if (saved.content !== undefined && taskOfAssets(c.path.slice(root.length))) c.content = saved.content
+        const existingSeq = base.files[c.path]?.seq ?? base.deleted?.[c.path] ?? 0
+        if (existingSeq > seq) continue
+        base.deleted ??= {}
+        if (c.content === null) { delete base.files[c.path]; base.deleted[c.path] = seq }
+        else { base.files[c.path] = { seq, content: c.content }; delete base.deleted[c.path] }
+        const p = localOf.get(c.path)
+        if (p) {
+          const file = path.join(ws.board, p)
+          const local = readText(file)
+          if (local === localBefore.get(c.path)) {
+            if (c.content !== local) {
+              if (c.content === null) fs.rmSync(file, { force: true })
+              else write(file, c.content)
+            }
+            if (assetPush && manifest) {
+              const record = readRecord(assetPush.folder)
+              record.pathAssetPush = { revision: manifest.revision, digest: assetPush.digest }
+              writeRecord(assetPush.folder, record)
+            }
+          } else {
+            state.concurrentLocalEdit = true
+          }
+        }
+      }
+      applyPendingMeta(base)
+      writeBase(ws, base)
+    })
+    return finishSuccess(true)
+  }
 }
 
 function holdCardsLocal(ws: TaskFolder, base: Base, changes: api.BoardWrite[], localOf: Map<string, string>, heldPreviews: Set<string>, numbers: Set<number | null>): void {
@@ -2728,13 +2632,12 @@ function holdCardsLocal(ws: TaskFolder, base: Base, changes: api.BoardWrite[], l
   }
 }
 
-async function reconcileRemovals(ws: TaskFolder, selected: Set<string> | undefined, access: SendAccess): Promise<LockResult<Record<string, SyncProblem>>> {
+async function reconcileRemovals(ws: TaskFolder, selected: Set<string> | undefined, stopped: Stopped, excluded: ReadonlySet<string>): Promise<Record<string, SyncProblem>> {
   type PendingRemoval = { status: 'pending'; reason: string; discard: boolean; code?: string; message?: string }
-  const snapshot = await lockSend(ws, access, () => {
-    const base = readBase(ws)
-    if (base.project && base.project !== ws.project) return { items: [] as { task: string; held: PendingRemoval; linked: boolean }[], tasks: [] as string[] }
+  const snapshot = await pushPhase(ws, base => {
     const paths = selected ?? filesUnder(path.join(ws.board, '.sync'), ws.board)
     const tasks = [...new Set([...(base.pendingRemovals ?? []), ...Array.from(paths, taskOfRemoval).filter((task): task is string => !!task)])]
+      .filter(task => !excluded.has(task))
     const items: { task: string; held: PendingRemoval; linked: boolean }[] = []
     for (const task of tasks) {
       const held = readRemoval(ws.board, task)
@@ -2744,12 +2647,11 @@ async function reconcileRemovals(ws: TaskFolder, selected: Set<string> | undefin
     }
     return { items, tasks }
   })
-  if (!snapshot.ok) return snapshot
 
   const errors: Record<string, SyncProblem> = {}
   const retryTasks = new Set<string>()
-  const doneTasks = new Set<string>()
-  for (const { task, held, linked } of snapshot.value.items) {
+  for (const { task, held, linked } of snapshot.items) {
+    if (stopped()) return errors
     const sent = linked ? await api.cancelTask(task, held.reason, held.discard)
       : { ok: false as const, code: 'not_found', error: 'This task is no longer linked to the board.' }
     const current = !sent.ok && sent.code === 'conflict' ? await api.readTask(task) : null
@@ -2759,47 +2661,30 @@ async function reconcileRemovals(ws: TaskFolder, selected: Set<string> | undefin
       : sent.ok ? { error: invalidResponse('confirmation that the task was removed').message, code: 'invalid_response' } : sent
     const retry = !!problem && (api.temporaryCloudFailure(problem) || !!current && !current.ok && api.temporaryCloudFailure(current))
 
-    const applied = await lockSend(ws, access, () => {
-      const base = readBase(ws)
-      if (base.project && base.project !== ws.project) return
+    await pushPhase(ws, () => {
       const latest = readRemoval(ws.board, task)
-      if (!latest) {
-        doneTasks.add(task)
+      if (latest?.status !== 'pending') return
+      if (confirmed && latest.reason === held.reason && latest.discard === held.discard) {
+        writeRemoval(ws.board, task, { status: 'confirmed', reason: held.reason, discard: held.discard })
         return
       }
       if (!isDeepStrictEqual(latest, held)) {
-        if (latest.status === 'confirmed') { doneTasks.add(task); return }
-        if (latest.status === 'pending' && confirmed && latest.reason === held.reason && latest.discard === held.discard) {
-          writeRemoval(ws.board, task, { status: 'confirmed', reason: latest.reason, discard: latest.discard })
-          doneTasks.add(task)
-          return
-        }
-        if (latest.status === 'pending') retryTasks.add(task)
-        else doneTasks.add(task)
-        return
-      }
-      if (confirmed) {
-        writeRemoval(ws.board, task, { status: 'confirmed', reason: held.reason, discard: held.discard })
-        doneTasks.add(task)
+        retryTasks.add(task)
         return
       }
       if (retry) retryTasks.add(task)
-      else doneTasks.add(task)
       writeRemoval(ws.board, task, { reason: held.reason, discard: held.discard,
         status: retry ? 'pending' : 'rejected', code: problem!.code ?? 'unreachable', message: problem!.error })
       if (held.code !== problem!.code || held.message !== problem!.error || !retry) {
         errors[task] = { error: `Remove ${task}: ${problem!.error}`, code: problem!.code ?? 'unreachable', offline: retry, blocking: false }
       }
     })
-    if (!applied.ok) return applied
   }
 
-  const saved = await lockSend(ws, access, () => {
-    const base = readBase(ws)
-    if (base.project && base.project !== ws.project) return
-    const checked = new Set(snapshot.value.tasks)
+  await pushPhase(ws, base => {
+    const checked = new Set(snapshot.tasks)
     const nextPending = [
-      ...(base.pendingRemovals ?? []).filter(task => !checked.has(task) && !doneTasks.has(task)),
+      ...(base.pendingRemovals ?? []).filter(task => !checked.has(task)),
       ...retryTasks,
     ]
     const deduped = [...new Set(nextPending)]
@@ -2808,16 +2693,13 @@ async function reconcileRemovals(ws: TaskFolder, selected: Set<string> | undefin
       writeBase(ws, base)
     }
   })
-  if (!saved.ok) return saved
-  return { ok: true, value: errors }
+  return errors
 }
 
 async function reconcileArchives(ws: TaskFolder, archives: Map<string, string>, processed: ReadonlySet<string>, assetErrors: Record<string, SyncProblem>,
-  machine: string, access: SendAccess): Promise<LockResult<Record<string, SyncProblem>>> {
+  machine: string, stopped: Stopped, excluded: ReadonlySet<string>): Promise<Record<string, SyncProblem>> {
   const root = rootOf(ws)
-  const planned = await lockSend(ws, access, () => {
-    const base = readBase(ws)
-    if (base.project && base.project !== ws.project) return [] as ArchiveCompletion[]
+  const planned = await pushPhase(ws, base => {
     const pending = new Map(Object.entries(base.pendingArchives ?? {}))
     for (const task of processed) {
       if (!archives.has(task) && !assetErrors[task]) pending.delete(task)
@@ -2835,6 +2717,7 @@ async function reconcileArchives(ws: TaskFolder, archives: Map<string, string>, 
     const held = new Set(base.pendingPreviews)
     const pendingAssets = new Set(base.pendingAssets)
     for (const [task, p] of pending) {
+      if (excluded.has(task)) continue
       const list = assetsFile(task)
       if (held.has(p) || held.has(list) || pendingAssets.has(task)) continue
       const archive = base.files[root + p]
@@ -2851,21 +2734,16 @@ async function reconcileArchives(ws: TaskFolder, archives: Map<string, string>, 
     if (!isDeepStrictEqual(next, base.pendingArchives ?? {})) {
       base.pendingArchives = next
       base.archiveReceipts = receipts
-      delete base.reconciledArchives
       writeBase(ws, base)
     }
     return cards
   })
-  if (!planned.ok) return planned
-
-  const cards = planned.value
+  const cards = planned
   const errors: Record<string, SyncProblem> = {}
-  for (let i = 0; i < cards.length; i += ARCHIVE_COMPLETION_BATCH) {
+  for (let i = 0; i < cards.length && !stopped(); i += ARCHIVE_COMPLETION_BATCH) {
     const batch = cards.slice(i, i + ARCHIVE_COMPLETION_BATCH)
     const result = await api.completeArchives(ws.project, machine, batch)
-    const applied = await lockSend(ws, access, () => {
-      const base = readBase(ws)
-      if (base.project && base.project !== ws.project) return { stop: true }
+    const applied = await pushPhase(ws, base => {
       const pending = new Map(Object.entries(base.pendingArchives ?? {}))
       const receipts = base.archiveReceipts ??= {}
       const stillCurrent = (card: ArchiveCompletion) => {
@@ -2888,7 +2766,6 @@ async function reconcileArchives(ws: TaskFolder, archives: Map<string, string>, 
         }
         logSync('board.archive_completion', { project: ws.project, code, pending: pending.size })
         base.pendingArchives = Object.fromEntries(pending)
-        delete base.reconciledArchives
         writeBase(ws, base)
         return { stop: true }
       }
@@ -2918,38 +2795,10 @@ async function reconcileArchives(ws: TaskFolder, archives: Map<string, string>, 
         }
       }
       base.pendingArchives = Object.fromEntries(pending)
-      delete base.reconciledArchives
       writeBase(ws, base)
       return { stop: false }
     })
-    if (!applied.ok) return applied
-    if (applied.value.stop) break
+    if (applied.stop) break
   }
-  return { ok: true, value: errors }
-}
-
-function taskStudio(ws: TaskFolder) {
-  if (!ws.cloudTask) return null
-  const pin = ws.studioSnapshot ?? readPin(ws.cloudTask), held = pin && readVersion(pin.studio, pin.version)
-  if (!held) throw new Error(pin ? missingStudioVersion(pin) : 'The task Studio version is not downloaded.')
-  const read = parseStudioFile(studioName(held.id), studioSource(held.files), 'STUDIO.md')
-  if ('problem' in read) throw new Error(read.problem)
-  return { held, def: read.def }
-}
-
-export function taskContextBlocks(ws: TaskFolder, action: string) {
-  const studio = taskStudio(ws)
-  if (!studio) return []
-  const blocks = studioContextBlocks(studio.held, action, studio.def, ws.board, ws.project, 'akb studio file')
-  if (action !== 'chat') return blocks
-  const previews = studio.def.previews.map(({ id, title }) => {
-    const titles = [title?.en, title?.zh].map(text => text?.replace(/\s+/g, ' ').trim()).filter(Boolean)
-    return '- ' + id + (titles.length ? ' · ' + titles.join(' / ') : '')
-  })
-  const catalog = previews.length
-    ? ['Studio Previews:', ...previews, 'Add any listed Preview to the review plan with `akb task review <id> --add-previews <ids>`.'].join('\n')
-    : 'Studio Previews: none.'
-  return blocks.flatMap((block): ContextBlock[] => block[0] === 'skills'
-    ? [['studio-previews', catalog], ['skills', block[1] || 'Studio skills: none.']]
-    : [block])
+  return errors
 }

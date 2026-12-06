@@ -1,121 +1,120 @@
-import type { Language } from '../../machine/types'
-import { quoteArg, splitCommand } from '../argv'
-import { commandBinary } from '../installed'
-import { brokenEntryNote, chooseCopy, copyEnv, isCopy, spawnName, SPAWN_MS } from '../locate'
-import { effectiveValues, settingArgs, settingEnv, withSystemLanguage, type SettingValues } from '../run-settings'
-import type { ImageConversation, Harness } from './types'
+import { StringDecoder } from 'node:string_decoder'
+import { attachmentPaths } from '../pictures'
+import { ownCost } from '../own-cost'
+import { makeFailure } from '../retry'
+import { createStderrFilter } from './shared/stream'
+import { executionFailure } from './shared/failures'
+import { harnessByName } from './index'
+import type { HarnessName } from './names'
+import type { HarnessTurnInput, HarnessTurnResult } from './transport'
+import { imageDelivery, planHarness, type HarnessPlan, type HarnessPlanRequest, type ImageDelivery } from './shared/planning'
 
-/** Saved command overrides keep their flags and any explicit binary. */
-export function commandOf(block: Record<string, string>, harness: Harness): string {
-  const command = ownCommand(block, harness)
-  return pinnedBy(block, harness) ? command : locatedCommand(command, harness)
+export { commandOf, installedCommand, pinnedBy, sessionArgs, startableBinary, type HarnessPlan, type HarnessPlanRequest, type ImageDelivery } from './shared/planning'
+
+export function resolveImageDelivery(harness: HarnessName, files: readonly string[]): ImageDelivery {
+  return imageDelivery(harnessByName(harness)!, files)
 }
 
-function ownCommand(block: Record<string, string>, harness: Harness): string {
-  const saved = block.command?.trim()
-  return saved && !harness.formerCommands?.includes(saved) ? saved : harness.command
+export function resolveForkStrategy(harness: string, resumeId?: string | null): 'native' | 'transcript_fallback' {
+  return resumeId && harnessByName(harness)?.capabilities.forks ? 'native' : 'transcript_fallback'
 }
 
-export const pinnedBy = (block: Record<string, string>, harness: Harness) =>
-  commandBinary(ownCommand(block, harness)) !== commandBinary(harness.command)
+export const usesProtocolFork = (harness: string): boolean =>
+  !!harnessByName(harness)?.protocolFork
 
-// The resolved path goes back QUOTED, because the command string is re-split by every reader
-// (agent/argv.ts). Only the first word is rewritten: a hand-written argument is never re-spelt.
-function locatedCommand(command: string, harness: Harness): string {
-  const binary = commandBinary(command)
-  const spawns = spawnName(chooseCopy(harness), binary)
-  if (spawns === binary) return command
-  return `${quoteArg(spawns)}${command.slice(command.indexOf(binary) + binary.length)}`
+export function planHarnessTurn(req: HarnessPlanRequest): HarnessPlan {
+  return planHarness(harnessByName(req.harness)!, req)
 }
 
-/** Recheck the binary of a saved plan when it starts. */
-export function startableBinary(binary: string, harness: Harness, pinned = false): { binary: string; note?: string } {
-  const own = commandBinary(harness.command)
-  if (pinned || !binary || (binary !== own && !isCopy(harness, binary))) return { binary }
-  const copy = chooseCopy(harness, SPAWN_MS)
-  if (!copy) return { binary }
-  const note = brokenEntryNote(copy, own, harness)
-  return { binary: spawnName(copy, own), ...(note ? { note } : {}) }
+const imagePrompt = (plan: HarnessPlan, prompt: string) =>
+  plan.images.mode === 'path' ? prompt + attachmentPaths(plan.images.files) : prompt
+
+export function promptInput(plan: HarnessPlan, prompt: string, writePrompt?: (prompt: string) => string) {
+  const { command, args, transport } = plan
+  const text = imagePrompt(plan, prompt)
+  if (transport.promptInput !== 'argument') return { command, args }
+  const overLimit = process.platform === 'win32'
+    ? [command, ...args, text].join(' ').replace(/["\\]/g, '\\$&').length > 7_000
+    : Buffer.byteLength(text) > 96 * 1024
+  return { command, args: [...args, writePrompt && overLimit ? writePrompt(text) : text] }
 }
 
-export function installedCommand(harness: Harness): { argv: [string, ...string[]]; note?: string } {
-  const [binary, ...flags] = splitCommand(harness.command)
-  const start = startableBinary(binary!, harness)
-  return { argv: [start.binary, ...flags], note: start.note }
-}
-
-type Session =
-  | { id: string; resume?: never; fork?: never }
-  | { resume: string; id?: never; fork?: never }
-  | { resume: string; id: string; fork: true }
-
-export function sessionArgs(harness: Harness, command: string[], settings: SettingValues, cwd: string, session: Session) {
-  const argv = [...command, ...settingArgs(harness, settings)]
-  const extra = session.fork ? harness.forkArgs!(argv, session.resume, session.id, cwd)
-    : session.resume !== undefined ? harness.resumeArgs(argv, session.resume, cwd)
-    : harness.extraArgs(argv, session.id, cwd)
-  const resumeId = !session.fork && session.resume !== undefined ? session.resume
-    : harness.adoptsSessionId ? session.id : null
-  return { argv: [...argv, ...extra], resumeId }
-}
-
-interface LaunchOptions {
-  settings: SettingValues
-  secrets: Record<string, string>
-  cwd: string
-  language: Language | null
-  env?: NodeJS.ProcessEnv
-  images?: readonly string[]
-  note?: string
-}
-
-export function openLaunch(harness: Harness, command: string[], options: LaunchOptions, discussion?: ImageConversation) {
-  const { cwd, settings, secrets, language, images = [] } = options
-  const [binary, ...commandArgs] = command
-  const env = { ...settingEnv(harness, settings, secrets, cwd), ...options.env }
-  const imageArgs = !discussion && harness.images?.as === 'args' ? images.flatMap(harness.images.args) : []
-  const localized = withSystemLanguage(discussion ?? harness, [binary!, ...commandArgs, ...imageArgs], env, language)
-  const { argv } = localized
-  const values = effectiveValues(harness, settings)
-  const connection = discussion ? { argv: [binary!, ...discussion.args, ...argv.slice(1)], client: discussion.client(values) }
-    : harness.connection?.(argv)
-  const client = connection?.client ?? harness.client?.(values)
-  const renderer = client ? undefined : harness.renderer?.(cwd, argv[0], argv)
-  const startNote = [options.note, localized.note, !client && harness.connectionFallbackNote].filter(Boolean).join('\n') || undefined
-  return {
-    argv: connection?.argv ?? argv,
-    env: copyEnv(binary!, localized.env),
-    client,
-    renderer,
-    stdinPrompt: client ? undefined : harness.stdinPrompt?.(argv),
-    quietStderr: harness.quietStderr,
-    startNote,
+export async function executeHarnessTurn(
+  plan: HarnessPlan,
+  input: HarnessTurnInput,
+  options?: { previousSessionCostUsd?: number | null },
+): Promise<HarnessTurnResult> {
+  const resumeId = input.resumeId ?? plan.resumeId ?? undefined
+  let sessionId: string | undefined
+  let model: string | undefined
+  let context: HarnessTurnResult['context']
+  const harness = harnessByName(plan.harness)!
+  const { costAccounting, costSources } = harness.capabilities
+  const cumulative = costAccounting === 'session_cumulative'
+  const firstSource = costSources?.[0]?.source
+  const singleSource = costSources?.every(({ source }) => source === firstSource) ? firstSource : undefined
+  const normalize = (result: HarnessTurnResult): HarnessTurnResult => {
+    const costUsd = cumulative ? ownCost(result.costUsd, options?.previousSessionCostUsd) : result.costUsd
+    return {
+      ...result,
+      sessionId: sessionId ?? result.sessionId ?? resumeId,
+      model: model ?? result.model,
+      context: harness.contextFromResult ? result.context : result.context ?? context,
+      ...(cumulative ? { sessionCostUsd: result.costUsd } : {}),
+      costUsd,
+      costSource: costUsd === undefined ? undefined : result.costSource ?? singleSource,
+    }
   }
-}
-
-type Launch = ReturnType<typeof openLaunch> & { resumeId: string | null; nativeDiscussion?: boolean }
-
-export function planLaunch(harness: Harness, command: string[], options: LaunchOptions, session: Session, discussion: boolean): Launch & { fallback?: () => Launch } {
-  const standard = (): Launch => {
-    const { argv, resumeId } = sessionArgs(harness, command, options.settings, options.cwd, session)
-    return { ...openLaunch(harness, argv, options), resumeId }
+  const { child } = input
+  let stderrTail = ''
+  const stderr = createStderrFilter(plan.quietStderr)
+  const decoder = new StringDecoder()
+  const emitStderr = (chunk: string) => {
+    const text = stderr.push(chunk)
+    if (text) {
+      stderrTail = (stderrTail + text).slice(-4_000)
+      input.onStderr?.(text)
+    }
   }
-  const protocol = discussion ? harness.discussionImages : undefined
-  if (!protocol) return standard()
-  if (protocol === 'client') return { ...standard(), nativeDiscussion: true }
-  return {
-    ...openLaunch(harness, command.slice(0, 1), options, protocol),
-    resumeId: session.fork ? null : session.resume ?? null,
-    nativeDiscussion: true,
-    fallback: protocol.fallbackToPath ? standard : undefined,
+  const readError = (chunk: Buffer) => emitStderr(decoder.write(chunk))
+  child.stderr?.on('data', readError)
+  let end: HarnessTurnResult
+  try {
+    end = await plan.transport.run({
+      ...input,
+      resumeId,
+      prompt: imagePrompt(plan, input.prompt),
+      restartPrompt: input.restartPrompt === undefined ? undefined : imagePrompt(plan, input.restartPrompt),
+      imageFiles: plan.images.mode === 'protocol' || plan.transport.promptInput !== 'protocol' ? plan.images.files : undefined,
+      onSession(id, restarted) {
+        if (sessionId === id && !restarted) return
+        if (!sessionId || restarted) sessionId = id
+        input.onSession?.(id, restarted)
+      },
+      onModel(name) {
+        if (model === name) return
+        model = name
+        input.onModel?.(name)
+      },
+      onContext(reading) {
+        context = reading
+        input.onContext?.(reading)
+      },
+      onSnapshot: input.onSnapshot && (result => input.onSnapshot!(normalize(result))),
+    })
+  } catch (error) {
+    const failure = executionFailure(error)
+    end = { ok: false, error: failure.summary, failure }
+  } finally {
+    child.stderr?.off('data', readError)
+    emitStderr(decoder.end())
+    const rest = stderr.flush()
+    if (rest) {
+      stderrTail = (stderrTail + rest).slice(-4_000)
+      input.onStderr?.(rest)
+    }
   }
-}
-
-export function promptInput(launch: ReturnType<typeof openLaunch>, prompt: string) {
-  const [command, ...argv] = launch.argv
-  return {
-    command: command!,
-    args: launch.client || launch.stdinPrompt ? argv : [...argv, prompt],
-    stdin: launch.stdinPrompt?.(prompt),
-  }
+  const error = end.error?.startsWith('Agent exited with code ') ? stderrTail.trim() || end.error : end.error
+  const failure = end.failure ?? (!end.ok && error && !input.signal?.aborted ? makeFailure('runtime', error, { code: 'execution_failed' }) : undefined)
+  return normalize({ ...end, error, failure })
 }

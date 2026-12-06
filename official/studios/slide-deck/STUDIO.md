@@ -2,13 +2,12 @@
 name: Slide deck
 names:
   zh: 演示文稿
-description: Creates or revises wireframes, slide samples, finished slides or an
-  image-based PowerPoint, as requested.
-summaries:
-  zh: 制作线框稿、样张和完整演示文稿，按需导出 PowerPoint。
+description:
   en: Create wireframes, samples, and finished slides, with PowerPoint export on request.
+  zh: 制作线框稿、样张和完整演示文稿，按需导出 PowerPoint。
 needsArtifact: true
 icon: deck
+category: writing
 previews:
   deck-draft:
     icon: wireframe
@@ -36,7 +35,7 @@ previews:
   outputs directly. For a new full deck, recommend wireframes and three representative samples.
 - **Confirm prerequisites** when `slides` depends on confirmed wireframes or samples. Save
   `deck-draft` and its assets, then ask for confirmation with `--mode confirm`
-  (see `akb guide update-questions`). Wait for the answer, then use the current confirmed draft
+  (see `$WILDCRANE_GUIDES_DIR/update-questions.md`). Wait for the answer, then use the current confirmed draft
   to produce the deck, including rendering and export. Save and reconfirm draft changes first.
 - **Start execution** through the existing task entry point.
 
@@ -60,7 +59,7 @@ aspect ratio and speaker notes, then record the output path and reproducible reb
 
 ## Previews
 
-<Preview id="deck-draft">
+### deck-draft
 
 Show the wireframes or final-look samples the task requests.
 
@@ -78,9 +77,7 @@ Show the wireframes or final-look samples the task requests.
 - **Acceptance**: validate each Storyboard, then confirm it pages through, zooms and shows
   each slide's notes on the card; fix a failing preview in place.
 
-</Preview>
-
-<Preview id="slides">
+### slides
 
 Produce or revise the requested finished slides or PowerPoint using the established visual
 recipe and applicable confirmed wireframes and samples.
@@ -100,5 +97,3 @@ recipe and applicable confirmed wireframes and samples.
 - **Export preview**: show the requested PowerPoint as an Asset beside the slide preview.
 
   `<Asset src="asset:<short-name>.pptx" label="<card title>" />`
-
-</Preview>

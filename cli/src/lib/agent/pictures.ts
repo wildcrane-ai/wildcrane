@@ -4,6 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { randomUUID } from 'node:crypto'
 import { SESSIONS_DIR } from '../paths'
 
 /** The file names a pictures folder is allowed to hold, so no caller can name a file outside one. */
@@ -70,3 +71,15 @@ export function moveRunPictures(from: string, to: string, files: string[] = []):
 
 export const attachmentPaths = (files: readonly string[]): string =>
   files.length ? `\n\nAttached files:\n${files.map((file) => `- ${file}`).join('\n')}` : ''
+
+/** Keep Runner inputs with the saved run, across Runner cleanup and retries. */
+export function copyRunPictures(sessionId: string, sources: readonly string[]): string[] {
+  const dir = pictureBox(sessionId)
+  if (!sources.length) return []
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  return sources.map(source => {
+    const file = path.join(dir, `${randomUUID()}${path.extname(source)}`)
+    fs.copyFileSync(source, file)
+    return file
+  })
+}

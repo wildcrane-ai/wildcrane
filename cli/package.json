@@ -1,7 +1,7 @@
 {
   "name": "wildcrane",
-  "version": "0.11.117",
-  "akbContract": 46,
+  "version": "0.11.129",
+  "akbContract": 53,
   "canonicalCommands": true,
   "description": "WildCrane's `akb` command — scaffold the Markdown board under docs/kanban/, put an agent on a card, and carry the flows the agent works by.",
   "keywords": [
@@ -39,8 +39,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node scripts/test.mjs",
     "lint": "npm run typecheck",
-    "prepublishOnly": "npm run build",
-    "eval:qa": "node scripts/qa-eval.mjs"
+    "prepublishOnly": "npm run build"
   },
   "devDependencies": {
     "@types/node": "^22.20.1",
@@ -59,8 +58,10 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
+    "@hyperframes/core": "0.9.106",
     "ajv": "^8.20.0",
     "commander": "^13.1.0",
+    "gsap": "3.15.0",
     "ws": "^8.23.0",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"

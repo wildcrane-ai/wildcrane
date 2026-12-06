@@ -10,6 +10,8 @@ export interface TokenUsage {
   output: number
 }
 
+export type CostSource = 'upstream' | 'built_in_rate' | 'runtime_rate'
+
 export interface ContextWindow {
   used?: number
   limit?: number
@@ -36,7 +38,7 @@ export type AgentAction =
    *  approval, and planning makes those previews. */
   | 'approve'
   /** Retired (#1203) with the sessions they were: a planning pass now writes and closes the
-   *  card itself, nothing gates a planned card, and nothing answers for the user. They stay
+   *  card itself, and nothing answers for the user. They stay
    *  here so the runs already recorded still read back as what they were. */
   | 'writing'
   | 'gate'
@@ -350,7 +352,7 @@ export interface RunRecord {
   agentEndedAt?: number
   managedProcess?: boolean
   agentIdentity?: string
-  cleanup?: import('./wire/codex-background-types').Cleanup
+  cleanup?: import('./harnesses/shared/cleanup').Cleanup
   /** The text the user typed for this run — an action's notes, or
    *  a reject's reason. */
   input?: string
@@ -363,9 +365,9 @@ export interface RunRecord {
   validationFailure?: import('./retry').ExecutionFailure
   /** A concrete interruption that needs one action from the user before Resume. */
   blocker?: ExecutionBlocker
-  /** What this run cost in US dollars, as its own output reported it at close. An
-   *  estimate the agent worked out from tokens at list prices — not a bill. */
+  /** The run's reported or estimated cost in US dollars. */
   costUsd?: number
+  costSource?: CostSource
   costIncomplete?: boolean
   /** The session's running total behind `costUsd`, on a connector that reports one (#1480). */
   sessionCostUsd?: number
@@ -700,7 +702,7 @@ export interface FrozenStudio {
   name: string
   needsArtifact?: boolean
   allowedFollowUps?: string
-  previews?: import('./studio-def').StudioPreview[]
+  previews?: import('./studio-def').StudioPreviewResponse[]
   rules?: string
 }
 
@@ -1000,19 +1002,6 @@ export interface SpecAgentSetting {
   choices: SpecAgentChoice[]
   /** The `value` of the choice a run uses when nothing is saved. */
   default: string
-}
-
-/** One scheduled agent's cadence (#514, #929) — the pruner and the dismissal
- *  review. `agent/settings.ts` owns the reading and the writing. */
-export interface CadenceSchedule {
-  /** False once somebody disabled it (#1464): the board starts none, Run now still does. */
-  enabled: boolean
-  /** How often, in the grammar of `../cadence.ts`. */
-  cadence: string
-  /** The last pass that PASSED, as a minute stamp, or empty for "never run". */
-  lastRun: string
-  /** Where a cadence that never ran counts from — written by the scheduler's first look. */
-  since?: string
 }
 
 /** Why a scheduled agent that is on is not starting right now (#1475): its gap has not

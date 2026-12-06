@@ -1,4 +1,10 @@
-import { isCodingStudio } from '../shared/board-files'
+import { isCodingStudio, studioName } from '../shared/board-files'
+import { runnerProject, workspaceTask } from '../cloud/tasks'
+import { executionOf } from '../cloud/execution'
+import { activeStudioPin, readVersion } from './cloud-studios'
+import { listedStudioVersion } from './studio-shared'
+import { studioForRun } from './runner'
+import { cachePaths, cachePathsText } from './cache-context'
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -8,29 +14,29 @@ import { parseFrontmatter } from '../frontmatter'
 import { say } from '../io'
 import { findGuide } from '../guide'
 import { PLANNER, agentMemoryDir } from '../memory'
-import { die, rel, ARCHIVE, MEMORY, PROJECT_MD, REPO_ROOT } from '../paths'
+import { die, rel, ARCHIVE, BOARD_STATE, KANBAN, MEMORY, REPO_ROOT } from '../paths'
 import type { Meta, MoveResult } from '../types'
-import { deliveryPhase } from './env'
+import { deliveryCwd } from './commit-mode'
+import { deliveryPhase, SAVED_PREVIEW_FILE_ENV, taskReviewContext } from './env'
 import { boardCommand } from './command'
+import { taskAction, taskGuide } from './context'
 import { activeDelivery, deliveryFor, withStudio } from './deliveries'
 import { field, metaLine, numbered } from './facts'
 import { taskChatsToReview, type ChatToReview } from './memory-review'
 import { rejectionsToReview } from './dismissal-review'
-import { buildAsk, frozenRules, reflectedCards, settingsBlock, studioRulesBlock } from './prompts'
+import { buildAsk, describeProjectPaths, frozenRules, reflectedCards, settingsBlock, studioRulesBlock, taskActionAsk } from './prompts'
 import { ruleFor, ruleOwner, ruleOwnerSays } from './rules'
+import { taskReviewBoundary } from '../shared/review-plan'
 import { isRetired, type AgentRequest, type DeliveryRecord, type StartableAction } from './types'
 
 // The run id an agent works under. It lives in agent/env.ts, which imports nothing, so
 // the delivery lock can ask the same question without pulling this module in behind it.
-export { insideRun, runEnv, RUN_ENV } from './env'
+export { insideRun, runEnv } from './env'
 
 // How many of a card's remaining steps are printed before the rest are counted instead. A
 // long card's whole plan is in the file the flow names; the point here is to show what is
 // left, not to copy the card.
 const MAX_STEPS = 12
-
-// Small candidates arrive inline. Large ones get a complete per-file summary without
-// spending the run's context on a patch it can open selectively.
 
 // ---- what the board says right now -----------------------------------------
 
@@ -39,7 +45,7 @@ interface CardFacts {
   id: number
   /** The card file, repo-relative — the path as it really is, ready to open. */
   file: string
-  /** The whole card. A revise certainly reads it, so its printed flow carries it. */
+  /** The card text, for recorded delivery decisions. */
   text: string
   meta: Meta
   /** The unticked `## Todo` boxes, in order. */
@@ -123,8 +129,7 @@ function readTodo(body: string): { steps: string[]; ticked: number } {
 
 // ---- laying one out --------------------------------------------------------
 
-// A flow is built as sections, then printed. Keeping it as data until the end is what lets
-// `--json` hand a caller the same flow the terminal shows.
+// A flow is built as sections, then printed.
 interface Section {
   head: string
   lines: string[]
@@ -180,15 +185,12 @@ function approvedField(delivery: DeliveryRecord | undefined): string[] {
   ]
 }
 
-// The code a delivery has built so far. A small patch is printed in full; a large one gets
-// every changed file and its line counts so the run can open only what it needs.
-function workspaceField(delivery: DeliveryRecord | undefined, includeLanding: boolean): string[] {
+function workspaceField(delivery: DeliveryRecord | undefined): string[] {
   return field('workspace', [
     `authorized project: ${REPO_ROOT}; board: ${boardCommand()}.`,
     ...(delivery ? [
-      `delivery ${delivery.deliveryId}; target branch: ${delivery.targetBranch ?? 'inspect the project'}.`,
-      `existing context: ${JSON.stringify({ worktree: delivery.worktree, branch: delivery.branch, base: delivery.base, ...(includeLanding ? { landing: delivery.landing, completions: delivery.completions } : {}) })}`,
-      'Inspect existing files, commits, staged changes and unfinished Git operations before continuing. Use `git worktree list --porcelain` to find existing checkouts. Preserve completed work.',
+      `Saved workspace: ${deliveryCwd(delivery)}.`,
+      'Inspect existing files before continuing and preserve completed work.',
     ] : []),
   ])
 }
@@ -199,7 +201,7 @@ function answeringField(delivery: DeliveryRecord, self: string): string[] {
   return [
     ...field('delivery', [
       `${delivery.deliveryId} is building the approved requirements below.`,
-      'Save the applied answers on the card and follow `akb guide resolve` to record one conclusion:',
+      'Save the applied answers on the card and follow `$WILDCRANE_GUIDES_DIR/resolve.md` to record one conclusion:',
       `${say('--unchanged "<why>"')}`,
       `${say('--changed "<why>"')}`,
     ]),
@@ -251,10 +253,10 @@ function questionsField(meta: Meta): string[] {
   return field('questions', [`${meta.questions.length} open:`, ...lines.map((s) => `  ${s}`)])
 }
 
-function committingClose(delivery: DeliveryRecord | undefined): string[] {
+function deliveryClose(delivery: DeliveryRecord | undefined): string[] {
   if (!delivery) return []
   return [
-    'Keep board files at the board path and out of task commits.',
+    'Keep board files at the board path.',
     ...(delivery.studio?.needsArtifact ? ['Record each delivered file or folder in a new ticked `Output:` todo.'] : []),
   ]
 }
@@ -320,9 +322,7 @@ const guidesFor = (req: AgentRequest): string[] =>
 /** Build the flow for one action. A `board` command spelled out here is spelled with the
  *  program the caller was typed as, so what is printed can be pasted back. */
 function buildFlow(req: AgentRequest, program: string): Flow {
-  // How this job spells the board's command. A delivery working in its own worktree names
-  // the project's copy outright (#303) — a relative path there would run the worktree's own
-  // half-rewritten copy, and no `--dir` would leave the board to be guessed at.
+  // Keep the board command usable from the saved delivery workspace.
   const delivery = deliveryFor(req)
   const self = boardCommand()
   const facts: string[] = []
@@ -332,23 +332,26 @@ function buildFlow(req: AgentRequest, program: string): Flow {
   const implementOnly = phase === 'implement' || !phase && isCodingStudio(req.studio)
   const card = req.id !== undefined ? readCard(req.id, req.action === 'reflect' ? 'archive' : 'board') : null
 
-  // Every card action opens the same way: where the card is, and what it says about itself.
+  // The card path is also needed by callers printing from outside the delivery workspace.
   if (card) {
-    facts.push(...field('card', card.file), ...field('meta', metaLine(card.meta)))
+    facts.push(...field('card', card.file))
+    if (!taskAction(req.action, req.id)) facts.push(...field('meta', metaLine(card.meta)))
   }
 
   switch (req.action) {
     case 'implement': {
       facts.push(...approvedField(delivery))
-      facts.push(...workspaceField(delivery, !implementOnly))
+      facts.push(...workspaceField(delivery))
+      const inputs = card && process.env[SAVED_PREVIEW_FILE_ENV]
+      if (inputs) facts.push(...field('inputs', `Use the approved inputs and pinned files listed in \`${inputs}\`.`))
       // A build with no card (#428): the typed sentence is the whole requirement, so there
       // is no plan to work through, nothing on the board to tick and no memory line to
       // write — the flow says so rather than leaving the reader to look for a card.
       if (!card) {
         close.push(
-          ...committingClose(delivery),
+          ...deliveryClose(delivery),
           'build exactly the sentence above and nothing more — no card was written, so nothing else records what this was for',
-          'Write no card or checklist. Commit the verified changes when using Git.',
+          'Write no card or checklist.',
         )
         break
       }
@@ -367,13 +370,13 @@ function buildFlow(req: AgentRequest, program: string): Flow {
         break
       }
       close.push(
-        ...committingClose(delivery),
+        ...deliveryClose(delivery),
         ...(settled
           ? ['honour the notes above as requirements — they are decisions already settled on this card, and nothing here reopens them']
           : []),
         'tick each box in ## Todo as you finish it — they are the record of what was built',
         implementOnly
-          ? 'Save and verify the implementation in the delivery workspace. Commit Git changes there.'
+          ? 'Save and verify the implementation in the delivery workspace.'
           : `Record the outcome and verification, then run ${self} task archive ${req.id}.`,
       )
       if (card.meta.questions.length) {
@@ -386,7 +389,7 @@ function buildFlow(req: AgentRequest, program: string): Flow {
     case 'clarify': {
       facts.push(...stepsField(card!), ...questionsField(card!.meta))
       close.push(
-        `${self} task update ${req.id} --status planned — once planning is complete and the card validates`,
+        `${self} task validate ${req.id} — fix every error before finishing refinement`,
       )
       break
     }
@@ -396,28 +399,28 @@ function buildFlow(req: AgentRequest, program: string): Flow {
       const building = activeDelivery(req.id!)
       if (building) {
         facts.push(...answeringField(building, self))
+        facts.push(...workspaceField(building))
         facts.push(...notesField(card!))
         close.push(
           'record the effect with one of the delivery answer commands above before closing the questions',
           'Once all questions are closed, continue with implementation in the same delivery.',
         )
       } else {
-        close.push('once no question is left, refine the card as `akb guide refine` says; if any question remains open, leave it waiting')
+        close.push('once no question is left, refine the card following `$WILDCRANE_GUIDES_DIR/refine.md`; if any question remains open, leave it waiting')
       }
-      close.push(`if the user chose to discard the task, follow \`akb guide resolve\` and use ${self} task remove ${req.id} "<why>" --discard`)
+      close.push(`${self} task validate ${req.id} — fix every error before finishing resolution`)
+      close.push(`if the user chose to discard the task, follow \`$WILDCRANE_GUIDES_DIR/resolve.md\` and use ${self} task remove ${req.id} "<why>" --discard`)
       break
     }
     case 'approve': {
-      close.push(`${self} task update ${req.id} --status planned — once planning is complete and the card validates`)
+      const review = taskReviewContext()
+      facts.push(...field('review', review ? taskReviewBoundary(review.review, review.assigned).split('\n')
+        : `Selected Previews: ${card?.meta.previews?.join(', ') || 'none'}`))
+      close.push(`${self} task validate ${req.id} — fix every error before returning the card for review`)
       break
     }
     case 'edit': {
-      facts.push(
-        ...field('contents', [
-          'the whole card, printed so you do not have to open it:',
-          ...card!.text.trimEnd().split('\n').map((line) => `  ${line}`),
-        ]),
-      )
+      close.push(`${self} task validate ${req.id} — fix every error before finishing revision`)
       close.push(
         `${self} task update --help — see the available card fields and edit the body separately`,
       )
@@ -471,9 +474,8 @@ function buildFlow(req: AgentRequest, program: string): Flow {
       )
       break
     }
-    // The project description (#1268): the file is the whole job, and the one thing it writes.
     case 'describe-project': {
-      facts.push(...field('project', rel(PROJECT_MD)))
+      facts.push(...describeProjectPaths())
       break
     }
     // Reflecting on a card that has just completed (#534). The cards, and the scheduled agents
@@ -488,9 +490,9 @@ function buildFlow(req: AgentRequest, program: string): Flow {
     }
   }
 
-  return { lead: leadLine(req, program), facts, guides: req.action === 'implement' && phase === 'land' ? ['archive']
-    : req.action === 'implement' && !implementOnly && card ? ['board', 'archive', 'implement']
-    : guidesFor(req), close, next }
+  const action = taskAction(req.action, req.id)
+  return { lead: leadLine(req, program), facts, guides: action ? [taskGuide(action, phase)]
+    : req.action === 'implement' && phase === 'land' ? ['archive'] : guidesFor(req), close, next }
 }
 
 // One word a POSIX shell hands back unchanged, on one line: `'…'`, or `$'…'` when it holds a
@@ -509,18 +511,19 @@ function leadLine(req: AgentRequest, program: string): string {
 
 // ---- printing it -----------------------------------------------------------
 
-/** Print the flow for one action and start nothing. The result is the same flow as data, so
- *  a caller reading `--json` gets what the terminal was shown. */
+/** Print the flow for one action without starting a run. */
 export function printFlow(rawReq: AgentRequest, program = 'akb'): MoveResult {
   const req = withStudio(rawReq)
   const flow = buildFlow(req, program)
+  const action = taskAction(req.action, req.id)
   // The ask WITHOUT this board's own rule for the action (#306). A printed flow gets the
   // same rule a started run does, but at the very end — see below.
-  const prompt = buildAsk(req)
-  const rule = ruleFor(req, frozenRules(req))
-  const sections: Section[] = [
-    { head: 'the ask — the same words a run would have been given:', lines: [prompt] },
-  ]
+  const prompt = action ? [
+    taskActionAsk(req, action),
+    `If this session has no task context, load it with \`${boardCommand()} task context ${req.id} --action ${action}\`.`,
+  ].join('\n') : buildAsk(req)
+  const rule = action ? '' : ruleFor(req, frozenRules(req))
+  const sections: Section[] = action ? [] : [{ head: 'the ask — the same words a run would have been given:', lines: [prompt] }]
   if (flow.facts.length) sections.push({ head: 'this board:', lines: flow.facts })
   if (flow.close.length) sections.push({
     head: 'closing it — no run is watching this one finish, so the bookkeeping is yours:',
@@ -530,27 +533,38 @@ export function printFlow(rawReq: AgentRequest, program = 'akb'): MoveResult {
   // without a run to follow it most often stops.
   if (flow.next.length) sections.push({ head: 'handing over — the action to reach for, and when:', lines: flow.next })
 
-  say(flow.lead)
+  const project = runnerProject(KANBAN)
+  const task = project && workspaceTask()
+  const studioId = studioForRun(req)
+  const currentTask = task && (req.id === undefined || req.id === executionOf()?.card)
+  const pin = currentTask ? activeStudioPin(task) : null
+  const studio = pin && (!studioId || studioName(pin.studio) === studioName(studioId))
+    ? readVersion(pin.studio, pin.version) ?? undefined
+    : (task && req.id !== undefined) || deliveryFor(req)?.studio ? undefined
+      : listedStudioVersion(studioId ?? (req.action === 'implement' ? 'coding' : undefined))
+  say(action ? prompt : flow.lead)
+  say('')
+  say(cachePathsText(cachePaths({ board: KANBAN, project, studio }), KANBAN, BOARD_STATE))
   for (const section of sections) {
     say('')
     say(section.head)
     say('')
     for (const line of section.lines) say(indent(line))
   }
-  const guides = flow.guides
+  const guides = (action ? [] : flow.guides)
     .map((name) => findGuide(name))
     .filter((g): g is NonNullable<typeof g> => g !== null)
   if (guides.length) {
     say('')
-    say(`the flows this is done by — each one is also \`${program} guide <topic>\`:`)
+    say(`the flows this is done by — cached under \`$WILDCRANE_GUIDES_DIR\`:`)
     for (const guide of guides) {
       say('')
-      say(`——— ${program} guide ${guide.name} ———`)
+      say(`——— ${guide.name}.md ———`)
       say('')
       say(guide.text.trimEnd())
     }
   }
-  for (const block of [studioRulesBlock(req), settingsBlock(req)].filter(Boolean)) {
+  for (const block of (action ? [] : [studioRulesBlock(req), settingsBlock(req)].filter(Boolean))) {
     say('')
     say(block)
   }

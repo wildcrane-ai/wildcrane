@@ -7,7 +7,7 @@ import { stateRootOf } from '../machine/project'
 import { resolveConflict, type BoardFile, type Receipt } from '../shared/board-conflicts'
 
 export async function submitConflict(board: string, id: string, expect: string, value: unknown) {
-  const link = linkedProject(board, stateRootOf(board))
+  const link = linkedProject(stateRootOf(board))
   if (!link.ok || !link.value) throw new BoardError(link.ok ? 'This board is not linked to a Cloud project.' : link.error, { kind: 'cloud-refused', id })
   const execution = executionOf()
   if (!execution) throw new BoardError('Resolve this conflict from a current task execution.', { kind: 'cloud-refused', id })

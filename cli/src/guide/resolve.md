@@ -2,13 +2,14 @@
 
 Apply the answers the user supplied to existing open questions. Leave every unanswered
 question unchanged. While applying answers, do not research, choose for the user, raise
-another question, or change project code.
+another question, or change the implementation.
 
 ## Apply each answer
 
-1. Match each supplied answer to its open question. If the answer is missing or unclear,
-   leave that question open.
-2. Follow `akb guide writing`. Merge the answer into the existing decision, keep only the
+1. Match each supplied answer to its open question. Leave unanswered questions unchanged.
+   If a submitted answer needs clarification, use `--update` on that question to ask for
+   the missing detail and return it to the user's pending questions.
+2. Follow `$WILDCRANE_GUIDES_DIR/writing.md`. Merge the answer into the existing decision, keep only the
    selected choice, remove obsolete or contradictory text, preserve completed work, and add
    newly required work as unchecked todos. When the answer changes an agent's section, read
    that agent's rules first, as "Preview ownership" there says.
@@ -45,7 +46,7 @@ akb delivery answered <delivery> --changed "<why>"
 
 ## Curate the human half
 
-Put each answer `akb guide writing` places in `Worth noting` in that section; put other
+Put each answer `$WILDCRANE_GUIDES_DIR/writing.md` places in `Worth noting` in that section; put other
 necessary lasting decisions below the boundary.
 
 Re-read the whole human half against the same rule. Remove or move down entries that
@@ -67,7 +68,7 @@ If any question remains open, stop and leave the card waiting. When a delivery i
 continue through implementation after the questions close.
 
 Once no question is left and no delivery is building the card, refine it in this session by
-`akb guide refine`, which decides readiness:
+`$WILDCRANE_GUIDES_DIR/refine.md`, which decides readiness:
 
 - **Partial**: when the card was refined before, revisit only what the answers changed.
 - **Full**: when the answers reshape the card or it is still on the creation scaffold.

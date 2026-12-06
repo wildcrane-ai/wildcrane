@@ -1,45 +1,49 @@
-import { readPin, readRuntimeContext, readStudioSession, saveRuntimeContext, saveStudioSession, STUDIO_SNAPSHOT_ENV } from '../../cli/src/lib/agent/cloud-studios'
+import { attachmentsOf, downloadJobImages, writeJobImages } from './attachments'
+import { missingStudioVersion, readPin, readVersion, readRuntimeContext, readStudioSession, saveRuntimeContext, saveStudioSession, STUDIO_SNAPSHOT_ENV } from '../../cli/src/lib/agent/cloud-studios'
 import { reviewAllows, reviewAuthorization } from '../../cli/src/lib/shared/review-plan'
-import { taskReviewBoundary } from '../../cli/src/lib/shared/review-plan'
+import { CONTEXT_HISTORY_FILE_ENV, DELIVERY_PHASE_ENV } from '../../cli/src/lib/agent/env'
+import { cacheEnv, cachePaths, type CachePaths } from '../../cli/src/lib/agent/cache-context'
+import { cachePathBlock } from '../../cli/src/lib/agent/context'
 import { createHash, randomUUID } from 'node:crypto'
-import { ownCost } from '../../cli/src/lib/agent/own-cost'
+import { ownCost, reportsSessionTotal } from '../../cli/src/lib/agent/own-cost'
 import { attachmentPaths } from '../../cli/src/lib/agent/pictures'
+import type { ChatTextFile } from '../../cli/src/lib/shared/chat-content'
 import { conflictPrompt, pendingConflicts } from '../../cli/src/lib/shared/board-conflicts'
-import { idleStopConfirmed } from '../../cli/src/lib/agent/wire/codex-background-types'
-import { createIdleWatchdog, IDLE_FAILURE } from '../../cli/src/lib/agent/idle'
+import { idleStopConfirmed } from '../../cli/src/lib/agent/harnesses/shared/cleanup'
+import { createIdleWatchdog, idleFailure } from '../../cli/src/lib/agent/idle'
 import { clipDetail, clipSummary, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, mergeRetryHistory, pauseLine, planRetry, recoveryPrompt, retryBudget, retryContinuePrompt, retryRecord, syncRepairPrompt, waitForRetry, type ExecutionFailure, type FailureDetail, type RetryPause, type RetryRecord, type RetryRuntime, type SessionAction } from '../../cli/src/lib/agent/retry'
-import { ExecutionError, executionFailure } from '../../cli/src/lib/agent/wire/failures'
-import { contextUpdate, reviewBlock, reviewFingerprint, taskCardBlock, type ContextBlock, type SentContext } from '../../cli/src/lib/agent/runtime-context'
-import { taskContextBlocks } from './task-folder'
+import { ExecutionError, executionFailure } from '../../cli/src/lib/agent/harnesses/shared/failures'
+import { applyPromptBlocks, type PromptBlock, type SentContext } from '../../cli/src/lib/agent/runtime-context'
 import { connectionIdentity, endConnection } from '../../cli/src/lib/agent/connection-process'
 import { conversationProgress } from './conversation-progress'
 import { readSession } from '../../cli/src/lib/cloud/session'
 import { accountGeneration } from './settings-control'
 import { CONVERSATION_MS } from '../../cli/src/lib/shared/conversation'
-import { streamFinished } from '../../cli/src/lib/agent/wire/background'
+import { executeHarnessTurn, resolveForkStrategy, usesProtocolFork } from '../../cli/src/lib/agent/harnesses/launch'
+import { harnessByName, requiresOriginalSession } from '../../cli/src/lib/agent/harnesses'
+import type { HarnessTurnResult } from '../../cli/src/lib/agent/harnesses/transport'
 import { saveReplyImages } from './reply-images'
-import { replyPrompt, writeReplyHistory } from './reply-input'
+import { replyPrompt, writeReplyHistory, writeReplyPrompt } from './reply-input'
 // 领取作业、运行并回写；断网只能运行到租约到期，失效后停止本地执行。
 
 import { cloudLanguage } from '../../cli/src/lib/agent/language'
 import { authorizedFolder, progressEvidence, progressFolder, restartFolder } from './handoff'
 import { markEnv, stopMark } from '../../cli/src/lib/agent/stop'
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams, type SpawnOptions } from 'node:child_process'
-import { spawnable } from '../../cli/src/lib/agent/spawnable'
+import { spawnPrepared } from '../../cli/src/lib/agent/spawnable'
 import fs from 'node:fs'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { contextLimit, refreshCatalog } from '../../cli/src/lib/agent/catalog'
-import { confirmLandArchive, protectLandArchive, pullChanges, syncedArchive, taskAssetsSynced } from './task-folder'
-import { akbEnv, type Akb } from './akb'
+import { confirmLandArchive, protectLandArchive, pullChanges, syncedArchive } from './task-folder'
+import { akbEnv, readAkbContext, type Akb } from './akb'
 import { currentAkb } from './akb-version'
-import { turnSubmitted } from '../../cli/src/lib/agent/wire/events'
-import type { RunEvent, TurnEnd } from '../../cli/src/lib/agent/wire'
+import { turnSubmitted, type RunEvent } from '../../cli/src/lib/agent/harnesses/shared/events'
 import * as api from './api'
 import type { AgentJob, ExecutionTiming, Flow, Job, JobEvent, JobReport, ReplyContext, RuntimeReport } from './api'
 import { keepChat, keepCloudChat, keepDecisions, markReviewed, reviewMarks } from './chats'
-import { confirmFlowStopped, deliverySession, flowRunEvidence, recoveredImplementationSession, runAgent, runFlow, runReview, stoppedFlowSession, stopFlowRuns, taskSessionMatches, writeTranscript, type FlowIo } from './flow'
+import { confirmFlowStopped, deliverySession, flowRunEvidence, recoveredImplementationSession, runAgent, runFlow, runReview, saveTaskDiscussion, stoppedFlowSession, stopFlowRuns, taskSessionMatches, type FlowIo } from './flow'
 import { hold } from './cache'
 import { allowedProjects } from './folders'
 import { readGoals, writeGoals } from './goals'
@@ -50,10 +54,10 @@ import { landArchiveRefusal, landLeaseLost, resumeArchive, retryableSync, staleA
 import { logSync } from './sync-debug'
 import { trackSubagents } from './subagents'
 import { followProxy } from './proxy'
-import { detectRuntimes, forks, plan as realPlan, takesImageArgs, type DiscussionImages, type Plan, type Settings } from './runtimes'
+import { detectRuntimes, plan as realPlan, type Plan, type Settings } from './runtimes'
 import { keepSecrets, secretsOf } from './secrets'
 import { projectStateDir, SESSIONS_FILE } from '../../cli/src/lib/machine/project'
-import { NO_FOLDER, cardFile, openAgentFolder, openDiscussionFolder, openTaskFolder, pull, push, undrawnPreviews, type Pushed, type TaskFolder } from './task-folder'
+import { NO_FOLDER, openAgentFolder, openDiscussionFolder, openTaskFolder, pull, push, undrawnPreviews, type Pushed, type TaskFolder } from './task-folder'
 
 /** Output goes every 2 seconds or 32 KB while a page watches and not at all while none does:
  *  the job's log object costs nothing until someone opens it (#228). */
@@ -84,7 +88,7 @@ export const TEST_MS = 30_000
 interface Shared {
   authorize?: (job: Job) => Promise<boolean | api.Call<boolean>>
   machineId: string
-  api: Pick<typeof api, 'claimJob' | 'renewJob' | 'openLog' | 'finishJob' | 'readTask' | 'listStudios' | 'readRejections' | 'markReviewed' | 'readChat' | 'readDecisions' | 'listChats' | 'uploadReplyImage' | 'readReplyHistory'>
+  api: Pick<typeof api, 'claimJob' | 'renewJob' | 'openLog' | 'finishJob' | 'readTask' | 'listStudios' | 'readRejections' | 'markReviewed' | 'readChat' | 'readDecisions' | 'listChats' | 'uploadReplyImage' | 'readReplyHistory' | 'downloadJobAttachment'>
   plan: typeof realPlan
   /** How often output goes while a page watches. */
   flushMs: number
@@ -153,21 +157,17 @@ function realpath(p: string): string | null {
   }
 }
 
-const attachmentsOf = (job: Pick<Job, 'id'>) => path.join(runnerHome(), 'attachments', job.id)
-
-/** The attachments, written beside the Runner's files, and the lines that tell the agent. They
- *  go once the job ends. */
-function writeAttachments(job: Job, nativeImages: boolean): { text: string; files: string[] } {
-  if (!job.attachments.length) return { text: '', files: [] }
+function writeAttachments(job: Job, textFiles: ChatTextFile[]) {
   const dir = attachmentsOf(job)
-  fs.mkdirSync(dir, { recursive: true })
-  const files = job.attachments.map((a, index) => {
-    const name = path.basename(a.name)
-    const file = path.join(dir, nativeImages ? `${index + 1}-${name}` : name)
-    fs.writeFileSync(file, Buffer.from(a.content, 'base64'))
+  const files = writeJobImages(job)
+  if (textFiles.length) fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const textDir = textFiles.length ? fs.mkdtempSync(path.join(dir, 'text-')) : dir
+  const textPaths = textFiles.map((a, index) => {
+    const file = path.join(textDir, `${index + 1}-${path.basename(a.name)}`)
+    fs.writeFileSync(file, a.text, { mode: 0o600, flag: 'wx' })
     return file
   })
-  return { text: nativeImages ? '' : attachmentPaths(files), files }
+  return { textFiles: attachmentPaths(textPaths), files }
 }
 
 const cut = (text: string) => (text.length > EVENT_CHARS ? text.slice(0, EVENT_CHARS) : text)
@@ -233,6 +233,7 @@ function streamOut(deps: Shared, id: string, lease: Lease) {
   const children = new Set<ChildProcess>()
   const groups = new Set<number>()
   const connections = new Set<ChildProcess>()
+  const cancelChildren = new Map<ChildProcess, () => void>()
   let stopConfirmed = true
   const killed = new Set<Promise<void>>()
   const kill = (child: ChildProcess) => {
@@ -241,10 +242,14 @@ function streamOut(deps: Shared, id: string, lease: Lease) {
     killed.add(exited)
     void exited.then(() => killed.delete(exited))
     if (connections.has(child)) { endConnection(child); return }
-    signalTree(child, 'SIGTERM')
+    const cancel = cancelChildren.get(child)
+    cancel?.()
+    const terminate = () => signalTree(child, 'SIGTERM')
+    const drain = cancel && setTimeout(terminate, 250)
+    if (!drain) terminate()
     const timer = setTimeout(() => signalTree(child, 'SIGKILL'), KILL_GRACE_MS)
     timer.unref()
-    void exited.then(() => clearTimeout(timer))
+    void exited.then(() => { clearTimeout(drain || undefined); clearTimeout(timer) })
   }
   let halt: (() => Promise<void>) | null = null
   let stopping = Promise.resolve()
@@ -394,9 +399,13 @@ function streamOut(deps: Shared, id: string, lease: Lease) {
     out: (text: string) => {
       if (text) event({ kind: 'log', data: { text } })
     },
-    adopt: (child: ChildProcess, managed = false) => {
+    adopt: (child: ChildProcess, managed = false, cancel?: () => void) => {
       if (managed) connections.add(child)
       else if (child.pid) groups.add(child.pid)
+      if (cancel) {
+        cancelChildren.set(child, cancel)
+        child.once('close', () => cancelChildren.delete(child))
+      }
       if (!valid() || asked) return kill(child)
       children.add(child)
       child.on('close', () => children.delete(child))
@@ -461,6 +470,10 @@ export async function runJob(id: string, deps: Deps, track: (stop: () => Promise
   if (!claim.value.claimed) return claim.value.retired ? 'changed' : 'unchanged'
   if (stopped() || !held(deps, lease)) return 'changed'
   const job = claim.value.job
+  if (!harnessByName(job.runtime)) {
+    await deps.api.finishJob(deps.machineId, id, 'failed', 'This runtime is unavailable. Choose a supported runtime.')
+    return 'changed'
+  }
   if (job.chat || job.discussion) console.info('reply-dispatch', { event: 'claimed', job: id, at: new Date().toISOString() })
   const releases: (() => void)[] = []
   try {
@@ -725,6 +738,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     delete checkpoint.failure
     delete checkpoint.launching
   }
+  const protocolFork = usesProtocolFork(job.runtime) && job.fork === true
   const forkSource = checkpoint.sessionReset ? undefined : job.fork ? job.resume : checkpoint.forkSource
   if (forkSource && checkpoint.submitted !== true) {
     checkpoint.forkSource = forkSource
@@ -1032,8 +1046,8 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     if (!checkpoint.completed) {
       if (!previous && recovering && !(manual && (job.retryReplay === true || !!checkpoint.session))) return pauseRecovery('unsafe', true)
       if (retry.at !== undefined || !Number.isSafeInteger(retry.attempt) || retry.attempt < 1) return pauseRecovery('unsafe', true)
-      if (job.runtime === 'antigravity' && recovering && checkpoint.started && !checkpoint.session) {
-        const msg = 'Antigravity did not record a conversation ID before interruption. The original session cannot be resumed.'
+      if (requiresOriginalSession(job.runtime) && recovering && checkpoint.started && !checkpoint.session) {
+        const msg = `${harnessByName(job.runtime)?.label.replace(/ CLI$/, '')} did not record a conversation ID before interruption. The original session cannot be resumed.`
         return finishClaimed('failed', msg, {
           failure: buildFailureDetail(makeFailure('runtime', msg, { code: 'session_not_found' }), 'unsafe', false, 'pause_unsafe', msg),
         })
@@ -1067,6 +1081,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     job = { ...job, resume: source ?? null, fork: !!source }
   }
   if (directRecovery === 'resume' && manual && !previous) job = { ...job, resume: checkpoint.session, fork: false }
+  if (protocolFork && checkpoint.sessionReset && job.fork) job = { ...job, resume: null, fork: false }
   if (reply || !recovering || previous) persist()
   if (job.handoff?.kind === 'execution') {
     if (recovering) job = { ...job, handoff: { ...job.handoff, recovering: true } }
@@ -1199,6 +1214,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
 
   let cwd = folder?.cwd ?? ''
   let run: Plan | null = null
+  let rebuildSession: (() => Promise<Plan>) | undefined
   let goalFile: string | null = null
   let discussed: string | undefined
   let syncDiagnostic = ''
@@ -1210,7 +1226,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     const usage = prior.usage && report.usage && !reply
       ? { input: sum('input'), cacheCreation: sum('cacheCreation'), cacheRead: sum('cacheRead'), output: sum('output') } : report.usage ?? prior.usage
     if (prior.deliveryCompleted || fresh) {
-      const baseTotal = job.runtime === 'claude-code'
+      const baseTotal = reportsSessionTotal(job.runtime)
         ? (fresh ? checkpoint.boardContinuation?.sessionTotal : checkpoint.boardContinuation?.sessionTotal ?? null)
         : undefined
       const cost = ownCost(report.costUsd, baseTotal)
@@ -1230,7 +1246,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
         ...(report.costIncomplete || cost === undefined && report.costUsd !== undefined ? { costIncomplete: true } : {}),
       }
     }
-    const costUsd = prior.costUsd !== undefined && report.costUsd !== undefined && !reply && job.runtime !== 'claude-code'
+    const costUsd = prior.costUsd !== undefined && report.costUsd !== undefined && !reply && !reportsSessionTotal(job.runtime)
       ? prior.costUsd + report.costUsd : report.costUsd ?? prior.costUsd
     return { ...prior, session: report.session ?? prior.session, ...(usage ? { usage } : {}), ...(costUsd !== undefined ? { costUsd } : {}) }
   }
@@ -1302,7 +1318,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       const repairPrompt = flow?.phase === 'land'
         ? `${prompt}\n\nVerify the saved archive synchronized.`
         : prompt
-      const sessionTotal = job.runtime === 'claude-code'
+      const sessionTotal = reportsSessionTotal(job.runtime)
         ? isolated
           ? (checkpoint.boardContinuation?.freshSession ? report.costUsd ?? checkpoint.boardContinuation.sessionTotal ?? null : undefined)
           : (checkpoint.boardContinuation && report.costUsd !== undefined ? report.costUsd : checkpoint.boardContinuation?.sessionTotal ?? delivery?.sessionCostUsd ?? null)
@@ -1372,7 +1388,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     } else if (task) {
       ws = openTaskFolder({ ...job, task }, folder?.cwd ?? null)
       if (job.task && job.resume && !await taskSessionMatches(ws, deps, job.resume)) {
-        if (replyInput && !job.fork || checkpoint.boardContinuation) {
+        if (!job.fork && (replyInput || requiresOriginalSession(job.runtime)) || checkpoint.boardContinuation) {
           return finishClaimed('failed', recoveryBlocked(job))
         }
         job = { ...job, resume: null, fork: false }
@@ -1427,6 +1443,14 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       if (done.outcome === 'failed' || !ws) return finishClaimed(done.outcome, done.reason, done.report)
       return sendResult(done.report, () => keepChat(job, done.report.reply))
     }
+    if (job.attachments.some((image) => image.content === undefined)) {
+      const stream = watching()
+      const abort = new AbortController()
+      void stream.whenAsked.then(() => abort.abort())
+      await downloadJobImages(job, deps.machineId, deps.api.downloadJobAttachment, abort.signal)
+      if (stream.lost()) return
+      if (stream.asked()) return finishClaimed('stopped', '', { stopped: true })
+    }
     if (job.flow && !ws) throw new Error('This job names no task.')
     // Discussions bind the local board; background synchronization owns its freshness.
     if (job.discussion && job.projectDir && folder) {
@@ -1446,8 +1470,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     if (!job.flow && !job.review) {
       // Behind the reply: until it lands, the catalogue on disk names the window.
       void refreshCatalog()
-      const nativeImages = !!replyInput && takesImageArgs(job.runtime)
-      const attachments = writeAttachments(job, nativeImages)
+      const attachments = writeAttachments(job, replyInput?.textAttachments ?? [])
       const conflicts = ws && (!checkpoint.boardContinuation || checkpoint.boardContinuation.validation)
         ? conflictPrompt(ws.board) : ''
       const recoveringTurn = recovering && !checkpoint.boardContinuation && !replay
@@ -1455,25 +1478,54 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       const recovery = pendingRetry ? retryContinuePrompt(pendingRetry.failure, checkpoint.retry?.attempt, pendingRetry.of) : recoveryPrompt
       const planned = async (resume: string | null | undefined, fork: boolean) => {
         let prompt: string
-        let images: string[] | undefined
-        let discussionImages: DiscussionImages | undefined
         let requiredImages = attachments.files
         const previous = ws?.cloudTask && resume ? readRuntimeContext(ws.cloudTask, job.runtime, resume) : undefined
-        const action = job.chat ? 'chat' : job.stage === 'plan' ? 'refine' : 'implement'
-        const blocks = ws && !job.agent ? taskContextBlocks(ws, action) : []
+        const action = job.chat ? 'card-chat' : job.sessionKind === 'refine' || job.stage === 'plan' ? 'refine' : 'implement'
+        const task = ws && !job.agent ? ws.cloudTask : null
+        const board = ws?.board ?? discussed
+        let paths: CachePaths | undefined
+        const ensurePaths = () => {
+          if (paths?.WILDCRANE_GUIDES_DIR && paths.WILDCRANE_DOCS_DIR) return paths
+          const pin = task ? ws?.studioSnapshot ?? readPin(task) : null
+          const studio = pin && readVersion(pin.studio, pin.version)
+          if (pin && !studio && !paths?.WILDCRANE_STUDIO_DIR) throw new Error(missingStudioVersion(pin))
+          paths = { ...cachePaths({ board, project: job.project, studio: studio || undefined, workspace: job.discussion?.workspace }), ...paths }
+          return paths
+        }
+        const withPaths = (blocks: PromptBlock[]) => {
+          const env = ensurePaths()
+          return blocks.some(block => block.key === 'cache-paths') ? blocks : [cachePathBlock(env, board), ...blocks]
+        }
+        const loadContext = async (history?: string, includeDiscussion = false): Promise<PromptBlock[]> => {
+          if (task && ws && includeDiscussion) saveTaskDiscussion(ws, job.transcript)
+          const args = task ? ['task', 'context', task, '--action', action] : ['goal', 'context']
+          const context = await readAkbContext(deps.akb, args, {
+            cwd, board: (task && ws?.board) || discussed, task: task ?? undefined, language: cloudLanguage(job),
+            env: {
+              [STUDIO_SNAPSHOT_ENV]: ws?.studioSnapshot && JSON.stringify(ws.studioSnapshot),
+              [DELIVERY_PHASE_ENV]: task && !job.chat ? job.sessionKind ?? '' : undefined,
+              [CONTEXT_HISTORY_FILE_ENV]: history,
+              AI4KANBAN_TASK_REVIEW: job.taskReview && JSON.stringify(job.taskReview),
+              KANBAN_GOALS: goalFile ?? undefined,
+            },
+          })
+          paths = context.env
+          return context.blocks
+        }
         sessionContext = undefined
         if (replyInput) {
           const continuing = directRecovery === 'resume' && !replayable(checkpoint)
-          const fresh = !resume || fork && !previous
+          const nativeFork = protocolFork && fork
+          const fresh = !resume || fork && !nativeFork && !previous
           const retryingFirstTurn = checkpoint.replyInitializing === true && !previous?.['card-chat']
-          const initialize = !continuing && (fresh || retryingFirstTurn || !previous?.['card-chat'] && replyInput.firstCardChat === true)
+          const initialize = !continuing && (fresh || nativeFork || retryingFirstTurn || !previous?.['card-chat'] && replyInput.firstCardChat === true)
           checkpoint.replyInitializing = initialize
           if (fresh) {
             delete checkpoint.replyReviewRevision
             delete checkpoint.replyContext
           }
           let historyFile: string | undefined
-          if (initialize && (fresh || retryingFirstTurn)) {
+          if (initialize && !nativeFork && (fresh || retryingFirstTurn)) {
             let history: api.ReplyHistoryMessage[] | string = replyInput.history ?? ''
             if (replyInput.historyOnDemand) {
               const read = await sync('reply-history', () => deps.api.readReplyHistory(deps.machineId, id))
@@ -1482,36 +1534,26 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
             }
             historyFile = writeReplyHistory(attachmentsOf(job), history)
           }
-          const discussion = job.discussion
+          const blocks = withPaths(!continuing && (task && job.chat || initialize && job.discussion)
+            ? await loadContext(historyFile, protocolFork && !!job.chat && fresh && checkpoint.sessionReset === true) : [])
+          const changedPaths = continuing ? applyPromptBlocks(blocks, previous, 'updates-only').parts : []
           const assembled = replyPrompt(replyInput, {
-            initialize, historyFile,
-            ...(ws && job.chat ? { task: { card: cardFile(ws), review: job.taskReview, blocks, previous } } : {}),
-            goals: discussion && (discussion.goals.length || historyFile || replay || job.sessionFallback || job.resume) ? discussion.goals : undefined,
-            diagnostics: [syncDiagnostic, conflicts],
-            attachments: attachments.text.trimStart(),
+            initialize, blocks,
+            ...(task && job.chat ? { task: { previous } } : {}),
+            diagnostics: [syncDiagnostic, conflicts, ...changedPaths],
+            textFiles: attachments.textFiles.trimStart(),
             continuation: continuing ? recovery : undefined,
           })
-          prompt = assembled.withAttachments
+          prompt = assembled.prompt
           sessionContext = assembled.sent
           replyContext = assembled.context
-          replyReviewRevision = assembled.reviewRevision
+          replyReviewRevision = assembled.context ? job.taskReview?.revision : undefined
           if (continuing) requiredImages = []
-          if (nativeImages) images = requiredImages
-          else if (discussion && attachments.files.length) discussionImages = { files: requiredImages, prompt: assembled.prompt }
         } else {
-          const file = writeTranscript(job, attachmentsOf(job))
-          const needsTranscript = !resume || recoveringTurn && replayable(checkpoint) && !previous?.transcript
-          const transcript = file && needsTranscript ? `This task came out of a discussion. Read it for what the card leaves out: ${file}` : ''
-          const review = job.taskReview
-          const reviewOptions = { phase: job.flow?.phase ?? job.sessionKind ?? undefined }
-          const boundary = review ? taskReviewBoundary(review, undefined, reviewOptions) : ''
-          const direct: ContextBlock[] = [
-            ...(ws && !job.agent ? [taskCardBlock(cardFile(ws)), ...blocks] : []),
-            reviewBlock(boundary, review && reviewFingerprint(review), previous),
-            ['transcript', transcript],
-          ]
-          const update = contextUpdate(previous, direct)
-          sessionContext = ws && !job.agent ? update.sent : undefined
+          const initialize = !previous?.[action] || !previous['card-body']
+          const blocks = withPaths(task || job.discussion && !resume ? await loadContext(undefined, initialize) : [])
+          const update = applyPromptBlocks(blocks, previous, initialize ? 'initialize' : 'updates-only')
+          sessionContext = task ? update.sent : undefined
           const previewIssues = ws && !job.agent ? undrawnPreviews(ws) : []
           const head = [syncDiagnostic, conflicts, ...update.parts,
             previewIssues.length ? 'Previews that cannot be drawn:\n' + previewIssues.map(l => '- ' + l).join('\n') : '']
@@ -1520,40 +1562,27 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
           const body = recoveringTurn ? [submitted ? '' : job.prompt, recovery].filter(Boolean).join('\n\n') : job.prompt
           const withHead = (text: string) => text.trim() ? `${text.trim()}\n\n---\n\n${body}` : body
           if (submitted) requiredImages = []
-          prompt = withHead(head + (submitted ? '' : attachments.text))
-          if (job.discussion && attachments.files.length) {
-            discussionImages = { files: requiredImages, prompt: withHead(head) }
-          }
+          prompt = withHead([head, submitted ? '' : attachments.textFiles].filter(Boolean).join('\n\n'))
         }
         const configure = (p: Plan): Plan => {
-          p.renderer?.setRequiredImages?.(requiredImages)
           if (ws) p = { ...p, env: akbEnv(deps.akb, ws.board, ws.cloudTask ?? undefined, cloudLanguage(job), p.env) }
           if (goalFile) p = { ...p, env: { ...akbEnv(deps.akb, discussed, undefined, cloudLanguage(job), p.env), KANBAN_GOALS: goalFile } }
-          const env = { ...p.env, AI4KANBAN_EXECUTION: JSON.stringify({ job: job.id, machine: deps.machineId,
+          const env = { ...p.env, ...cacheEnv(ensurePaths()), AI4KANBAN_EXECUTION: JSON.stringify({ job: job.id, machine: deps.machineId,
             ...(job.task && ws?.number ? { card: ws.number } : {}) }), AI4KANBAN_TASK: job.task ?? '', [STUDIO_SNAPSHOT_ENV]: ws?.studioSnapshot && JSON.stringify(ws.studioSnapshot) }
           const fallback = p.fallback
           return { ...p, env, fallback: fallback && (() => configure(fallback())) }
         }
-        return configure(deps.plan(job.runtime, prompt, cwd, resume, job.model, settingsOf(job), fork, cloudLanguage(job), images, discussionImages))
+        const writePrompt = replyInput ? (body: string) => writeReplyPrompt(attachmentsOf(job), body) : undefined
+        return configure(deps.plan(job.runtime, prompt, cwd, resume, job.model, settingsOf(job), fork,
+          cloudLanguage(job), requiredImages, writePrompt))
       }
       // A discussion task's session (#2146), else a new one reading the discussion.
-      let carried = !!job.resume && (!job.fork || forks(job.runtime))
+      const carried = !!job.resume && (!job.fork || resolveForkStrategy(job.runtime, job.resume) === 'native')
       if (!carried && checkpoint.boardContinuation?.report.deliveryCompleted && !checkpoint.boardContinuation.freshSession) {
         throw Error('The original delivery session is unavailable. Saved work was preserved.')
       }
-      try {
-        run = carried ? await planned(job.resume, !!job.fork) : await planned(null, false)
-      } catch (error) {
-        // Antigravity can establish that the requested session is missing before anything launches.
-        if (!replyInput || !carried || !replayable(checkpoint) || !(error instanceof ExecutionError) || !isSessionMissingFailure(error.failure)) throw error
-        carried = false
-        if (job.sessionKind === 'card_chat') checkpoint.sessionReset = true
-        delete checkpoint.session
-        delete checkpoint.forkSource
-        const replayed = await recover(error.failure, async () => ({ ok: true, value: await planned(null, false) }))
-        if (!replayed.ok) throw new Error(replayed.error)
-        run = replayed.value
-      }
+      run = carried ? await planned(job.resume, !!job.fork) : await planned(null, false)
+      if (carried && (protocolFork && job.fork || job.runtime === 'dsh' && !job.fork)) rebuildSession = () => planned(null, false)
       if (!carried) job = { ...job, resume: null, fork: false }
     }
   } catch (e) {
@@ -1647,7 +1676,6 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
   }, () => reply && progressValid(), () => stream.out('[chat-progress] Evidence was not confirmed.\n'))
   const progressValid = () => !stream.asked() && !stream.lost() && readSession()?.subject === account && accountGeneration() === generation
   const subagents = trackSubagents()
-  let idleWatch: ReturnType<typeof createIdleWatchdog> | undefined
   let boundSession: string | undefined
   const bindStudioSession = (session: string | undefined) => {
     if (!session || session === boundSession || !ws?.cloudTask || !ws.studioSnapshot) return
@@ -1662,8 +1690,8 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     if (replyReviewRevision !== undefined) checkpoint.replyReviewRevision = replyReviewRevision
     if (replyContext) checkpoint.replyContext = replyContext
   }
+  let currentSession: string | undefined
   const remember = (event: RunEvent) => {
-    idleWatch?.event(event)
     if (stream.lost()) return
     const at = new Date().toISOString()
     event = Object.assign({}, event, { data: { ...event.data, eventAt: at, ...(reply ? { attempt: replyAttempt } : {}) } })
@@ -1675,19 +1703,18 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       messages.push(event.data.text)
       checkpoint.partialReply = messages.join('\n\n')
     }
-    const session = run?.session()
+    const session = currentSession
     if (session && (!job.fork || session !== forkSource)) {
       checkpoint.session = session
       bindStudioSession(session)
       if (turnSubmitted(event)) recordContext(session)
     }
-    if (attempt && !run?.converse) measure(report(job, run!))
     persist()
     stream.event(event)
   }
   const retry = async (failure: ExecutionFailure | undefined, endTiming: () => void): Promise<boolean> => {
     if (!failure || stream.asked() || stream.lost()) return false
-    if (isSessionMissingFailure(failure)) {
+    if (!requiresOriginalSession(job.runtime) && isSessionMissingFailure(failure)) {
       delete checkpoint.session
       delete checkpoint.forkSource
       checkpoint.sessionReset = true
@@ -1893,12 +1920,15 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     return sendResult({ ...report, ...proof }, () => keepChat(job, report.reply))
   }
 
-  const launchAttempt = (plan: Plan) => {
+  const launchAttempt = async (plan: Plan) => {
+    const env = plan.transport.prepareEnv ? await plan.transport.prepareEnv(plan.env, cwd, stream.out) : plan.env
+    if (stream.asked() || stream.lost()) throw Error('Run preparation was cancelled.')
+    const wasStarted = checkpoint.started
     checkpoint.managedProcess = plan.managedProcess
     checkpoint.mark = stopMark()
     checkpoint.started = true
-    checkpoint.opaque = !plan.converse && !plan.renderer?.events
-    const session = plan.session()
+    checkpoint.opaque = !plan.transport.structured && plan.transport.promptInput !== 'protocol'
+    const session = currentSession = plan.resumeId ?? undefined
     checkpoint.session = job.fork && session === forkSource ? undefined : session ?? (replay && !forkSource ? undefined : checkpoint.session)
     checkpoint.launching = true
     if (pendingRetry && checkpoint.retry?.pending) {
@@ -1908,7 +1938,15 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     delete checkpoint.process
     delete checkpoint.cleanup
     starting()
-    const child = launch(job, plan.command, plan.args, { cwd, env: markEnv(plan.env, checkpoint.mark), detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
+    let child: ChildProcessWithoutNullStreams
+    try {
+      child = launch(job, plan, { cwd, env: markEnv(env, checkpoint.mark), detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
+    } catch (error) {
+      delete checkpoint.launching
+      checkpoint.started = wasStarted
+      persist()
+      throw error
+    }
     let endTiming = () => {}
     if (child.pid) {
       checkpoint.process = { pid: child.pid, since: Date.now(), ...(plan.managedProcess ? { identity: connectionIdentity(child.pid) } : {}) }
@@ -1931,38 +1969,66 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     persist()
     return { child, endTiming: () => endTiming() }
   }
-  const converse = async (plan: Plan) => {
-    const { child, endTiming } = launchAttempt(plan)
-    stream.adopt(child, plan.managedProcess)
-    child.stdin.on('error', () => {})
-    child.stderr.setEncoding('utf8')
-    child.stderr.on('data', (chunk: string) => stream.out(quietLines(plan, chunk)))
-    const spawned = new Promise<ExecutionFailure>((resolve) => child.on('error', (e) => resolve(executionFailure(e))))
+  const runAttempt = async (plan: Plan, { child, endTiming }: Awaited<ReturnType<typeof launchAttempt>>) => {
     const cancellation = new AbortController()
+    stream.adopt(child, plan.managedProcess, job.runtime === 'dsh' ? () => cancellation.abort() : undefined)
+    child.stdin.on('error', () => {})
     const idle = new AbortController()
+    const timeoutFailure = idleFailure(plan.idleTimeoutMs)
     let uncertainAtIdle = false
-    void stream.whenAsked.then(() => cancellation.abort())
-    let timedOut!: (end: TurnEnd) => void
-    const timeout = new Promise<TurnEnd>(resolve => { timedOut = resolve })
-    idleWatch = createIdleWatchdog(() => {
+    let idleExit: ReturnType<typeof setTimeout> | undefined
+    let release!: (end: HarnessTurnResult) => void
+    const forced = new Promise<HarnessTurnResult>(resolve => { release = resolve })
+    const spawned = (error: Error) => {
+      const failure = executionFailure(error)
+      release({ ok: false, error: failure.summary, failure })
+    }
+    child.on('error', spawned)
+    const idleWatch = createIdleWatchdog(() => {
+      if (stream.asked() || stream.lost()) return
       uncertainAtIdle = checkpoint.pending.length > 0
-      checkpoint.failure = IDLE_FAILURE
+      checkpoint.failure = timeoutFailure
       if (plan.managedProcess || uncertainAtIdle) checkpoint.cleanup = { status: 'unconfirmed', execution: id, kept: [] }
       persist()
-      idle.abort()
-      if (!plan.idleRecovery) {
-        timedOut({ ok: false, error: IDLE_FAILURE.summary, failure: IDLE_FAILURE, cleanup: checkpoint.cleanup })
+      idle.abort(timeoutFailure)
+      if (plan.idleRecovery) return
+      if (job.runtime === 'dsh') cancellation.abort()
+      stop(child, plan.managedProcess)
+      idleExit = setTimeout(() => {
         cancellation.abort()
-        stop(child, plan.managedProcess)
-      }
-    })
+        release({ ok: false, error: timeoutFailure.summary, failure: timeoutFailure })
+        child.stdout.destroy()
+        child.stderr.destroy()
+      }, KILL_GRACE_MS * 2)
+    }, { milliseconds: plan.idleTimeoutMs })
+    void stream.whenAsked.then(() => {
+      idleWatch.close()
+      cancellation.abort()
+      return wait(KILL_GRACE_MS * 2)
+    }).then(() => release({ ok: false }))
     const end = await Promise.race([
-      timeout,
-      plan.converse!(child, remember, false, Date.now() + CONVERSATION_MS.prepare, cancellation.signal, () => idleWatch?.touch(), idle.signal),
-      spawned.then((failure): TurnEnd => ({ ok: false, error: failure.summary, failure })),
-      // Killed, the turn ends with what it said so far; one that never does is not waited on.
-      stream.whenAsked.then(() => wait(KILL_GRACE_MS * 2)).then((): TurnEnd => ({ ok: false })),
+      forced,
+      executeHarnessTurn(plan, {
+        child, prompt: plan.prompt, cwd, signal: cancellation.signal, idleSignal: idle.signal,
+        prepareUntil: Date.now() + CONVERSATION_MS.prepare,
+        onEvent: event => { idleWatch.event(event); remember(event) },
+        onLog: text => { if (!plan.transport.structured) stream.out(text) },
+        onStderr: stream.out,
+        onSession: (session, restarted) => {
+          if (!restarted && currentSession === session) return
+          currentSession = session
+          if (stream.lost() || job.fork && session === forkSource) return
+          checkpoint.session = session
+          bindStudioSession(session)
+          persist()
+        },
+        onActivity: idleWatch.touch,
+        onTerminalFailure: () => { idleWatch.close(); stop(child, plan.managedProcess) },
+        onSnapshot: result => { if (attempt) measure(report(job, result)) },
+      }),
     ])
+    child.off('error', spawned)
+    clearTimeout(idleExit)
     idleWatch.close()
     if (idle.signal.aborted) {
       const unconfirmed = uncertainAtIdle || checkpoint.pending.length
@@ -1971,182 +2037,65 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
         ? { ...end.cleanup, status: 'unconfirmed', execution: end.cleanup?.execution ?? id, kept: end.cleanup?.kept ?? [] }
         : end.cleanup
       persist()
-      return { child, end: { ...end, ok: false, canFallback: false }, failure: IDLE_FAILURE, endTiming }
+      return { child, end: { ...end, ok: false, canFallback: false, error: timeoutFailure.summary, failure: timeoutFailure }, endTiming }
     }
     checkpoint.cleanup = end.cleanup
     persist()
     if (end.ok) endTiming()
-    return { child, end, failure: end.failure, endTiming }
+    return { child, end, endTiming }
   }
-  const conversation = run.converse ? await converse(run) : undefined
-  let fallbackFailure: ExecutionFailure | undefined
-  if (conversation?.end.canFallback && run.fallback && !checkpoint.submitted && !checkpoint.submissionUnknown && !stream.asked() && !stream.lost()
-      && await stopReply(id, deps.stopMs) && !stream.asked() && !stream.lost()) {
-    conversation.endTiming()
-    try {
-      run = run.fallback()
-      checkpoint.session = job.resume ?? undefined
-      persist()
-    } catch (error) {
-      if (replyInput && replayable(checkpoint) && error instanceof ExecutionError && isSessionMissingFailure(error.failure)) {
-        // Both transports failed before the turn could be submitted.
+  let attemptResult: Awaited<ReturnType<typeof runAttempt>>
+  try {
+    attemptResult = await runAttempt(run, await launchAttempt(run))
+    while (attemptResult.end.canFallback && run.fallback
+      || rebuildSession && job.runtime === 'dsh' && !job.fork && isSessionMissingFailure(attemptResult.end.failure)) {
+      const canRebuild = rebuildSession ? replayable(checkpoint) && checkpoint.cleanup?.status !== 'unconfirmed'
+        : !checkpoint.submitted && !checkpoint.submissionUnknown
+      if (!canRebuild || stream.asked() || stream.lost() || !await stopReply(id, deps.stopMs) || stream.asked() || stream.lost()) break
+      attemptResult.endTiming()
+      if (rebuildSession) {
+        checkpoint.sessionReset = true
         checkpoint.started = false
-        fallbackFailure = error.failure
-      }
-    }
-  }
-  if (run.converse && conversation) {
-    const plan = run
-    const { child, end, failure: turnFailure, endTiming } = conversation
-    let measured = measure(report(job, plan, end))
-    if (end.ok && !stream.lost()) recordContext(measured.session)
-    if (reply && end.replyParts) checkpoint.replyParts = { cwd, parts: end.replyParts }
-    const rawFailure = end.ok ? undefined : fallbackFailure ?? turnFailure ?? makeFailure('runtime', end.error ?? 'The agent did not complete the reply.', { code: 'execution_failed', detail: end.error })
-    measured = retainReply(measured, !end.ok)
-    if (await retry(rawFailure, endTiming)) return
-    await evidence.drain(deps.endMs)
-    const stopped = await stopReply(id, deps.stopMs)
-    if (stopped) endTiming()
-
-    stop(child, plan.managedProcess)
-    if (stream.asked() && (!stopped || !await stream.confirmed())) { await stream.end(); return }
-    const ok = end.ok || stream.asked()
-    const recovery = replyRecovery(job, checkpoint, stopped)
-    const unsafe = reply && !ok && !recovery.safe && !recovery.resumable
-    const retries = ok && !stream.asked() && checkpoint.retryHistory?.length ? checkpoint.retryHistory : undefined
-    if (retries) {
-      const last = retries[retries.length - 1]!
-      stream.event({
-        kind: 'retry',
-        data: {
-          state: 'recovered',
-          source: last.source,
-          runtime: runtimeInfo(),
-          attempt: Math.max(1, budget.attempt() - 1),
-          maxAttempts: MAX_RETRY_ATTEMPTS,
-          summary: last.summary,
-          ...(last.code ? { code: last.code } : {}),
-          at: new Date().toISOString(),
-        },
-      })
-    }
-    const failureDetail = !ok && !stream.asked()
-      ? buildFailureDetail(
-          rawFailure,
-          unsafe ? 'unsafe' : (checkpoint.retryPause ?? 'limit'),
-          !unsafe && (recovery.safe || recovery.resumable),
-          unsafe ? 'pause_unsafe' : recovery.safe ? 'reset_replay' : recovery.resumable ? 'resume' : undefined,
-        )
-      : undefined
-    const said: JobReport = {
-      ...told(stream.asked() ? cutShort(measured, stream.said()) : measured),
-      ...(reply ? { recovery } : {}),
-      ...(retries ? { retries } : {}),
-      ...(failureDetail ? { failure: failureDetail } : {}),
-    }
-    const failure = replyReason(rawFailure, checkpoint.retryPause, job, unsafe)
-    if (!stream.asked()) complete(ok ? 'done' : 'failed', said, failure)
-    if (!ok && rawFailure && unsafe) stream.event({ kind: 'error', data: { text: rawFailure.summary } })
-    if (!ok || !ws || stream.asked()) {
-      await stream.end()
-      if (stream.lost()) return
-      if (stream.asked() && (ws && !reply || job.runtime === 'antigravity')) return finishClaimed('stopped', '', said)
-      return finishClaimed(ok ? 'done' : 'failed', ok ? '' : failure, said)
-    }
-    if (!stream.lost()) return sendResult(said, () => keepChat(job, said.reply))
-    return
-  }
-  const printed = async (plan: Plan) => {
-    const { child, endTiming } = launchAttempt(plan)
-    stream.adopt(child, plan.managedProcess)
-    child.stdin.on('error', () => {})
-    const renderer = plan.renderer!
-    if (plan.stdin) child.stdin.write(plan.stdin)
-    else child.stdin.end()
-    child.stdout.setEncoding('utf8')
-    const structured = !!renderer.events
-    let backgroundFailure: ExecutionFailure | undefined
-    let finishIdle!: () => void
-    const idleEnded = new Promise<{ code: null }>(resolve => { finishIdle = () => resolve({ code: null }) })
-    let idleExit: ReturnType<typeof setTimeout> | undefined
-    idleWatch = createIdleWatchdog(() => {
-      backgroundFailure = IDLE_FAILURE
-      checkpoint.failure = IDLE_FAILURE
-      if (checkpoint.pending.length) checkpoint.cleanup = { status: 'unconfirmed', execution: id, kept: [] }
-      persist()
-      stop(child, plan.managedProcess)
-      idleExit = setTimeout(() => {
-        finishIdle()
-        child.stdout.destroy()
-        child.stderr.destroy()
-      }, KILL_GRACE_MS * 2)
-    })
-    let activityVersion = 0
-    let stderr = ''
-    const fromAgent = (text: string) => {
-      const version = renderer.activity?.() ?? 0
-      if (version !== activityVersion) { activityVersion = version; idleWatch?.touch() }
-      const session = plan.session()
-      if (!stream.lost() && session && session !== checkpoint.session) {
-        checkpoint.session = session
+        delete checkpoint.session
+        delete checkpoint.forkSource
+        job = { ...job, resume: null, fork: false }
         persist()
+        stream.out(`[board] ${attemptResult.end.error} Starting a fresh session with the task context.\n`)
+        run = await rebuildSession()
+        rebuildSession = undefined
+      } else {
+        run = run.fallback!()
+        if (!run.resumeId) delete checkpoint.session
       }
-      if (!structured) {
-        stream.out(text)
-      }
-      if (attempt) measure(report(job, plan))
-      for (const e of renderer.events?.() ?? []) {
-        remember(e)
-      }
+      if (run.startNote) stream.out(`${run.startNote}\n`)
+      if (stream.asked() || stream.lost()) break
+      attemptResult = await runAttempt(run, await launchAttempt(run))
     }
-    const readOutput = (chunk: string) => {
-      fromAgent(renderer.push(chunk))
-      if (renderer.terminalFailure?.()) {
-        idleWatch?.close()
-        stop(child, plan.managedProcess)
-      }
-      // A runtime reading turns from stdin keeps going until stdin closes.
-      if (plan.stdin && streamFinished(renderer) && !child.stdin.writableEnded) child.stdin.end()
+  } catch (error) {
+    const failure = executionFailure(error)
+    if (replyInput && replayable(checkpoint) && isSessionMissingFailure(failure)) {
+      checkpoint.started = false
+      persist()
     }
-    child.stdout.on('data', readOutput)
-    child.stderr.setEncoding('utf8')
-    const readError = (chunk: string) => {
-      renderer.stderr?.(chunk)
-      const visible = quietLines(plan, chunk)
-      stderr = (stderr + visible).slice(-4_000)
-      stream.out(visible)
-    }
-    child.stderr.on('data', readError)
-    const ended = await Promise.race([
-      idleEnded,
-      new Promise<{ code: number | null; failure?: ExecutionFailure }>((resolve) => {
-        child.on('error', (e) => resolve({ code: null, failure: executionFailure(e) }))
-        child.on('close', (code) => resolve({ code }))
-      }),
-    ])
-    clearTimeout(idleExit)
-    child.stdout.off('data', readOutput)
-    child.stderr.off('data', readError)
-    idleWatch?.close()
-    fromAgent(renderer.flush())
-    const pending = renderer.background?.() ? makeFailure('runtime', 'The agent exited with unfinished background tasks.', { code: 'background_unfinished' }) : undefined
-    return { ...ended, endTiming, stderr: stderr.trim(), failure: backgroundFailure ?? ('failure' in ended ? ended.failure : undefined) ?? pending }
+    if (!stream.asked() && !stream.lost()) complete('failed', {}, failure.summary)
+    await stream.end()
+    if (stream.lost()) return
+    if (stream.asked()) return finishClaimed('stopped')
+    return finishClaimed('failed', failure.summary)
   }
-  const plan = run
-  const ended = await printed(plan)
-  let measured = measure(report(job, plan))
-  const renderer = plan.renderer!
-  if (reply && job.runtime === 'codex') {
-    checkpoint.replyParts = { cwd, parts: renderer.replyParts?.() ?? [{ type: 'text', text: measured.reply ?? '' }] }
+  const { child, end, endTiming } = attemptResult
+  let measured = measure(report(job, end))
+  if (reply && (end.replyParts || harnessByName(job.runtime)?.capabilities.replyImages)) {
+    checkpoint.replyParts = { cwd, parts: end.replyParts ?? [{ type: 'text', text: measured.reply ?? '' }] }
   }
-  const diagnostic = renderer.failure?.() ?? (ended.code === 0 ? undefined : ended.stderr || `Exited with code ${ended.code}.`)
-  const rawFailure = ended.failure ?? renderer.executionFailure?.()
-    ?? (diagnostic ? makeFailure('runtime', diagnostic, { code: 'execution_failed' }) : undefined)
+  const rawFailure = end.ok ? undefined : end.failure ?? makeFailure('runtime',
+    end.error ?? 'The agent did not complete the reply.', { code: 'execution_failed', detail: end.error })
   if (!rawFailure && !stream.lost()) recordContext(measured.session)
   measured = retainReply(measured, !!rawFailure)
-  if (await retry(rawFailure, ended.endTiming)) return
+  if (await retry(rawFailure, endTiming)) return
   const stopped = await stopReply(id, deps.stopMs)
-  if (stopped) ended.endTiming()
+  if (stopped) endTiming()
+  if (run.transport.promptInput === 'protocol') stop(child, run.managedProcess)
   if (stream.asked() && (!stopped || !await stream.confirmed())) { await stream.end(); return }
   const recovery = replyRecovery(job, checkpoint, stopped)
   const unsafe = reply && !!rawFailure && !recovery.safe && !recovery.resumable
@@ -2219,21 +2168,18 @@ async function runAgentJob(job: Job & { agent: AgentJob }, ws: TaskFolder, deps:
   if (!ended.ok) return finish('failed', ended.reason)
 }
 
-const quietLines = (plan: Plan, chunk: string) =>
-  chunk.split('\n').filter((line) => line && !plan.quiet(line)).map((line) => `${line}\n`).join('')
-
 function replyReason(failure: ExecutionFailure | undefined, pause: RetryPause | undefined, job: Job, unsafe: boolean): string | undefined {
   if (!failure) return
   if (failure.code === 'codex_ownership_unconfirmed' || failure.code === 'completed_operation_failed') return failure.summary
+  if (requiresOriginalSession(job.runtime) && isSessionMissingFailure(failure)) return failure.summary
   if (unsafe || pause === 'unsafe') return isReply(job) ? 'recovery_unsafe' : failure.summary
   if (isSessionMissingFailure(failure) && job.sessionFallback) return 'session_unavailable'
   return pause ? `${failure.summary}\n${pauseLine(pause, cloudLanguage(job) === 'zh')}` : failure.summary
 }
 
 /** A runtime's process, started the way Windows needs (agent/spawnable.ts). */
-function launch(job: Job, command: string, args: string[], options: SpawnOptions): ChildProcessWithoutNullStreams {
-  const start = spawnable(command, args, options)
-  const child = spawn(start.command, start.args, start.options) as ChildProcessWithoutNullStreams
+function launch(job: Job, plan: Plan, options: SpawnOptions): ChildProcessWithoutNullStreams {
+  const child = spawnPrepared(plan.command, plan.args, options, plan.prepare) as ChildProcessWithoutNullStreams
   logChildOutput(child, 'task', { job: job.id, source: job.runtime })
   return child
 }
@@ -2301,17 +2247,13 @@ async function sendBack(job: Job, deps: StepDeps, ws: TaskFolder, report: JobRep
   const lands = job.flow?.phase === 'land' && !report.review
   const closesTask = job.flow && !report.review && !report.landReady && (report.deliveryCompleted ??
     (job.flow.verb === 'implement' || job.flow.verb === 'create' && job.flow.skip_plan))
-  const savesImplementation = job.flow?.phase === 'implement' && (report.landReady || report.deliveryId)
   const taskReply = job.chat && !job.flow
   const result = await sync('publish', async () => {
     if (lands && !syncedArchive(ws)) {
-      const refreshed = await pullChanges(ws)
+      const refreshed = await pullChanges(ws, () => stream.asked() || stream.lost())
       if (!refreshed.ok && api.temporaryCloudFailure(refreshed)) return refreshed
     }
     const pushed = await push(ws, { id: job.id, machineId: deps.machineId }, () => stream.asked() || stream.lost())
-    if (pushed.ok && (taskReply || closesTask || savesImplementation) && !taskAssetsSynced(ws)) {
-      return { ok: false, code: 'service_unavailable', error: 'Preview uploads are pending.' }
-    }
     if (!pushed.ok && writeBlock(pushed)) return pushed
     return !pushed.ok && pushed.offline
       ? { ok: false, error: pushed.error, code: 'service_unavailable' }
@@ -2384,75 +2326,48 @@ async function runTest(job: Job, deps: Shared, lease: Lease): Promise<void> {
   if (report.loggedIn === false) return finish('failed', 'signed_out')
   const cwd = path.join(ownFolder(), 'test')
   fs.mkdirSync(cwd, { recursive: true })
-  const run = deps.plan(job.runtime, job.prompt, cwd, null, job.model, settingsOf(job))
-  const startedAt = Date.now()
-  if (run.converse) {
-    const child = launch(job, run.command, run.args, { cwd, env: run.env, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
-    child.stdin.on('error', () => {})
-    let timer: NodeJS.Timeout | undefined
-    const end = await Promise.race([
-      run.converse(child, () => {}),
-      new Promise<'timeout'>((resolve) => (timer = setTimeout(() => resolve('timeout'), deps.testMs))),
-      new Promise<NodeJS.ErrnoException>((resolve) => child.on('error', resolve)),
-    ])
-    clearTimeout(timer)
-    stop(child, run.managedProcess)
-    const ms = Date.now() - startedAt
-    if (end === 'timeout') return finish('failed', 'timeout', ms)
-    if (end instanceof Error) return end.code === 'ENOENT' ? finish('failed', 'not_installed') : finish('failed', end.message.slice(0, 300), ms)
-    return end.ok ? finish('done', '', ms) : finish('failed', (end.error || 'The connector stopped.').slice(0, 300), ms)
+  let run: Plan
+  let child: ChildProcessWithoutNullStreams
+  let startedAt: number
+  try {
+    run = deps.plan(job.runtime, job.prompt, cwd, null, job.model, settingsOf(job))
+    startedAt = Date.now()
+    const env = run.transport.prepareEnv ? await run.transport.prepareEnv(run.env, cwd, text => console.info(text.trimEnd())) : run.env
+    child = launch(job, run, { cwd, env, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
+  } catch (error) {
+    return finish('failed', error instanceof Error ? error.message : String(error))
   }
-  const renderer = run.renderer!
-  const exited = await new Promise<{ code: number | null; error?: NodeJS.ErrnoException; timedOut?: boolean; said: string }>((resolve) => {
-    let said = ''
-    const child = launch(job, run.command, run.args, { cwd, env: run.env, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
-    const timer = setTimeout(() => {
-      child.kill('SIGTERM')
-      setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS).unref()
-      resolve({ code: null, timedOut: true, said })
-    }, deps.testMs)
-    child.stdin.on('error', () => {})
-    if (run.stdin) child.stdin.write(run.stdin)
-    else child.stdin.end()
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (chunk: string) => {
-      renderer.push(chunk)
-      if (run.stdin && streamFinished(renderer) && !child.stdin.writableEnded) child.stdin.end()
-    })
-    child.stderr.setEncoding('utf8')
-    child.stderr.on('data', (chunk: string) => {
-      renderer.stderr?.(chunk)
-      said += chunk.split('\n').filter((line) => line && !run.quiet(line)).map((line) => `${line}\n`).join('')
-    })
-    child.on('error', (error) => {
-      clearTimeout(timer)
-      resolve({ code: null, error, said })
-    })
-    child.on('close', (code) => {
-      clearTimeout(timer)
-      resolve({ code, said })
-    })
-  })
+  child.stdin.on('error', () => {})
+  let timer: NodeJS.Timeout | undefined
+  const cancellation = new AbortController()
+  const end = await Promise.race([
+    executeHarnessTurn(run, {
+      child, cwd, prompt: run.prompt, signal: cancellation.signal,
+    }),
+    new Promise<'timeout'>(resolve => { timer = setTimeout(() => resolve('timeout'), deps.testMs) }),
+    new Promise<NodeJS.ErrnoException>(resolve => child.once('error', resolve)),
+  ])
+  clearTimeout(timer)
+  cancellation.abort()
+  stop(child, run.managedProcess)
   const ms = Date.now() - startedAt
-  if (exited.timedOut) return finish('failed', 'timeout', ms)
-  if (exited.error?.code === 'ENOENT') return finish('failed', 'not_installed')
-  renderer.flush()
-  const failure = exited.error?.message ?? renderer.failure?.() ?? (exited.code === 0 ? undefined : exited.said.trim().split('\n').at(-1) || `Exited with code ${exited.code}.`)
-  if (failure) return finish('failed', failure.slice(0, 300), ms)
-  return finish('done', '', ms)
+  if (end === 'timeout') return finish('failed', 'timeout', ms)
+  if (end instanceof Error) return end.code === 'ENOENT' ? finish('failed', 'not_installed') : finish('failed', end.message.slice(0, 300), ms)
+  if (end.ok) return finish('done', '', ms)
+  return finish('failed', (end.error || 'The connector stopped.').slice(0, 300), ms)
 }
 
-function report(job: Job, run: Plan, turn?: TurnEnd): JobReport {
-  const context = turn ? turn.context : run.renderer?.context?.()
-  const limit = context?.limit ?? contextLimit(job.runtime, run.model?.() ?? job.model ?? undefined)
-  const usage = turn ? turn.usage : run.renderer?.usage?.()
-  const costUsd = turn ? turn.costUsd : run.renderer?.costUsd?.()
+function report(job: Job, turn: HarnessTurnResult): JobReport {
+  const { context, model, usage, costIncomplete, sessionId, result } = turn
+  const limit = context?.limit ?? contextLimit(job.runtime, model ?? job.model ?? undefined)
+  // The reply and board ledgers subtract the held session total when settling.
+  const costUsd = turn.sessionCostUsd ?? turn.costUsd
   return {
-    reply: turn ? turn.result : run.renderer?.result(),
-    session: run.session(),
+    reply: result,
+    session: sessionId,
     ...(usage ? { usage } : {}),
     ...(costUsd !== undefined ? { costUsd } : {}),
-    ...((turn ? turn.costIncomplete : run.renderer?.costIncomplete?.()) ? { costIncomplete: true } : {}),
+    ...(costIncomplete ? { costIncomplete: true } : {}),
     ...(context?.used !== undefined && limit ? { context: { used: context.used, limit } } : {}),
   }
 }

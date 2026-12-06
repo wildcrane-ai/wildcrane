@@ -123,7 +123,7 @@ export async function cmdStartRun(
         // an unwritable record never costs the flow
       }
     }
-    return printFlow(runnable, program)
+    return printFlow(action === 'approve' ? { ...runnable, action } : runnable, program)
   }
   // A run spends the user's quota, so a batch with nothing to read starts none (#185).
   if (action === 'review-memory' && !taskChatsToReview(req.tasks ?? []).length) {
@@ -134,7 +134,7 @@ export async function cmdStartRun(
     say('reflect — no archived cards with follow-ups enabled.')
     return { action, skipped: true }
   }
-  sayBeforeStart(req, program)
+  sayBeforeStart(req)
   sayIfHeld(req, program)
   const started = action === 'refine' ? await startRefinement(req) : await startRun(runnable)
   if ('error' in started) die(started.error, {
@@ -147,7 +147,7 @@ export async function cmdStartRun(
   say(`${action} — run ${run.sessionId}${run.deliveryId ? ` in delivery ${run.deliveryId}` : ''}`)
   say(`  follow it: ${boardCommand()} run log ${short(run.sessionId)} --follow`)
   say(`  stop it:   ${boardCommand()} run stop ${short(run.sessionId)}`)
-  if (follow) return await followStarted(run.sessionId, program, opts.events === true)
+  if (follow) return await followStarted(run.sessionId, opts.events === true)
   return { sessionId: run.sessionId, action, cardId: run.cardId }
 }
 
@@ -216,16 +216,15 @@ function sayIfHeld(req: CommandRequest, program: string): void {
 // delivery is started and builds, and then holds at landing until the question
 // is answered. The card page's Implement dialog says exactly this; the terminal was the
 // only side of the click missing it.
-function sayBeforeStart(req: CommandRequest, program: string): void {
-  if (req.action !== 'implement') return
-  if (req.id === undefined) return
+function sayBeforeStart(req: CommandRequest): void {
+  if (req.action !== 'implement' || req.id === undefined) return
   const card = findCard(req.id)
   const blockers = card?.openBlockers ?? []
   if (blockers.length) {
     say(`#${req.id} is blocked by ${blockers.map((b) => `#${b.id} ${b.title}`).join(', ')} — starting anyway.`)
   }
   const asked = (card?.questions.length ?? 0)
-  if (req.action === 'implement' && asked) {
+  if (asked) {
     say(
       `#${req.id} has ${asked} open question${asked === 1 ? '' : 's'} — it is built, then holds at landing ` +
         `until ${asked === 1 ? 'it is' : 'they are'} answered. Answer first with \`${boardCommand()} task resolve ${req.id}\`.`,
@@ -342,7 +341,7 @@ export async function cmdResume(id: string | undefined, opts: { follow?: boolean
   if (!opened.spawned) die(`couldn't start a process for run ${run.sessionId}`, { kind: 'spawn-failed' })
   const within = run.deliveryId ? ` in delivery ${run.deliveryId}` : ''
   say(run.resumedFrom ? `continuing ${short(run.resumedFrom)} — run ${run.sessionId}${within}` : `trying again — run ${run.sessionId}${within}`)
-  if (opts.follow === true) return await followStarted(run.sessionId, 'akb', opts.events === true)
+  if (opts.follow === true) return await followStarted(run.sessionId, opts.events === true)
   return { sessionId: run.sessionId, resumedFrom: run.resumedFrom }
 }
 
@@ -387,7 +386,7 @@ export async function cmdResumeDelivery(named: string, opts: { follow?: boolean;
     : await startRun({ action: 'implement', id: delivery?.cardId ?? undefined, deliveryId, title: delivery?.title })
   if ('error' in started) die(started.error, { kind: 'run-refused', reason: started.reason, args: started.args })
   if (!started.spawned) die('Could not start the resumed delivery.', { kind: 'spawn-failed' })
-  if (opts.follow) return { deliveryId, ...await followStarted(started.run.sessionId, 'akb', opts.events === true) }
+  if (opts.follow) return { deliveryId, ...await followStarted(started.run.sessionId, opts.events === true) }
   return { deliveryId, sessionId: started.run.sessionId }
 }
 
@@ -493,7 +492,7 @@ export async function cmdSubWait(ids: string[], waitMs = WAIT_MS): Promise<MoveR
 // ---- reading ---------------------------------------------------------------
 
 /** What is running, and what ran lately. */
-export async function cmdRuns(opts: { card?: number; all?: boolean; execution?: string[]; conversation?: string }, program = 'akb'): Promise<MoveResult> {
+export async function cmdRuns(opts: { card?: number; all?: boolean; execution?: string[]; conversation?: string }): Promise<MoveResult> {
   const card = opts.card ?? null
   const executions = opts.execution && new Set(opts.execution)
   const runs = await listRuns(card === null && !executions && !opts.conversation ? undefined : r =>
@@ -509,8 +508,8 @@ export async function cmdRuns(opts: { card?: number; all?: boolean; execution?: 
   const shownIds = new Set(shown.map((r) => r.sessionId))
   for (const r of shown) {
     if (r.parentId && shownIds.has(r.parentId)) continue
-    say(runLine(r, program))
-    for (const sub of runs.filter((s) => s.parentId === r.sessionId)) say(runLine(sub, program, '    └ '))
+    say(runLine(r))
+    for (const sub of runs.filter((s) => s.parentId === r.sessionId)) say(runLine(sub, '    └ '))
   }
   if (live.length) say('')
   say(
@@ -525,7 +524,6 @@ export async function cmdRuns(opts: { card?: number; all?: boolean; execution?: 
 export async function cmdLog(
   named: string | undefined,
   opts: { full?: boolean; follow?: boolean; events?: boolean },
-  program = 'akb',
 ): Promise<MoveResult> {
   const id = named ?? 'last'
   const view = await getRun(id, opts.full === true ? Infinity : undefined)
@@ -533,13 +531,13 @@ export async function cmdLog(
   const card = executionOf()?.card
   if (card !== undefined && card !== view.cardId) die(WRONG_TASK, { kind: 'run-refused' })
   if (opts.follow === true) {
-    say(runLine(view, program))
+    say(runLine(view))
     const events = opts.events === true
-    const result = await followRun(view.sessionId, events ? '' : view.tail ?? '', program, events)
+    const result = await followRun(view.sessionId, events ? '' : view.tail ?? '', events)
     if (typeof result.failed === 'string') die(result.failed, { kind: 'run-failed', sessionId: view.sessionId, ...result })
     return { sessionId: view.sessionId, ...result }
   }
-  say(runLine(view, program))
+  say(runLine(view))
   say('')
   if (view.tail) say(view.tail)
   if (view.result) {
@@ -570,7 +568,7 @@ export async function cmdLog(
 // one this machine did not start. It follows the whole job: every session the run's flow
 // goes on to start (a format repair, a retry, a helper), and on a build the delivery until
 // it has landed or waits on the user.
-export async function followRun(sessionId: string, already = '', program = 'akb', events = false): Promise<MoveResult> {
+export async function followRun(sessionId: string, already = '', events = false): Promise<MoveResult> {
   const first = await getRun(sessionId)
   if (!first) return {}
   const execution = executionOf()
@@ -583,7 +581,6 @@ export async function followRun(sessionId: string, already = '', program = 'akb'
   let current: RunView = first
   let last: RunView = first
   let printed = already.length
-  const idle: Idle = { mark: '', since: Date.now() }
   for (;;) {
     last = await followOne(current, printed, events)
     seen.add(current.sessionId)
@@ -599,15 +596,11 @@ export async function followRun(sessionId: string, already = '', program = 'akb'
         following = nextInFlow(first, current.sessionId, seen, scoped)
       }
     }
-    const next = following ?? (deliveryId && ownedDelivery && canAdvance ? await moveDelivery(deliveryId, idle) : undefined)
+    const next = following ?? (deliveryId && ownedDelivery && canAdvance ? await moveDelivery(deliveryId) : undefined)
     if (next === undefined) break
-    if (next === null) {
-      await pause(follow.pollMs)
-      continue
-    }
     current = next
     say('')
-    say(runLine(current, program))
+    say(runLine(current))
   }
   if (last.result) {
     if (!events) process.stdout.write('\n')
@@ -618,7 +611,7 @@ export async function followRun(sessionId: string, already = '', program = 'akb'
     say(last.note)
   }
   say('')
-  say(runLine(last, program))
+  say(runLine(last))
   const deliveryId = first.deliveryId ?? last.deliveryId
   const delivery = deliveryId ? deliveryOutcome(deliveryId, scoped ? first.cardId : undefined) : undefined
   if (delivery) say(`delivery ${delivery.id}: ${delivery.line}`)
@@ -642,15 +635,14 @@ export async function followRun(sessionId: string, already = '', program = 'akb'
 
 /** A followed run that started work, refused when the work did not end well — so a caller
  *  scripting `--follow` reads the outcome off the exit code. */
-export async function followStarted(sessionId: string, program: string, events = false): Promise<MoveResult> {
-  const res = await followRun(sessionId, '', program, events)
+async function followStarted(sessionId: string, events = false): Promise<MoveResult> {
+  const res = await followRun(sessionId, '', events)
   if (typeof res.failed === 'string') die(res.failed, { kind: 'run-failed', sessionId, ...res })
   return { sessionId, ...res }
 }
 
-/** How often a followed delivery is looked at, and how long it may sit with no run and no
- *  change before the follow gives up on it. Mutable for tests. */
-export const follow = { pollMs: 2000, idleMs: 10 * 60_000 }
+/** How often to check the followed run. Mutable for tests. */
+export const follow = { pollMs: 2000 }
 
 // Async on purpose: the watcher is this process's child, and a blocked event loop never reaps
 // it, so it would read as alive for good.
@@ -729,12 +721,8 @@ function nextInFlow(first: RunView, after: string, seen: Set<string>, scoped: bo
   return next ? { ...next } : undefined
 }
 
-type Idle = { mark: string; since: number; timedOut?: boolean }
-
-// A delivery whose runs are over and which still has the board's own landing work left:
-// moved on here, as a board tick would. The run that landing wants started, null to look
-// again shortly, or undefined when it is settled, waits on the user, or has sat idle too long.
-async function moveDelivery(deliveryId: string, idle: Idle): Promise<RunView | null | undefined> {
+// Start the delivery's next run when its current runs have ended.
+async function moveDelivery(deliveryId: string): Promise<RunView | undefined> {
   if (deliveryPhase()) return undefined
   const delivery = findDelivery(deliveryId)
   if (!delivery || delivery.status !== 'active') return undefined
@@ -792,7 +780,7 @@ const MARK: Record<string, string> = {
   stopped: '■',
 }
 
-function runLine(r: RunView, program = 'akb', indent = ''): string {
+function runLine(r: RunView, indent = ''): string {
   const sub = r.action === 'sub'
   // A spec run says which agent it is: `spec` alone would read the same for every one of
   // them, and which agent is working is the whole of what that row has to say.

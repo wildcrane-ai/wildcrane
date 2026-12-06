@@ -1,26 +1,11 @@
-Use a reference video's shot order, pacing, and layout to make a video with your own material.
+Recreate a reference video as a full editable project and rendered MP4. Use live-action footage, talking heads, AI-generated media, or coded animation as the reference calls for.
 
-## Getting started
+1. Start a Video clone task and attach one reference video, share a link, or ask the agent to find one. Use a task group for multiple references.
+2. Review the [breakdown and estimate](references/format.md) by playing each segment. Confirm how the video will be recreated and any estimated generation costs before production.
+3. [Compare the full videos](references/video.md) and request edits in the task. Download the final MP4 from the task and fetch the published editable project with `akb template get <name> --to <folder>`.
 
-1. Start a task with Video clone and attach the reference video.
-2. Approve the storyboard, then supply your footage, copy, and brand assets.
-
-## Break down a reference video
-
-```text
-Break down my 15-second video. List each shot's timing, framing, on-screen text, and transitions. Give me a storyboard to review first.
-```
-
-![Shot-by-shot storyboard of the reference](screenshots/breakdown.webp)
-
-## Replace the assets and make the video
+Use reference material you have permission to share. Supply your branding, copy and media or use original placeholders.
 
 ```text
-Use the approved storyboard with my product screenshots and headline. Compare the shots to check the pacing, then render a vertical video.
+Recreate this 30-second product walkthrough for our brand. Use our presenter footage, rebuild the UI demo, and add editable captions. Deliver the complete project and an MP4.
 ```
-
-![Reference and replacement shots side by side](screenshots/compare.webp)
-
-![The video rendered with the replacement assets](screenshots/clone.webp)
-
-> Use reference video, images, and audio you have permission to use.

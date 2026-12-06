@@ -5,6 +5,7 @@ import { CONFIG_TEMPLATE } from '../lib/config-template'
 import { say } from '../lib/io'
 import { scaffoldProjectMemory, type Scaffolded } from '../lib/memory'
 import { TASKS_HEADING } from '../lib/readme'
+import { cleanRuntimeConfig } from '../lib/agent/runtimes'
 import type { MoveResult } from '../lib/types'
 
 const MODULES_TEMPLATE = `# Modules
@@ -77,6 +78,8 @@ function writeSkeletonIfMissing(): string[] {
 // archived. `.release-summaries/` stays as the record of what each closed release held.
 export function cmdInit(): MoveResult {
   if (fs.existsSync(KANBAN)) {
+    const cleaned = cleanRuntimeConfig()
+    if (!cleaned.ok) say(cleaned.error ?? 'Could not clean runtime settings.')
     const added: string[] = [
       ...writeSkeletonIfMissing(),
       writeConfigIfMissing() && rel(CONFIG),

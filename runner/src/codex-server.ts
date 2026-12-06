@@ -9,15 +9,16 @@ import { bounded } from '../../cli/src/lib/shared/conversation'
 import { pidAlive } from '../../cli/src/lib/lock'
 import { connectionIdentity as processIdentityFor } from '../../cli/src/lib/agent/connection-process'
 import { markEnv, stopMark } from '../../cli/src/lib/agent/stop'
-import { obj, type Json } from '../../cli/src/lib/agent/wire/json'
+import { obj, type Json } from '../../cli/src/lib/agent/harnesses/shared/json'
 import { providerCredentials, threadConfig, tomlValue } from './codex-config'
-import { backendFile, CODEX_PROTOCOL, CODEX_TIMEOUT, codexRecordFile, initializeNative, liveBackend, nativeConnection, nativeDirectory, nativeEndpoint, processIdentity, readPrivate, stopNativeBackends, writePrivate, type NativeBackend, type ThreadLease } from './codex-native'
+import { backendFile, CODEX_PROTOCOL, codexRecordFile, liveBackend, nativeConnection, nativeDirectory, nativeEndpoint, processIdentity, readPrivate, stopNativeBackends, writePrivate, type NativeBackend, type ThreadLease } from './codex-native'
+import { CODEX_TIMEOUT, initializeNative } from '../../cli/src/lib/agent/harnesses/codex/native-rpc'
 import { runnerCwd } from './home'
 import { accountGeneration } from './settings-control'
 import { reconcileCodexLeases } from './codex-ownership'
 
 export { threadConfig } from './codex-config'
-export { CODEX_PROTOCOL, codexRecordFile } from './codex-native'
+
 export interface CodexRecord { path: string; token: string; pid: number; instance: string; protocol: number; generation: string }
 const entryOf = (name: string) => process.env.RUNNER_DIST ? path.join(process.env.RUNNER_DIST, name) : fileURLToPath(new URL(name, import.meta.url))
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))

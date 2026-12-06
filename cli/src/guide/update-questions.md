@@ -15,7 +15,7 @@ cannot proceed and offer ways forward.
   card ids, agent names, or board jargon.
 - **Options**: exclusive unless they genuinely combine (`--mode multi`); never write an
   "other" option, the user always gets one.
-- **Not a question**: where a fix goes (`akb guide follow-up`).
+- **Not a question**: where a fix goes (`$WILDCRANE_GUIDES_DIR/follow-up.md`).
 - **Dependent Preview confirmation**: when a later Preview depends on confirming an earlier one,
   save the prerequisite Preview and ask what to confirm with `--mode confirm`. Wait for the answer
   before preparing the dependent Preview. The task shows one Confirm button; users request revisions

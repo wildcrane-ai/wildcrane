@@ -1,9 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { tryLock } from '../../cli/src/lib/lock'
-import { RpcError } from '../../cli/src/lib/agent/wire/rpc'
-import { obj, str } from '../../cli/src/lib/agent/wire/json'
-import { CODEX_TIMEOUT, initializeNative, inspectNativeThread, leaseFile, liveLease, nativeConnection, nativeDirectory, readPrivate, type NativeBackend, type ThreadLease } from './codex-native'
+import { RpcError } from '../../cli/src/lib/agent/harnesses/shared/rpc'
+import { obj, str } from '../../cli/src/lib/agent/harnesses/shared/json'
+import { leaseFile, liveLease, nativeConnection, nativeDirectory, readPrivate, type NativeBackend, type ThreadLease } from './codex-native'
+import { CODEX_TIMEOUT, initializeNative, inspectNativeThread } from '../../cli/src/lib/agent/harnesses/codex/native-rpc'
 
 export function executionOwner(environment: NodeJS.ProcessEnv) {
   let execution: Record<string, unknown> = {}

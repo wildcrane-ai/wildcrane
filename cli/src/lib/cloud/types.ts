@@ -11,7 +11,7 @@
  *
  *  `not-admitted` is deliberately not `expired`: Cloud is an invite-only preview, and
  *  signing in again lands on the very same refusal. */
-export type CloudState = 'signed-out' | 'signed-in' | 'not-admitted' | 'expired'
+type CloudState = 'signed-out' | 'signed-in' | 'not-admitted' | 'expired'
 
 /** Who this machine acts as, and whether Cloud takes its work. */
 export interface CloudAccount {
@@ -37,10 +37,6 @@ export interface CloudAccount {
   /** Cloud could not be reached. `state` is what this machine last knew. */
   error?: string
 }
-
-/** What a press in the not-admitted pane comes back with (#327). The service's own words on
- *  a refusal, shown as they stand — the same rule the refusal itself follows. */
-export type CloudMove = { ok: true } | { ok: false; error: string }
 
 /** Whether this machine's account has Pro (#1038). `unconfirmed`: signed in, but neither Cloud
  *  nor a recent Pro answer could say. */

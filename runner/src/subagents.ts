@@ -1,6 +1,6 @@
 // 一次回复启动的子代理摘要（#628）：每个子代理只留标题、状态和用时，以及第一个子代理启动前 agent 说的话。
 
-import type { RunEvent } from '../../cli/src/lib/agent/wire'
+import type { RunEvent } from '../../cli/src/lib/agent/harnesses/shared/events'
 import type { Subagents } from './api'
 
 const BEFORE_CHARS = 4096

@@ -4,7 +4,7 @@
 // command line to that tree, and hand back an exit code rather than ending the process —
 // the caller may be the CLI, a board UI, or a test.
 //
-import { buildAkbProgram } from './cli/akb'
+import { buildAkbProgram, orderGoalArgs } from './cli/akb'
 import { runProgram } from './cli/shared'
 import { reportAppOpen } from './machine/usage'
 import { BOARD_LINK_HINT, rawArgv, runBoard } from './board-cli'
@@ -16,12 +16,13 @@ export interface RunAgentOptions {
   program?: string
   cwd?: string
   installHint?: string
+  runnerReceipt?: boolean
 }
 
 export async function runAgent(argv: string[], options: RunAgentOptions = {}): Promise<number> {
-  const { program = 'akb', cwd = process.cwd(), installHint = BOARD_LINK_HINT } = options
+  const { program = 'akb', cwd = process.cwd(), installHint = BOARD_LINK_HINT, runnerReceipt } = options
   const raw = rawArgv(argv)
-  if (raw) return runBoard(raw, { program: `${program} raw`, cwd, installHint })
+  if (raw) return runBoard(raw, { program: `${program} raw`, cwd, installHint, runnerReceipt })
   // The command started (#295) — the terminal's half of "how many people use this". Once a
   // day, never from an `akb` an agent typed inside a run, and never at all from a machine
   // that turned reporting off. It touches no board and blocks nothing.
@@ -31,5 +32,6 @@ export async function runAgent(argv: string[], options: RunAgentOptions = {}): P
   // where an open is counted on every launch rather than once a day — one run would be one
   // more person having opened it.
   if (argv[0] !== WATCH) reportAppOpen()
-  return runProgram(buildAkbProgram({ program, cwd, installHint }), argv, program)
+  const commands = buildAkbProgram({ program, cwd, installHint, runnerReceipt })
+  return runProgram(commands, orderGoalArgs(commands, argv), program, runnerReceipt)
 }

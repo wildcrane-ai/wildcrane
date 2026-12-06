@@ -25,14 +25,14 @@ function authorized(home: string, subject: string, root: string): boolean {
   try { return allowedRunnerProjects(home, subject).includes(root) } catch { return false }
 }
 
-function projectOf(board: string, root: string): string | null {
+function projectOf(root: string): string | null {
   const file = path.join(root, '.akb', 'base.json')
   try {
     const stat = fs.lstatSync(file, { throwIfNoEntry: false })
     if (!stat) return null
     if (!stat.isFile() && !(stat.isSymbolicLink() && fs.statSync(file).isFile())) refuse('runner-project-link-invalid')
   } catch { refuse('runner-project-link-invalid') }
-  const link = linkedProject(board, root)
+  const link = linkedProject(root)
   if (!link.ok || !link.value) refuse('runner-project-link-invalid')
   return link.value
 }
@@ -44,7 +44,7 @@ export async function confirmRunnerBinding(board: string): Promise<(() => void) 
   const realBoard = realPathOf(board)
   const root = runnerBoardRoot(realBoard)
   if (!root) return
-  const project = projectOf(realBoard, root)
+  const project = projectOf(root)
   if (!project) return
 
   const home = runnerHome()
@@ -59,7 +59,7 @@ export async function confirmRunnerBinding(board: string): Promise<(() => void) 
   const recheck = () => {
     if (readSession(home)?.subject !== subject) refuse('runner-signed-out')
     if (runnerHome() !== home || readRunnerMachineId(home) !== machine) refuse('runner-project-not-bound')
-    if (realPathOf(board) !== realBoard || projectOf(realBoard, root) !== project) refuse('runner-project-link-invalid')
+    if (realPathOf(board) !== realBoard || projectOf(root) !== project) refuse('runner-project-link-invalid')
     if (!authorized(home, subject, root)) refuse('runner-folder-not-authorized')
   }
 

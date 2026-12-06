@@ -1,0 +1,111 @@
+# Preview frames
+
+Use a Preview Frame to review a website at desktop and phone sizes or to give a custom HTML viewer controls in the review toolbar.
+
+The offline copy is `$WILDCRANE_DOCS_DIR/preview-frames.md`.
+
+## How a Preview fits together
+
+| Layer | What it does |
+| --- | --- |
+| Output | The web page, rendered TSX, email, slide, or other file you want to review. Download always returns the original file. |
+| Preview Frame | Sets up the viewing area, reports height, and declares toolbar controls through the Preview Frame SDK. Choose a built-in frame or build an HTML viewer that uses the SDK. |
+| Preview component | `Asset`, `Set`, `Compare`, or `Storyboard` handles layout, toolbar, shared state, and fullscreen. |
+
+## Use a built-in frame
+
+Read `$WILDCRANE_DOCS_DIR/components/index.md` to see the current list of built-in frames, supported formats, and components.
+
+- `responsive` — fixed viewports for MacBook (1470 × 956, default), landscape iPad (1180 × 820), unfolded foldable (890 × 626), and portrait iPhone (402 × 874). Longer pages scroll inside the device. MacBook has no bezel, iPad and foldable have a slim rounded bezel, and iPhone has phone chrome and safe areas.
+- `responsive-full` — expands to the full content height at the same four widths without device chrome, including after layout changes.
+- `motion` — plays HyperFrames in 16:9 (1920 × 1080) or 9:16 (1080 × 1920). The stage starts in landscape, muted and looping, and the host provides a playback bar.
+
+```markdown
+<Asset src="asset:home.tsx" label="Home page" frame="responsive" />
+
+<Compare a="asset:hero/design.html" b="asset:hero/reference.html" label="Hero section" frame="responsive-full" />
+
+<Storyboard src="asset:storyboard.json" label="Page sequence" frame="responsive" />
+
+<Asset src="asset:scene.html" label="Scene" frame="motion" />
+
+<Compare a="asset:original.mp4" b="asset:scene.htm" label="Original and scene" frame="motion" />
+```
+
+Hover or focus a device icon to see the viewport dimensions, or the width in full-height mode. The selected device carries across previews on the same task, including Set items, Compare sides, Storyboard pages, and fullscreen. Screenshots keep their original layout. Add `frame` on individual Assets inside a Set. Automated render checks use MacBook and iPhone, or the declared size for a fixed canvas.
+
+Responsive frames accept `.html`, `.htm`, or `.tsx`. Omit `frame` with `bundle=` or a fixed preview canvas (`previewCanvas` / `wildcrane-preview-canvas`). A Storyboard's `size` still applies to unframed pages and images.
+
+Use `motion` on an Asset or Compare containing HyperFrames `.html` or `.htm` with a `data-composition-id` root. A Compare may pair the composition with a video, a second composition, or ordinary HTML. The aspect options affect only the compositions. Read `context.sharedState["motion-aspect-ratio"]` and subscribe with `onContext` to adapt a composition's layout live. Fixed compositions fit inside the selected viewport. Use `setControls` for optional settings such as a theme.
+
+Keep nested motion projects in their own folders. WildCrane validates and compiles compositions mounted with `data-composition-src` and syncs the project folder beside the entry HTML so scripts can load local media. Hidden files and directories are skipped. Downloads use the original HTML.
+
+To migrate an older `.hf.html` preview, add `frame="motion"` to its Asset or Compare. Resync existing motion previews to generate their compiled HTML. Unframed HTML uses the regular web preview.
+
+## Build a custom frame
+
+1. Write an HTML viewer and reference it from an `<Asset>` without `frame`, keeping the HTML and its relative media or scripts in the task Asset folder. For a reusable Studio frame, bundle the viewer in the Studio and instruct task agents to copy it into the task Asset folder alongside task data, or generate per-item viewers with `buildPreviews` in `STUDIO.md` (`$WILDCRANE_DOCS_DIR/studio-md.md`) during `akb task validate <id>`.
+2. Use `window.wildcranePreview` (injected before preview scripts run). Call `resize(height)` with the rendered height in CSS pixels whenever content height changes. For fixed canvases and fullscreen, the host manages sizing.
+3. Call `setControls(controls)` to register toolbar controls, `onControl((id, value) => ...)` to handle changes, and read `context` / `onContext(listener)` for host updates. Both subscriptions return an unsubscribe function.
+
+```html
+<main id="preview"><p style="color: #2463a1">Preview output</p></main>
+<script>
+  const sdk = window.wildcranePreview;
+  const content = document.querySelector('#preview');
+  if (sdk) {
+    const id = 'view';
+    const options = [{ value: 'color', label: 'Color' }, { value: 'gray', label: 'Grayscale' }];
+    let value = 'color';
+    function show(next) {
+      if (!options.some(option => option.value === next)) return;
+      value = next;
+      content.style.filter = value === 'gray' ? 'grayscale(1)' : '';
+      sdk.setControls([{ type: 'segmented', id, label: 'View', options, value, shared: true }]);
+    }
+    sdk.onControl((key, next) => { if (key === id) show(next); });
+    sdk.onContext(({ sharedState }) => {
+      if (sharedState[id] !== undefined && sharedState[id] !== value) show(sharedState[id]);
+    });
+    show(sdk.context.sharedState[id] ?? value);
+    const resize = () => sdk.resize(Math.ceil(content.getBoundingClientRect().height));
+    new ResizeObserver(resize).observe(content);
+    resize();
+  }
+</script>
+```
+
+`context` provides `locale` (`en` or `zh`), `mode` (`card`, `set`, `compare`, `storyboard`, or `fullscreen`), and `sharedState`. Controls support `segmented` (2–5 options), single-select `dropdown` (1–20 options), and `button` (`pressed`, `disabled`). Register up to 6 controls with unique IDs (`^[A-Za-z0-9_-]{1,64}$`), labels up to 80 chars, and option values up to 128 chars. Set `shared: true` on selectors to preserve choices across Set items and Storyboard pages or sync matching selectors in Compare. Supported icons: `desktop`, `mobile`, `tablet`, `laptop`, `tablet-landscape`, `foldable`, `code`, `eye`, `layers`, `grid`, `landscape`, `portrait`, `sun`, `moon`, `play`, `pause`, `refresh`, `sliders`, `zoom-in`, `zoom-out`.
+
+### Playback
+
+A custom viewer can share the host's playback bar and Compare timeline:
+
+```ts
+type PreviewPlayback = {
+  duration: number;
+  time: number;
+  paused: boolean;
+  ready?: boolean;
+  loop?: boolean;
+  rate?: number;
+  muted?: boolean;
+  hasAudio?: boolean;
+};
+
+type PreviewPlaybackAction =
+  | { type: "play" }
+  | { type: "pause" }
+  | { type: "seek"; time: number }
+  | { type: "rate"; rate: number }
+  | { type: "muted"; muted: boolean };
+
+interface PreviewFrameApi {
+  setPlayback(state: PreviewPlayback | null): void;
+  onPlayback(listener: (action: PreviewPlaybackAction) => void): () => void;
+}
+```
+
+Register the initial state and report updates as the timeline plays or responds to a command. Report finite seconds for `time` and `duration`, and use `ready: false` while loading. Call `setPlayback(null)` to unregister. `onPlayback` returns an unsubscribe function. Handle seek and rate changes without starting a paused timeline. At the end, report the duration as the final time and set `paused: true` so the host can restart the shared loop. A viewer that provides audio should report both `muted` and `hasAudio` and support the `muted` action.
+
+Keep scripts, styles, and data local to the preview; isolated previews block network connections. Read `$WILDCRANE_DOCS_DIR/components/Asset.md` or `$WILDCRANE_DOCS_DIR/previews.md` for component and format usage.

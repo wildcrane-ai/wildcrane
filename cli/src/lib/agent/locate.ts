@@ -40,7 +40,7 @@ export function versionIn(output: string): string | null {
 const RELEASE_STAGE = /^(alpha|beta|canary|dev|next|nightly|pre|preview|rc)[.-]?(\d*)$/i
 
 /** Which of two versions is newer: positive for `a`, negative for `b`, 0 for the same, and null
- *  when their suffixes can't be ordered — a Cursor build hash, or a ZCode revision against a
+ *  when their suffixes can't be ordered — a build hash, or a ZCode revision against a
  *  plain version, where the suffix could mean either direction. */
 export function compareVersions(a: string, b: string): number | null {
   const [numberA = '', ...restA] = a.split('-')

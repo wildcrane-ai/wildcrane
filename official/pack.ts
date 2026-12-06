@@ -1,4 +1,4 @@
-// Official studios as Cloud keeps them: each self-contained folder under studios/.
+// Official Studio packages as Cloud keeps them.
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -34,13 +34,16 @@ export const hashOf = (files: StudioFiles) => crypto.createHash('sha256').update
 export function packOfficial(root = OFFICIAL, loose = false): OfficialStudio[] {
   const studiosDir = path.join(root, 'studios')
   return dirs(studiosDir).map((folder) => {
-    const files = readStudioFolder(path.join(studiosDir, folder))
-    const parsed = parseStudioFile(folder, files[STUDIO_FILE] ?? '', STUDIO_FILE)
+    const label = `official/studios/${folder}`
+    let files: StudioFiles
+    try { files = readStudioFolder(path.join(studiosDir, folder)) }
+    catch (error) { throw new Error(`${label}: ${(error as Error).message}`, { cause: error }) }
+    const parsed = parseStudioFile(folder, files[STUDIO_FILE] ?? '', `${label}/${STUDIO_FILE}`)
     if ('problem' in parsed) throw new Error(parsed.problem)
     const def = parsed.def
     const checked = loose ? { ok: true as const } : checkStudioFiles(files, true)
-    if (!checked.ok) throw new Error(`official/studios/${folder}: ${formatStudioProblem(checked)}`)
-    if (!def.names?.zh && !loose) throw new Error(`official/studios/${folder}/${STUDIO_FILE}: add its Chinese name under \`names: zh\``)
+    if (!checked.ok) throw new Error(`${label}: ${formatStudioProblem(checked)}`)
+    if (!def.names?.zh && !loose) throw new Error(`${label}/${STUDIO_FILE}: add its Chinese name under \`names: zh\``)
     return {
       id: officialId(folder),
       name: def.name,

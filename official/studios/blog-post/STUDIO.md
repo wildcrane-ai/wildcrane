@@ -2,12 +2,12 @@
 name: Blog post
 names:
   zh: 博客文章
-description: Research, draft and revise blog posts with the images and destination copies the request needs.
-summaries:
+description:
+  en: Research, write, and revise illustrated blog posts for the requested destinations.
   zh: 研究选题，撰写和修改带配图的博客文章。
-  en: Research, write, and revise illustrated blog posts.
 needsArtifact: true
 icon: blog
+category: writing
 previews:
   article-outline:
     icon: outline
@@ -41,7 +41,7 @@ previews:
   outputs directly. For a new post, recommend `article-outline` before images and drafting.
 - **Confirm prerequisites** when `article-images` or `article` depends on a confirmed outline.
   Save `article-outline` and its assets, then ask for confirmation with `--mode confirm`
-  (see `akb guide update-questions`). After confirmation, use the current confirmed outline for
+  (see `$WILDCRANE_GUIDES_DIR/update-questions.md`). After confirmation, use the current confirmed outline for
   dependent work, including paid image generation. Save and reconfirm outline changes first.
 - **Start execution** through the existing task entry point.
 
@@ -70,7 +70,7 @@ destination formats and record the delivered paths in a checked todo. Publish ex
 
 ## Previews
 
-<Preview id="article-outline">
+### article-outline
 
 Show a brief and outline for the requested post or revision:
 
@@ -87,18 +87,14 @@ Show a brief and outline for the requested post or revision:
 
 Recommended display: brief and outline as Markdown; Asset for a separate outline file.
 
-</Preview>
-
-<Preview id="article-images">
+### article-images
 
 Show only requested images or those needed by the agreed outline, reusing suitable supplied
 or existing assets. For new or changed images, follow [image production](references/images.md).
 Give each file's section and alt text; show an Asset per image, or one Set with distinct
 labels for three or more images. Keep the image's editable source beside it.
 
-</Preview>
-
-<Preview id="article">
+### article
 
 Deliver the requested article or revision from the agreed brief or existing article,
 research and available images; missing unrequested Previews do not require creating them.
@@ -113,5 +109,3 @@ research and available images; missing unrequested Previews do not require creat
 - **Check**: inspect the finished article in its destination format, checking metadata,
   image paths, alt text and links; keep affected delivered copies consistent.
 Show an Asset per destination copy.
-
-</Preview>

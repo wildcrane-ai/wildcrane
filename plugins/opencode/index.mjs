@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { externalCacheEnv } from '../../runner/src/external-cache.ts'
 import manifest from './package.json' with { type: 'json' }
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -66,7 +67,7 @@ function connection() {
 }
 
 function skills() {
-  return ['discuss-goal', 'tasks', 'wildcrane'].map((name) => {
+  return ['discuss-goal', 'card-chat', 'wildcrane'].map((name) => {
     const file = path.join(root, 'skills', name, 'SKILL.md')
     const source = fs.readFileSync(file, 'utf8')
     return {
@@ -104,6 +105,9 @@ export default {
             },
           })
         }
+      })
+      await ctx.shell.hook('create.before', async ({ cwd, env }) => {
+        if (!process.env.WILDCRANE_JOB && !env.WILDCRANE_JOB) Object.assign(env, await externalCacheEnv(cwd))
       })
       return () => bridge.close()
     } catch (error) { await bridge.close(); throw error }

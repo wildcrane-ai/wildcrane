@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { cmdUpdate } from '../../commands/update'
 import { BoardError, say } from '../io'
 import { SKILL_VERSION } from '../../version'
-import { ctxOf, runAction, type Command } from './shared'
+import { runAction, type Command } from './shared'
 import type { AkbCliOptions } from './akb'
 
 /** What the loader hands in. */
@@ -24,7 +24,6 @@ export function declareSetup(program: Command, cli: SetupCliOptions): void {
   const dirOption = (cmd: Command) =>
     cmd
       .option('--dir <path>', 'the project to work on (default: the current folder)')
-      .option('--json', 'answer as one JSON object instead of prose')
 
   const where = (cmd: Command): string => {
     const dir = path.resolve(String((cmd.optsWithGlobals() as { dir?: string }).dir ?? cli.cwd))
@@ -33,13 +32,13 @@ export function declareSetup(program: Command, cli: SetupCliOptions): void {
   }
 
   dirOption(program.command('update'))
-    .summary('Repair an existing board and check for CLI updates.')
-    .description('Repair an existing board and show how to upgrade the CLI. If no board exists, link this folder to a WildCrane project from the plugin.')
+    .summary('Refresh local caches, repair a board and check for CLI updates.')
+    .description('Refresh guides, product docs and workspace Studio configuration, repair the board when present, and check for CLI updates.')
     .action(async function (this: Command) {
       const dir = where(this)
       const named = (this.optsWithGlobals() as { board?: string }).board ?? process.env.AI4KANBAN_BOARD?.trim()
       const board = named ? path.resolve(cli.cwd, named) : null
-      await runAction(ctxOf(this, cli.program), {}, () => cmdUpdate({ dir, program: cli.program, board }))
+      await runAction(cli, () => cmdUpdate({ dir, program: cli.program, board }))
     })
 
   // 返回当前规则模块的位置。

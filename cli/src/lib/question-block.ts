@@ -10,6 +10,24 @@ export function isQuestionMode(mode: unknown): mode is QuestionMode {
 
 // An old card may still lead a question with the `[user] ` tag; the next write drops it.
 const withoutTag = (text: string): string => text.replace(/^\[user\]\s+/, '')
+const questionId = (id: string) => /^(?:[a-f0-9-]{36}|legacy-[1-9]\d*)$/.test(id)
+
+/** Give old questions stable identities when their positions change. */
+export function numberedQuestions(questions: Question[]) {
+  const content = questions.map(({ id: _, ...q }) => JSON.stringify(q))
+  const used = new Set(questions.flatMap((q, i) => q.id ? [`${q.id}:${content[i]}`] : []))
+  return questions.map((question, i) => {
+    let id = question.id
+    if (!id) {
+      let n = 1
+      while (used.has(`legacy-${n}:${content[i]}`)) n++
+      id = `legacy-${n}`
+    }
+    const key = `${id}:${content[i]}`
+    used.add(key)
+    return { question, id, key, place: i + 1 }
+  })
+}
 
 // Read any accepted form — a plain string, or the mapping the block above parses
 // into — as one question object. An options list shorter than one entry reads as
@@ -19,6 +37,7 @@ export function normalizeQuestion(raw: unknown): Question {
     const source = raw as Record<string, unknown>
     const text = withoutTag(String(source.question ?? source.text ?? ''))
     const extra = {
+      ...(typeof source.id === 'string' && questionId(source.id) ? { id: source.id } : {}),
       ...(typeof source.agent === 'string' && source.agent.trim() ? { agent: source.agent.trim() } : {}),
     }
     if (source.mode === 'confirm') return { text, mode: 'confirm', ...extra }
@@ -91,6 +110,10 @@ export function parseQuestionsBlock(
       } else if (key === 'mode') {
         q.mode = unquote(val)
         if (!isQuestionMode(q.mode)) problem(i, key, 'Invalid question mode; use single, multi, or confirm')
+      } else if (key === 'id') {
+        const id = unquote(val)
+        if (questionId(id)) q.id = id
+        else problem(i, key, 'Invalid question ID')
       } else if (key === 'agent') {
         q.agent = unquote(val)
         if (!(q.agent as string).trim()) problem(i, key, 'Empty question agent is ignored')

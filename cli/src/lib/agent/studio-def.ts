@@ -1,24 +1,39 @@
 import { Ajv } from 'ajv'
-import { LineCounter, parseDocument } from 'yaml'
+import { isMap, isScalar, parseDocument } from 'yaml'
 import { ICON_COLORS, ICON_NAMES, type AgentIcon } from '../agents/icon.ts'
-import { parsePreviewBlocks, sourcePosition, withoutCode, PREVIEW_ID, type PreviewBlock, type SourceProblem } from '../shared/preview-blocks.ts'
-import { yamlScalar } from '../yaml.ts'
+import { isDashboardUrl } from '../shared/dashboard-url.ts'
+import { extractPreviewBlocks, sourcePosition, withoutCode, PREVIEW_ID, type SourceProblem } from '../shared/preview-blocks.ts'
+import { studioDescriptionFor, studioLocale } from '../shared/studio-description.ts'
 
 export interface StudioPreview {
   id: string
-  instructions: string
   title?: Record<string, string>
   description?: Record<string, string>
   icon?: AgentIcon
 }
-export interface StudioDef {
+
+export type StudioPreviewResponse = StudioPreview & { instructions?: string }
+const STUDIO_CATEGORIES = ['writing', 'audio-video', 'software-web', 'games-interactive', 'platform-tools'] as const
+const STUDIO_MATURITIES = ['experimental', 'stable'] as const
+
+export type StudioCategory = typeof STUDIO_CATEGORIES[number]
+export type StudioMaturity = typeof STUDIO_MATURITIES[number]
+export interface StudioCatalogFields {
+  category?: StudioCategory
+  maturity?: StudioMaturity
+  featuredPreviews?: string[]
+  dashboardUrl?: string
+}
+
+export interface StudioDef extends StudioCatalogFields {
   id: string
   name: string
   names?: Record<string, string>
   description: string
-  summaries?: Record<string, string>
+  descriptions?: Record<string, string>
   entrypoints?: string[]
   needsArtifact: boolean
+  buildPreviews?: string
   allowedFollowUps?: string
   icon?: AgentIcon
   previews: StudioPreview[]
@@ -26,16 +41,12 @@ export interface StudioDef {
 }
 export const STUDIO_ID = PREVIEW_ID
 
-export function withoutStudioCatalog(source: string): string {
+export function editStudioMetadata(source: string, edit: (document: ReturnType<typeof parseDocument>) => boolean): string {
   return source.replace(/^---\r?\n([^]*?)\r?\n---(?:\r?\n|$)/, (front, yaml: string) => {
     const document = parseDocument(yaml)
-    const summaries = document.delete('summaries')
-    const entrypoints = document.delete('entrypoints')
-    const followUps = document.delete('allowedFollowUps')
-    return summaries || entrypoints || followUps ? `---\n${document.toString({ lineWidth: 0 })}---\n` : front
+    return edit(document) ? `---\n${document.toString({ lineWidth: 0 })}---\n` : front
   })
 }
-export const scalar = (value: string): string => (/\s#/.test(value) ? JSON.stringify(value) : yamlScalar(value))
 const titles = { type: 'object', minProperties: 1, propertyNames: { pattern: '^[a-z]{2,3}(?:-[A-Za-z0-9]+)*$' }, additionalProperties: { type: 'string', minLength: 1, pattern: '\\S' } }
 const icon = { anyOf: [
   { type: 'string', enum: ICON_NAMES },
@@ -48,21 +59,31 @@ export const STUDIO_SCHEMA = {
   type: 'object', required: ['name'], additionalProperties: false,
   properties: {
     name: { type: 'string', minLength: 1, pattern: '\\S' }, names: titles,
-    description: { type: 'string' }, summaries: titles,
+    description: { type: ['string', 'object'] }, summaries: titles,
+    category: { type: 'string', enum: STUDIO_CATEGORIES },
+    maturity: { type: 'string', enum: STUDIO_MATURITIES },
+    dashboardUrl: { type: 'string' },
+    featuredPreviews: { type: 'array', minItems: 1, maxItems: 3, uniqueItems: true, items: { type: 'string', pattern: PREVIEW_ID.source } },
     entrypoints: { type: 'array', minItems: 1, maxItems: 10, uniqueItems: true, items: { type: 'string', pattern: PREVIEW_ID.source } },
     needsArtifact: { type: 'boolean' }, allowedFollowUps: { type: 'string' }, icon,
+    buildPreviews: { type: 'string', pattern: '\\S' },
     previews: { type: 'object', propertyNames: { pattern: PREVIEW_ID.source }, additionalProperties: {
       type: 'object', additionalProperties: false, properties: { title: titles, description: titles, icon },
     } },
   },
 } as const
-const validate = new Ajv({ allErrors: true, meta: false, validateSchema: false }).compile(STUDIO_SCHEMA)
+const validate = new Ajv({ allErrors: true, allowUnionTypes: true, meta: false, validateSchema: false }).compile(STUDIO_SCHEMA)
 
 const comments = /<!--[^]*?(?:-->|$)/g
 const blank = (text: string) => text.replace(/[^\r\n]/g, ' ')
+const descriptionHint = 'Add a description in the user’s language, or provide translations keyed by language tag.'
 
 function studioSections(body: string) {
-  const headings = [...withoutCode(body).replace(comments, blank).matchAll(/^ {0,3}#{1,2}(?=[ \t\r\n]|$)[^\r\n]*/gm)]
+  let visible = withoutCode(body).replace(comments, blank)
+  for (const { start, end } of extractPreviewBlocks(visible).reverse()) {
+    visible = visible.slice(0, start) + blank(visible.slice(start, end)) + visible.slice(end)
+  }
+  const headings = [...visible.matchAll(/^ {0,3}#{1,2}(?=[ \t\r\n]|$)[^\r\n]*/gm)]
   return headings.map((heading, index) => {
     const start = heading.index + heading[0].indexOf('#')
     const content = heading.index + heading[0].length
@@ -85,43 +106,26 @@ const legacyStudioRules = (body: string) => studioSections(body).length ? '' : b
 export const studioWork = (rules: string): string => (sectionText(rules, 'Work') || legacyStudioRules(rules)).replace(comments, '').trim()
 export const studioLand = (rules: string): string => (sectionText(rules, 'Land') || legacyStudioRules(rules)).replace(comments, '').trim()
 
-function checkStudioSections(body: string, previews: PreviewBlock[], fail: (offset: number, path: string, code: string, message: string, hint: string) => void) {
-  let visible = '', end = 0
-  for (const block of previews) {
-    visible += body.slice(end, block.start) + blank(body.slice(block.start, block.end))
-    end = block.end
-  }
-  visible += body.slice(end)
-
-  const sections = studioSections(visible)
+function checkStudioSections(body: string, fail: (offset: number, path: string, code: string, message: string, hint: string) => void) {
+  const sections = studioSections(body)
   const instructions = {
     Land: 'Describe delivery, checks and what to record.',
     Work: 'Describe the workflow and tools.',
-    Previews: 'Put Preview blocks under this heading, or leave it empty if none are needed.',
   }
-  for (const name of ['Land', 'Work', 'Previews'] as const) {
+  for (const name of ['Land', 'Work'] as const) {
     const matching = sections.filter(section => section.name === name)
     const code = `studio-${name.toLowerCase()}`
     if (!matching.length) fail(0, name, `${code}-missing`, `Missing ## ${name} section`, `Add ## ${name} to the Studio body. ${instructions[name]}`)
     for (const [index, section] of matching.entries()) {
       if (index) fail(section.start, name, `${code}-duplicate`, `Repeated ## ${name} section`, `Combine its contents under one ## ${name} heading.`)
-      if (name !== 'Previews' && !visible.slice(section.content, section.end).replace(comments, '').trim()) {
+      if (!body.slice(section.content, section.end).replace(comments, '').trim()) {
         fail(section.start, name, `${code}-empty`, `The ## ${name} section is empty`, instructions[name])
       }
     }
   }
-
-  let index = 0
-  for (const block of previews) {
-    while (sections[index] && sections[index]!.end <= block.start) index++
-    const section = sections[index]
-    if (section?.name !== 'Previews' || block.start < section.content) {
-      fail(block.start, `previews.${block.id}`, 'preview-section', `Preview ${block.id} is outside ## Previews`, 'Move the block under ## Previews.')
-    }
-  }
 }
 
-export function parseStudioFile(id: string, source: string, from: string, { requirePreviewCopy = false, requireSections = false } = {}): { def: StudioDef } | { problem: string; problems: SourceProblem[] } {
+export function parseStudioFile(id: string, source: string, from: string, { requirePreviewCopy = false, requireSections = false, requireDescription = false } = {}): { def: StudioDef } | { problem: string; problems: SourceProblem[] } {
   const problems: SourceProblem[] = []
   const fail = (offset: number, path: string, code: string, message: string, hint: string) => problems.push({ file: from, ...sourcePosition(source, offset), path, code, message, hint })
   const result = () => ({ problem: problems.map(p => `${p.file}:${p.line}:${p.column} ${p.path}: ${p.code} — ${p.message}. ${p.hint}`).join('\n'), problems })
@@ -129,8 +133,7 @@ export function parseStudioFile(id: string, source: string, from: string, { requ
   const front = /^---\r?\n([^]*?)\r?\n---(?:\r?\n|$)/.exec(source)
   if (!front) { fail(0, '', 'yaml-syntax', 'Missing YAML frontmatter', 'Enclose metadata between --- lines.'); return result() }
   const metaOffset = source.indexOf('\n') + 1, bodyOffset = front[0].length
-  const counter = new LineCounter()
-  const document = parseDocument(front[1]!, { lineCounter: counter, uniqueKeys: true, strict: true })
+  const document = parseDocument(front[1]!, { uniqueKeys: true, strict: true })
   for (const error of document.errors) fail(metaOffset + (error.pos[0] ?? 0), '', error.code === 'DUPLICATE_KEY' ? 'yaml-duplicate-key' : 'yaml-syntax', error.message.split('\n')[0]!, 'Correct the indicated YAML location.')
   if (problems.length) return result()
   let raw: Record<string, unknown>
@@ -138,41 +141,88 @@ export function parseStudioFile(id: string, source: string, from: string, { requ
   if (!validate(raw)) {
     for (const error of validate.errors ?? []) {
       const parts = error.instancePath.split('/').slice(1)
-      const key = error.params.additionalProperty ?? error.params.missingProperty
+      const key = error.params.additionalProperty ?? error.params.missingProperty ?? error.propertyName
       if (key) parts.push(String(key))
       const node = parts.length ? document.getIn(parts, true) as { range?: number[] } | undefined : document.contents
-      fail(metaOffset + (node?.range?.[0] ?? 0), parts.join('.'), 'studio-schema', `${parts.join('.') || 'metadata'} ${error.message}`, 'Use only Studio metadata and previews: {id: {title?, description?, icon?}} with the declared field types.')
+      const path = parts.join('.')
+      const hint = path === 'description' ? descriptionHint : 'Use only Studio metadata and previews: {id: {title?, description?, icon?}} with the declared field types.'
+      fail(metaOffset + (node?.range?.[0] ?? 0), path, 'studio-schema', `${path || 'metadata'} ${error.message}`, hint)
     }
+  }
+  if (problems.length) return result()
+  const description = raw.description
+  const metadataProblem = (parts: string[], message: string, hint: string) => {
+    const node = document.getIn(parts, true) as { range?: number[] } | undefined
+    fail(metaOffset + (node?.range?.[0] ?? 0), parts.join('.'), 'studio-schema', message, hint)
+  }
+  const dashboardUrl = raw.dashboardUrl
+  if (dashboardUrl !== undefined && !isDashboardUrl(dashboardUrl)) {
+    metadataProblem(['dashboardUrl'], 'dashboardUrl must be an absolute HTTPS URL', 'Use an HTTPS URL with a hostname and no embedded credentials.')
+  }
+  const hasMap = description !== null && typeof description === 'object' && !Array.isArray(description)
+  if (requireDescription && raw.summaries !== undefined) {
+    metadataProblem(['summaries'], 'Unknown metadata field summaries', 'Put translations under description.')
+  }
+  if (hasMap) {
+    const entries = Object.entries(description)
+    const tags = new Set<string>()
+    if (!entries.length) metadataProblem(['description'], 'Description has no translations', 'Add at least one language and its description.')
+    for (const [tag, text] of entries) {
+      const canonical = studioLocale(tag)
+      if (!canonical || tags.has(canonical)) metadataProblem(['description', tag], `Invalid or duplicate language tag ${tag}`, 'Use a unique language tag such as en, es or zh-Hant.')
+      if (canonical) tags.add(canonical)
+      if (typeof text !== 'string' || !text.trim()) metadataProblem(['description', tag], 'Description must be non-blank text', 'Enter a non-blank description for this language.')
+    }
+  } else if (requireDescription && (typeof description !== 'string' || !description.trim())) {
+    metadataProblem(['description'], 'Description must be non-blank text or a map of translations', descriptionHint)
   }
   const body = source.slice(bodyOffset)
-  const parsed = parsePreviewBlocks(body, from)
-  problems.push(...parsed.problems.map(p => ({ ...p, line: p.line + source.slice(0, bodyOffset).split('\n').length - 1 })))
-  if (problems.length) return result()
-  const map = (raw.previews ?? {}) as Record<string, Omit<StudioPreview, 'id' | 'instructions'>>
-  for (const block of parsed.blocks) if (!Object.hasOwn(map, block.id)) fail(bodyOffset + block.start, `previews.${block.id}`, 'preview-metadata-missing', `Preview ${block.id} has no metadata entry`, 'Add the ID under previews, using {} if needed.')
-  for (const key of Object.keys(map)) if (!parsed.blocks.some(b => b.id === key)) fail(metaOffset + ((document.getIn(['previews', key], true) as { range?: number[] })?.range?.[0] ?? 0), `previews.${key}`, 'preview-body-missing', `Preview ${key} has no body`, 'Add its block or remove unused metadata.')
-  if (requirePreviewCopy) for (const block of parsed.blocks) {
-    const metadata = Object.hasOwn(map, block.id) ? map[block.id]! : undefined
-    if (!metadata) continue
+  const map = (raw.previews ?? {}) as Record<string, Omit<StudioPreview, 'id'>>
+  const previewNode = document.get('previews', true)
+  const previews: StudioPreview[] = []
+  const seen = new Set<string>()
+  // YAML order also applies to numeric IDs, which JavaScript object keys reorder.
+  for (const { key } of isMap(previewNode) ? previewNode.items : []) {
+    if (!isScalar(key)) continue
+    const id = String(key.value)
+    if (seen.has(id)) {
+      fail(metaOffset + (key.range?.[0] ?? 0), `previews.${id}`, 'yaml-duplicate-key', `Repeated Preview ID ${id}`, 'Use a unique key for each Preview.')
+      continue
+    }
+    seen.add(id)
+    const preview = { id, ...map[id] }
+    previews.push(preview)
+    if (!requirePreviewCopy) continue
     for (const field of ['title', 'description'] as const) for (const lang of ['en', 'zh']) {
-      if (metadata[field]?.[lang]) continue
-      fail(bodyOffset + block.start, `previews.${block.id}.${field}.${lang}`, 'preview-display-missing',
-        `Preview ${block.id} needs a ${lang} ${field}`, 'Add non-blank en and zh display text in the Preview metadata.')
+      if (preview[field]?.[lang]) continue
+      fail(metaOffset + (key.range?.[0] ?? 0), `previews.${id}.${field}.${lang}`, 'preview-display-missing',
+        `Preview ${id} needs a ${lang} ${field}`, 'Add non-blank en and zh display text in the Preview metadata.')
     }
   }
-  if (requireSections) checkStudioSections(body, parsed.blocks, (offset, ...problem) => fail(bodyOffset + offset, ...problem))
+  const { category, maturity, featuredPreviews } = raw as StudioCatalogFields
+  for (const [index, preview] of (featuredPreviews ?? []).entries()) {
+    if (Object.hasOwn(map, preview)) continue
+    const node = document.getIn(['featuredPreviews', index], true) as { range?: number[] } | undefined
+    fail(metaOffset + (node?.range?.[0] ?? 0), `featuredPreviews.${index}`, 'studio-schema',
+      `Unknown Preview ${preview}`, 'Use a defined Preview ID.')
+  }
+  if (requireSections) checkStudioSections(body, (offset, ...problem) => fail(bodyOffset + offset, ...problem))
   if (problems.length) return result()
-  let rules = '', at = 0
-  for (const block of parsed.blocks) { rules += body.slice(at, block.start); at = block.end }
-  rules += body.slice(at)
   const allowedFollowUps = (raw.allowedFollowUps as string | undefined)?.trim()
+  const descriptions = (hasMap ? description : raw.summaries) as Record<string, string> | undefined
+  const defaultText = hasMap ? Object.values(descriptions!)[0]! : (description as string | undefined) ?? ''
   return { def: {
     id, name: (raw.name as string).trim(), ...(raw.names ? { names: raw.names as Record<string, string> } : {}),
-    description: raw.description as string ?? '', needsArtifact: raw.needsArtifact as boolean ?? false,
+    description: studioDescriptionFor(defaultText, descriptions, 'en'), needsArtifact: raw.needsArtifact as boolean ?? false,
+    ...(typeof raw.buildPreviews === 'string' ? { buildPreviews: raw.buildPreviews.trim() } : {}),
     ...(allowedFollowUps ? { allowedFollowUps } : {}),
-    ...(raw.summaries ? { summaries: raw.summaries as Record<string, string> } : {}),
+    ...(descriptions ? { descriptions } : {}),
+    ...(category ? { category } : {}),
+    ...(maturity ? { maturity } : {}),
+    ...(featuredPreviews ? { featuredPreviews } : {}),
+    ...(typeof dashboardUrl === 'string' ? { dashboardUrl } : {}),
     ...(raw.entrypoints ? { entrypoints: raw.entrypoints as string[] } : {}),
     ...(raw.icon ? { icon: raw.icon as AgentIcon } : {}),
-    previews: parsed.blocks.map(b => ({ id: b.id, instructions: b.instructions, ...map[b.id] })), rules: rules.trim(),
+    previews, rules: body.trim(),
   } }
 }

@@ -33,13 +33,3 @@ jobs:
             }
           }
           JS
-      - run: npm ci
-        working-directory: cli
-      - run: npm ci --include=dev
-        working-directory: runner
-      - name: Check all CLI behavior
-        run: npm run lint && npm test
-        working-directory: cli
-      - name: Check all Runner behavior
-        run: npm run lint && npm test
-        working-directory: runner

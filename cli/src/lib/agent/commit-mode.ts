@@ -1,6 +1,5 @@
 // Delivery identity and execution context. Git belongs to the executing agent.
 import fs from 'node:fs'
-import path from 'node:path'
 import { deliveryPhase } from './env'
 import { DELIVERIES, REPO_ROOT } from '../paths'
 import { plannedTodos } from './outputs'

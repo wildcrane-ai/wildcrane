@@ -1,6 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { cloud, taskRef, taskUrl, type TaskLocation } from './task'
-import { answer } from '../lib/board-cli'
 import { BoardError, CommandExit, say } from '../lib/io'
 
 interface Message {
@@ -16,14 +15,14 @@ interface Chat {
   status: string
   job: string | null
   failure?: string | null
-  execution?: { phase?: string; startedAt?: string; firstContentAt?: string; stopRequested?: boolean; [field: string]: unknown } | null
+  execution?: { phase?: string; startedAt?: string; firstContentAt?: string; endedAt?: string; stopRequested?: boolean; [field: string]: unknown } | null
   messages: Message[]
 }
 interface Task { key: string; status: string }
 interface Job { id: string; state: string; outcome: string | null; reason?: string | null; reply?: string | null; finishedAt?: string | null }
 interface Reply { id: string | null; state: string; failure: string | null; execution: Chat['execution'] }
 interface Snapshot { task: Task; reply: Reply; messages: Message[]; total: number; truncated: boolean }
-export interface ChatOptions extends TaskLocation { limit?: number; all?: boolean; follow?: boolean; stop?: boolean; json?: boolean }
+export interface ChatOptions extends TaskLocation { limit?: number; all?: boolean; follow?: boolean; stop?: boolean }
 
 const states: Record<string, string> = {
   idle: 'Idle', queued: 'Queued', starting: 'Starting', replying: 'Replying',
@@ -60,7 +59,13 @@ function snapshot(task: Task, chat: Chat, opts: ChatOptions): Snapshot {
 
 function showReply(reply: Reply): void {
   say(`Chat reply: ${states[reply.state] ?? reply.state}`)
-  if (reply.execution) say(`Progress: ${JSON.stringify(reply.execution)}`)
+  const progress = reply.execution
+  if (progress) {
+    const details = [progress.phase, progress.startedAt && `started ${progress.startedAt}`,
+      progress.firstContentAt && `first content ${progress.firstContentAt}`,
+      progress.endedAt && `ended ${progress.endedAt}`].filter(Boolean)
+    if (details.length) say(`Progress: ${details.join(' · ')}`)
+  }
   if (reply.failure) say(reply.failure)
 }
 
@@ -76,10 +81,10 @@ function showSnapshot(value: Snapshot): void {
   if (value.truncated) say(`Showing ${value.messages.length} of ${value.total} messages.`)
 }
 
-async function read(id: string, opts: ChatOptions, signal?: AbortSignal): Promise<{ route: string; chat: Chat; value: Snapshot }> {
+async function read(id: string, opts: ChatOptions, signal?: AbortSignal): Promise<{ route: string; value: Snapshot }> {
   const route = `/v1/tasks/${encodeURIComponent(await taskRef(id, opts))}`
   const [task, chat] = await Promise.all([cloud<Task>('GET', route, undefined, signal), cloud<Chat>('GET', `${route}/chat`, undefined, signal)])
-  return { route, chat, value: snapshot(task, chat, opts) }
+  return { route, value: snapshot(task, chat, opts) }
 }
 
 function endedReply(before: Reply, job: Job): Reply {
@@ -116,32 +121,26 @@ export async function taskChatRead(id: string, opts: ChatOptions): Promise<Recor
 
 /** Only an explicit follow owns a socket and temporary status reads. */
 export async function taskChatFollow(id: string, opts: ChatOptions): Promise<void> {
-  let reply: Reply | undefined
   let body: string | null = null
   const controller = new AbortController()
   const interrupted = () => controller.abort()
   process.on('SIGINT', interrupted)
   let close = () => {}
-  const emit = (value: Record<string, unknown>) => { if (opts.json) answer(value) }
   try {
     const first = await read(id, opts, controller.signal)
-    reply = first.value.reply
-    emit({ ok: true, type: 'snapshot', ...first.value })
-    if (!opts.json) showSnapshot(first.value)
+    let reply = first.value.reply
+    showSnapshot(first.value)
     if (active(reply)) {
       const target = reply.id!
       const { watchReplyLog } = await import('../lib/cloud/reply-log')
       let streamError: BoardError | null = null
       close = watchReplyLog(target, (event) => {
-        emit({ ok: true, type: 'event', replyId: target, event })
-        if (!opts.json) {
-          const data = event.data ?? {}
-          const content = event.text || (typeof data.text === 'string' ? data.text : '')
-          if (content) say(content)
-          else if (event.kind === 'phase' && data.phase) say(`Progress: ${data.phase}`)
-          else if (event.kind === 'tool_call' || event.kind === 'tool_call_update') {
-            say(`Activity: ${[data.title || data.target || data.kind, data.status].filter(Boolean).join(' — ')}`)
-          }
+        const data = event.data ?? {}
+        const content = event.text || (typeof data.text === 'string' ? data.text : '')
+        if (content) say(content)
+        else if (event.kind === 'phase' && data.phase) say(`Progress: ${data.phase}`)
+        else if (event.kind === 'tool_call' || event.kind === 'tool_call_update') {
+          say(`Activity: ${[data.title || data.target || data.kind, data.status].filter(Boolean).join(' — ')}`)
         }
       }, (error) => { streamError = error })
       while (active(reply)) {
@@ -157,32 +156,25 @@ export async function taskChatFollow(id: string, opts: ChatOptions): Promise<voi
           next = endedReply(reply, held.job)
           body = held.job.reply ?? null
         } else if (chat.job === target) {
-          next = replyOf(chat)
+          const current = replyOf(chat)
+          next = active(current) ? current : reply
         } else {
           // A later reply never becomes this follow's target; wait for the original job's result.
           next = reply
         }
         if (JSON.stringify(next) !== JSON.stringify(reply)) {
           reply = next
-          emit({ ok: true, type: 'status', replyId: target, reply })
-          if (!opts.json) showReply(reply)
+          showReply(reply)
         }
-        if (!active(reply)) {
-          break
-        }
-        await delay(1000, undefined, { signal: controller.signal })
+        if (active(reply)) await delay(1000, undefined, { signal: controller.signal })
       }
-    } else {
-      body = first.chat.messages.at(-1)?.role === 'agent' ? first.chat.messages.at(-1)!.body : null
     }
     if (failed(reply)) throw new BoardError(reply.failure || `Chat reply: ${reply.state}.`, { kind: 'reply_failed' })
-    emit({ ok: true, type: 'result', reply, body })
-    if (!opts.json && body !== null) say(body)
+    if (body !== null) say(body)
   } catch (error) {
     const code = controller.signal.aborted ? 130 : error instanceof CommandExit ? error.exitCode : 1
     const failure = error instanceof BoardError ? error : new BoardError(code === 130 ? 'Follow interrupted.' : 'Could not follow the chat reply.', { kind: code === 130 ? 'interrupted' : 'follow_disconnected' })
-    emit({ ok: false, type: 'result', reply: reply ?? null, body, error: { kind: failure.kind, message: failure.message, ...failure.details } })
-    if (!opts.json) say(failure.message)
+    say(failure.message)
     throw new CommandExit(code)
   } finally {
     close()

@@ -1,4 +1,4 @@
-import { isTaskAssetRef, taskAssetPath } from '../../../artifact-sdk/src/internal/task-assets'
+import { isTaskAssetRef, taskAssetPath } from '../../../preview-components/src/internal/task-assets'
 
 // ---- a card's storyboard marker (#963) -----------------------------------------------------------
 //
@@ -29,15 +29,8 @@ export function storyboardAttrs(raw: string): { src: string; label?: string } | 
 /** The `src` of a block that is exactly one `<Storyboard … />` tag — `null` for anything else. */
 export const storyboardTag = (raw: string): string | null => storyboardAttrs(raw)?.src ?? null
 
-/** The `src` of a block that is exactly one `<Studio … />` tag (#451) — `null` for anything else. */
-export const studioTag = (raw: string): string | null => {
-  const m = /^<Studio\b([^<>]*?)\/>$/.exec(raw.trim())
-  const src = m ? SRC_ATTR.exec(m[1]!) : null
-  return src ? (src[1] ?? src[2])! : null
-}
-
 /** Every tag standing alone in its paragraph, outside fenced blocks, with its 1-based line. */
-export function storyboardMarkers(body: string, tagOf: (raw: string) => string | null = storyboardTag): { src: string; line: number }[] {
+export function storyboardMarkers(body: string): { src: string; line: number }[] {
   const lines = body.replace(/\r\n/g, '\n').split('\n')
   const found: { src: string; line: number }[] = []
   let fence: string | null = null
@@ -48,7 +41,7 @@ export function storyboardMarkers(body: string, tagOf: (raw: string) => string |
       return
     }
     if (delimiter) { fence = delimiter[1]!; return }
-    const src = tagOf(line)
+    const src = storyboardTag(line)
     if (src !== null && !lines[i - 1]?.trim() && !lines[i + 1]?.trim()) found.push({ src, line: i + 1 })
   })
   return found

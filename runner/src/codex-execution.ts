@@ -6,11 +6,12 @@ import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { bounded } from '../../cli/src/lib/shared/conversation'
 import { tryLock } from '../../cli/src/lib/lock'
-import { RpcError, type Message } from '../../cli/src/lib/agent/wire/rpc'
-import { obj, str, type Json } from '../../cli/src/lib/agent/wire/json'
+import { RpcError, type Message } from '../../cli/src/lib/agent/harnesses/shared/rpc'
+import { obj, str, type Json } from '../../cli/src/lib/agent/harnesses/shared/json'
 import { mcpEnvironment } from './codex-config'
 import { abandonedLeaseGroup, executionOwner, lockLeaseGroup, ownershipConflict, verifyStoppedThreads } from './codex-ownership'
-import { backgroundTerminals, backendFile, CODEX_TIMEOUT, codexDiagnostic, initializeNative, inspectNativeThread, interruptNativeThread, leaseFile, liveBackend, liveLease, nativeConnection, processIdentity, readPrivate, releaseNativeThread, writeLease, type NativeBackend, type ThreadLease } from './codex-native'
+import { backendFile, leaseFile, liveBackend, liveLease, nativeConnection, processIdentity, readPrivate, writeLease, type NativeBackend, type ThreadLease } from './codex-native'
+import { backgroundTerminals, CODEX_TIMEOUT, codexDiagnostic, initializeNative, inspectNativeThread, interruptNativeThread, releaseNativeThread } from '../../cli/src/lib/agent/harnesses/codex/native-rpc'
 
 export async function codexExecution(backend: NativeBackend, config: Json, environment: NodeJS.ProcessEnv, cwd: string, send: (message: unknown) => void) {
   const identity = { ...processIdentity(), ...executionOwner(environment) }

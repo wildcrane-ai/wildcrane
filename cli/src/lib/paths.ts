@@ -23,18 +23,11 @@ export let TODO = ''
 export let ARCHIVE = ''
 // The folder under ARCHIVE where a Runner lays out the rejections Cloud has not had learned.
 export const REJECTIONS_TO_REVIEW = '.sync'
-export let ARCHIVE_MD = ''
 export let README = ''
 export let MODULES_MD = ''
 export let CONFIG = ''
 export let KANBAN_GITIGNORE = ''
-// Retired release list (#1671) — only the update that deletes it names it now.
-export let RELEASES = ''
-// What a closed release left behind, kept as a record after releases were retired (#1671).
-export let RELEASE_SUMMARIES = ''
 export let AGENTS = ''
-// The studios this project adds of its own (#1890), one folder each with its STUDIO.md.
-export let STUDIOS = ''
 export let ASSETS = ''
 // The board's machine-state folder, which shipped text spells `<board-state>` (#822).
 export let BOARD_STATE = ''
@@ -44,6 +37,7 @@ export let MEMORY = ''
 export let AGENT_MEMORY = ''
 // What the project is today (#1268) — board root only, written by `describe-project`.
 export let PROJECT_MD = ''
+export let GOAL_SUGGESTIONS_MD = ''
 export let LOCK = ''
 // Which agent runs the board, what it is set to, and whether refining happens on its own.
 // Each person's own, in the board's machine state: never committed, never uploaded (#1271).
@@ -121,18 +115,15 @@ function setBoard(kanban: string, root: string, flag: string): string {
   BOARD_FLAG = flag
   TODO = path.join(KANBAN, 'todo')
   ARCHIVE = path.join(KANBAN, '.archive')
-  ARCHIVE_MD = path.join(KANBAN, 'archive.md')
   README = path.join(TODO, 'README.md')
   MODULES_MD = path.join(KANBAN, 'modules.md')
   CONFIG = path.join(KANBAN, 'config.md')
   KANBAN_GITIGNORE = path.join(KANBAN, '.gitignore')
-  RELEASES = path.join(KANBAN, 'releases.md')
-  RELEASE_SUMMARIES = path.join(KANBAN, '.release-summaries')
   AGENTS = path.join(KANBAN, 'agents')
-  STUDIOS = path.join(KANBAN, 'studios')
   MEMORY = path.join(KANBAN, 'memory')
   AGENT_MEMORY = path.join(MEMORY, 'agents')
   PROJECT_MD = path.join(MEMORY, 'project.md')
+  GOAL_SUGGESTIONS_MD = path.join(MEMORY, 'goal-suggestions.md')
   ENV_FILE = path.join(KANBAN, '.env')
   // Local state stays in the checkout and is shared with sandboxed agents.
   const machine = projectStateDir(KANBAN, REPO_ROOT)
@@ -171,8 +162,7 @@ export function die(msg: string, kind?: string | BoardErrorOptions): never {
   throw new BoardError(msg, typeof kind === 'string' ? { kind } : kind)
 }
 
-// Warnings go to stderr (or into a --json answer's `warnings`) so a command's stdout —
-// e.g. `create`'s id — stays clean for callers.
+// Route warnings to stderr or the Runner receipt.
 export function warn(msg: unknown): void {
   sayWarning(msg)
 }

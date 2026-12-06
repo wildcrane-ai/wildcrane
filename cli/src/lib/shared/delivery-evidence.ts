@@ -66,6 +66,7 @@ interface ArchiveFile { content: string; base_seq: number }
 export interface ArchiveInput {
   card?: ArchiveFile & { path: string }
   assets?: ArchiveFile
+  asset_sync?: 1 | 2
   delivery_id?: string
   landing?: { commit: string; branch: string }
 }

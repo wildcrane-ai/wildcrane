@@ -1,20 +1,26 @@
-import { isPollingTool, progressSnapshots, toolOutput, type RunEvent } from './wire/events'
+import { isPollingTool, progressSnapshots, toolOutput, type RunEvent } from './harnesses/shared/events'
 
-export const IDLE_MS = 5 * 60_000
-export const IDLE_TIMEOUT = { milliseconds: IDLE_MS }
-export const IDLE_ERROR = 'No verifiable progress for 5 minutes (idle timeout).'
-export const IDLE_FAILURE = { code: 'idle_timeout', source: 'runtime' as const, summary: IDLE_ERROR } as const
+export const DEFAULT_IDLE_TIMEOUT_MS = 5 * 60_000
+
+export function idleFailure(milliseconds: number) {
+  const [amount, unit] = milliseconds % 60_000 === 0 ? [milliseconds / 60_000, 'minute']
+    : milliseconds % 1000 === 0 ? [milliseconds / 1000, 'second'] : [milliseconds, 'millisecond']
+  return {
+    code: 'idle_timeout', source: 'runtime' as const,
+    summary: `No verifiable progress for ${amount} ${unit}${amount === 1 ? '' : 's'} (idle timeout).`,
+  }
+}
 
 interface IdleOptions {
-  milliseconds?: number
+  milliseconds: number
   now?: () => number
   onProgress?: (at: number) => void
   childProgress?: () => number
   activeCommand?: () => boolean
 }
 
-export function createIdleWatchdog(expired: () => void, options: IdleOptions = {}) {
-  const { milliseconds = IDLE_TIMEOUT.milliseconds, now = Date.now, onProgress, childProgress, activeCommand } = options
+export function createIdleWatchdog(expired: () => void, options: IdleOptions) {
+  const { milliseconds, now = Date.now, onProgress, childProgress, activeCommand } = options
   const calls = new Map<string, 'working' | 'finished' | 'polling'>()
   const fresh = progressSnapshots()
   let last = now()

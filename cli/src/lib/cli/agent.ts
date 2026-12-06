@@ -1,10 +1,11 @@
-import { queryPreviews, externalGoalSession, cloudGoal, cloudGoalStudios } from '../../commands/goal-cloud'
+import { queryPreviews, externalGoalSession, cloudGoal, cloudGoalStudios, goalContext } from '../../commands/goal-cloud'
 import { Option } from 'commander'
 
-import { BoardError } from '../io'
+import { BoardError, say } from '../io'
 import { die, KANBAN } from '../paths'
 import { resolveBoard, useBoard } from '../board-cli'
 import { syncStudios } from '../agent/cloud-studios'
+import { CONTEXT_ACTIONS, type ContextReceipt } from '../agent/context'
 import { FLOWS, flowVerb, type Flow, type FlowGroup, type FlowOption } from '../agent/flows'
 import { namedDelivery } from '../agent/deliveries'
 import type { DeliveryRecord } from '../agent/types'
@@ -24,7 +25,8 @@ import {
   templateTags,
 } from '../../commands/cloud-template'
 import { cmdComponents, cmdStudioComponents } from '../../commands/components'
-import { cmdGoal } from '../../commands/goal'
+import { runnerHome } from '../machine/runner'
+import { runnerProject } from '../cloud/tasks'
 import {
   type TaskLocation,
   projectList,
@@ -33,6 +35,7 @@ import {
   taskReview,
   taskUpdateQuestions,
   taskChat,
+  taskContext,
   taskComment,
   taskCreate,
   taskList,
@@ -44,7 +47,7 @@ import {
 } from '../../commands/task'
 import { taskChatRead, taskChatFollow, validateChatOptions } from '../../commands/task-chat'
 import { cmdGuide } from '../../commands/guide'
-import { cmdStudioDashboardPublish, cmdStudioDiagram, cmdStudioInstructions, cmdStudioList, cmdStudioRule, cmdStudioPull, cmdStudioClone, cmdStudioPush, cmdStudioCreate, cmdStudioValidate } from '../../commands/studio'
+import { cmdStudioDashboardPublish, cmdStudioInstructions, cmdStudioList, cmdStudioRule, cmdStudioPull, cmdStudioClone, cmdStudioPush, cmdStudioCreate, cmdStudioValidate } from '../../commands/studio'
 import {
   cmdAnswered,
   cmdCancel,
@@ -60,7 +63,7 @@ import {
   cmdSubWait,
   cmdWatch,
 } from '../../commands/run'
-import { cmdGoalStudios, cmdGoalPreviews, goalsFile } from '../../commands/goal'
+import { cmdGoal, cmdGoalStudios, cmdGoalPreviews, goalsFile, type GoalMove, type GoalOptions } from '../../commands/goal'
 import { listPreviews } from '../../commands/previews'
 import { cmdStudioPreview } from '../../commands/studio-preview'
 import { cmdTelemetry } from '../../commands/telemetry'
@@ -68,7 +71,7 @@ import { cmdAgentCheck } from '../../commands/agent-check'
 import { HARNESSES } from '../agent/harnesses'
 import { createBoardCard, declareBoardMoves, withCreateOptions } from './board'
 import { withQuestionOptions } from './question-options'
-import { cardId, ctxOf, intInRange, oneOf, runAction, withShared, type Command, type Typed } from './shared'
+import { cardId, ctxOf, intInRange, InvalidArgumentError, oneOf, runAction, withShared, type Command, type Typed } from './shared'
 import type { AkbCliOptions } from './akb'
 
 /** What the door hands in — see `runAgent`. */
@@ -76,9 +79,20 @@ export type AgentCliOptions = AkbCliOptions
 
 const PREVIEW_SELECTION_HELP = `
 Preview examples
-  --previews ''                 No Previews needed
-  --previews ui-design          Prepare UI design for review before execution
-  --previews api-docs,ui-design  Prepare multiple Previews for review`
+  --previews ''                        No Previews needed
+  --previews <preview-id>              Prepare one Preview for review
+  --previews <first-id>,<second-id>     Prepare multiple Previews for review
+  List a Studio's IDs with akb studio previews --studio <studio>.`
+
+function withGoalFields(cmd: Command): Command {
+  return cmd
+    .option('--body <markdown>', 'the Markdown body as one argument, with line breaks')
+    .option('--body-file <path>', 'read the Markdown body from a file')
+    .option('--studio <id>', 'the Studio that does the work, from `akb studio list`')
+    .option('--previews <ids>', 'select comma-separated Studio Preview IDs')
+    .option('--preview-definitions-file <path>', 'save a JSON list of Goal Preview definitions')
+    .addHelpText('after', PREVIEW_SELECTION_HELP)
+}
 
 // Every command here works on one board, so finding it is done once rather than in each.
 // The account half of `cloud` is the exception: the Cloud sign-in belongs to the machine
@@ -94,29 +108,41 @@ async function onBoard(
   work: (program: string) => Promise<Record<string, unknown> | void> | Record<string, unknown> | void,
   refreshStudios = false,
 ): Promise<void> {
-  const ctx = ctxOf(cmd, cli.program)
+  const ctx = ctxOf(cmd)
   // `board:` is read INSIDE the work: which board this is is only settled by `useBoard`
   // below, and a field read beside `runAction` names whichever board came before (#407).
-  await runAction(ctx, {}, async () => {
+  await runAction(cli, async () => {
     const found = resolveBoard('runs', { board: ctx.board, dir: ctx.dir, cwd: cli.cwd, installHint: cli.installHint })
     useBoard(found, ctx.dir !== null)
 
+    if (runnerProject(found.board)) process.env.AI4KANBAN_HOME ??= runnerHome()
     await syncStudios(refreshStudios)
     return { board: KANBAN, ...((await work(cli.program)) ?? {}) }
   })
 }
 
 // Inside an idea conversation (#2073) the studios are the workspace's, and there is no board.
-const studioList = (cmd: Command, cli: AgentCliOptions) =>
-  !cmd.optsWithGlobals().board && externalGoalSession() ? boardless(cmd, cli, cloudGoalStudios) : goalsFile() ? boardless(cmd, cli, () => cmdGoalStudios()) : onBoard(cmd, cli, cmdStudioList, true)
+const studioList = (cmd: Command, cli: AgentCliOptions) => {
+  const { board, dir } = cmd.optsWithGlobals()
+  if (!board && !dir) {
+    if (externalGoalSession()) return boardless(cmd, cli, cloudGoalStudios)
+    if (goalsFile()) return boardless(cmd, cli, () => cmdGoalStudios())
+  }
+  return onBoard(cmd, cli, cmdStudioList, true)
+}
 
 async function boardless(
   cmd: Command,
   cli: AgentCliOptions,
   work: (program: string, location: TaskLocation) => Promise<Record<string, unknown> | void> | Record<string, unknown> | void,
 ): Promise<void> {
-  const ctx = ctxOf(cmd, cli.program)
-  await runAction(ctx, {}, async () => (await work(cli.program, { board: ctx.board, dir: ctx.dir, cwd: cli.cwd })) ?? {})
+  const ctx = ctxOf(cmd)
+  await runAction(cli, async () => (await work(cli.program, { board: ctx.board, dir: ctx.dir, cwd: cli.cwd })) ?? {})
+}
+
+function contextAnswer(cli: AgentCliOptions, context: Omit<ContextReceipt, 'ok'>) {
+  if (!cli.runnerReceipt) say(context.blocks.map(block => block.text).filter(Boolean).join('\n\n'))
+  return context
 }
 
 // What Commander hands an action handler: the declared arguments, then the options, then
@@ -182,7 +208,8 @@ function declareLocalRuns(program: Command, cli: AgentCliOptions, canonical?: { 
 
   withShared((canonical?.studio ?? program).command('previews'))
     .allowExcessArguments()
-    .summary('list Preview output IDs and instructions')
+    .summary('list Preview IDs, titles and descriptions')
+    .description(`List Preview IDs, titles and descriptions. Read STUDIO.md in the cached folder shown by ${command} studio list.`)
     .addOption(new Option('-f, --follow').hideHelp())
     .addOption(new Option('--notes <text>').hideHelp())
     .addOption(new Option('--print').hideHelp())
@@ -194,7 +221,8 @@ function declareLocalRuns(program: Command, cli: AgentCliOptions, canonical?: { 
       if (this.args.length || opts.follow || opts.notes !== undefined) {
         return boardless(this, cli, () => die('Prepare Preview outputs in the task session using STUDIO.md.', 'bad-args'))
       }
-      if (opts.triggers && opts.studio && !opts.print) {
+      const goalCatalog = canonical && (goalsFile() || (!ctxOf(this).board && externalGoalSession()))
+      if ((opts.triggers || goalCatalog) && opts.studio && !opts.print) {
         await boardless(this, cli, async () => {
           if (goalsFile() && !opts.workspace) return cmdGoalPreviews(opts.studio)
           return queryPreviews(opts.studio, opts.workspace)
@@ -213,7 +241,7 @@ function declareLocalRuns(program: Command, cli: AgentCliOptions, canonical?: { 
     .argument('<card>', 'the card to review the Studio on', cardId)
     .requiredOption('--folder <draft>', 'the complete draft Studio folder')
     .requiredOption('--base <baseline>', 'the baseline folder, or empty for a new Studio')
-    .summary('freeze Studio files and print Studio and attachment previews')
+    .summary('write Studio diffs and print Asset previews')
     .action(async function (this: Command, card: number) {
       await onBoard(this, cli, () => cmdStudioPreview(card, this.opts()))
     })
@@ -229,26 +257,18 @@ function declareLocalRuns(program: Command, cli: AgentCliOptions, canonical?: { 
     .option('--studio <id>', 'all components used by a studio')
     .option('--docs', 'include component usage documentation')
     .action(async function (this: Command) {
-      const ctx = ctxOf(this, cli.program)
+      const ctx = ctxOf(this)
       useBoard(resolveBoard('components', { board: ctx.board, dir: ctx.dir, cwd: cli.cwd, installHint: cli.installHint }), ctx.dir !== null)
       await boardless(this, cli, () => cmdStudioComponents(this.opts()))
     })
-
-  withShared(studio.command('diagram', { hidden: true }))
-    .argument('<id-or-card>', 'studio id, or card number with --folder')
-    .argument('[card]', 'the card whose asset folder gets studio.json')
-    .option('--folder <folder>', 'read a local studio folder')
-    .summary('write the studio\'s diagram to its task asset folder and print the <Studio> tag that shows it')
-    .action(async function (this: Command, id: string, card: string) {
-      await onBoard(this, cli, () => cmdStudioDiagram(id, this.opts().folder ? id : card, this.opts().folder))
-    })
 }
 
-/** Declare the Cloud commands and the guides on `akb` (./akb.ts). */
+/** Declare the Cloud commands and reference commands on `akb` (./akb.ts). */
 export function declareRuns(program: Command, cli: AgentCliOptions): void {
   withShared(program.command('components'))
     .argument('[component...]', 'component names in output order')
     .summary('list supported Preview formats or show component usage')
+    .addHelpText('after', '\nIn an agent session, read `$WILDCRANE_DOCS_DIR/components/index.md` from the read-only cache.')
     .action(async function (this: Command, names: string[]) {
       await boardless(this, cli, () => cmdComponents(names))
     })
@@ -275,21 +295,27 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     .action(async function (this: Command, id: string) {
       await boardless(this, cli, (_, location) => taskShow(id, location))
     })
+  withShared(task.command('context'))
+    .argument('<task>')
+    .summary('print the first-turn task context as Markdown')
+    .requiredOption('--action <action>', 'choose the workflow: ' + CONTEXT_ACTIONS.join(', '), oneOf(CONTEXT_ACTIONS))
+    .action(async function (this: Command, id: string) {
+      await boardless(this, cli, async (_, location) => contextAnswer(cli, await taskContext(id, this.opts().action, location)))
+    })
   withCreateOptions(withShared(task.command('create')))
     .argument('[request...]', 'what the task should do')
     .summary('prepare a task from a request or write a local card from a title')
-    .description('Pass a request to prepare a Cloud task asynchronously. ' +
-      'Use --title to allocate a number in Cloud and immediately write a card and its index entry to this board. ' +
-      'Use --studio for a new request. Add --blocked-by, --related, or --modules as needed. ' +
-      'In a Runner job, use --source "#<card-number>" and --slug with a request to propose follow-up work.')
+    .description('Pass a request with --studio to prepare a Cloud task asynchronously (add --blocked-by, --related, or --modules as needed). ' +
+      'Use --source "#<card-number>" and --slug with a request for a follow-up that inherits the source project and Studio without --studio or Preview options. ' +
+      'Use --title to allocate a number in Cloud and write a local card without selecting Previews.')
     .option('--project <id>', 'for a request: the project; default: this folder’s linked one')
-    .option('--previews <ids>', 'select comma-separated Studio Preview IDs')
-    .option('--preview-definitions-file <path>', 'propose a JSON list of task Preview definitions')
+    .option('--previews <ids>', 'select comma-separated Studio Preview IDs, or "" for none (ignored when an agent creates a task; state them in the request instead)')
+    .option('--preview-definitions-file <path>', 'propose a JSON list of task Preview definitions (request form only)')
     .action(async function (this: Command, request: string[]) {
       const opts = this.opts()
       if (opts.title !== undefined) {
         if (request.length || opts.project !== undefined || opts.previews !== undefined || opts.previewDefinitionsFile !== undefined) {
-          die('Use --title with the local board, or pass a request with --project, --previews, and --preview-definitions-file.', 'bad-args')
+          die('Use --title to write a local card. Pass a request to use --project, --previews, or --preview-definitions-file.', 'bad-args')
         }
         return createBoardCard(this, cli)
       }
@@ -313,7 +339,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     .summary('append, rewrite, or remove open questions')
     .description('Edit the current Runner task locally for synchronization, or save another task in Cloud. ' +
       'Edits apply in order at 1-based positions. Choices and mode apply to the preceding --append or --update.\n' +
-      'See akb guide update-questions.'), questionOps)
+      'See $WILDCRANE_GUIDES_DIR/update-questions.md.'), questionOps)
     .action(async function (this: Command, id: string) {
       await boardless(this, cli, (_, location) => taskUpdateQuestions(id, questionOps, location))
     })
@@ -321,16 +347,16 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     .argument('<task>')
     .argument('[message...]')
     .summary('read task chat history, follow or stop its reply, or send a message')
-    .description('Without a message, read the last 20 messages and the chat reply state separately from task execution. --follow tracks only the reply present at the start; Ctrl+C disconnects locally. --stop stops only that reply. --follow --json emits JSON Lines; other modes return one JSON object.')
+    .description('Without a message, read the last 20 messages and the chat reply state separately from task execution. --follow tracks only the reply present at the start; Ctrl+C disconnects locally. --stop stops only that reply.')
     .option('--limit <n>', 'show the last n messages, oldest first (default: 20)', intInRange(1, Number.MAX_SAFE_INTEGER))
     .option('--all', 'show all retained messages')
     .option('--follow', 'follow this reply to its result, then exit')
     .option('--stop', 'request stopping only the current chat reply')
-    .addHelpText('after', '\nExamples:\n  akb task chat WC-12\n  akb task chat 12 --all --json\n  akb task chat 12 --follow --json\n  akb task chat 12 --stop\n  akb task chat 12 "Revise the draft"')
+    .addHelpText('after', '\nExamples:\n  akb task chat WC-12\n  akb task chat 12 --all\n  akb task chat 12 --follow\n  akb task chat 12 --stop\n  akb task chat 12 "Revise the draft"')
     .action(async function (this: Command, id: string, message: string[]) {
       const opts = this.opts()
       validateChatOptions(message, opts)
-      if (opts.follow) return taskChatFollow(id, { ...opts, ...ctxOf(this, cli.program), cwd: cli.cwd })
+      if (opts.follow) return taskChatFollow(id, { ...opts, ...ctxOf(this), cwd: cli.cwd })
       await boardless(this, cli, (_, location) => message.length ? taskChat(id, message.join(' '), location) : taskChatRead(id, { ...opts, ...location }))
     })
   withShared(task.command('archive'))
@@ -380,19 +406,44 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     })
 
   const goal = withShared(program.command('goal'))
-    .argument('<move>', 'new, save, drop or start')
-    .summary('save, drop and start goals of this conversation')
-    .description('Write a temporary draft, then goal new --title "…" --body-file <file> [--studio <id>] [--previews <ids>]; update with goal save --id <goal> and any of --title, --body-file, --studio, --previews. goal drop --id <goal> withdraws one; goal start --id <goal> turns it into a task. A `## Done when` list in the body is what counts as done. Studios are the ones `akb studio list` shows.')
-    .option('--id <goal>', 'the goal to save, drop or start')
-    .option('--title <title>', 'what the goal is called')
-    .option('--body-file <path>', 'the outcome, then a `## Done when` list')
-    .option('--studio <id>', 'the studio that does the work, from `akb studio list`')
-    .option('--previews <ids>', 'select comma-separated Studio Preview IDs')
-    .option('--preview-definitions-file <path>', 'save a JSON list of Goal Preview definitions')
-    .addHelpText('after', PREVIEW_SELECTION_HELP)
-  goal.action(async function (this: Command, sub: string) {
-    await boardless(this, cli, () => (externalGoalSession() ? cloudGoal([sub], this.opts()) : cmdGoal([sub], this.opts(), cli.cwd)))
-  })
+    .summary('manage goals in the current discussion')
+    .description('Manage goals in the current discussion.')
+    .action(function (this: Command) { this.help() })
+
+  withShared(goal.command('context'))
+    .summary('print the first-turn discussion context')
+    .description('Print the discussion guide and saved goals as Markdown.')
+    .action(async function (this: Command) {
+      await boardless(this, cli, async (_, location) => contextAnswer(cli, await goalContext(location)))
+    })
+
+  const changeGoal = (move: GoalMove) => async function (this: Command) {
+    await boardless(this, cli, () => {
+      const opts = this.opts<GoalOptions>()
+      return externalGoalSession() ? cloudGoal(move, opts) : cmdGoal(move, opts, cli.cwd)
+    })
+  }
+  withGoalFields(withShared(goal.command('new'))
+    .summary('create a goal')
+    .description('Create a goal. Pass its body with either --body or --body-file. Use a `## Done when` list for acceptance criteria.')
+    .requiredOption('--title <title>', 'the goal title (required)'))
+    .action(changeGoal('new'))
+  withGoalFields(withShared(goal.command('save'))
+    .summary('update a goal')
+    .description('Update the supplied goal fields. Omit both body options to keep the existing body. Use a `## Done when` list for acceptance criteria.')
+    .requiredOption('--id <goal>', 'the goal to update (required)')
+    .option('--title <title>', 'the new title'))
+    .action(changeGoal('save'))
+  withShared(goal.command('drop'))
+    .summary('withdraw a goal')
+    .description('Withdraw an unstarted goal from the current discussion.')
+    .requiredOption('--id <goal>', 'the goal to withdraw (required)')
+    .action(changeGoal('drop'))
+  withShared(goal.command('start'))
+    .summary('start a goal as a task')
+    .description('Start a goal as a task. In a Runner discussion, the task starts when the turn ends.')
+    .requiredOption('--id <goal>', 'the goal to start (required)')
+    .action(changeGoal('start'))
 
   withShared(withShared(program.command('workspace')).summary('your WildCrane workspaces').command('list'))
     .summary('list workspaces')
@@ -507,7 +558,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
 
   // The shared template catalog (#1708). Options are read in the handlers, so a missing one exits 2.
   const template = withShared(program.command('template'))
-    .summary('the shared UI and video template catalog')
+    .summary('the shared template catalog')
     .action(function (this: Command) {
       this.help()
     })
@@ -520,13 +571,14 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     })
 
   withShared(template.command('search'))
-    .argument('[words...]', 'topic words that rank the matches')
-    .summary('templates carrying a tag: metadata only, 5 by default, at most 10')
-    .option('--category <category>', 'ui, video, …')
-    .option('--tags <tags>', 'comma-separated tags')
-    .option('--limit <n>', 'how many, at most 10')
+    .argument('[words...]', 'keywords in template metadata')
+    .summary('find templates by category, tag, access or keyword')
+    .option('--category <categories>', 'comma-separated categories, for example video,motion,prop')
+    .option('--tags <tags>', 'match any of these comma-separated tags')
+    .option('--access <access>', 'free or pro')
+    .option('--limit <n>', '1–20 results (default 10)')
     .action(async function (this: Command, words: string[]) {
-      const o = this.opts() as { category?: string; tags?: string; limit?: string }
+      const o = this.opts() as Omit<Parameters<typeof templateSearch>[0], 'words'>
       await boardless(this, cli, (p) => templateSearch({ ...o, words }, p))
     })
 
@@ -557,12 +609,15 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
   withShared(template.command('publish'))
     .argument('<dir>', "the template's folder, holding template.md")
     .summary('publish a template (maintainers only)')
-    .option('--preview <file>', 'a catalog preview image, kept outside the folder; repeat for more', (v: string, all: string[]) => [...all, v], [])
+    .option('--poster <file>', 'gallery cover outside the folder (PNG, JPEG, WebP or GIF). Required when first entering og (up to 200 KiB). Other categories allow 2 MiB. Omit on replacement to keep the existing poster.', (file: string, previous?: string) => {
+      if (previous !== undefined) throw new InvalidArgumentError('use --poster once.')
+      return file
+    })
+    .option('--preview <file>', 'a page preview outside the folder (up to 8 images, 16 MiB total)', (v: string, all: string[]) => [...all, v], [])
     .option('--evidence <file>', "a capture of the reference, kept outside the folder; repeat for more", (v: string, all: string[]) => [...all, v], [])
     .option('--replace', 'replace the template already published under this name')
     .action(async function (this: Command, dir: string) {
-      const o = this.opts() as { preview: string[]; evidence: string[]; replace?: boolean }
-      await boardless(this, cli, () => templatePublish(dir, o))
+      await boardless(this, cli, () => templatePublish(dir, this.opts<Parameters<typeof templatePublish>[1]>()))
     })
 
   withShared(template.command('showcase'))
@@ -626,16 +681,13 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     .description(
       'Every card runs through one studio, kept in Cloud: the built-ins and the studios this ' +
         'workspace installed or made. To change one of this workspace\'s own: `pull` it into a folder, ' +
-        'edit, `push`. New tasks take the new version; a task already started keeps its own. ' +
-        '`akb guide update-studio` has the whole flow.',
+        'edit, `publish`. New tasks take the new version; a task already started keeps its own. ' +
+        'See `$WILDCRANE_GUIDES_DIR/update-studio.md`.',
     )
     .allowExcessArguments()
     .allowUnknownOption()
     .action(async function (this: Command) {
       const word = this.args[0]
-      if (word === 'diagram') {
-        this.error(`Freeze a Studio draft with \`${cli.program} studio preview <card> --folder <draft> --base <baseline>\`.`, { code: 'commander.unknownCommand' })
-      }
       if (word) this.error(`unknown command '${word}'`, { code: 'commander.unknownCommand' })
       await studioList(this, cli)
     })
@@ -643,7 +695,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
   const flowWord = (name: string) => withShared(studio.command(name))
 
   flowWord('list')
-    .summary('every Studio this workspace can run and its Preview outputs. Offline, the ones downloaded before, marked (offline).')
+    .summary('list available Studios and their Preview IDs')
     .action(async function (this: Command) {
       await studioList(this, cli)
     })
@@ -676,6 +728,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     })
 
   flowWord('push')
+    .alias('publish')
     .argument('<folder>', 'a folder `studio pull` wrote')
     .option('--request-id <id>', 'reuse this publication request after a timeout')
     .option('--dry-run', 'check the folder and print what would happen, saving nothing')
@@ -694,6 +747,8 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
       "Without --text or --file, reads the Studio configuration. With them, saves it for all projects " +
         'in the workspace. Pass the revision from the read with --revision when editing.',
     )
+    .addHelpText('after', '\nIn a workspace-bound agent session, read the rule and revision from the read-only file\n' +
+      '`$WILDCRANE_STUDIO_RULES_DIR/<studio>.json`. Run `akb update` to refresh the cache.')
     .action(async function (this: Command, id: string) {
       await onBoard(this, cli, () => cmdStudioRule(id, this.opts()))
     })
@@ -734,9 +789,10 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
         'board works at all, the module map, updating, the local UI. `guide board` is the card ' +
         'format, the layout and the memory set.',
     )
+    .addHelpText('after', '\nIn an agent session, read guides under `$WILDCRANE_GUIDES_DIR` and product docs at `$WILDCRANE_DOCS_DIR/index.md`.')
     .action(async function (this: Command, ...vals: unknown[]) {
       const [topic] = positional(vals) as [string | undefined]
-      const ctx = ctxOf(this, cli.program)
+      const ctx = ctxOf(this)
       let found: ReturnType<typeof resolveBoard> | undefined
       try {
         found = resolveBoard('guide', { board: ctx.board, dir: ctx.dir, cwd: cli.cwd, installHint: cli.installHint })
@@ -755,7 +811,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     .command('__watch', { hidden: true })
     .argument('<sessionId>')
     .action(async function (this: Command, sessionId: string) {
-      const ctx = ctxOf(this, cli.program)
+      const ctx = ctxOf(this)
       const found = resolveBoard('runs', { board: ctx.board, dir: ctx.dir, cwd: cli.cwd, installHint: cli.installHint })
       useBoard(found, ctx.dir !== null)
       // The watcher runs for as long as the agent does, writes its own log, and says nothing
@@ -782,7 +838,7 @@ function declareRunning(run: Command, cli: AgentCliOptions, canonical: boolean):
     .option('--conversation <id>', 'only runs with this agent conversation ID')
     .option('-a, --all', 'every run this board has kept, not just the last ten')
     .action(async function (this: Command) {
-      await onBoard(this, cli, (p) => cmdRuns(this.opts(), p))
+      await onBoard(this, cli, () => cmdRuns(this.opts()))
     })
 
   verb('start')
@@ -817,7 +873,7 @@ function declareRunning(run: Command, cli: AgentCliOptions, canonical: boolean):
     .option('--full', 'all of it, rather than the tail')
     .action(async function (this: Command, ...vals: unknown[]) {
       const [id] = positional(vals) as [string | undefined]
-      await onBoard(this, cli, (p) => cmdLog(id, this.opts(), p))
+      await onBoard(this, cli, () => cmdLog(id, this.opts()))
     })
 
   verb('stop')
@@ -872,8 +928,7 @@ function declareDelivery(delivery: Command, cli: AgentCliOptions, canonical: boo
     .argument('<delivery>', DELIVERY)
     .summary('end it and hand the card back')
     .description(
-      'Cancelling ends the delivery and preserves its files, branch and directory. To pause, stop its ' +
-        'run. The delivery and its saved work stay available.',
+      'Cancelling ends the delivery and preserves its saved work. To pause, stop its run.',
     )
     .action(async function (this: Command, ...vals: unknown[]) {
       const [named] = positional(vals) as [string]
@@ -884,9 +939,8 @@ function declareDelivery(delivery: Command, cli: AgentCliOptions, canonical: boo
     .argument('<delivery>', DELIVERY)
     .summary('carry one on that stopped short, from where it stopped')
     .description(
-      'Its worktree, branch and approved requirements all stay as they are — finished steps are ' +
-        'never redone. The executing agent inspects existing results and completes the ' +
-        'remaining steps.',
+      'Reuse the saved workspace and approved requirements. The executing agent inspects existing ' +
+        'results before completing the remaining steps.',
     )
     .option('--follow', 'follow the delivery run to its result')
     .option('--events', 'print structured run events while following')

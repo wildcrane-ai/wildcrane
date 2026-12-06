@@ -1,16 +1,4 @@
-// The door onto `akb raw <move>`, and the parts of a command that are not the command.
-//
-// The moves themselves — what each one takes, what its options mean, and the help that is
-// those two written down — are declared in lib/cli/board.ts. What lives here is what every
-// door needs and no command should have to think about:
-//
-//   - which board to work on: `--board <dir>`, `--dir <path>`, or the nearest one at or
-//     above the folder the command was run in. Two boards at once never see each other's
-//     answers, because the paths are set per call (./paths.ts),
-//   - refusing without ending the process: a command throws, `runProgram` catches, and
-//     `report` below turns it into a line a person reads or an object a program does,
-//   - answering a program instead of a person: `--json` puts the move's own fields, its
-//     prose and its warnings in one object.
+// Board selection, Raw dispatch and command receipts.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -179,6 +167,7 @@ export interface RunBoardOptions {
   cwd?: string
   installHint?: string
   version?: string | null
+  runnerReceipt?: boolean
   /** The move's own fields, handed over as it finishes — for a caller running a move
    *  in-process that wants the value rather than the text it printed. */
   onAnswer?: (data: Record<string, unknown>) => void
@@ -202,19 +191,20 @@ export async function runBoard(argv: string[], options: RunBoardOptions = {}): P
     cwd = process.cwd(),
     installHint = BOARD_LINK_HINT,
     version = null,
+    runnerReceipt,
     onAnswer,
   } = options
   const { buildBoardProgram } = await import('./cli/board')
   const { runProgram } = await import('./cli/shared')
-  return runProgram(buildBoardProgram({ program, cwd, installHint, version, onAnswer }), argv, program)
+  return runProgram(buildBoardProgram({ program, cwd, installHint, version, onAnswer, runnerReceipt }), argv, program, runnerReceipt)
 }
 
 /** Ignore shared options when selecting the command tree. */
-function commandIndex(argv: string[]): number {
+export function commandIndex(argv: string[]): number {
   let i = 0
   for (; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg === '--json' || /^--(board|dir)=/.test(arg)) continue
+    if (/^--(board|dir)=/.test(arg)) continue
     if ((arg === '--board' || arg === '--dir') && i + 1 < argv.length) i++
     else break
   }
@@ -241,26 +231,20 @@ export function answer(object: Record<string, unknown>): void {
   process.stdout.write(JSON.stringify(object) + '\n')
 }
 
-// A refused command says why and stops there. Prose goes to stderr with the command in
-// front of it, so a terminal shows which one refused; --json puts the kind and whatever the
-// refusal knows (an id, a folder) where a caller can read them, next to the lines
-// the command managed to print first — those are usually what explains the refusal.
+// Report a refusal to the terminal or in the Runner's receipt.
 export function report(
   err: unknown,
-  { program, json, box = null }: { program: string; json: boolean; box?: Sink | null },
+  { program, runnerReceipt }: { program: string; runnerReceipt: boolean },
 ): number {
   if (!(err instanceof BoardError)) {
-    // Not a refusal — a bug. It still has to reach a caller that asked for JSON as JSON,
-    // or the answer is an unparseable stack trace; the stack goes to stderr either way,
-    // because a crash should stay loud.
-    if (!json) throw err
+    if (!runnerReceipt) throw err
     const bug = err as Error | undefined
     console.error(bug?.stack || String(err))
-    answer({ ok: false, error: { kind: 'crashed', message: String(bug?.message || err) }, ...prose(box) })
+    answer({ ok: false, error: { kind: 'crashed', message: String(bug?.message || err) } })
     return 1
   }
-  if (json) {
-    answer({ ok: false, error: { kind: err.kind, message: err.message, ...err.details }, ...prose(box) })
+  if (runnerReceipt) {
+    answer({ ok: false, error: { kind: err.kind, message: err.message, ...err.details } })
   } else {
     const code = typeof err.details.code === 'string' ? `[${err.details.code}] ` : ''
     console.error(err.bare ? `${err.message}${code ? ` [${err.details.code}]` : ''}` : `${program}: ${code}${err.message}`)

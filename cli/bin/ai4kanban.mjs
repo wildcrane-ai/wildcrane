@@ -78,7 +78,7 @@ async function rules() {
 async function main() {
   const argv = process.argv.slice(2)
   const loaded = await rules()
-  const shared = { program: PROGRAM }
+  const shared = { program: PROGRAM, runnerReceipt: loaded.takeRunnerReceipt?.() }
 
   const raw = loaded.rawArgv(argv)
   if (raw) {

@@ -1,3 +1,4 @@
+import { guidePath } from '../lib/guide'
 // ---- archive / reject ------------------------------------------------------
 //
 // Taking a card off the board — archive and reject both move it into .archive/, reject
@@ -23,7 +24,7 @@ import { groupCloses } from '../lib/group-close'
 import { stripReadmeRefs } from '../lib/readme'
 import { parseFrontmatter, frontmatterEnd, frontmatterField } from '../lib/frontmatter'
 import { stampLeavingIn, type Fate } from '../lib/leaving'
-import type { Found, Meta, MoveResult } from '../lib/types'
+import type { Found, MoveResult } from '../lib/types'
 
 // One `#id` a human wrote, and where it sits.
 interface Mention {
@@ -172,11 +173,9 @@ function removeCard(id: number, metric: Metric, options: RemoveOptions): MoveRes
   // The one delete left: a discarded card an old conversation wrote back, whose original is
   // already filed.
   const dest = options.cleanupDiscarded && locateArchived(id) ? null : archiveDest(found)
-  // Read the card while it is still on the board: its `modules:` picks the memory copy the
-  // note goes in.
+  // Keep the card text for the rejection record.
   const cardFile = found.kind === 'group' ? path.join(found.target, 'root.md') : found.target
   const cardText = fs.existsSync(cardFile) ? fs.readFileSync(cardFile, 'utf8') : ''
-  const { meta: cardMeta } = parseFrontmatter(cardText)
   // A group takes its subtasks with it. They're listed by name rather than printed —
   // enough to see what went, without burying the receipt under a folder's worth of cards.
   const alsoRemoved =
@@ -269,7 +268,7 @@ function removeCard(id: number, metric: Metric, options: RemoveOptions): MoveRes
   const named = closed?.archived_to ? [id, closed.id] : [id]
   const handsOver = !options.closing && metric === 'completed'
   const mentions = handsOver ? findMentions(named) : []
-  const note = handsOver ? printHandoff(named, cardMeta, mentions) : null
+  const note = handsOver ? printHandoff(named, mentions) : null
   return {
     id,
     action: metric === 'completed' ? 'archived' : 'rejected',
@@ -350,10 +349,10 @@ function quoteLine(text: string, width = 96): string {
   return `${(lastSpace > width / 2 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`
 }
 
-function printHandoff(ids: number[], meta: Meta | null, mentions: Mention[]): { what: string; files: string[] } {
+function printHandoff(ids: number[], mentions: Mention[]): { what: string; files: string[] } {
   const what = 'record the shipped work'
   say(`\nnext — what the script can't do:\n`)
-  say(`  1. ${what} — follow \`akb guide archive\``)
+  say(`  1. ${what} — follow \`${guidePath('archive')}\``)
 
   const note = { what, files: [] as string[] }
   const which = ids.map((x) => `#${x}`).join(' or ')
@@ -391,8 +390,6 @@ export function cleanupDiscardedCards(sessionId: string): number[] {
 export function recoveredArchiveHandoff(id: number, source?: Found, pendingLand = false): MoveResult {
   const found = locateArchived(id)
   if (!found) throw new Error(`No archived card #${id} was found.`)
-  const file = found.kind === 'group' ? path.join(found.target, 'root.md') : found.target
-  const { meta } = parseFrontmatter(fs.readFileSync(file, 'utf8'))
   stripReadmeRefs(source ?? found)
   const root = source?.kind === 'file' ? enclosingGroupRoot(source.target) : null
   if (root) markSubtask(root, id, 'tick')
@@ -400,6 +397,6 @@ export function recoveredArchiveHandoff(id: number, source?: Found, pendingLand 
   const unlinked = dropCrossRefs(id, pendingLand)
   const mentions = findMentions([id])
   return { id, action: 'archived', archived_to: rel(found.target), unlinked, group_close: groupClose,
-    note: printHandoff([id], meta, mentions),
+    note: printHandoff([id], mentions),
     mentions: mentions.map((m) => ({ ...m, file: rel(m.file) })) }
 }

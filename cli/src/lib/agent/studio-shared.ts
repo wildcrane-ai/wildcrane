@@ -5,11 +5,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { STUDIO_MEMORY_DIR } from '../memory'
-import { MEMORY } from '../paths'
 import { workspaceTask } from '../cloud/tasks'
 import { studioName } from '../shared/board-files'
-import { RULES_FILE, studioSource, STUDIO_FILE } from '../shared/studio-files'
+import { RULES_FILE, studioDefinitionFiles } from '../shared/studio-files'
 import { configurationBlock, studioEntry, type ContextBlock } from './runtime-context'
 import { studioSetup } from './studio-def'
 import { studioConfigContext } from './studio-config'
@@ -23,14 +21,12 @@ export function studioFiles(studio: string): StudioFiles | null {
   if (pin && (pin.studio === studio || studioName(pin.studio) === studio)) {
     const held = readVersion(pin.studio, pin.version)
     if (!held) throw new Error(missingStudioVersion(pin))
-    return { ...held.files, [STUDIO_FILE]: studioSource(held.files) }
+    return studioDefinitionFiles(held.files)
   }
   const flow = cloudFlows().find((f) => f.def.id === studio || f.cloudId === studio)
-  if (flow) return flow.files
+  if (flow) return studioDefinitionFiles(flow.files)
   return null
 }
-
-export const studioMemoryDir = (studio: string): string => path.join(MEMORY, STUDIO_MEMORY_DIR, studio)
 
 /** Extra rules from the task's Studio. */
 export function studioSections(studio: string | undefined): string[] {
@@ -46,13 +42,13 @@ export function listedStudioVersion(studio: string | undefined): HeldVersion | u
 }
 
 export function studioContextBlocks(
-  held: HeldVersion, action: string, definition: { name: string; rules: string }, board: string, project: string | null, command?: string,
+  held: HeldVersion, action: string, definition: { name: string; rules: string }, board: string, project: string | null,
 ): ContextBlock[] {
   const config = studioConfigContext(held.id, project, action, file => {
     try { return fs.readFileSync(path.join(board, file), 'utf8') } catch { return undefined }
   })
   const setup = studioSetup(definition.rules)
-  return [studioEntry(held.id, definition.name, held.version, action, command),
+  return [studioEntry(held.id, definition.name, held.version, action),
     ['skills', cachedStudioSkillBlock(held)],
     ['setup', setup && '<studio-setup>\n' + setup + '\n</studio-setup>', 'Studio Setup cleared.'],
     configurationBlock(config)]

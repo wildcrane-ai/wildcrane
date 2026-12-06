@@ -3,14 +3,19 @@ import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import vm from 'node:vm'
+import { __unstable__loadDesignSystem } from 'tailwindcss'
+import TAILWIND from 'tailwindcss/index.css' with { type: 'text' }
 import ts from 'typescript'
 import { isHtmlFile } from './dress-page'
+import { hasExecutableHtml, mockupInput, mockupResult, readMockupResult, recordMockupResult, type MockupInputs } from './studio-mockups'
 import { drawMockup, MOCKUP_IMPORTS } from './draw-mockup'
 import { renderError } from './preview-validation'
-import { fileManifest, splitFileReference } from '../../../artifact-sdk/src/internal/file-references'
-import { decodeFilePath } from '../../../artifact-sdk/src/internal/task-assets'
-import { mapReferences } from '../../../artifact-sdk/src/internal/manifest'
-import { TYPES } from '../../../artifact-sdk/src/internal/references'
+import { fileManifest, splitFileReference } from '../../../preview-components/src/internal/file-references'
+import { decodeFilePath } from '../../../preview-components/src/internal/task-assets'
+import { mapReferences } from '../../../preview-components/src/internal/manifest'
+import { previewCanvasSize } from '../../../preview-components/src/internal/preview-canvas'
+import { SCREENS } from '../../../preview-components/src/internal/frame-variants'
+import { TYPES } from '../../../preview-components/src/internal/references'
 
 const CODE = /\.(?:[cm]?js|jsx|tsx?)$/i
 const FORBIDDEN = /^(?:fetch|XMLHttpRequest|WebSocket|EventSource|localStorage|sessionStorage|indexedDB|setTimeout|setInterval|requestAnimationFrame|use[A-Z]\w*)$/
@@ -22,11 +27,14 @@ function contained(file: string, root: string): string {
   return real
 }
 
-function local(id: string, owner: string, root: string): string {
+function local(id: string, owner: string, root: string, observe: (file: string) => void): string {
   if (!id.startsWith('.')) throw new Error(`${owner}: unsupported import ${id}`)
   const base = path.resolve(path.dirname(owner), id)
   const tries = path.extname(base) ? [base] : [base, ...['.tsx', '.ts', '.jsx', '.js', '.mjs'].flatMap(ext => [base + ext, path.join(base, 'index' + ext)])]
-  const file = tries.find(f => fs.statSync(f, { throwIfNoEntry: false })?.isFile())
+  const file = tries.find(f => {
+    observe(f)
+    return fs.statSync(f, { throwIfNoEntry: false })?.isFile()
+  })
   if (!file) throw new Error(`${owner}: no such file: ${id}`)
   return contained(file, root)
 }
@@ -83,11 +91,66 @@ export function checkMockupTypes(files: string[], root: string, work: string): v
 
 type MockupFile = { type: string; bytes?: string; css?: string }
 
-async function pageFor(entry: string, work: string): Promise<{ html: string; files: MockupFile[]; prefix: string }> {
+type PreviewRule = {
+  cssRules?: ArrayLike<PreviewRule>
+  name?: string
+  selectorText?: string
+  style?: ArrayLike<string>
+  styleSheet?: PreviewSheet | null
+}
+type PreviewSheet = { cssRules: ArrayLike<PreviewRule>; disabled: boolean }
+
+function previewStyles() {
+  const { document } = globalThis as unknown as { document: {
+    styleSheets: ArrayLike<PreviewSheet>
+    querySelectorAll(selector: string): ArrayLike<{ classList: ArrayLike<string> }>
+  } }
+  const classes = new Set(Array.from(document.querySelectorAll('[class]')).flatMap(element => Array.from(element.classList)))
+  const selectors: string[] = []
+  const utilitySelectors: string[] = []
+  let hasTailwindRules = false
+  const tailwindProperty = /^(?:--tw-|--default-(?:mono-)?font-family$)/
+  function visit(rules: ArrayLike<PreviewRule>, utilityLayer = false): void {
+    for (const rule of Array.from(rules)) {
+      if (tailwindProperty.test(rule.name ?? '') || Array.from(rule.style ?? []).some(name => tailwindProperty.test(name))) {
+        hasTailwindRules = true
+      }
+      if (rule.selectorText && (rule.style?.length || rule.cssRules?.length)) {
+        selectors.push(rule.selectorText)
+        if (utilityLayer) utilitySelectors.push(rule.selectorText)
+      }
+      if (rule.cssRules) visit(rule.cssRules, utilityLayer || rule.name === 'utilities')
+      if (rule.styleSheet && !rule.styleSheet.disabled) visit(rule.styleSheet.cssRules, utilityLayer)
+    }
+  }
+  for (const sheet of Array.from(document.styleSheets)) {
+    if (!sheet.disabled) visit(sheet.cssRules)
+  }
+  return { classes: [...classes], selectors, utilitySelectors, hasTailwindRules }
+}
+
+// Match class tokens, skipping attribute selectors and strings.
+const CSS_ESCAPE = String.raw`\\(?:[\da-f]{1,6}(?:\r\n|[\t\n\f\r ])?|[^\r\n\f])`
+const CSS_STRING = String.raw`"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'`
+const SELECTOR_CLASS = new RegExp(String.raw`\[(?:${CSS_STRING}|${CSS_ESCAPE}|[^\\\]"'])*\]|${CSS_STRING}|${CSS_ESCAPE}|\.((?:${CSS_ESCAPE}|[\w-]|[^\0-\x7f])+)`, 'gi')
+
+function selectorClasses(selector: string): string[] {
+  return Array.from(selector.matchAll(SELECTOR_CLASS), match => match[1]).filter((name): name is string => name !== undefined)
+    .map(name => name.replace(/\\(?:([\da-f]{1,6})(?:\r\n|[\t\n\f\r ])?|([^\r\n\f]))/gi, (_, hex, char: string) => {
+      if (!hex) return char
+      const code = parseInt(hex, 16)
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '\ufffd'
+    }))
+}
+
+async function pageFor(entry: string, inputs?: MockupInputs) {
   entry = fs.realpathSync(entry)
   const isHtml = isHtmlFile(entry)
   if (!isHtml && !/\.tsx$/i.test(entry)) throw new Error(`${entry}: expected an HTML or TSX entry`)
   const root = fs.realpathSync(path.dirname(entry))
+  const observe = (file: string) => {
+    if (inputs && !inputs.has(file)) inputs.set(file, mockupInput(file, root))
+  }
   contained(entry, root)
   const cssParser = 'postcss'
   const postcss = await import(cssParser)
@@ -96,12 +159,13 @@ async function pageFor(entry: string, work: string): Promise<{ html: string; fil
     if (files.has(file)) return
     if (files.size >= 60) throw new Error(`${file}: more than 60 dependencies`)
     files.add(file)
+    observe(file)
     if (file.endsWith('.css')) {
       const css = fs.readFileSync(file, 'utf8')
       postcss.parse(css, { from: file })
       for (const match of css.matchAll(/@import\s+["']([^"']+)["']/g)) {
         if (match[1] === 'tailwindcss' || match[1]!.startsWith('tailwindcss/')) continue
-        visit(local(match[1]!, file, root))
+        visit(local(match[1]!, file, root, observe))
       }
       return
     }
@@ -112,7 +176,7 @@ async function pageFor(entry: string, work: string): Promise<{ html: string; fil
       if (!spec || !ts.isStringLiteral(spec)) continue
       if (spec.text.startsWith('.')) {
         let target: string
-        try { target = local(spec.text, file, root) }
+        try { target = local(spec.text, file, root, observe) }
         catch (error) { throw new Error(`${file}:${source.getLineAndCharacterOfPosition(spec.pos).line + 1}: ${error instanceof Error ? error.message : String(error)}`) }
         visit(target)
       }
@@ -120,8 +184,7 @@ async function pageFor(entry: string, work: string): Promise<{ html: string; fil
     }
   }
   visit(entry)
-  if (!isHtml) checkMockupTypes([...files], root, work)
-  let html = await drawMockup(entry)
+  let html = await drawMockup(entry, observe)
   // Use the upload manifest: files named only inside scripts are deliberately unreachable.
   const filesToDraw: MockupFile[] = []
   const prefix = `__wildcrane_${randomUUID()}_`
@@ -140,7 +203,11 @@ async function pageFor(entry: string, work: string): Promise<{ html: string; fil
     if (!src || /^(?:[a-z][\w+.-]*:|\/|#)/i.test(src)) return src
     const [name, suffix] = splitFileReference(src)
     let file: string
-    try { file = contained(path.resolve(path.dirname(owner), decodeFilePath(name)), root) }
+    try {
+      file = path.resolve(path.dirname(owner), decodeFilePath(name))
+      observe(file)
+      file = contained(file, root)
+    }
     catch (error) { throw new Error(`${owner}:${found.line ?? 1}: ${src}: ${error instanceof Error ? error.message : String(error)}`) }
     const ext = path.extname(file).toLowerCase()
     if (loading.has(file)) throw new Error(`${owner}:${found.line ?? 1}: cyclic asset ${src}`)
@@ -168,24 +235,28 @@ async function pageFor(entry: string, work: string): Promise<{ html: string; fil
   const { parse } = await import(parser)
   const errors: {code: string; startLine: number; startCol: number}[] = []
   const syntaxHtml = isHtml ? fs.readFileSync(entry, 'utf8') : html
-  parse(syntaxHtml, { onParseError: (error: typeof errors[number]) => { if (error.code !== 'missing-doctype') errors.push(error) } })
+  const emailDoctype = /^<!doctype html public ["']-\/\/W3C\/\/DTD XHTML 1\.0 Transitional\/\/EN["']/i.test(syntaxHtml.trimStart())
+  parse(syntaxHtml, { onParseError: (error: typeof errors[number]) => {
+    if (error.code !== 'missing-doctype' && !(emailDoctype && error.code === 'non-conforming-doctype')) errors.push(error)
+  } })
   if (errors.length) throw new Error(errors.map(e => `${entry}:${e.startLine}:${e.startCol}: ${e.code}`).join('\n'))
   for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
-    if (/\btype\s*=\s*["'](?:application\/ld\+json|application\/json)["']/i.test(match[1]!)) continue
+    if (!hasExecutableHtml(match[0])) continue
     const line = html.slice(0, match.index).split('\n').length
     checkStaticMockupCode(`${entry}:${line}`, match[2]!, true)
     try { new vm.Script(match[2]!, { filename: entry, lineOffset: line - 1 }) }
     catch (error) { throw new Error(`${entry}:${line}: ${error instanceof Error ? error.message : String(error)}`) }
   }
-  return { html, files: filesToDraw, prefix }
+  return { html, files: filesToDraw, prefix, code: isHtml ? [] : [...files], root }
 }
 
-export async function checkMockups(entries: string[], work: string, signal?: AbortSignal): Promise<boolean> {
+export async function checkMockups(entries: string[], work: string, signal?: AbortSignal, studio?: { tool: string }): Promise<boolean> {
   const playwright = 'playwright'
   const { chromium } = await import(playwright)
-  const browser = await chromium.launch({ headless: true })
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
+  let tailwind: Awaited<ReturnType<typeof __unstable__loadDesignSystem>> | undefined
   let passed = true
-  const stop = () => { void browser.close() }
+  const stop = () => { void browser?.close() }
   signal?.addEventListener('abort', stop, {once: true})
   try {
     for (const name of entries) {
@@ -193,13 +264,24 @@ export async function checkMockups(entries: string[], work: string, signal?: Abo
       const entry = path.resolve(name)
       let page
       try {
-        const { html, files, prefix } = await pageFor(entry, work)
+        const inputs = studio && new Map<string, string | null>()
+        const { html, files, prefix, code, root } = await pageFor(entry, inputs)
+        const result = studio && inputs && mockupResult(entry, inputs, studio.tool)
+        if (result && readMockupResult(result)) {
+          recordMockupResult(entry, result)
+          console.log(`PASS ${entry} (cached)`)
+          continue
+        }
+        if (code.length) checkMockupTypes(code, root, work)
+        browser ??= await chromium.launch({ headless: true })
         page = await browser.newPage()
         const errors: string[] = []
+        const missingUtilities = new Set<string>()
         page.on('pageerror', (error: Error) => errors.push(error.stack || error.message || String(error)))
         page.on('console', (message: {type(): string; text(): string}) => { if (message.type() === 'error') errors.push(message.text()) })
         await page.route('**/*', (route: {abort(): Promise<void>}) => route.abort())
-        for (const viewport of [{width: 1280, height: 800}, {width: 393, height: 852}]) {
+        const canvas = previewCanvasSize(html)
+        for (const viewport of canvas ? [canvas] : [SCREENS.desktop, SCREENS.mobile]) {
           await page.goto('about:blank')
           await page.setViewportSize(viewport)
           const urls: string[] = await page.evaluate(({ files, prefix }: { files: MockupFile[]; prefix: string }) => {
@@ -218,14 +300,34 @@ export async function checkMockups(entries: string[], work: string, signal?: Abo
           await page.screenshot({ timeout: 10000 })
           const broken = await page.evaluate('Array.from(document.images).filter(image => !image.complete || !image.naturalWidth).map(image => image.alt || image.src.slice(0, 80))')
           if (broken.length) throw new Error(`images failed to render: ${broken.join(', ')}`)
+          const styles: ReturnType<typeof previewStyles> = await page.evaluate(previewStyles)
+          const styled = new Set(styles.selectors.flatMap(selectorClasses))
+          const unstyled = styles.classes.filter(name => !styled.has(name))
+          if (!unstyled.length) continue
+          const utilities = new Set(styles.utilitySelectors.flatMap(selectorClasses))
+          for (const name of styled) {
+            if (/[:\[]/.test(name)) utilities.add(name)
+          }
+          if (!styles.hasTailwindRules && !utilities.size) continue
+          tailwind ??= await __unstable__loadDesignSystem(TAILWIND, { base: work })
+          if (!styles.hasTailwindRules && !tailwind.candidatesToCss([...utilities]).some(Boolean)) continue
+          tailwind.candidatesToCss(unstyled).forEach((css, index) => {
+            if (css) missingUtilities.add(unstyled[index]!)
+          })
         }
-        if (errors.length) throw new Error([...new Set(errors)].join('\n'))
-        console.log(`PASS ${entry}`)
+        if (missingUtilities.size) errors.push(`Missing Tailwind utility classes: ${[...missingUtilities].join(', ')}`)
+        if (errors.length) {
+          passed = false
+          console.error(`FAIL ${entry}\n${[...new Set(errors)].join('\n')}`)
+        } else {
+          if (result) recordMockupResult(entry, result, true)
+          console.log(`PASS ${entry}`)
+        }
       } catch (error) {
         passed = false
         console.error(`FAIL ${entry}\n${renderError(error)}`)
       } finally { await page?.close() }
     }
-  } finally { signal?.removeEventListener('abort', stop); await browser.close() }
+  } finally { signal?.removeEventListener('abort', stop); await browser?.close() }
   return passed
 }

@@ -1,7 +1,9 @@
 import { isMap, parseDocument, Scalar } from 'yaml'
-import { parseStudioFile, type StudioDef } from '../agent/studio-def.ts'
+import { editStudioMetadata, parseStudioFile, type StudioCatalogFields, type StudioDef } from '../agent/studio-def.ts'
 import { withoutCode, sourcePosition, type SourceProblem } from './preview-blocks.ts'
-import { GUIDE_TOPICS } from './guide-topics.ts'
+import { previewComponentNames } from '../../../../preview-components/src/internal/references.ts'
+import { DOC_TOPICS, GUIDE_TOPICS } from './guide-topics.ts'
+import { studioLocale } from './studio-description.ts'
 import { isStudioScreenshot } from './studio-screenshots.ts'
 
 export type StudioFiles = Record<string, string>
@@ -9,7 +11,6 @@ export type StudioFiles = Record<string, string>
 export const STUDIO_FILE = 'STUDIO.md'
 export const MCP_FILE = 'mcp.json'
 export const CARD_TEMPLATE_FILE = 'CARD.md'
-export const SHARED_DIR = 'shared/'
 export const RULES_FILE = 'shared/RULES.md'
 /** Which studio and version a fetched folder came from (#564): written on every read, never stored. */
 export const VERSION_FILE = 'version.json'
@@ -17,14 +18,65 @@ export const PUBLICATION_FILE = '.publication.json'
 export const STUDIO_CATALOG_FILE = 'catalog.json'
 export const versionText = (id: string, version: number) => `${JSON.stringify({ id, version })}\n`
 
-/** Official packages keep new metadata in the catalog so older Runners can parse the Studio. */
+const catalogFields = ['category', 'maturity', 'featuredPreviews', 'dashboardUrl'] as const
+
+export type StudioPackageCatalog = StudioCatalogFields & {
+  description?: Record<string, string>
+  summaries?: Record<string, string>
+  entrypoints?: string[]
+  allowedFollowUps?: string
+}
+
+export function studioPackageCatalog(files: StudioFiles): StudioPackageCatalog {
+  try { return JSON.parse(files[STUDIO_CATALOG_FILE] ?? '{}') ?? {} } catch { return {} }
+}
+
+/** Published packages keep catalog metadata separate from the Runner source. */
 export function studioSource(files: StudioFiles): string {
   const source = files[STUDIO_FILE] ?? ''
-  let rule: unknown
-  try { rule = JSON.parse(files[STUDIO_CATALOG_FILE] ?? '{}')?.allowedFollowUps } catch {}
+  const rule = studioPackageCatalog(files).allowedFollowUps
   if (typeof rule !== 'string' || !rule.trim()) return source
   const lines = rule.trim().split(/\r?\n/).map(line => `  ${line}`).join('\n')
   return source.replace(/^---\r?\n/, () => `---\nallowedFollowUps: |2-\n${lines}\n`)
+}
+
+export function studioDefinitionSource(files: StudioFiles): string {
+  const source = studioSource(files)
+  const catalog = studioPackageCatalog(files)
+  const { description, summaries } = catalog
+  const fields = catalogFields.filter(key => catalog[key] !== undefined)
+  if (!description && !summaries && !fields.length) return source
+  return editStudioMetadata(source, document => {
+    if (description) document.set('description', description)
+    else if (summaries) document.set('summaries', summaries)
+    for (const key of fields) document.set(key, catalog[key])
+    return true
+  })
+}
+
+export function studioDefinitionFiles(files: StudioFiles): StudioFiles {
+  const { [STUDIO_CATALOG_FILE]: _catalog, ...definition } = files
+  if (definition[STUDIO_FILE]) definition[STUDIO_FILE] = studioDefinitionSource(files)
+  return definition
+}
+
+/** Keep published Studio files readable by older Runners. */
+export function studioPublicationFiles(files: StudioFiles, def: StudioDef): StudioFiles {
+  if (!def.descriptions && !catalogFields.some(key => def[key] !== undefined)) return files
+  const catalog = studioPackageCatalog(files)
+  const source = editStudioMetadata(files[STUDIO_FILE]!, document => {
+    const localized = isMap(document.get('description', true))
+    if (localized) {
+      document.set('description', def.description)
+      catalog.description = def.descriptions
+    }
+    const moved = catalogFields.filter(key => document.delete(key))
+    for (const key of moved) Object.assign(catalog, { [key]: def[key] })
+    return localized || moved.length > 0
+  })
+  return source === files[STUDIO_FILE] ? files : { ...files, [STUDIO_FILE]: source,
+    [STUDIO_CATALOG_FILE]: JSON.stringify(catalog),
+  }
 }
 
 const KB = 1024
@@ -48,6 +100,29 @@ const encoder = new TextEncoder()
 export const safeStudioPath = (file: string) =>
   encoder.encode(file).length <= FILE_LIMITS.path && !/[<>:"\\|?*\x00-\x1f\x7f]/.test(file) && file.split('/').every(part =>
     !!part && encoder.encode(part).length <= 255 && !/[. ]$/.test(part) && !/^(?:\.git$|(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$))/i.test(part))
+
+const guides = new Set(GUIDE_TOPICS.map(topic => `${topic}.md`))
+const docs = new Set([...DOC_TOPICS.map(topic => `${topic}.md`), 'components/index.md',
+  ...previewComponentNames.map(name => `components/${name}.md`)])
+const cacheReference = /\$(?:\{(WILDCRANE_[A-Z0-9_]+_DIR)\}|(WILDCRANE_[A-Z0-9_]+_DIR)\b)([\\/][^\s`"'<>()[\]{}]*)?/g
+const legacyFileRead = /\bakb[ \t]+(?:--(?:board|dir)(?:[ \t]+|=)(?:"[^"\r\n]*"|'[^'\r\n]*'|\S+)[ \t]+)*(?:guide|docs|components|studio[ \t]+(?:file|skills)|raw[ \t]+(?:file|components))\b(?!-)/g
+
+function cacheReferenceProblem(prefix: string, suffix: string, files: Record<string, unknown>): string | undefined {
+  if (!['WILDCRANE_STUDIO_DIR', 'WILDCRANE_GUIDES_DIR', 'WILDCRANE_DOCS_DIR', 'WILDCRANE_STUDIO_RULES_DIR'].includes(prefix)) {
+    return `Unknown cache directory $${prefix}`
+  }
+  if (!suffix || suffix === '/') return undefined
+  let target: string
+  try { target = decodeURIComponent(suffix.slice(1)) } catch { return 'Invalid cached resource path' }
+  const directory = target.endsWith('/')
+  if (directory) target = target.slice(0, -1)
+  if (!suffix.startsWith('/') || !safeStudioPath(target)) return 'Unsafe cached resource path'
+  const known = prefix === 'WILDCRANE_STUDIO_DIR' ? (!directory && Object.hasOwn(files, target)) || Object.keys(files).some(file => file.startsWith(target + '/'))
+    : prefix === 'WILDCRANE_GUIDES_DIR' ? !directory && guides.has(target)
+    : prefix === 'WILDCRANE_DOCS_DIR' ? target === 'components' || !directory && docs.has(target)
+    : !directory && /^[a-z0-9][a-z0-9-]*\.json$/.test(target)
+  if (!known) return `Missing cached resource ${target}`
+}
 
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 export const skillFile = (name: string) => 'skills/' + name + '/SKILL.md'
@@ -149,7 +224,7 @@ function mcpProblem(text: string): string | null {
 
 export type FilesProblem = Partial<SourceProblem> & { file: string; reason: string; tooLarge?: boolean }
 
-type StudioFileChecks = { allowLegacyPreviewCopy?: boolean; allowLegacySections?: boolean }
+type StudioFileChecks = { allowLegacyPreviewCopy?: boolean; allowLegacySections?: boolean; allowLegacyDescription?: boolean }
 
 export function formatStudioProblem({ file, line, column, reason, hint }: FilesProblem) {
   const location = line === undefined ? file : `${file}:${line}:${column ?? 1}`
@@ -166,7 +241,7 @@ export function checkStudioFiles(value: unknown, official = false, checks: Studi
 /** Every problem `checkStudioFiles` would refuse the files for. */
 export const studioFilesProblems = (value: unknown, official = false): FilesProblem[] => inspect(value, official).problems
 
-function inspect(value: unknown, official: boolean, { allowLegacyPreviewCopy, allowLegacySections }: StudioFileChecks = {}): { problems: FilesProblem[]; def?: StudioDef; files?: StudioFiles } {
+function inspect(value: unknown, official: boolean, { allowLegacyPreviewCopy, allowLegacySections, allowLegacyDescription }: StudioFileChecks = {}): { problems: FilesProblem[]; def?: StudioDef; files?: StudioFiles } {
   const problems: FilesProblem[] = []
   const fail = (file: string, reason: string, tooLarge = false) => {
     problems.push({ file, reason, ...(tooLarge ? { tooLarge } : {}) })
@@ -207,8 +282,8 @@ function inspect(value: unknown, official: boolean, { allowLegacyPreviewCopy, al
       }
       paths.set(key, { path: at, file: i === parts.length })
     }
-    if (file.toLowerCase() === STUDIO_CATALOG_FILE && (!official || file !== STUDIO_CATALOG_FILE)) {
-      pathProblem(file, 'The root catalog.json is reserved for official Studio metadata')
+    if (parts[0]!.toLowerCase() === STUDIO_CATALOG_FILE && (!official || file !== STUDIO_CATALOG_FILE || !allowLegacyDescription)) {
+      pathProblem(file, 'The root catalog.json is reserved for published Studio metadata')
     }
     if (file === MCP_FILE) {
       const problem = official ? mcpProblem(text) : 'MCP servers are available to official Studios'
@@ -233,18 +308,47 @@ function inspect(value: unknown, official: boolean, { allowLegacyPreviewCopy, al
   }
 
   const source = files[STUDIO_FILE]
-  const read = typeof source === 'string' ? parseStudioFile('studio', source, STUDIO_FILE, { requirePreviewCopy: !official && !allowLegacyPreviewCopy, requireSections: !allowLegacySections }) : null
+  const read = typeof source === 'string' ? parseStudioFile('studio', source, STUDIO_FILE, { requirePreviewCopy: !official && !allowLegacyPreviewCopy, requireSections: !allowLegacySections, requireDescription: !allowLegacyDescription }) : null
   if (!read) fail(STUDIO_FILE, 'is missing')
   else if ('problem' in read) for (const problem of read.problems) problems.push({ ...problem, reason: problem.message })
   if (!read || 'problem' in read) return { problems }
   const def = read.def
+  if (!problems.length && !allowLegacyDescription) {
+    const packed = studioPublicationFiles(files as StudioFiles, def)
+    if (Object.keys(packed).length > FILE_LIMITS.count) return fail('files', `holds at most ${FILE_LIMITS.count} files including generated metadata`, true)
+    const runtimeBytes = encoder.encode(packed[STUDIO_FILE]!).length
+    const catalogBytes = encoder.encode(packed[STUDIO_CATALOG_FILE] ?? '').length
+    const limit = studioSizeProblem(STUDIO_FILE, runtimeBytes, total - encoder.encode(source as string).length + runtimeBytes + catalogBytes)
+      ?? studioSizeProblem(STUDIO_CATALOG_FILE, catalogBytes, 0)
+    if (limit) return fail(limit.file, limit.reason, true)
+  }
   for (const [file, text] of Object.entries(files)) {
-    if (typeof text !== 'string' || !file.endsWith('.md')) continue
-    const masked = withoutCode(text)
-    const reference = (offset: number, link: string, message: string) => problems.push({ file, ...sourcePosition(text, offset), path: link, code: 'studio-reference', message, reason: message, hint: 'Use an existing safe relative resource or a shipped AKB Guide.' })
-    for (const match of masked.matchAll(/!?\[[^\]]*\]\((<[^>\r\n]+>|[^\s)]+)(?:\s+[^)]*)?\)/g)) {
+    if (typeof text !== 'string' || !/\.(?:md|[cm]?[jt]sx?|sh|ps1|py)$/.test(file)) continue
+    const reference = (offset: number, link: string, message: string,
+      hint = 'Use an existing Studio resource or a path to a bundled guide, product document, or Preview Component.') =>
+      problems.push({ file, ...sourcePosition(text, offset), path: link, code: 'studio-reference', message, reason: message, hint })
+    for (const match of text.matchAll(legacyFileRead)) {
+      reference(match.index!, match[0], `Legacy file-read command: ${match[0]}`,
+        'Read guides from $WILDCRANE_GUIDES_DIR, Studio files from $WILDCRANE_STUDIO_DIR, and product docs or Preview Components from $WILDCRANE_DOCS_DIR.')
+    }
+    // Cache paths are often written as inline code or as commands in script comments.
+    for (const match of text.matchAll(cacheReference)) {
+      let suffix = match[3] ?? ''
+      const opening = text[match.index! - 1]
+      const quote = opening === '<' ? '>' : opening
+      if (suffix && (quote === '>' || quote === '"' || quote === "'" || quote === '`')) {
+        const tail = text.slice(match.index! + match[0].length).split(/\r?\n/, 1)[0]!
+        const end = tail.indexOf(quote)
+        if (end > 0 && /^[ \t]/.test(tail)) suffix += tail.slice(0, end)
+      }
+      const target = suffix.split('#')[0]!
+      const problem = cacheReferenceProblem((match[1] ?? match[2])!, target, files)
+      if (problem) reference(match.index!, match[0] + suffix.slice(match[3]?.length ?? 0), problem)
+    }
+    if (!file.endsWith('.md')) continue
+    for (const match of withoutCode(text).matchAll(/!?\[[^\]]*\]\((<[^>\r\n]+>|[^\s)]+)(?:\s+[^)]*)?\)/g)) {
       const link = match[1]!.replace(/^<|>$/g, '')
-      if (/^(?:https?:|mailto:|#)/i.test(link)) continue
+      if (/^(?:https?:|mailto:|#)/i.test(link) || /^\$\{?WILDCRANE_[A-Z0-9_]+_DIR\b/.test(link)) continue
       let decoded: string
       try { decoded = decodeURIComponent(link.split(/[?#]/)[0]!) } catch { reference(match.index!, link, 'Invalid resource URL'); continue }
       if (/^(?:[a-z][\w+.-]*:|[/\\])|\\/i.test(decoded) || decoded.split('/').includes('..')) { reference(match.index!, link, 'Unsafe resource path'); continue }
@@ -252,7 +356,6 @@ function inspect(value: unknown, official: boolean, { allowLegacyPreviewCopy, al
       const guideScreenshot = match[0].startsWith('!') && isStudioGuide(file) && isStudioScreenshot(target)
       if (!Object.hasOwn(files, target) && !guideScreenshot) reference(match.index!, link, `Missing resource ${target}`)
     }
-    for (const match of text.matchAll(/akb guide ([a-z][a-z-]*)/g)) if (!GUIDE_TOPICS.includes(match[1]!)) reference(match.index!, match[1]!, `Unknown AKB Guide ${match[1]}`)
   }
   return { problems, def, files: files as StudioFiles }
 }
@@ -273,6 +376,21 @@ export function cloneFiles(files: StudioFiles, name?: string): { files: StudioFi
       for (const [lang, text] of Object.entries(read.def.names)) {
         document.setIn(['names', lang], quoted(lang === 'zh' ? `${text}（副本）` : `${text} (copy)`))
       }
+    }
+    if (document.delete('summaries')) {
+      const translations = new Map<string, string>()
+      for (const [tag, text] of Object.entries(read.def.descriptions ?? {})) {
+        const locale = studioLocale(tag)
+        if (locale) translations.set(locale, text)
+      }
+      if (translations.size) {
+        const fallback = document.get('description')
+        const entries = typeof fallback === 'string' && fallback.trim() ? [['und', fallback] as const] : []
+        document.set('description', Object.fromEntries([...entries, ...translations]))
+      }
+    }
+    if (!document.get('description') || (typeof document.get('description') === 'string' && !read.def.description.trim())) {
+      document.set('description', quoted(read.def.name))
     }
     return `---\n${document.toString({ lineWidth: 0 })}---\n`
   })

@@ -4,7 +4,6 @@ import { cn } from "./utils";
 import { POPUP } from "./popup";
 
 export const Dialog = Primitive.Root;
-export const DialogTrigger = Primitive.Trigger;
 export const DialogClose = Primitive.Close;
 
 export const OVERLAY = "fixed inset-0 z-50 bg-nb-ink/20";
@@ -26,10 +25,6 @@ export function DialogContent({ className, children, closeLabel = "Close", ...pr
 
 export function DialogTitle({ className, ...props }: React.ComponentProps<typeof Primitive.Title>) {
   return <Primitive.Title className={cn("pr-8 text-[17px] font-[800]", className)} {...props} />;
-}
-
-export function DialogDescription({ className, ...props }: React.ComponentProps<typeof Primitive.Description>) {
-  return <Primitive.Description className={cn("mt-1 text-[13px] text-nb-ink-soft", className)} {...props} />;
 }
 
 export function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {

@@ -10,7 +10,7 @@ Checked **2026-11-17** against `main` at
 | Inventory | Contents |
 | --- | --- |
 | [HTTP coverage](coverage-http.md) | 133 public/shared method-path registrations, plus service, callback, internal binding and Runner loopback routes; purpose, command, UI entry, coverage and source for every row. |
-| [AKB coverage](coverage-akb.md) | 103 command-tree entries including groups, hidden declarations, all nonshared options and four `goal` moves; API relationships and local-only operations. |
+| [AKB coverage](coverage-akb.md) | Command tree, compatibility commands, nonshared options, API relationships and local operations. |
 | [UI gaps](#ui-gaps) | Missing operations or parameters for current UI features backed by working APIs. |
 
 ## Reading coverage
@@ -22,9 +22,12 @@ Checked **2026-11-17** against `main` at
 - **Local**: local files, settings, processes or cached definitions; no corresponding business API. Runner synchronization is identified explicitly and does not count as a direct command.
 - **Retired**: still declared but refused, or kept only to explain an old spelling. It does not count as support or as a missing UI feature.
 
+Agent sessions read product and Preview Component docs under `$WILDCRANE_DOCS_DIR`,
+guides under `$WILDCRANE_GUIDES_DIR`, and pinned Studio files under `$WILDCRANE_STUDIO_DIR`.
+These read-only files and terminal helpers such as `akb components` and the compatibility
+command `akb raw components` provide local references. Component publication is tracked in the HTTP inventory.
+
 API registration and handler behavior take precedence over OpenAPI summaries and help text.
-For example, `raw agent set` does not manage Cloud runtimes, `run log` does not read
-arbitrary Cloud job logs, and `raw components` does not publish Preview Components.
 
 ## UI gaps
 

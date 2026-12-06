@@ -8,7 +8,7 @@ Discuss goals, review them on the WildCrane website, and manage tasks from OpenC
 npx --yes wildcrane-opencode@latest install
 ```
 
-The installer downloads WildCrane before changing its entry in your global `opencode.json(c)`. Other plugins, comments, instructions, permissions and user skills are preserved. No MCP configuration or skill copying is needed. Three native tools and three skills are registered: `wildcrane-discuss-goal`, `wildcrane-tasks`, and `wildcrane` (settings). User skills with the same name take precedence.
+The installer downloads WildCrane before changing its entry in your global `opencode.json(c)`. Other plugins, comments, instructions, permissions and user skills are preserved. No MCP configuration or skill copying is needed. The plugin registers three native tools and three skills: `wildcrane-discuss-goal` for new work, `wildcrane-card-chat` for existing task cards, and `wildcrane` for settings. User skills with the same name take precedence.
 
 Ask to open WildCrane settings to sign in or add a project. Discussing work saves a goal for review; ask to create a task when you want an actual task. Goals remain on the website until you start them. The adapter sends only tool arguments and session identity, never the complete chat.
 
@@ -33,7 +33,7 @@ The installer manages global configuration under `OPENCODE_CONFIG_DIR`, or `$XDG
 
 ## Interfaces and release
 
-The native tools open local settings (`wildcrane_open_settings({path?, project?})`), report local status and the `akb` path (`wildcrane_status({path?})`), and read the discussion (`wildcrane_draft_read({discussionId?, path?})`). The adapter uses the host session and directory. Use the returned `akb` executable for Goal changes and task operations.
+The native tools open local settings (`wildcrane_open_settings({path?, project?})`), report local status (`wildcrane_status({path?})`), and read the discussion (`wildcrane_draft_read({discussionId?, path?})`). The adapter uses the host session and directory. Use the returned `akb` path for Goal changes and task operations. It points to `bin/cli/akb` under the WildCrane home, or `bin/cli/akb.cmd` on Windows.
 
 Build with `npm run build` in `runner/`, then `npm pack` here. Shared skills are copied completely at build time. Release after the compatible Runner. See [OpenCode plugin configuration](https://opencode.ai/docs/plugins/) and [native tools, skills and cleanup](https://opencode.ai/docs/build/plugins/server/).
 

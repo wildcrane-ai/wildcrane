@@ -1,28 +1,28 @@
 import { deliveryPhase, taskReviewContext } from './env'
 import backgroundQuestions from '../../prompts/background-questions.md'
 import revisionBoundary from '../../prompts/revision-boundary.md'
+import { executionOf } from '../cloud/execution'
 import { runnerProject, workspaceTask } from '../cloud/tasks'
 import { reviewPreviewIds } from '../shared/review-plan'
-import { studioComponents, componentDocsText } from '../components'
 import fs from 'node:fs'
 import path from 'node:path'
 import { locate, locateArchived } from '../cards'
 import { memoryDirectories } from '../memory'
-import { ARCHIVE, boardText, KANBAN, rel, MEMORY, REPO_ROOT } from '../paths'
+import { ARCHIVE, boardText, GOAL_SUGGESTIONS_MD, KANBAN, rel, MEMORY, PROJECT_MD, REPO_ROOT } from '../paths'
 import { roleSettingsBlock } from '../agents'
-import { boardCommand, commandNote } from './command'
+import { boardCommand, commandNote, docsNote } from './command'
+import { taskAction, taskActionTitle, taskGuide, type ContextAction } from './context'
 import { activeDelivery, deliveryFor, endedDelivery, findDelivery, withStudio } from './deliveries'
 import { field } from './facts'
 import { recordedOutputs } from './outputs'
 import { readArchive } from '../view/archive'
-import { agentImages } from './resolve'
 import { agentForRun, studioForRun } from './runner'
 import { studioFiles, studioSections } from './studio-shared'
 import { CARD_TEMPLATE_FILE } from '../shared/studio-files'
 import { cardMeta, cardStudioId, studioFor } from './studios'
 import { followUpAdmission } from './cloud-studios'
 import { contextAction } from './runtime-context'
-import { isCodingStudio } from '../shared/board-files'
+import { implementationDiscussionFile, isCodingStudio } from '../shared/board-files'
 import { studioLand, studioWork } from './studio-def'
 import { studioConfigContext } from './studio-config'
 import { roleNamed } from './roles'
@@ -64,17 +64,16 @@ function stopReason(deliveryId: string): string | undefined {
 
 /** Resume the same action; a build gets only its stop reason, since its session has the rest. */
 export function resumePrompt(deliveryId: string | undefined, action: AgentAction, cardId?: number, phase = deliveryPhase()): string {
-  if (cardId !== undefined && action === 'implement' && phase === 'land') return landPrompt(cardId, boardCommand())
+  if (cardId !== undefined && action === 'implement' && phase === 'land') return landPrompt(cardId)
   if (deliveryId && action === 'implement' && compactTaskPrompt({ action, id: cardId })) {
     return deliveryResumePrompt(deliveryId, cardId!, stopReason(deliveryId))
   }
   if (cardId !== undefined && compactTaskPrompt({ action, id: cardId })) {
-    const command = boardCommand()
     return [
-      `Continue task #${cardId}. ${followTaskGuide(action, command)}`,
+      `Continue task #${cardId}. ${followTaskGuide(taskAction(action, cardId)!)}`,
       action === 'edit' && NO_IMPLEMENT,
       ['archive', 'edit', 'approve'].includes(action) && backgroundQuestions.trim(),
-      commandAlias(command),
+      commandAlias(boardCommand()),
     ].filter(Boolean).join('\n\n')
   }
   if (!deliveryId || action !== 'implement') return RESUME_PROMPT
@@ -91,9 +90,9 @@ function deliveryRequirements(deliveryId: string, cardId: number | null): string
   if (!approved) return ''
   // A plan's approved copy is a whole document (#481), set out in full.
   if (delivery?.plan) {
-    return `Build exactly the approved plan below following \`akb guide implement\`; create no card. It came from \`${delivery.plan}\`, and this is the copy to build:\n\n${approved}`
+    return `Build exactly the approved plan below following \`$WILDCRANE_GUIDES_DIR/implement.md\`; create no card. It came from \`${delivery.plan}\`, and this is the copy to build:\n\n${approved}`
   }
-  return `Follow \`akb guide implement\`: create no card and build exactly this approved requirement and nothing more — "${approved}".`
+  return `Follow \`$WILDCRANE_GUIDES_DIR/implement.md\`: create no card and build exactly this approved requirement and nothing more — "${approved}".`
 }
 
 // The actions whose ask can be said again from the record alone. A resume drops what the
@@ -115,7 +114,7 @@ export function restartPrompt(req: AgentRequest, deliveryId?: string, includeStu
   // A run that names neither a card nor a delivery has no ask to write down again.
   if (req.id === undefined && !req.deliveryId && !deliveryId) return undefined
   if (deliveryId && req.action === 'implement' && compactTaskPrompt(req)) {
-    return [deliveryResumePrompt(deliveryId, req.id!, stopReason(deliveryId)), req.notes, pictureNote(req), settingsBlock(req), ruleBlock(req, frozenRules(req))]
+    return [deliveryResumePrompt(deliveryId, req.id!, stopReason(deliveryId)), req.notes, settingsBlock(req), ruleBlock(req, frozenRules(req))]
       .filter(Boolean).join('\n\n')
   }
   if (deliveryId && req.action === 'implement') return [
@@ -139,20 +138,17 @@ const NO_IMPLEMENT = revisionBoundary.trim()
 
 /** The ask and the board command to use, without the flow's rules.
  *  Printed flows append those rules separately (`flow.ts`). */
-export function buildAsk(rawReq: AgentRequest, notes: string[] = []): string {
+export function buildAsk(rawReq: AgentRequest): string {
   const req = withStudio(rawReq)
   const command = boardCommand()
-  const ask = [actionPrompt(req, command, notes), pictureNote(req), commandNote(command)].filter(Boolean).join(' ')
+  const ask = [actionPrompt(req, command), commandNote(command)].filter(Boolean).join(' ')
   // `docs/kanban` in these words is this board's real folder (#407) — the same swap the
   // flows get, so the ask and the flow it names never disagree about where the board is.
   return realPaths(boardText([ask, componentsBlock(req)].filter(Boolean).join('\n\n')), req)
 }
 
 function componentsBlock(req: AgentRequest): string {
-  const flow = studioFor(studioForRun(req))
-  const docs = flow ? studioComponents(flow.id) : []
-  const text = componentDocsText(docs)
-  return text ? `——— Preview Components ———\n\n${text}` : ''
+  return studioForRun(req) ? 'Read Preview Component usage in `$WILDCRANE_DOCS_DIR/components/index.md`.' : ''
 }
 
 // A sub-run's folder may hold no board (#1352), so it is given the real places. Filled in
@@ -161,8 +157,8 @@ const BOARD_FOLDER = '<board folder>'
 const CARD_FILE = '<card file>'
 const PROJECT_FOLDER = '<project folder>'
 
-export function cardFileOf(id: number | undefined): string {
-  const found = id === undefined ? null : locate(id)
+export function cardFileOf(id: number | undefined, includeArchive = false): string {
+  const found = id === undefined ? null : locate(id) ?? (includeArchive ? locateArchived(id) : null)
   return found ? (found.kind === 'group' ? path.join(found.target, 'root.md') : found.target) : ''
 }
 
@@ -185,8 +181,10 @@ export function studioRulesBlock(req: AgentRequest, includeConfig = true): strin
   const meta = req.id !== undefined ? cardMeta(req.id) : null
   const review = taskReviewContext()?.review
   const selected = review ? reviewPreviewIds(review.plan) : meta?.previews
-  const previews = frozen?.previews ?? flow?.previews ?? []
   const rules = frozen?.rules ?? flow?.rules ?? ''
+  const legacyPreviews = (frozen?.previews ?? []).filter(
+    (preview): preview is typeof preview & { instructions: string } => Boolean(preview.instructions?.trim()),
+  )
   const phase = req.action === 'implement' && (deliveryPhase() ?? (isCodingStudio(id) ? 'implement' : undefined))
   if (phase === 'implement' || phase === 'land') {
     const section = phase === 'land' ? studioLand(rules) : studioWork(rules)
@@ -194,12 +192,10 @@ export function studioRulesBlock(req: AgentRequest, includeConfig = true): strin
       section && `<studio>
 ${section}
 
-Read linked Studio files with the Studio file command.
+Read linked Studio files under $WILDCRANE_STUDIO_DIR.
 </studio>`,
-      ...(selected?.length ? ['Follow `akb guide writing` for task Previews.', `Selected Preview IDs: ${JSON.stringify(selected)}`] : []),
-      ...previews.filter(preview => selected?.includes(preview.id)).map(p => `<Preview id="${p.id}">
-${p.instructions}
-</Preview>`),
+      ...(selected?.length ? ['For selected Previews, read the guidance in the task’s Studio definition and follow `$WILDCRANE_GUIDES_DIR/writing.md` for task outputs.', `Selected Preview IDs: ${JSON.stringify(selected)}`] : []),
+      ...legacyPreviews.filter(preview => selected?.includes(preview.id)).map(p => `### ${p.id}\n${p.instructions}`),
       includeConfig && studioConfigContext(id, runnerProject(KANBAN), phase, file => {
         try { return fs.readFileSync(path.join(KANBAN, file), 'utf8') } catch { return undefined }
       }),
@@ -211,10 +207,10 @@ ${p.instructions}
   return [
     '<studio>', rules,
     ...(admission ? ['Follow-up admission rules:', admission] : []),
-    'Previews describe outputs, not agents or approval stages. Follow `akb guide writing` for task Previews.',
+    'Previews describe outputs only. Follow the task’s review plan for approvals. Apply the Studio’s guidance for selected Previews and follow `$WILDCRANE_GUIDES_DIR/writing.md` for task outputs.',
     ...(selected?.length ? [`Selected Preview IDs: ${JSON.stringify(selected)}`] : []),
-    ...previews.map(p => `<Preview id="${p.id}">\n${p.instructions}\n</Preview>`),
-    'Review the plan and requested outputs together once; after approval, follow `akb guide implement` to complete delivery.',
+    ...legacyPreviews.map(p => `### ${p.id}\n${p.instructions}`),
+    'Follow the task’s review requirements. Once required approvals are in place, follow `$WILDCRANE_GUIDES_DIR/implement.md` and the Studio’s delivery instructions.',
     '</studio>',
     ...(template ? [`<card-template>\n${template}\n</card-template>`] : []),
     includeConfig && studioConfigContext(id, runnerProject(KANBAN), contextAction(req.action), (file) => {
@@ -227,38 +223,24 @@ ${p.instructions}
 
 /** The words one run is given, this board's own rule for the flow last (#306). It goes
  *  after everything else the board writes, so nothing of the board's follows the user's. */
-export function buildPrompt(rawReq: AgentRequest, notes: string[] = [], includeStudio = true): string {
+export function buildPrompt(rawReq: AgentRequest, includeStudio = true): string {
   const req = withStudio(rawReq)
-  return [buildAsk(req, notes), includeStudio && studioRulesBlock(req), settingsBlock(req), ruleBlock(req, frozenRules(req))]
+  const paths = req.action === 'describe-project' ? describeProjectPaths().join('\n') : ''
+  return [buildAsk(req), paths, includeStudio && studioRulesBlock(req), settingsBlock(req), ruleBlock(req, frozenRules(req))]
     .filter(Boolean)
     .join('\n\n')
 }
+
+export const describeProjectPaths = () => [
+  `Project description: \`${rel(PROJECT_MD)}\``,
+  `Goal suggestions: \`${rel(GOAL_SUGGESTIONS_MD)}\``,
+]
 
 /** What the run's role is set to (#1469), before the user's rule. */
 export function settingsBlock(req: AgentRequest): string {
   const owner = ruleOwner(req)
   const role = owner?.role ? roleNamed(owner.name) : undefined
   return role ? roleSettingsBlock(role) : ''
-}
-
-/** The pictures pasted into the create sheet (#517), as files to open — that is the only
- *  thing an agent can do with a path, and the words the user typed alongside them say what
- *  they are for.
- *
- *  Only for a connector that reads a path out of the words. One with a flag per file is
- *  handed them on its command line and told nothing here (agent/watch.ts), exactly as a
- *  conversation hands them over (agent/chat.ts).
- *
- *  The connector asked is the one THIS run spawns — its agent's, or the runtime it was
- *  started on instead (#518), which is what the spawn hands the files to. */
-function pictureNote(req: AgentRequest): string {
-  const files = req.pictures ?? []
-  if (!files.length || agentImages(agentForRun(req), req.runtime)?.as !== 'message') return ''
-  const one = files.length === 1
-  return (
-    `${one ? 'A picture came' : `${files.length} pictures came`} with this. ` +
-    `Read ${one ? 'it' : 'them'} first: ${files.join(', ')}.`
-  )
 }
 
 /** The rules the delivery in flight on this card froze when it started, or nothing when
@@ -279,17 +261,11 @@ function archivedCardFile(id: number): string {
 /** The cards one reflection covers (#1467). A run from before batching names one card. */
 export const reflectedCards = (req: AgentRequest): number[] => req.cards ?? (req.id !== undefined ? [req.id] : [])
 
-// What a finished card shipped (#1211): its landed commit, the files a `files` delivery
-// recorded, or a way to find either.
 function shippedLines(cardId: number): string[] {
   const delivery = endedDelivery(`${cardId}`)
-  const commit = delivery?.landing?.commit
-  if (commit) return [`\`git show ${commit.slice(0, 12)}\` — the change that landed`]
-  if (delivery?.commitMode === 'files') {
-    const files = recordedOutputs(delivery)
-    if (files.length) return ['the files it delivered:', ...files.map((file) => `  ${file}`)]
-  }
-  return [`nothing on record — \`git log --grep "(#${cardId})"\`, or check the card against the project as it stands`]
+  const files = delivery ? recordedOutputs(delivery) : []
+  if (files.length) return ['Delivered outputs:', ...files.map((file) => `  ${file}`)]
+  return ['Check the archived task against the current project.']
 }
 
 // One `<card>` block per card a reflection reads.
@@ -304,32 +280,19 @@ function reflectBlocks(ids: number[]): string[] {
   ])
 }
 
-const taskGuides: Partial<Record<AgentAction, string>> = {
-  clarify: 'refine',
-  resolve: 'resolve',
-  edit: 'revise',
-  approve: 'writing',
-  implement: 'implement',
-  archive: 'archive',
-}
-
 export function compactTaskPrompt(req: Pick<AgentRequest, 'id' | 'action'>): boolean {
-  return req.id !== undefined && !!workspaceTask() && !!taskGuides[req.action]
+  return !!taskAction(req.action, req.id)
 }
 
-const landingInstructions = (command: string) =>
-  `Follow the Studio's Land instructions. Check existing results before applying pending changes. Follow \`${command} guide archive\`.`
+const landingInstructions = `Follow the Studio's Land instructions. Check existing results before applying pending changes.`
 
-const landPrompt = (card: number, command: string) => `Land the saved work for task #${card}. ${landingInstructions(command)}`
+const landPrompt = (card: number) => `Land the saved work for task #${card}. ${followTaskGuide('implement', 'land')}`
 
-function followTaskGuide(action: AgentAction, command: string): string {
-  if (action === 'implement' && deliveryPhase() === 'land') {
-    return landingInstructions(command)
-  }
-  if (action === 'implement' && deliveryPhase() === 'implement') {
-    return `Follow \`${command} guide implement\`. Build and verify in the saved delivery workspace.`
-  }
-  return `Follow \`${command} guide ${taskGuides[action]}\`.`
+function followTaskGuide(action: ContextAction, phase = deliveryPhase()): string {
+  const guide = `Follow \`$WILDCRANE_GUIDES_DIR/${taskGuide(action, phase)}.md\`.`
+  if (action !== 'implement') return guide
+  return phase === 'land' ? `${landingInstructions} ${guide}`
+    : `${guide} Follow the Studio's Work instructions. Build and verify in the saved delivery workspace.`
 }
 
 function commandAlias(command: string): string {
@@ -339,24 +302,34 @@ function commandAlias(command: string): string {
 function deliveryResumePrompt(deliveryId: string, id: number, why?: string): string {
   const command = boardCommand()
   return [
-    `Continue delivery ${deliveryId} for task #${id}. ${followTaskGuide('implement', command)}`,
+    `Continue delivery ${deliveryId} for task #${id}. ${followTaskGuide('implement')}`,
     why,
     commandAlias(command),
+    implementationDiscussion({ id }),
   ].filter(Boolean).join('\n\n')
 }
 
-function cardTurn(req: AgentRequest): string {
+export function taskActionAsk(req: AgentRequest, action: NonNullable<ReturnType<typeof taskAction>>): string {
+  const id = req.id!
+  const title = action === 'implement' && deliveryPhase() === 'land' ? `Land the saved work for task #${id}`
+    : action === 'approve' ? `Prepare the unlocked Previews for task #${id}` : taskActionTitle(action, id, req.title)
+  return [
+    `${title}. ${followTaskGuide(action)}`,
+    action === 'resolve' && 'Apply the supplied answers to the open questions.',
+    req.notes && (action === 'revise' ? `Requested change: ${req.notes}` : `Extra notes: ${req.notes}`),
+    action === 'revise' && NO_IMPLEMENT,
+    ['archive', 'revise', 'approve'].includes(action) && backgroundQuestions.trim(),
+  ].filter(Boolean).join('\n\n')
+}
+
+function cardTurn(req: AgentRequest, action: NonNullable<ReturnType<typeof taskAction>>): string {
   const command = boardCommand()
   return [
-    `Task #${req.id}${req.title ? ` — ${req.title}` : ''}. ${followTaskGuide(req.action, command)}`,
-    req.action === 'approve' && 'Prepare the unlocked Previews.',
-    req.action === 'edit' && NO_IMPLEMENT,
-    ['archive', 'edit', 'approve'].includes(req.action) && backgroundQuestions.trim(),
-    req.action === 'resolve' && answeredNote(req.id, command),
-    req.session === 'fork' && 'Follow the current task when continuing from the discussion.',
+    taskActionAsk(req, action),
+    action === 'resolve' && answeredNote(req.id, command),
     commandAlias(command),
-    pictureNote(req),
-    req.notes,
+    docsNote(),
+    action === 'implement' ? implementationDiscussion(req) : carriedNote(req),
     settingsBlock(req),
     ruleBlock(req, frozenRules(req)),
   ].filter(Boolean).join('\n\n')
@@ -365,7 +338,8 @@ function cardTurn(req: AgentRequest): string {
 export function buildRun(rawReq: AgentRequest, includeStudio = true): { prompt: string; notes: string[] } {
   const notes: string[] = []
   const req = withStudio(rawReq)
-  return { prompt: compactTaskPrompt(req) ? cardTurn(req) : buildPrompt(req, notes, includeStudio), notes }
+  const action = taskAction(req.action, req.id)
+  return { prompt: action ? cardTurn(req, action) : buildPrompt(req, includeStudio), notes }
 }
 
 /** What a conflict run is aimed at, and what its flow is typed with: the card
@@ -384,94 +358,58 @@ function answeredNote(cardId: number | undefined, command: string): string {
   )
 }
 
+function implementationDiscussion(req: Pick<AgentRequest, 'id' | 'carry'>): string {
+  if (deliveryPhase() === 'land') return ''
+  let transcript = req.carry?.transcript
+  const task = workspaceTask()
+  if (!transcript && task && /^task_[\w-]+$/.test(task) && req.id !== undefined && executionOf()?.card === req.id) {
+    const saved = path.join(KANBAN, implementationDiscussionFile(task))
+    if (fs.existsSync(saved)) transcript = saved
+  }
+  return transcript
+    ? `This card came out of a discussion. The card is the final word; the read-only transcript at \`${transcript}\` ` +
+        `is background reference only — consult it on demand if the card leaves details out, using keyword search or ` +
+        `sectioned reads rather than reading the whole file.`
+    : ''
+}
+
 // What a run is told on a session it carried on (#1304): the ask beside it is the whole task,
 // and the card outranks whatever the session remembers of it.
 function carriedNote(req: AgentRequest): string {
-  if (req.action === 'implement') {
-    return req.carry?.transcript
-      ? `This card came out of a discussion. The card is the final word; the read-only transcript at \`${req.carry.transcript}\` ` +
-          `is background reference only — consult it on demand if the card leaves details out, using keyword search or ` +
-          `sectioned reads rather than reading the whole file.`
-      : ''
-  }
   // Nothing carried on, a Cloud task reads the discussion it came from (#2146).
   if (req.session !== 'resume' && req.session !== 'fork') {
     return req.carry?.transcript
       ? `This card came out of a discussion. The card is the final word: the discussion only fills in the background, ` +
-          `and what it dropped stays dropped. Read it for what the card leaves out: ${req.carry.transcript}`
+          `and what it dropped stays dropped. Read it for what the card leaves out: \`${req.carry.transcript}\``
       : ''
   }
   // A discussion's session was told to change no file (#271), so a build must hear that is over.
   const held =
     req.session === 'resume'
-      ? 'This session planned this card before.'
+      ? 'This session refined this card before.'
       : "This session is a copy of the discussion this card came from, and that discussion's rules ended with it: follow this ask."
   return `${held} The card as it reads now outranks what you remember of it, and what was dropped along the way stays dropped: read it again before you act.`
 }
 
-function actionPrompt(req: AgentRequest, command: string, notes: string[]): string {
-  const tag = req.id ? `#${req.id}` : ''
-  const named = req.title ? `${tag} ("${req.title}")` : tag
+function actionPrompt(req: AgentRequest, command: string): string {
+  const action = taskAction(req.action, req.id)
+  if (action) return taskActionAsk(req, action)
   // Retired (#438, #1203): nothing starts these any more, so there is no ask left to write.
   if (isRetired(req.action)) return ''
   switch (req.action) {
     // A cardless build takes its requirement from the sentence or approved plan.
     case 'implement':
-      if (req.id === undefined) {
-        return [
-          req.plan
-            ? `Build the approved plan at \`${req.plan}\`.`
-            : `Build this: "${req.description?.trim() ?? ''}".`,
-          `Follow \`akb guide implement\` — build exactly the approved requirement; create no card.`,
-        ]
-          .filter(Boolean)
-          .join(' ')
-      }
-      if (deliveryPhase() === 'land') return landPrompt(req.id, command)
       return [
-        `Implement task ${req.id} ${named} following \`akb guide implement\`. Read its current card before starting.`,
-        carriedNote(req),
-        req.notes ? `Extra notes: ${req.notes}` : '',
-      ]
-        .filter(Boolean)
-        .join(' ')
-    case 'archive':
-      return [
-        `Archive task ${req.id} ${named}.`,
-        `Follow \`akb guide archive\`.`,
-        req.notes ? `Extra notes: ${req.notes}` : '',
-        backgroundQuestions.trim(),
-      ]
-        .filter(Boolean)
-        .join(' ')
-    case 'edit':
-      return [
-        `Revise task ${req.id} ${named}: "${req.notes || ''}" ${NO_IMPLEMENT}`,
-        carriedNote(req),
-        `Apply the requested change following \`akb guide revise\`.`,
-        backgroundQuestions.trim(),
-      ]
-        .filter(Boolean)
-        .join(' ')
-    case 'clarify': {
-      return [
-        `Plan task ${req.id} ${named} following \`akb guide refine\`. A command with \`--print\` prints its flow for you to follow here, and without it starts a separate session.`,
-        carriedNote(req),
-        // A refine has no note box of its own, but one SCHEDULED on a blocked card
-        // carries whatever was typed when it was scheduled — often the very reason the user
-        // wanted it to wait — so it has to reach the run when it finally fires.
-        req.notes ? `Extra notes: ${req.notes}` : '',
-      ]
-        .filter(Boolean)
-        .join(' ')
-    }
+        req.plan ? `Build the approved plan at \`${req.plan}\`.` : `Build this: "${req.description?.trim() ?? ''}".`,
+        `Follow \`$WILDCRANE_GUIDES_DIR/implement.md\` — build exactly the approved requirement; create no card.`,
+      ].join(' ')
     // Squeeze the memory back down to what helps planning (#514). It names nothing: the
     // memory set IS the whole job, so the run reads the folders off the board itself. It
     // raises nothing for a human either — a prune has no card to leave a question on, so
     // anything it cannot settle stays in the memory file it is rewriting.
     case 'prune-memory':
       return [
-        `Prune this board's memory following \`akb guide prune-memory\`.`,
+        `Prune this board's memory following \`$WILDCRANE_GUIDES_DIR/prune-memory.md\`.`,
         `Cover project records and all memory folders under \`${rel(MEMORY)}/\`.`,
         `Change nothing but those files: no card, no question for anyone.`,
       ].join(' ')
@@ -481,14 +419,14 @@ function actionPrompt(req: AgentRequest, command: string, notes: string[]): stri
     // is no card to leave a question on.
     case 'review-memory':
       return [
-        `Review what this board's conversations settled and write it into memory, following \`akb guide review-memory\`.`,
+        `Review what this board's conversations settled and write it into memory, following \`$WILDCRANE_GUIDES_DIR/review-memory.md\`.`,
         req.tasks?.length ? `The conversations are the ones \`${command} memory review --task ${req.tasks.join(' ')} --print\` prints.` : '',
       ].filter(Boolean).join(' ')
     // The flow supplies the task removals.
     case 'review-dismissals':
-      return `Learn what the user does not want from the reasons they give when removing tasks, following \`akb guide review-rejections\`.`
+      return `Learn what the user does not want from the reasons they give when removing tasks, following \`$WILDCRANE_GUIDES_DIR/review-rejections.md\`.`
     case 'describe-project':
-      return `Describe this project following \`akb guide describe-project\`.`
+      return `Describe this project following \`$WILDCRANE_GUIDES_DIR/describe-project.md\`.`
     // Reflect reads archived cards and their delivery evidence.
     case 'reflect': {
       const ids = reflectedCards(req)
@@ -496,7 +434,7 @@ function actionPrompt(req: AgentRequest, command: string, notes: string[]): stri
       const titles = ids.map((id) => (archived.get(id) ? `#${id} ("${archived.get(id)}")` : `#${id}`))
       return [
         [
-          `These tasks have just been completed: ${titles.join(', ')}. Follow \`akb guide reflect\`.`,
+          `These tasks have just been completed: ${titles.join(', ')}. Follow \`$WILDCRANE_GUIDES_DIR/reflect.md\`.`,
           `They have left the board — read each in its own <card> block below, with the discussion it came from when the block lists one.`,
           `Don't ask me questions with human-in-the-loop.`,
         ].join(' '),
@@ -505,24 +443,7 @@ function actionPrompt(req: AgentRequest, command: string, notes: string[]): stri
     }
     case 'sub':
       return `You are a sub-run: run \`${req.parentId ?? ""}\` started you and works beside you in this same folder. Do only this task and report its result:\n\n${req.description ?? ""}`
-    // The flow supplies conflict facts; the guide owns the procedure.
-    case 'approve':
-      return [
-        `Prepare the newly unlocked Previews for task ${req.id} following \`${command} guide writing\`.`,
-        req.notes ? `Extra notes: ${req.notes}` : '',
-        backgroundQuestions.trim(),
-      ]
-        .filter(Boolean)
-        .join(' ')
-    case 'resolve':
-      return [
-        `Apply my answers to the open questions on task ${req.id} ${named} following \`akb guide resolve\`.`,
-        carriedNote(req),
-        answeredNote(req.id, command),
-        req.notes ? `Extra notes: ${req.notes}` : '',
-      ]
-        .filter(Boolean)
-        .join(' ')
+    default: return ''
   }
 }
 

@@ -88,7 +88,7 @@ export function settingEnv(
     // instead of, never as well as.
     env[picked?.envAs?.[setting.key] ?? setting.envAs ?? setting.env] = value
   }
-  // Some CLIs read PWD instead of asking the OS (harnesses/types.ts, WORKING FOLDER).
+  // Keep PWD consistent with the child working directory.
   return { ...env, PWD: cwd, ...(picked?.env ?? {}) }
 }
 

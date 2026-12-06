@@ -30,14 +30,14 @@ Use this order and keep the English section titles and empty scaffold sections:
 ### Overruled by the user    <- superseded decisions, always last
 ```
 
-- **Decisions**: use the material-decision test in `akb guide update-questions` for Worth noting;
+- **Decisions**: use the material-decision test in `$WILDCRANE_GUIDES_DIR/update-questions.md` for Worth noting;
   merge entries governed by one policy and keep only the decision and its main cost.
 - **Delivery boundary**: Worth noting after implementation never changes approved scope or
   blocks an ongoing delivery; the build must fix deviations or refer them to the user.
 - **Preview sections**: use matching Preview tags and a stable Studio ID; keep the ID when revising.
   Update only the requested Preview outputs. Keep unrelated outputs intact.
   The app supplies localized titles and icons. Group files of one deliverable with Set.
-- **Previews**: follow "Task context" in `akb guide board` before preparing or revising a Preview.
+- **Previews**: follow "Task context" in `$WILDCRANE_GUIDES_DIR/board.md` before preparing or revising a Preview.
 - **Preview presentation**: before submitting a Preview, check that it shows the deliverable directly
   and includes only brief surrounding text needed for review or requested by the user, stated once.
 - **Preserve work**: leave checked todos and supplied Done when checklists unchanged; append a

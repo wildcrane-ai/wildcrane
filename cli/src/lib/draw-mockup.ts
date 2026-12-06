@@ -11,9 +11,10 @@ import { transform } from 'sucrase'
 import { compile } from 'tailwindcss'
 import TAILWIND from 'tailwindcss/index.css' with { type: 'text' }
 
-import { encodeFileReferencePath, splitFileReference } from '../../../artifact-sdk/src/internal/file-references'
-import { decodeFilePath, isTaskAssetRef } from '../../../artifact-sdk/src/internal/task-assets'
-import { cssDestinations } from '../../../artifact-sdk/src/internal/web-references'
+import { encodeFileReferencePath, splitFileReference } from '../../../preview-components/src/internal/file-references'
+import { decodeFilePath, isTaskAssetRef } from '../../../preview-components/src/internal/task-assets'
+import { canvasSize, PREVIEW_CANVAS } from '../../../preview-components/src/internal/preview-canvas'
+import { cssDestinations } from '../../../preview-components/src/internal/web-references'
 import { dressPage, head, isHtmlFile } from './dress-page'
 
 const DRAW_MS = 5000
@@ -84,17 +85,20 @@ interface Graph {
   packages: Map<string, unknown>
 }
 
-function resolveFile(id: string, from: string, folder: string): string {
+function resolveFile(id: string, from: string, folder: string, observe?: (file: string) => void): string {
   const at = path.resolve(path.dirname(from), id)
   if (at !== folder && !at.startsWith(folder + path.sep)) throw new Error(`${id} is outside the mockup's folder`)
   const tries = path.extname(at) ? [at] : [...CODE_EXTS.map((e) => at + e), ...CODE_EXTS.map((e) => path.join(at, `index${e}`))]
-  const file = tries.find((f) => fs.statSync(f, { throwIfNoEntry: false })?.isFile())
+  const file = tries.find(f => {
+    observe?.(f)
+    return fs.statSync(f, { throwIfNoEntry: false })?.isFile()
+  })
   if (!file) throw new Error(`no such file: ${id}`)
   if (!fs.realpathSync(file).startsWith(fs.realpathSync(folder) + path.sep)) throw new Error(`${id} is outside the mockup's folder`)
   return file
 }
 
-async function readGraph(entry: string, source: string): Promise<Graph> {
+async function readGraph(entry: string, source: string, observe?: (file: string) => void): Promise<Graph> {
   const folder = path.dirname(entry)
   const graph: Graph = { code: new Map(), links: new Map(), sheets: [], packages: new Map() }
   const walk = async (file: string): Promise<void> => {
@@ -113,7 +117,7 @@ async function readGraph(entry: string, source: string): Promise<Graph> {
           if (!graph.packages.has(id)) graph.packages.set(id, await loadPackage(id))
           continue
         }
-        const target = resolveFile(id, file, folder)
+        const target = resolveFile(id, file, folder, observe)
         link.set(id, target)
         if (!target.endsWith('.css')) await walk(target)
         else if (!graph.sheets.includes(target)) graph.sheets.push(target)
@@ -150,7 +154,7 @@ function rebaseCss(css: string, owner: string, folder: string): string {
   return result + css.slice(last)
 }
 
-async function tailwindFor(markup: string, sheets: string[], folder: string): Promise<string> {
+async function tailwindFor(markup: string, sheets: string[], folder: string, observe?: (file: string) => void): Promise<string> {
   const source = sheets.length
     ? sheets.map(file => `@import "./${encodeFileReferencePath(path.relative(folder, file).split(path.sep))}";`).join('\n')
     : '@import "tailwindcss";'
@@ -166,6 +170,7 @@ async function tailwindFor(markup: string, sheets: string[], folder: string): Pr
       if (path.posix.isAbsolute(decoded) || path.win32.isAbsolute(decoded) || !at.startsWith(folder + path.sep)) throw new Error(`${id} is outside the mockup's folder`)
       if (!fs.statSync(at, { throwIfNoEntry: false })?.isFile()) throw new Error(`no such stylesheet: ${id} (from ${path.relative(folder, from) || '.'})`)
       if (!fs.realpathSync(at).startsWith(root)) throw new Error(`${id} is outside the mockup's folder`)
+      observe?.(at)
       return { path: at, base: path.dirname(at), content: rebaseCss(fs.readFileSync(at, 'utf8'), at, folder) }
     },
   })
@@ -174,12 +179,12 @@ async function tailwindFor(markup: string, sheets: string[], folder: string): Pr
 }
 
 /** Render a TSX or HTML mockup. */
-export async function drawMockup(entry: string): Promise<string> {
+export async function drawMockup(entry: string, observe?: (file: string) => void): Promise<string> {
   const source = fs.readFileSync(entry, 'utf8')
   if (isHtmlFile(entry)) return dressPage(source)
   // A synced TSX artifact has only rendered HTML on a computer without the source.
   if (/^<!doctype html><html>/i.test(source)) return source
-  const graph = await readGraph(entry, source)
+  const graph = await readGraph(entry, source, observe)
   const sandbox: Record<string, unknown> = { React, console: { log() {}, warn() {}, error() {}, info() {}, debug() {} } }
   const context = vm.createContext(sandbox)
   const deadline = Date.now() + DRAW_MS
@@ -208,12 +213,15 @@ export async function drawMockup(entry: string): Promise<string> {
     run(`var __b = __bind(${n});\n(function (module, exports, require) {\n${graph.code.get(file)!}\n})(__b.module, __b.exports, __b.require)`, context, file, deadline, -2)
     return mod.exports
   }
-  const Component = load(entry).default
+  const component = load(entry)
+  const Component = component.default
   if (typeof Component !== 'function') throw new Error('the mockup has no default export to draw')
   sandbox.__draw = () => renderToStaticMarkup(React.createElement(Component as React.FunctionComponent))
   const markup = run('__draw()', context, entry, deadline) as string
-  const css = (await tailwindFor(markup, graph.sheets, path.dirname(entry))).replace(/<\/style/gi, '<\\/style')
-  return `<!doctype html><html><head>${head}<style>${css}</style></head><body>${markup}</body></html>`
+  const css = (await tailwindFor(markup, graph.sheets, path.dirname(entry), observe)).replace(/<\/style/gi, '<\\/style')
+  const canvas = canvasSize(component.previewCanvas)
+  const meta = canvas ? `<meta name="${PREVIEW_CANVAS}" content="${canvas.width}x${canvas.height}">` : ''
+  return `<!doctype html><html><head>${head}${meta}<style>${css}</style></head><body>${markup}</body></html>`
 }
 
 /** Read the exact text used for dependency discovery and upload. */

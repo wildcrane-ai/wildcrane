@@ -2,7 +2,6 @@
 // Started by the launcher (launcher.ts), which tells it apart from a crash by its exit code.
 
 import './startup'
-import { startAssetDerivations } from './asset-derivations'
 import { readSession } from '../../cli/src/lib/cloud/session'
 import { machineId, machineName, useRunnerHome } from './home'
 import { status, t } from './i18n'
@@ -50,7 +49,6 @@ async function main(): Promise<void> {
   serveSettingsLink(() => openSettings(settingsAction, {}, false))
 
   const id = machineId()
-  const stopDerivations = startAssetDerivations(id)
   const runner = startRunner({
     registration: async () => ({ machineId: id, machineName: machineName(), version: VERSION, runtimes: await detectRuntimes(true) }),
     kind,
@@ -64,7 +62,7 @@ async function main(): Promise<void> {
     if (message.type === 'renew') return runner.renew()
     if (message.type !== 'update') return
     status('正在更新 Runner，重启后自动恢复任务…')
-    void runner.update().then(() => { stopDerivations(); process.exit(EXIT_UPDATE) }).catch((error) => { status(String(error)); tell({ type: 'update-deferred' }) })
+    void runner.update().then(() => process.exit(EXIT_UPDATE)).catch((error) => { status(String(error)); tell({ type: 'update-deferred' }) })
   })
 
   let stopping = false
@@ -72,7 +70,6 @@ async function main(): Promise<void> {
     process.on(signal, () => {
       if (stopping) return
       stopping = true
-      stopDerivations()
       void runner.close().finally(() => {
         status(t.stopped())
         process.exit(0)

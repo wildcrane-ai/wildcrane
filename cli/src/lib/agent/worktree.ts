@@ -38,13 +38,6 @@ export function boardManagedPaths(): string[] {
 
 const posix = (p: string): string => p.split(path.sep).join('/')
 
-/** The pathspec that leaves the board's own files out of a git command. */
-export const outsideBoard = (): string[] => [
-  '--',
-  '.',
-  ...boardManagedPaths().map((p) => `:(exclude)${p}`),
-]
-
 /** That path as it really is on this machine. */
 export const worktreeDir = (relPath: string): string => path.resolve(REPO_ROOT, relPath)
 

@@ -1,5 +1,5 @@
 import { parse } from 'smol-toml'
-import { obj, type Json } from '../../cli/src/lib/agent/wire/json'
+import { obj, type Json } from '../../cli/src/lib/agent/harnesses/shared/json'
 
 export function mcpEnvironment(config: Json, defaults: Json): void {
   const servers = obj(config.mcp_servers)

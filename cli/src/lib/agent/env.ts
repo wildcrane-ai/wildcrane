@@ -19,6 +19,8 @@ export const RUN_ENV = 'KANBAN_RUN'
 /** Set by the Runner beside `--session` (#627): that session's last recorded cost total. */
 export const SESSION_COST_ENV = 'AI4KANBAN_SESSION_COST'
 
+export const RUNNER_RECEIPT_ENV = 'AI4KANBAN_RUNNER_RECEIPT'
+
 /** The run this process is working inside, when the board started it — otherwise null. */
 export function insideRun(): string | null {
   const id = process.env[RUN_ENV]
@@ -34,9 +36,10 @@ export const DELIVERY_PHASE_ENV = 'AI4KANBAN_DELIVERY_PHASE'
 export const DELIVERY_ID_ENV = 'AI4KANBAN_DELIVERY_ID'
 export const deliveryPhase = () => process.env[DELIVERY_PHASE_ENV]
 
+export const TASK_IMAGES_ENV = 'AI4KANBAN_TASK_IMAGES'
 export const TASK_REQUEST_ENV = 'AI4KANBAN_TASK_REQUEST'
+export const CONTEXT_HISTORY_FILE_ENV = 'AI4KANBAN_CONTEXT_HISTORY_FILE'
 export const SAVED_PREVIEW_FILE_ENV = 'AI4KANBAN_SAVED_PREVIEW_FILE'
-export const LAND_IMPLEMENT_RUN_ENV = 'AI4KANBAN_LAND_IMPLEMENT_RUN'
 export const REVIEW_FINGERPRINT_ENV = 'AI4KANBAN_REVIEW_FINGERPRINT'
 
 export function taskReviewContext() {

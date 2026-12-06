@@ -30,8 +30,8 @@ export function landArchiveRefusal(job: Job, failure: SyncRefusal): string {
       : 'Land review authorization changed. Confirm the current review and resume the task.'
   }
   if (failure.code === 'board_content_conflict') {
-    return zh ? '归档的看板文件有冲突。请参照 akb guide resolve-conflict 解决后继续任务。'
-      : 'The archive has board content conflicts. Follow akb guide resolve-conflict, then resume the task.'
+    return zh ? '归档的看板文件有冲突。请在运行电脑上解决冲突后继续任务。'
+      : 'The archive has board content conflicts. Resolve them on the Runner computer, then resume the task.'
   }
   if (failure.failure?.code === 'land_archive_sync') {
     return zh ? '无法核对本地归档。请检查这台运行电脑上的归档卡片和附件，然后继续任务。'

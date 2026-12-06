@@ -1,3 +1,5 @@
+import { requiresOriginalSession } from '../../cli/src/lib/agent/harnesses'
+import { usesProtocolFork } from '../../cli/src/lib/agent/harnesses/launch'
 import { stopConnection } from '../../cli/src/lib/agent/connection-process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -5,10 +7,10 @@ import path from 'node:path'
 import { killMarked, processesStopped, type Mark } from '../../cli/src/lib/agent/stop'
 import { agentRecovery, isSessionMissingFailure, readFailure, readRetryHistory, readRetryPause, readRetryPlan, type ExecutionFailure, type RetryPause, type RetryPlan, type RetryRecord } from '../../cli/src/lib/agent/retry'
 import type { LocalReplyPart } from '../../cli/src/lib/shared/reply-parts'
-import { isPollingTool, turnSubmitted, type RunEvent } from '../../cli/src/lib/agent/wire/events'
+import { isPollingTool, turnSubmitted, type RunEvent } from '../../cli/src/lib/agent/harnesses/shared/events'
 import { cloudLanguage } from '../../cli/src/lib/agent/language'
-import { idleStopConfirmed } from '../../cli/src/lib/agent/wire/codex-background-types'
-import { verifyCodexStopState, verifyCodexStopStateSync, type CodexStopVerification } from '../../cli/src/lib/agent/wire/codex-verify'
+import { idleStopConfirmed, type Cleanup } from '../../cli/src/lib/agent/harnesses/shared/cleanup'
+import { verifyCodexStopState, verifyCodexStopStateSync, type CodexStopVerification } from '../../cli/src/lib/agent/harnesses/codex/verify'
 import * as api from './api'
 import type { Job, JobReport, ReplyContext } from './api'
 import { runnerHome } from './home'
@@ -46,7 +48,7 @@ export interface Checkpoint {
   replyContext?: ReplyContext
   mark?: Mark
   managedProcess?: boolean
-  cleanup?: import('../../cli/src/lib/agent/wire/codex-background').Cleanup
+  cleanup?: Cleanup
   process?: { pid: number; since: number; identity?: string }
   updating?: boolean
   interrupted?: true
@@ -206,7 +208,8 @@ export function checkpointRecovery(
   const unconfirmedCleanup = !!checkpoint.boardContinuation && checkpoint.pending.length > 0
     || (verified?.found ? !verified.settled : staticUnconfirmed)
   const canReplay = failure?.code !== 'idle_timeout' && replayable(checkpoint) && (!board || checkpoint.started === false)
-    && (job.runtime !== 'antigravity' || checkpoint.started === false)
+    && (!requiresOriginalSession(job.runtime) || checkpoint.started === false)
+    && !(usesProtocolFork(job.runtime) && job.fork && failure && !checkpoint.session)
   if (isSessionMissingFailure(failure)) {
     if (!effectiveStopped || unconfirmedCleanup) return 'unsafe'
     return canReplay ? 'replay' : 'unsafe'

@@ -2,9 +2,10 @@
 // carries everything spent before it (#1480). A reply's or a run's own cost is that total less
 // the last total recorded for the session it carried on.
 
+import { harnessByName } from './harnesses'
 import type { RunRecord } from './types'
 
-export const reportsSessionTotal = (harness: string | undefined): boolean => harness === 'claude-code'
+export const reportsSessionTotal = (harness: string | undefined): boolean => harnessByName(harness)?.capabilities.costAccounting === 'session_cumulative'
 
 /** `before` is undefined for a fresh session and null for one carried on with no total on
  *  record — that turn shows no cost rather than the history's. A total lower than `before`

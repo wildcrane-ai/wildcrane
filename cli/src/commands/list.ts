@@ -211,8 +211,7 @@ export function cmdList(opts: ListOptions): MoveResult {
   }
   if (opts.stale) return cmdStale(rows, all, scope, mod === undefined ? null : mod)
 
-  // The same rows the prose is printed from, with the file as a board-relative path — this
-  // is what the local UI and any other caller read through `--json`.
+  // Return board-relative paths in the receipt.
   const cards = rows.map((r) => ({ ...r, file: rel(r.file) }))
 
   if (!rows.length) {

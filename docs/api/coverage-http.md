@@ -34,8 +34,8 @@ CLI handler sources are linked in [the command inventory](coverage-akb.md).
 | `POST /v1/workspaces/{id}/members` | Add a member | — | [Workspace settings: invite email](../../web/src/components/Workspace.tsx) | No AKB; G01 | [route](../../cloud/src/v1/index.ts#L984) |
 | `PATCH /v1/workspaces/{id}/members/{account}` | Change a member's role | — | [Workspace settings: role](../../web/src/components/Workspace.tsx) | No AKB; G01 | [route](../../cloud/src/v1/index.ts#L988) |
 | `DELETE /v1/workspaces/{id}/members/{account}` | Remove a member, or leave | — | [Workspace settings: remove or leave](../../web/src/components/Workspace.tsx) | No AKB; G01 | [route](../../cloud/src/v1/index.ts#L994) |
-| `GET /v1/workspaces/{id}/studio-rules` | List the workspace's studio rules | `studio rule <studio> (read)` | [Studio detail: rules](../../web/src/pages/Studios.tsx) | Covered via scoped read; no general JSON listing | [route](../../cloud/src/v1/index.ts#L996) |
-| `PUT /v1/workspaces/{id}/studios/{studio}/rule` | Set a studio's rule | `studio rule <studio> --text <text> or --file <path>` | [Studio detail: rules](../../web/src/pages/Studios.tsx) | Covered | [route](../../cloud/src/v1/index.ts#L997) |
+| `GET /v1/workspaces/{id}/studio-rules` | List the workspace's Studio rules and revisions | `studio rule <studio>` in a terminal; `update` refreshes the session cache | [Studio detail: rules](../../web/src/pages/Studios.tsx) | Covered via scoped read and cached snapshots | [route](../../cloud/src/v1/index.ts#L1324) |
+| `PUT /v1/workspaces/{id}/studios/{studio}/rule` | Set a Studio's rule | `studio rule <studio> --text <text>` or `--file <path>`, with `--revision <n>` for the revision read | [Studio detail: rules](../../web/src/pages/Studios.tsx) | Covered | [route](../../cloud/src/v1/index.ts#L1325) |
 | `GET /v1/workspaces/{id}/runners` | List the workspace's Runners | `runner list [--workspace <id>]` | [Computers](../../web/src/components/ComputerMenu.tsx) | Covered | [route](../../cloud/src/v1/index.ts#L1003) |
 | `DELETE /v1/workspaces/{id}/runners/{machine}` | Remove a Runner | — | [Computers: remove](../../web/src/components/ComputerMenu.tsx) | No AKB; G03 | [route](../../cloud/src/v1/index.ts#L1004) |
 | `PUT /v1/workspaces/{id}/runners/{machine}/share` | Share a computer with the workspace | — | [Computers: share](../../web/src/components/ComputerMenu.tsx) | No AKB; G03 | [route](../../cloud/src/v1/index.ts#L1007) |
@@ -85,7 +85,7 @@ CLI handler sources are linked in [the command inventory](coverage-akb.md).
 | `GET /v1/tasks/{id}/bill` | Read task cost details | — | [Task: cost bill](../../web/src/pages/CardPage.tsx) | No AKB; G07 | [route](../../cloud/src/v1/index.ts#L1080) |
 | `POST /v1/tasks/{id}/execute` | Start work from the prepared review revision | — | [Task: Execute](../../web/src/pages/CardPage.tsx) | Atomic authorization of ready stages | [route](../../cloud/src/v1/index.ts) |
 | `POST /v1/tasks/{id}/resume` | Resume the current Refine, Implement or Land step with its saved input and session. Accepts optional `machine` and `runtime` | `task resume <task> --runtime <name-or-id>` | [Task: resume](../../web/src/pages/CardPage.tsx) | G06 | [route](../../cloud/src/v1/index.ts#L1083) |
-| `GET /v1/tasks/{id}/studio` | Get a task's studio version | `studio file <studio> <path> (pinned files)` | [Task: Studio/Preview instructions](../../web/src/pages/CardPage.tsx) | Partial indirect read, no dedicated JSON view; G07 | [route](../../cloud/src/v1/index.ts#L1089) |
+| `GET /v1/tasks/{id}/studio` | Get a task's Studio version | `studio file <studio> <path>` in a terminal; agent sessions read pinned files under `$WILDCRANE_STUDIO_DIR` | [Task: Studio/Preview instructions](../../web/src/pages/CardPage.tsx) | Partial indirect read, no dedicated JSON view; G07 | [route](../../cloud/src/v1/index.ts#L1456) |
 | `GET /v1/tasks/{id}/card` | Read the task's card | `task show <task>; task update-questions <task> (baseline)` | [Task: card sheet](../../web/src/pages/CardPage.tsx) | Covered (show returns body) | [route](../../cloud/src/v1/index.ts#L1090) |
 | `GET /v1/tasks/{id}/subtasks` | Get a group root's subtasks | `— (task inspect reads local facts)` | [Task: subtasks](../../web/src/pages/CardPage.tsx) | No Cloud read command; G07 | [route](../../cloud/src/v1/index.ts#L1091) |
 | `GET /v1/tasks/{id}/diff` | Get a task's landed changes | — | [Task: landed changes](../../web/src/pages/CardPage.tsx) | No AKB; G07 | [route](../../cloud/src/v1/index.ts#L1092) |
@@ -104,7 +104,7 @@ CLI handler sources are linked in [the command inventory](coverage-akb.md).
 | `DELETE /v1/discussions/{id}` | Delete a discussion | — | [Chats: delete discussion](../../web/src/pages/Chats.tsx) | No AKB; G10 | [route](../../cloud/src/v1/index.ts#L1127) |
 | `POST /v1/discussions/{id}/chat` | Send a message in a discussion | — | [Discussion: send text/images, select runtime](../../web/src/pages/Discussion.tsx) | No AKB; G10 | [route](../../cloud/src/v1/index.ts#L1128) |
 | `DELETE /v1/discussions/{id}/chat` | Clear a discussion's messages | — | [Discussion: clear](../../web/src/pages/Discussion.tsx) | No AKB; G10 | [route](../../cloud/src/v1/index.ts#L1130) |
-| `PUT /v1/discussions/{id}/draft` | Save a discussion's goals | `goal new --title <text> --body-file <path> --studio <id>; goal save --id <goal> [fields]` | [Agent drafts shown in discussion](../../web/src/pages/Discussion.tsx) | Covered in current conversation (expectedVersion automatic) | [route](../../cloud/src/v1/index.ts#L1131) |
+| `PUT /v1/discussions/{id}/draft` | Save a discussion's goals | `goal new --title <text>` with `--body <markdown>` or `--body-file <path>`, `goal save --id <goal> [fields]` | [Agent drafts shown in discussion](../../web/src/pages/Discussion.tsx) | Covered in current conversation (expectedVersion automatic) | [route](../../cloud/src/v1/index.ts#L1131) |
 | `POST /v1/discussions/{id}/chat/continue` | Retry or continue the latest failed discussion reply | — | [Discussion: retry/continue](../../web/src/pages/Discussion.tsx) | No AKB; G10 | [route](../../cloud/src/v1/index.ts#L1132) |
 | `POST /v1/discussions/{id}/chat/stop` | Stop the agent's reply | — | [Discussion: stop reply](../../web/src/pages/Discussion.tsx) | No AKB; G10 | [route](../../cloud/src/v1/index.ts#L1133) |
 | `PATCH /v1/discussions/{id}/goals/{goal}` | Change a Goal's studio | `goal save --id <goal> --studio <id> (via whole draft)` | [Discussion: change Studio](../../web/src/pages/Discussion.tsx) | Indirect/session-bound; G11 | [route](../../cloud/src/v1/index.ts#L1140) |
@@ -135,11 +135,6 @@ CLI handler sources are linked in [the command inventory](coverage-akb.md).
 | `POST /v1/uploads/{id}/complete` | Complete a file sent in parts | `— (Runner asset sync)` | — | Producer transport | [route](../../cloud/src/v1/index.ts#L1195) |
 | `GET /v1/tasks/{id}/decisions` | List a task's decisions | `— (Runner memory review reads)` | [Task: review history](../../web/src/pages/CardPage.tsx) | No user read command; G09 | [route](../../cloud/src/v1/index.ts#L1197) |
 | `POST /v1/tasks/{id}/decisions` | Retired Preview approval write | — | — | 410 after cutover | [route](../../cloud/src/v1/index.ts#L1199) |
-| `GET /v1/components` | List the account's components | `— (raw components reads local docs)` | — | Component publisher API; different from raw command | [route](../../cloud/src/v1/index.ts#L1213) |
-| `POST /v1/components` | Publish a component version | — | — | Component publisher API | [route](../../cloud/src/v1/index.ts#L1214) |
-| `GET /v1/components/{name}` | Read a component and its versions | — | — | Component publisher API | [route](../../cloud/src/v1/index.ts#L1215) |
-| `PUT /v1/components/{name}/versions/{version}/bundle` | Upload a version's bundle | — | — | Component publisher API | [route](../../cloud/src/v1/index.ts#L1216) |
-| `DELETE /v1/components/{name}/versions/{version}` | Remove a component version | — | — | Component publisher API | [route](../../cloud/src/v1/index.ts#L1218) |
 | `GET /v1/alerts` | List unread alerts | — | [Notification bell](../../web/src/components/Notifications.tsx) | No AKB; G16 | [route](../../cloud/src/v1/index.ts#L1221) |
 | `POST /v1/alerts/{id}/read` | Mark an alert read | — | [Notification bell: mark read](../../web/src/components/Notifications.tsx) | No AKB; G16 | [route](../../cloud/src/v1/index.ts#L1222) |
 | `GET /v1/events` | List events | — | [Live task/board/chat updates](../../web/src/stream.ts) | UI transport; not a separate feature gap | [route](../../cloud/src/v1/index.ts#L1224) |
@@ -215,22 +210,22 @@ Service: Cloud Worker. Templates require a verified session; file access may req
 
 | Method and path | Purpose / access | AKB | UI entry | Coverage / classification | Source |
 | --- | --- | --- | --- | --- | --- |
-| `GET /v1/templates` | Search category/tags/query/limit | `template search [words...] --category <category> --tags <tags> [--limit <n>]` | — | Covered | [templates.ts](../../cloud/src/templates.ts) |
-| `POST /v1/templates` | Publish multipart template files/metadata | `template publish <dir> [--preview <file>] [--evidence <file>] [--replace]` | — | Covered, publisher only | [templates.ts](../../cloud/src/templates.ts) |
+| `GET /v1/templates` | Search templates, with poster URLs when present | `template search [words...] --category <category> --tags <tags> [--limit <n>]` | — | Covered | [templates.ts](../../cloud/src/templates.ts) |
+| `POST /v1/templates` | Publish template files and metadata as multipart form data. First publication to `og` requires `poster`. Poster size is capped at 200 KiB for `og` and 2 MiB elsewhere. Invalid uploads return 400 `bad_request`. An omitted poster on replacement preserves the existing one. | `template publish <dir> [--poster <file>] [--preview <file>] [--evidence <file>] [--replace]` | — | Covered, publisher only | [templates.ts](../../cloud/src/templates.ts) |
 | `GET /v1/templates/tags` | Read category tags | `template list-tags --category <category>` | — | Covered | [templates.ts](../../cloud/src/templates.ts) |
-| `GET /v1/templates/{name}` | Read metadata and file manifest | `template get <name> --to <dir>` | — | Covered | [templates.ts](../../cloud/src/templates.ts) |
-| `DELETE /v1/templates/{name}` | Remove template | `template delete <name>` | — | Covered, publisher only | [templates.ts](../../cloud/src/templates.ts) |
+| `GET /v1/templates/{name}` | Read metadata, poster URL and file manifest | `template get <name> --to <dir>` | — | Covered | [templates.ts](../../cloud/src/templates.ts) |
+| `DELETE /v1/templates/{name}` | Remove the template and clean up its files, including the poster | `template delete <name>` | — | Covered, publisher only | [templates.ts](../../cloud/src/templates.ts) |
 | `PUT /v1/templates/{name}/showcase` | Register showcase files | `template showcase <name> <dir>` | External catalog | Covered, publisher only | [templates.ts](../../cloud/src/templates.ts) |
 | `GET /v1/templates/{name}/source` | Source and evidence manifest | `template source <name> [--to <dir>]` | — | Covered | [templates.ts](../../cloud/src/templates.ts) |
-| `GET /v1/templates/{name}/previews` | Preview manifest | `template preview <name> --to <dir>` | — | Covered | [templates.ts](../../cloud/src/templates.ts) |
+| `GET /v1/templates/{name}/previews` | Manifest of up to 8 page previews | `template preview <name> --to <dir>` | — | Covered | [templates.ts](../../cloud/src/templates.ts) |
 | `GET /v1/templates/{name}/files/{path...}` | Download template file | `template get <name> --to <dir>` | — | Covered, manifest checked | [templates.ts](../../cloud/src/templates.ts) |
 | `GET /v1/templates/{name}/previews/{path...}` | Download preview file | `template preview <name> --to <dir>` | — | Covered | [templates.ts](../../cloud/src/templates.ts) |
 | `GET /v1/templates/{name}/evidence/{path...}` | Download evidence | `template source <name> --to <dir>` | — | Covered | [templates.ts](../../cloud/src/templates.ts) |
-| `GET /v1/catalog` | Public categories/cards | — | External catalog | Public read; template search is an authenticated alternative | [catalog.ts](../../cloud/src/catalog.ts) |
+| `GET /v1/catalog` | Public categories and cards with poster URLs | — | Website gallery | Public read; template search is an authenticated alternative | [catalog.ts](../../cloud/src/catalog.ts) |
 | `HEAD /v1/catalog` | Public catalog headers | — | — | Public transport | [catalog.ts](../../cloud/src/catalog.ts) |
-| `GET /v1/catalog/{name}` | Public template detail | — | External catalog | Public read; no current repository UI gap | [catalog.ts](../../cloud/src/catalog.ts) |
+| `GET /v1/catalog/{name}` | Public template detail with its poster URL | — | Website gallery | Public read | [catalog.ts](../../cloud/src/catalog.ts) |
 | `HEAD /v1/catalog/{name}` | Public detail headers | — | — | Public transport | [catalog.ts](../../cloud/src/catalog.ts) |
-| `GET /v1/catalog/{name}/media/{version}/{path}` | Public registered preview/showcase media; one encoded path segment | — | External catalog | Public media transport | [catalog.ts](../../cloud/src/catalog.ts) |
+| `GET /v1/catalog/{name}/media/{version}/{path}` | Public poster, preview or showcase media; one encoded path segment | — | Website gallery | Public media transport | [catalog.ts](../../cloud/src/catalog.ts) |
 | `HEAD /v1/catalog/{name}/media/{version}/{path}` | Media headers/ranges | — | — | Public transport | [catalog.ts](../../cloud/src/catalog.ts) |
 
 ## Cloud training and contact
@@ -331,7 +326,7 @@ Service: local Runner on `127.0.0.1`. The settings-link server uses fixed port 4
 | `POST /api/signIn` | Open the website to authorize this computer | — | Local settings: sign in | No AKB; G17 | [settings.ts](../../runner/src/settings.ts) |
 | `POST /api/cancelSignIn` | Cancel pending computer sign-in | — | Local settings: cancel sign-in | No AKB; G17 | [settings.ts](../../runner/src/settings.ts) |
 | `POST /api/signOut` | Revoke executions and release Runner before forgetting session | `account sign-out (local credentials only)` | Local settings: sign out | Partial; G17 | [settings.ts](../../runner/src/settings.ts) |
-| `POST /api/connections` | Check CLI connections, optional name | `agent check <agent>` | Local settings: AI tools | Local readiness/login check; not a prompt-based runtime test | [settings.ts](../../runner/src/settings.ts) |
+| `POST /api/connections` | Check CLI connections, optional name; returns `akb: string \| null` with the absolute standalone executable path when available | `agent check <agent>` | Local settings: AI tools | Local readiness/login check; not a prompt-based runtime test | [settings.ts](../../runner/src/settings.ts) |
 | `POST /api/pick` | Native folder chooser or authorized current folder | — | Local settings: add folder | No AKB; G02 | [settings.ts](../../runner/src/settings.ts) |
 | `POST /api/cancel` | Discard pending folder selection | — | Local settings: cancel folder choice | No AKB; G02 | [settings.ts](../../runner/src/settings.ts) |
 | `POST /api/remove` | Remove bound project folder | — | Local settings: remove folder | No AKB; G02 | [settings.ts](../../runner/src/settings.ts) |
@@ -340,6 +335,7 @@ Service: local Runner on `127.0.0.1`. The settings-link server uses fixed port 4
 
 ## Routing boundaries
 
+- **Bundled documentation** is read from `$WILDCRANE_DOCS_DIR` in agent sessions. These product and Preview Component files are local. The component routes above serve published Preview Components and their bundles.
 - **Preflight**: Cloud returns OPTIONS for its configured CORS surfaces; this is shared transport, not another business operation per row.
 - **Upstream calls**: database RPC, model/provider HTTP, Auth `/authorize` and library/MCP exports are dependencies or other protocols, not extra project HTTP ingress. The lists cover every HTTP router shipped in Cloud and Runner on `main`.
 - **Frozen applications**: the old desktop, kanban-ui, web, cloud-ui and telemetry apps from `legacy` are not counted as current UI.
@@ -348,11 +344,14 @@ Service: local Runner on `127.0.0.1`. The settings-link server uses fixed port 4
 ## Studio notes and background-task settings
 
 - `GET /v1/workspaces/{id}/studio-rules`: no body; returns `{studios: [...]}`.
-  Each Studio has `id`, `name`, `names`, `builtin`, `icon` and `rule`.
+  Each Studio has `id`, `name`, `names`, `builtin`, `icon`, `rule` and `revision`.
+  `akb update` refreshes the read-only `$WILDCRANE_STUDIO_RULES_DIR/<studio>.json`
+  snapshot with `rule` and `revision` for workspace-bound sessions.
   The empty top-level `data` and old `off`, `previews`, `stages`, `land`,
   `scheduled` fields are absent. Unknown/inaccessible workspaces use existing errors.
-- `PUT /v1/workspaces/{id}/studios/{studio}/rule`: `{ "rule": "..." }`;
-  returns the updated Studio in the same shape. Trimmed empty text clears notes.
+- `PUT /v1/workspaces/{id}/studios/{studio}/rule` accepts `rule` and an optional
+  nonnegative integer `revision`. A stale revision returns HTTP 409 `conflict`.
+  The response contains the updated Studio and revision. Trimmed empty text clears notes.
   Notes apply to that Studio across this workspace's projects; other Studios and
   workspaces are unchanged. Missing/non-text `rule` or more than 20,000 characters:
   HTTP 400 `bad_request`; unknown Studio: HTTP 404 `not_found`.

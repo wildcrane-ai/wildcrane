@@ -36,6 +36,7 @@ const entries = [
   ['codex-backend.ts', path.join(PKG_DIR, 'dist', 'codex-backend.mjs')],
   ['codex-proxy.ts', path.join(PKG_DIR, 'dist', 'codex-proxy.mjs')],
   ...PLUGIN_DISTS.map((dir) => ['plugin-start.ts', path.join(dir, 'start.mjs')]),
+  ['external-cache.ts', path.join(PLUGINS_DIR, 'claude-code', 'server', 'dist', 'cache-paths.mjs')],
 ]
 
 await Promise.all([

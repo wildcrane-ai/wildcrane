@@ -1,14 +1,18 @@
+import { frameDeclarations } from '../../../preview-components/src/internal/frame-declarations'
+import { shotDeclarations } from '../../../preview-components/src/internal/shot-declarations'
+import { parse as parseYaml } from 'yaml'
 import path from 'node:path'
 import { explicitBundle } from './cloud/asset-bundle'
 // 卡片预览引用的文件：与 Runner 上传共用 SDK 的依赖收集，在会话结束前报出缺失、越界和不符合声明的内容。
 
 import fs from 'node:fs'
-import { collectSources, MissingAssetFile } from '../../../artifact-sdk/src/internal/collect'
-import { splitFileReference } from '../../../artifact-sdk/src/internal/file-references'
-import { isLegacyAssetRef, isTaskAssetRef } from '../../../artifact-sdk/src/internal/task-assets'
-import { bodyReferences } from '../../../artifact-sdk/src/internal/references'
+import { collectSources, MissingAssetFile, type CollectorHost } from '../../../preview-components/src/internal/collect'
+import { splitFileReference } from '../../../preview-components/src/internal/file-references'
+import { isLegacyAssetRef, isTaskAssetRef } from '../../../preview-components/src/internal/task-assets'
+import { bodyReferences } from '../../../preview-components/src/internal/references'
 import { referenceText } from './draw-mockup'
 import { resolveBoardAsset } from './machine/asset-path'
+import { compileMotionPreview, motionPreviewError } from './motion-preview'
 import { InvalidBoardStatePath } from './machine/project'
 import { BOARD_STATE, KANBAN, rel } from './paths'
 import type { ContractError } from './spec-contract'
@@ -33,7 +37,8 @@ export async function validatePreviewFiles(card: string, id: number, text: strin
     }
     return Math.max(1, content.findIndex(line => line.includes(source)) + 1)
   }
-  const graph = await collectSources(sources, card, {
+  const host: CollectorHost = {
+    isolate: true,
     nativeBundle: src => bundles.has(src),
     resolve: (src, owner) => {
       const dependency = owner !== card
@@ -74,12 +79,29 @@ export async function validatePreviewFiles(card: string, id: number, text: strin
     },
     read: referenceText,
     retained: () => [],
-  })
-  for (const message of warnings) warn?.(message)
+  }
+  const graph = await collectSources(sources, card, host)
+  for (const { line, message } of shotDeclarations(text, graph, file => fs.readFileSync(file, 'utf8'), parseYaml)) {
+    errors.push({ file: rel(card), line, rule: 'preview-shots', message })
+  }
+  const frames = frameDeclarations(text, graph)
+  for (const problem of frames.problems) {
+    const line = problem.file ? lineOf(problem.file, JSON.stringify(problem.at.split('/').at(-1))) : problem.line ?? 1
+    errors.push({ file: rel(problem.file ?? card), line, rule: 'preview-frame', message: `${problem.at}: ${problem.message}` })
+  }
   const kinds = new Map(graph.map((n) => [n.key, n.kind]))
   for (const node of graph) {
+    const file = rel(node.file ?? card)
+    if (node.file && frames.motionFiles.has(node.key)) {
+      try {
+        await compileMotionPreview(node.file)
+      } catch (error) {
+        const problem = motionPreviewError(error, node.file)
+        errors.push({ file: rel(problem.file), line: problem.line, rule: 'motion-preview', message: problem.message })
+        continue
+      }
+    }
     for (const p of node.problems) {
-      const file = rel(node.file ?? card)
       const line = p.line ?? (p.at && node.file ? lineOf(node.file, JSON.stringify(p.src)) : 1)
       if (p.optional) warn?.(`${file}:${line} [preview-file] ${p.src}: ${p.message}. The overlay audio segment will be skipped.`)
       else errors.push({ file, line, rule: 'preview-file', message: `${p.at ? `${p.at}: ` : ''}${p.src}: ${p.message}. Fix the reference or add the file.` })
@@ -89,9 +111,10 @@ export async function validatePreviewFiles(card: string, id: number, text: strin
     for (const [src, key] of node.dependencies) {
       const kind = kinds.get(key)
       if (kind === 'compare' || (node.kind === 'storyboard' && kind === 'storyboard')) {
-        errors.push({ file: rel(node.file ?? card), line: 1, rule: 'preview-nesting', message: `${src} is a ${kind}, which cannot go inside a ${node.kind}. Name its files directly.` })
+        errors.push({ file, line: 1, rule: 'preview-nesting', message: `${src} is a ${kind}, which cannot go inside a ${node.kind}. Name its files directly.` })
       }
     }
   }
+  for (const message of warnings) warn?.(message)
   return errors
 }

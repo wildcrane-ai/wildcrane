@@ -2,12 +2,13 @@
 name: Product video
 names:
   zh: 产品视频
-description: Plan, make or revise product videos and their requested supporting assets.
-summaries:
-  zh: 为产品视频制作脚本、分镜与成片。
+description:
   en: Prepare scripts, storyboards, and finished product videos.
+  zh: 为产品视频制作脚本、分镜与成片。
 needsArtifact: true
 icon: product-video
+category: audio-video
+featuredPreviews: [video-script, storyboard, video]
 previews:
   video-script:
     icon: script
@@ -17,6 +18,10 @@ previews:
     description:
       en: Review narration, pacing, and scene outline.
       zh: 审阅旁白文案、节奏与场景大纲。
+  storyboard:
+    icon: storyboard
+    title: {en: Storyboard, zh: 分镜}
+    description: {en: "Review shot-by-shot visuals, timing, and transitions.", zh: "逐镜审阅画面构图、时长与转场。"}
   demo-shots:
     icon: shots
     title:
@@ -25,14 +30,6 @@ previews:
     description:
       en: Review captured product screens and clips.
       zh: 审阅录制或截取的产品画面。
-  storyboard:
-    icon: shots
-    title: {en: Storyboard, zh: 分镜}
-    description: {en: "Review shot-by-shot visuals, timing, and transitions.", zh: "逐镜审阅画面构图、时长与转场。"}
-  cover:
-    icon: image
-    title: {en: Cover, zh: 封面}
-    description: {en: "Review the video thumbnail or cover frame.", zh: "审阅视频封面图。"}
   video:
     icon: video
     title:
@@ -41,12 +38,16 @@ previews:
     description:
       en: Watch the rendered video before delivery.
       zh: 审阅渲染完成的最终视频。
+  cover:
+    icon: image
+    title: {en: Cover, zh: 封面}
+    description: {en: "Review the video thumbnail or cover frame.", zh: "审阅视频封面图。"}
 ---
 
 ## Planning
 
 - **Select Previews** with `akb task review <task> --previews <ids>` and prepare independent outputs directly.
-- **Confirm prerequisites** when a later Preview needs a confirmed script or storyboard. Save the draft Preview and its assets, then ask for confirmation using `--mode confirm` (see `akb guide update-questions`). After confirmation, use the current confirmed draft for the dependent Preview, including paid generation and rendering.
+- **Confirm prerequisites** when a later Preview needs a confirmed script or storyboard. Save the draft Preview and its assets, then ask for confirmation using `--mode confirm` (see `$WILDCRANE_GUIDES_DIR/update-questions.md`). After confirmation, use the current confirmed draft for the dependent Preview, including paid generation and rendering.
 - **Start execution** through the existing task entry point.
 
 ## Work
@@ -64,16 +65,16 @@ in place and record the re-render command once the playable file passes its chec
 
 ## Previews
 
-<Preview id="video-script">
+### video-script
 
 Write the requested video script and narration.
 
-## Deciding
+#### Deciding
 
 - **Evidence first**: independently verify key assumptions and give creative choices justified defaults.
 - **Ask little**: ask only for decisions or access the user owns.
 
-## The script
+#### The script
 
 Inside this Preview, write a `###` script subsection in the board's language. Use `####` or lower for any heading inside it.
 
@@ -85,15 +86,13 @@ Inside this Preview, write a `###` script subsection in the board's language. Us
 - **Facts**: list the product claims the video makes and how each was verified; mark unverified ones.
 - **Direction**: specify only what affects the story. Recipes in `references/scriptwriter/references/index.md` are optional references, never a requirement.
 
-## Demo
+#### Demo
 
 A video includes a demo when any section depends on real product output, such as measured results or real interface operation, when the user asks for one, or when real operation shows the claim more convincingly than screenshots, animation or text. Use the demo-shots output when rehearsal is needed.
 
 - **Demo sections**: state the claim each demo section must prove and what the viewer sees there.
 
-</Preview>
-
-<Preview id="storyboard">
+### storyboard
 
 Turn the current script into ordered shots. Keep exact narration and captions, stable shot IDs, and continuous timing. Use supplied assets or inexpensive local frames for review.
 
@@ -101,44 +100,40 @@ Turn the current script into ordered shots. Keep exact narration and captions, s
 - **Display**: show a `<Storyboard src="asset:storyboard.json" label="..." />` in this output. Structural validity does not prove production quality.
 - **Revisions** update affected shots and preserve unrelated IDs, frames and assets.
 
-</Preview>
-
-<Preview id="demo-shots">
+### demo-shots
 
 Rehearse the demo the card asks for: the claims about real product behavior the video must prove, split into sections you choose. Choose each section's starting state yourself. Report what the product actually does; never stage a result to match the claim.
 
-## Rehearsal
+#### Rehearsal
 
 - **Setup**: prefer an isolated demo environment and prepare it without asking; ask permission only before changing the user's real projects.
 - **Readability**: keep on-screen content readable at the intended viewing size.
 - **Staging**: prepare each section's starting state independently for editing into a sequence.
 - **Rehearsal**: reproduce each section from its starting state rather than rerunning the entire workflow.
-- **Blocked**: ask for access or facts only the user has with `akb guide update-questions`, and stop.
+- **Blocked**: ask for access or facts only the user has with `$WILDCRANE_GUIDES_DIR/update-questions.md`, and stop.
 - **Existing cards**: reuse the environment, `demo.md` and shots; rehearse and shoot only sections that lack a shot or whose product behavior or requested claim changed.
 
-## Paths
+#### Paths
 
 - **Procedure**: `demo.md` in the task's Asset folder records the environment, setup, steps and reset instructions per section, and the observed results.
 - **Key shots**: 3–6 screenshots in total beside it, named `demo-<section>.png` or `.jpg`, each showing the moment that proves its section's claim, legible at card width.
 - **Private data**: keep secrets, personal data and private paths out of shots.
 - **Report**: in your section, per requested section: one line on whether rehearsal proves the claim and the observed result, followed by its shots as `<Asset src="asset:<file>" label="..." />` lines; with three or more shots in total, put them in one `<Set>`, each labelled with its section and unique, and list the section lines below it.
 
-## Rules
+#### Rules
 
 - **Done**: every requested section is rehearsed or waits on an open question, and `demo.md` and the shots match the current request.
 
-</Preview>
-
-<Preview id="video">
+### video
 
 Produce the requested video using the current script, storyboard, and `demo.md` when available. Choose the production method, tools and file structure yourself; HyperFrames is the default.
 
-## Paths
+#### Paths
 
 - **Assets**: use the task's Asset folder.
 - **Video**: `<short-name>.mp4` in the same folder, `<short-name>` a lowercase slug of the card title.
 
-## Media
+#### Media
 
 Use the first available source for each file:
 
@@ -147,17 +142,17 @@ Use the first available source for each file:
 3. **Create**: capture the running product with existing tools, or generate sound.
 4. **Human**: name what you cannot prepare, including an outside asset without an open license, in one question and stop.
 
-- **Recorder**: obtain your bundled `references/hyperframes-editor/record.mjs` with `akb studio file hyperframes-video references/hyperframes-editor/record.mjs` and keep it in the project. Write only task configuration and per-shot reset, actions and completion conditions; reuse them for retakes.
+- **Recorder**: copy `$WILDCRANE_STUDIO_DIR/references/hyperframes-editor/record.mjs` into the project. Write only task configuration and per-shot reset, actions and completion conditions; reuse them for retakes.
 - **Capture**: follow the demo procedure; restore and verify the starting state before every take and preserve unrelated work. A result that differs from the script's expected result is a question, never a silent change.
 - **Narration**: generate it from the exact scripted lines with the approved voice: `akb tts --tier premium` for a hosted voice unless the user asks for cheaper, local Kokoro for a Kokoro ID, `af_heart` / `zf_xiaobei` when the source names none; name the tier in your section. Never switch voice, tier or service silently; regenerate only narration whose text or voice changed. For a human voice, reuse the supplied recording or ask for it.
 - **Checks**: assets you make or generate and repository assets are trusted; use an outside asset only under an open license, checked for quality and match with the script. Remove secrets, personal data and private paths.
 
-## Templates
+#### Templates
 
 - **Named video template**: when the card names a catalog video template, `akb template get` it and build the whole video on it, replacing its content with the current script's.
 - **Props and motions**: otherwise, use a prop or motion where the card names one; for any other shot, build it yourself or, when a catalog piece may save work, look for one as `references/hyperframes-editor/template-selection.md` says.
 
-## Build
+#### Build
 
 - **Pinned**: keep every tool the video uses as a project dependency with a lockfile. Name an unavailable system dependency in one question and stop.
 - **Real product**: show real product interfaces; never fabricate one.
@@ -165,17 +160,15 @@ Use the first available source for each file:
 - **Render locally**: keep a project command that re-renders the same video from a clean checkout plus the asset folder. Do not use hosted rendering. Report a failed render without claiming delivery.
 - **Review**: watch the rendered film and listen to its audio; check factual claims, readability, pacing, section flow, complete interactions, sound and private data. Fix defects, re-render and recheck; report checks you could not run.
 
-## Rules
+#### Rules
 
 - **No code bar**: tests, diff size and code review do not apply.
 
-</Preview>
-
-<Preview id="cover">
+### cover
 
 Make a cover only when requested, using the method recorded in the Brief. If it is missing, ask whether to compose existing material or generate an image, recommending the suitable method. Reuse the existing cover source for revisions.
 
-## Methods
+#### Methods
 
 - **Layout**: compose existing material — product screenshots, frames from the film, interface elements — and render it locally. Choose the material, composition and tools yourself.
 - **Generated**: create the image with `akb image --aspect <ratio> --tier premium [--ref <file>]… --out <file> "<prompt>"`, which charges the WildCrane API rate for each delivered image; pass a lower tier only when the user asks for cheaper, and name the tier in your section. Pass the video's aspect ratio and, whenever the product appears, up to three real screenshots or frames as references. Regenerate only for a defect review finds, at most three times per run.
@@ -183,7 +176,7 @@ Make a cover only when requested, using the method recorded in the Brief. If it 
 - **Failure**: when the command fails otherwise, put its message in one question offering to retry or switch to layout, and stop; once answered, record the chosen method in the Brief.
 - **No silent switch**: apart from no credits, when the named method cannot deliver, ask the user; never use the other method unasked.
 
-## Design
+#### Design
 
 - **Thumbnail first**: the subject is recognizable and the text legible at thumbnail size.
 - **Few words**: one short, compelling line; it need not repeat the video title, which platforms already show.
@@ -192,15 +185,13 @@ Make a cover only when requested, using the method recorded in the Brief. If it 
 - **Match the video**: use the video's aspect ratio and resolution.
 - **Real product**: never fabricate an interface.
 
-## Paths
+#### Paths
 
 - **Assets**: use the same Asset folder as the video.
 - **Cover**: `cover.png` there, with the source that renders it kept beside it; for a generated cover, the model and prompt.
 - **Show it**: put one `<Asset src="asset:cover.png" label="..." />` below the film's `<Asset>`, or below the opening paragraph when there is none, updating it in place.
 
-## Rules
+#### Rules
 
 - **Review**: view the cover at full and thumbnail size; fix defects and recheck.
 - **Done**: `cover.png` exists, passes review and is shown on the card.
-
-</Preview>

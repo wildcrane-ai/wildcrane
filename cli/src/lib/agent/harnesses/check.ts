@@ -15,38 +15,12 @@ const RESERVED_SETTING_KEYS = ['command']
 
 export function checkHarnesses(harnesses: Harness[]): void {
   for (const harness of harnesses) {
-    // A command either prints or it talks, and the runner asks this file which. Both would
-    // be two readers on one stdout; neither would be a run nobody can read.
-    if (!harness.renderer === !harness.client) {
-      throw new Error(`harness "${harness.name}": declare a renderer for a command that prints, or a client for one that answers back — not both, and not neither`)
+    if (harness.capabilities.loginProbe !== !!harness.login) {
+      throw new Error(`harness "${harness.name}": login probe declaration does not match its implementation`)
     }
-    // `reports` is what the picker promises about this connector, and the renderer is what
-    // actually delivers it. A renderer that stops reporting a cost while the list still claims
-    // one would leave the picker saying nothing is missing while the runs panel shows a blank,
-    // so the two are compared here rather than left to drift. Only a renderer can be checked:
-    // a client reports from inside a live conversation and has nothing to ask until one is
-    // open (agent/wire/acp.ts).
-    // The folder is only ever read from, and this probe never runs the agent — any folder
-    // answers the one question asked here, which is which numbers the renderer reports.
-    const renderer = harness.renderer?.(process.cwd())
-    if (renderer) {
-      const implemented: Record<Harness['reports'][number], boolean> = {
-        cost: Boolean(renderer.costUsd),
-        tokens: Boolean(renderer.usage),
-        model: Boolean(renderer.model),
-        context: Boolean(renderer.context),
-      }
-      for (const [what, has] of Object.entries(implemented)) {
-        const claimed = harness.reports.includes(what as Harness['reports'][number])
-        if (claimed !== has) {
-          throw new Error(`harness "${harness.name}": its "reports" ${claimed ? 'claims' : 'omits'} ${what}, but its renderer ${has ? 'does' : "doesn't"} report one`)
-        }
-      }
+    if (harness.capabilities.reports.includes('cost') !== !!harness.capabilities.costSources?.length) {
+      throw new Error(`harness "${harness.name}": cost reporting needs at least one declared source`)
     }
-    // The login probe, for a connector that declares one (#392). Empty output is what a
-    // spawn that failed leaves behind and has to read as unknown, so a reading that answers
-    // it is an inverted test — one that would put every agent on the machine under a
-    // logged-out warning.
     const probe = harness.login
     if (probe) {
       if (!probe.args.length) throw new Error(`harness "${harness.name}": its login probe runs no arguments`)
@@ -58,7 +32,7 @@ export function checkHarnesses(harnesses: Harness[]): void {
     // Model ids with no box to offer them in. The ids reach the settings through the key
     // `model` (agent/resolve.ts), so a connector that reads a list and spells its box
     // something else would read that file on every settings read and show nobody the answer.
-    if (harness.models && !harness.settings.some((setting) => setting.key === MODEL_KEY)) {
+    if (harness.discoverModels && !harness.settings.some((setting) => setting.key === MODEL_KEY)) {
       throw new Error(`harness "${harness.name}": it reads a model list but declares no "${MODEL_KEY}" setting to offer it in`)
     }
     const seen = new Set<string>()

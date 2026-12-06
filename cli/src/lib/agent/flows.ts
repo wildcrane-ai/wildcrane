@@ -76,7 +76,7 @@ const RUNTIME_OPTION: FlowOption = {
 
 // A Cloud task's session (#2146), over the card's own planning session.
 const CARRY_OPTIONS: FlowOption[] = [
-  { internal: true, flags: '--new-session', description: 'start planning in a new session' },
+  { internal: true, flags: '--new-session', description: 'start refining in a new session' },
   { internal: true, flags: '--session <id>', description: "the agent session to carry on, over the card's own" },
   { internal: true, flags: '--fork', description: 'with --session: start from a copy of it' },
   { internal: true, flags: '--transcript <file>', description: 'the discussion the card came from, read when no session is carried on' },
@@ -165,9 +165,9 @@ export const FLOWS: Flow[] = [
     command: 'describe-project',
     action: 'describe-project',
     argument: '',
-    gloss: 'rewrite the project description the planning flows read',
+    gloss: 'rewrite the project description and goal suggestions',
     more: [
-      'Rewrites docs/kanban/memory/project.md from the README, the docs and the code.',
+      'Rewrites memory/project.md and memory/goal-suggestions.md from the README, docs and code.',
     ],
   },
   // The proposer's one flow (#534). Typed bare: the board starts it itself as cards are

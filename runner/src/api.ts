@@ -1,4 +1,8 @@
-import type { AssetInput, DerivationClaim } from '../../artifact-sdk/src/internal/asset-store'
+import { CHAT_JOB_BASE64_CHARS, type ChatTextFile } from '../../cli/src/lib/shared/chat-content'
+import type { TaskAssetManifest } from '../../preview-components/src/internal/task-assets'
+import type { AssetTransferApi } from '../../cli/src/lib/cloud/path-assets-transfer'
+import { TASK_ASSET_SYNC, type TaskAssetRef } from '../../preview-components/src/internal/task-assets'
+import type { DerivationClaim } from '../../preview-components/src/internal/asset-store'
 import { createWriteStream } from 'node:fs'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -18,7 +22,9 @@ import { accessToken } from '../../cli/src/lib/cloud/session'
 import { cloudProblem, invalidResponse, isRecord, readCloudJson } from '../../cli/src/lib/cloud/response'
 export { temporaryCloudFailure } from '../../cli/src/lib/cloud/response'
 import { AKB_CONTRACT } from './protocol'
-import { secretsSet } from './secrets'
+import { removeSecrets, secretsSet } from './secrets'
+import type { ModelChoice } from '../../cli/src/lib/agent/harnesses/models'
+import { HARNESS_NAMES } from '../../cli/src/lib/agent/harnesses/names'
 import { logSync } from './sync-debug'
 
 import type { ExecutionFailure, FailureDetail, RetryRecord } from '../../cli/src/lib/agent/retry'
@@ -26,7 +32,7 @@ import type { ExecutionFailure, FailureDetail, RetryRecord } from '../../cli/src
 export type Call<T> = { ok: true; value: T } | { ok: false; error: string; code?: string; status?: number; project?: string; failure?: ExecutionFailure }
 
 /** Every connector a job can run on, in the board's order. */
-export const RUNTIMES = ['claude-code', 'codex', 'cursor', 'opencode', 'kimi', 'dsh', 'zcode', 'grok', 'antigravity'] as const
+export const RUNTIMES = HARNESS_NAMES
 
 export interface ReplyContext { review: string; setup: string }
 
@@ -84,7 +90,7 @@ export interface Job {
   discussion?: JobDiscussion | null
   /** A task chat's reply: the user's message it answers (#2065). */
   chat?: { message: string; body: string } | null
-  replyInput?: { body: string; historyOnDemand?: true; history?: string | null; firstCardChat?: boolean; previousReviewRevision: number | null; previousContext?: ReplyContext | null }
+  replyInput?: { body: string; textAttachments?: ChatTextFile[] | null; historyOnDemand?: true; history?: string | null; firstCardChat?: boolean; previousReviewRevision: number | null; previousContext?: ReplyContext | null }
   /** A review of these tasks' chats, which this computer answered (#2065). */
   review?: { tasks: string[] } | null
   /** One of the project's periodic agents (#2068), on no task. */
@@ -92,7 +98,7 @@ export interface Job {
   prompt: string
   language?: 'zh' | 'en' | null
   /** 兼容迁移前的 Cloud 响应。 */
-  attachments: { name: string; content: string }[]
+  attachments: { name: string; content?: string; type?: string; bytes?: number }[]
   state: 'waiting' | 'claimed' | 'interrupted' | 'finished'
   outcome?: 'done' | 'failed' | 'conflict' | 'stopped' | null
 }
@@ -131,7 +137,9 @@ export interface Flow {
   /** Run again after a stop or a failure, carrying on the work kept here (#2128). */
   resume?: boolean
   replan?: boolean
-  /** On `create`: build the card straight after writing it, unplanned (#2139). */
+  /** On `create`: write and sync the card for the next task action. */
+  card_only?: boolean
+  /** On `create`: start an already authorized implementation after writing the card. */
   skip_plan?: boolean
   /** A first step's card fields; `related` and `blocked_by` as task keys. */
   metadata?: CardFields
@@ -159,7 +167,7 @@ export interface RuntimeReport {
   version?: string
   loggedIn?: boolean
   /** The models this connector offers here, for the model menu (#2087). */
-  models?: { id: string; name: string }[]
+  models?: ModelChoice[]
   /** What the connector takes, for the runtime form (#2135). */
   settings?: SettingDecl[]
 }
@@ -178,14 +186,14 @@ export interface SettingDecl {
 
 /** Raised by Cloud when it no longer takes this Runner's protocol. 9 keeps keys (#2135); 10 stops
  *  a flow job, pausing its board runs (#2128); 11 holds the computer's lock (#2161); 14 shares local settings and account revocation; 18 says Studio (#645). */
-export const PROTOCOL = 34
+export const PROTOCOL = 35
 
 const TIMEOUT_MS = 20_000
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
 /** A file's bytes go as they are, with their type; anything else as JSON. */
-async function send(method: Method, route: string, body: unknown, signedIn: boolean, ms: number, type?: string, extra: Record<string, string> = {}): Promise<Call<Response>> {
+async function send(method: Method, route: string, body: unknown, signedIn: boolean, ms: number, type?: string, extra: Record<string, string> = {}, signal?: AbortSignal): Promise<Call<Response>> {
   const started = performance.now()
   const endpoint = route.split('?')[0]
   const headers: Record<string, string> = { accept: 'application/json', ...extra }
@@ -206,7 +214,7 @@ async function send(method: Method, route: string, body: unknown, signedIn: bool
       method,
       headers,
       body: body === undefined ? undefined : raw ? (body as Uint8Array<ArrayBuffer>) : JSON.stringify(body),
-      signal: AbortSignal.timeout(ms),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms),
     })
     logSync('http.headers', { method, endpoint, ms: Math.round(performance.now() - started), status: response.status })
     return { ok: true, value: response }
@@ -263,12 +271,24 @@ export interface Registration {
   machineName: string
   version: string
   runtimes: RuntimeReport[]
+  derivationProfiles?: string[]
   /** 兼容既有 Runner 的通知协议；当前客户端不发送。 */
   notify?: boolean
 }
 
-export const register = (r: Registration) =>
-  request<{ runner: { machineName: string }; akb?: { version: string | null } }>('POST', '/v1/runner', { ...r, secrets: secretsSet(), protocol: PROTOCOL, akbContract: AKB_CONTRACT })
+export async function register(r: Registration) {
+  const secrets = secretsSet()
+  const result = await request<{ runner: { machineName: string; derivationsReady?: boolean }; akb?: { version: string | null }; removeSecrets?: string[] }>(
+    'POST', '/v1/runner', { ...r, secrets, protocol: PROTOCOL, akbContract: AKB_CONTRACT })
+  if (result.ok && Array.isArray(result.value.removeSecrets)) {
+    try {
+      removeSecrets(result.value.removeSecrets.filter(id => Object.hasOwn(secrets, id)))
+    } catch {
+      console.warn('Could not remove unused runtime credentials.')
+    }
+  }
+  return result
+}
 
 export const readRunner = () => request<{ runner: { machineName: string; connected: boolean; protocol?: number; machineId?: string } | null }>('GET', '/v1/runner')
 
@@ -285,7 +305,38 @@ const move = <T>(job: string, what: string, body: Record<string, unknown>) =>
 
 export const claimJob = (machineId: string, job: string, reply = false) =>
   move<{ claimed: true; job: Job } | { claimed: false; reason: string; retired?: boolean }>(
-    job, 'claim', { machineId, ...(reply ? { reply: true } : {}) })
+    job, 'claim', { machineId, attachmentFetch: true, ...(reply ? { reply: true } : {}) })
+
+export async function downloadJobAttachment(machine: string, job: string, index: number, bytes: number | undefined, signal: AbortSignal): Promise<Call<Uint8Array>> {
+  const route = `/v1/runner/jobs/${q(job)}/attachments/${index}?machine=${q(machine)}`
+  const sent = await send('GET', route, undefined, true, TIMEOUT_MS, undefined, {}, signal)
+  if (!sent.ok) return sent
+  const response = sent.value
+  if (!response.ok) return answerOf<never>(response)
+  const badLength = { ok: false as const, code: 'invalid_response', error: invalidResponse('the expected image length').message }
+  const max = CHAT_JOB_BASE64_CHARS * 3 / 4
+  const declared = response.headers.get('content-length')
+  const reader = response.body?.getReader()
+  if (!reader) return badLength
+  try {
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.length
+      if (size > max || (bytes !== undefined && size > bytes)) {
+        await reader.cancel()
+        return badLength
+      }
+      chunks.push(value)
+    }
+    if ((bytes !== undefined && size !== bytes) || (declared !== null && size !== Number(declared))) return badLength
+    return { ok: true, value: Buffer.concat(chunks, size) }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) }
+  }
+}
 
 export const readReplyHistory = (machineId: string, job: string) =>
   request<{ messages: ReplyHistoryMessage[] }>('GET', `/v1/runner/jobs/${q(job)}/history?machine=${q(machineId)}`)
@@ -498,9 +549,7 @@ export const removeFolder = (machineId: string, project: string) =>
 
 // --- a task's folder (#2037) ----------------------------------------------------
 
-/** A path the body names → the artifact version it shows; no `version` follows the latest. */
-/** `error` says why a preview could not be drawn; its artifact keeps the last drawn version, if any. */
-export type Assets = Record<string, { artifact: string; dependencies?: string[]; version?: number; error?: string }>
+export type Assets = Record<string, TaskAssetRef>
 
 /** One file of a workspace's board (#2081, #2114), by its path there; `content` null for a deleted one. */
 export interface BoardFile {
@@ -525,8 +574,8 @@ export const completeArchives = (project: string, machine: string, cards: Archiv
 
 /** A refused commit is atomic. Preview diagnostics name board-relative card files. */
 export async function commitBoard(project: string, job: string | null, machine: string, files: BoardWrite[]):
-  Promise<Call<{ head_seq: number; files: { path: string; seq: number }[] }> & { files?: BoardFile[]; previewProblems?: SourceProblem[] }> {
-  const sent = await send('POST', `/v1/projects/${q(project)}/board/commits`, { job, machine, files }, true, TIMEOUT_MS)
+  Promise<Call<{ head_seq: number; files: { path: string; seq: number; content?: string | null }[] }> & { files?: BoardFile[]; previewProblems?: SourceProblem[] }> {
+  const sent = await send('POST', `/v1/projects/${q(project)}/board/commits`, { job, machine, files, asset_sync: files.some(f => f.content?.trimStart().startsWith('{') && /"base_revision"\s*:/.test(f.content)) ? 2 : TASK_ASSET_SYNC }, true, TIMEOUT_MS)
   if (!sent.ok) return sent
   if (sent.value.status !== 409 && sent.value.status !== 400) return answerOf(sent.value)
   const status = sent.value.status
@@ -559,10 +608,11 @@ export interface ConversationProgress {
 }
 
 export interface Studio {
-  previews?: import("../../cli/src/lib/agent/studio-def").StudioPreview[]
+  previews?: import("../../cli/src/lib/agent/studio-def").StudioPreviewResponse[]
   id: string
   name: string
   names?: { en: string; zh: string }
+  version?: number
   description?: string | null
   when?: string
 }
@@ -580,25 +630,36 @@ export const readTask = (task: string) =>
 export const readProject = (project: string) => request<{ workspace?: string }>('GET', `/v1/projects/${q(project)}`)
 
 
-export const readArtifact = (artifact: string) => request<{ latest_version: number | null; type: import('../../artifact-sdk/src/internal/references').Kind }>('GET', `/v1/artifacts/${q(artifact)}`)
+export async function readTaskAssetManifest(task: string): Promise<Call<TaskAssetManifest & { transferScope?: string }>> {
+  const sent = await send('GET', `/v1/tasks/${q(task)}/assets/manifest`, undefined, true, TIMEOUT_MS)
+  if (!sent.ok) return sent
+  const answer = await answerOf<TaskAssetManifest>(sent.value)
+  if (!answer.ok) return answer
+  const scope = sent.value.headers.get('x-asset-transfer-scope')
+  return { ok: true, value: { ...answer.value, ...(scope ? { transferScope: scope } : {}) } }
+}
+
+async function assetRequest<T>(method: Method, url: string, body: unknown, signal: AbortSignal): Promise<Call<T>> {
+  if (!/^\/v1\/(tasks|uploads)\//.test(url)) return { ok: false, error: 'Invalid asset transfer URL.', code: 'invalid_response' }
+  const sent = await send(method, url, body, true, body instanceof Uint8Array ? FILE_TIMEOUT_MS : TIMEOUT_MS, undefined, {}, signal)
+  return sent.ok ? answerOf<T>(sent.value) : sent
+}
+
+export const pathAssetTransfers: AssetTransferApi = {
+  check: (task, blobs, signal, derivation) => assetRequest('POST', `/v1/tasks/${q(task)}/assets/uploads`, { blobs, derivation }, signal),
+  claim: (url, signal) => assetRequest('POST', url, undefined, signal),
+  put: (url, bytes, signal) => assetRequest('PUT', url, bytes, signal),
+  complete: (url, signal) => assetRequest('POST', url, undefined, signal),
+}
+
+export const readArtifact = (artifact: string) => request<{ latest_version: number | null; type: import('../../preview-components/src/internal/references').Kind }>('GET', `/v1/artifacts/${q(artifact)}`)
 
 export const readVersion = (artifact: string, version: number) =>
-  request<{ content: unknown; file: { url: string } | null; asset?: import('../../artifact-sdk/src/internal/asset-store').AssetInfo }>('GET', `/v1/artifacts/${q(artifact)}/versions/${version}`)
-
-export async function createArtifact(task: string, name: string, type: string, key: string) {
-  const sent = await send('POST', `/v1/tasks/${q(task)}/artifacts`, { type, name }, true, TIMEOUT_MS, undefined, { 'idempotency-key': key })
-  return sent.ok ? answerOf<{ id: string }>(sent.value) : sent
-}
+  request<{ content: unknown; file: { url: string } | null; asset?: import('../../preview-components/src/internal/asset-store').AssetInfo }>('GET', `/v1/artifacts/${q(artifact)}/versions/${version}`)
 
 export const createUpload = (artifact: string, contentType: string, size: number, sha256: string, derivation?: { id: string; lease: string }) =>
   request<{ id: string; reused?: boolean; url?: string; parts?: { count: number; size: number; url: string } }>(
     'POST', `/v1/artifacts/${q(artifact)}/uploads`, { content_type: contentType, size, sha256, derivation })
-
-export async function publishAsset(artifact: string, asset: AssetInput, key: string) {
-  const sent = await send('POST', `/v1/artifacts/${q(artifact)}/versions`, { asset }, true, TIMEOUT_MS, undefined,
-    { 'idempotency-key': key, 'x-wildcrane-machine': machineId() })
-  return sent.ok ? answerOf<{ version: number }>(sent.value) : sent
-}
 
 export async function claimAssetDerivation(machine: string, profiles: string[], lease?: string): Promise<Call<DerivationClaim | null>> {
   const sent = await send('POST', '/v1/runner/asset-derivations/claim', { machine_id: machine, profiles, lease }, true, TIMEOUT_MS)
@@ -607,15 +668,17 @@ export async function claimAssetDerivation(machine: string, profiles: string[], 
   return answerOf(sent.value)
 }
 
-export async function finishAssetDerivation(id: string, body: unknown): Promise<Call<null>> {
+export async function finishAssetDerivation(id: string, body: unknown): Promise<Call<number | null>> {
   const sent = await send('POST', `/v1/runner/asset-derivations/${q(id)}/finish`, body, true, TIMEOUT_MS)
   if (!sent.ok) return sent
-  return sent.value.status === 204 ? { ok: true, value: null } : answerOf(sent.value)
+  if (sent.value.status !== 204) return answerOf(sent.value)
+  const retryAfter = Number(sent.value.headers.get('Retry-After'))
+  return { ok: true, value: Number.isInteger(retryAfter) && retryAfter > 0 ? retryAfter : null }
 }
 
 export async function downloadAssetSource(url: string, file: string, signal?: AbortSignal) {
   const source = new URL(url)
-  if (!/^\/v1\/artifacts\/art_[a-z0-9_]+\/versions\/\d+\/file$/.test(source.pathname)) throw new Error('Invalid derivation source.')
+  if (!/^\/v1\/(artifacts\/art_[a-z0-9_]+\/versions\/\d+|tasks\/task_[a-z0-9_]+\/assets)\/file$/.test(source.pathname)) throw new Error('Invalid derivation source.')
   const sent = await send('GET', source.pathname + source.search, undefined, true, FILE_TIMEOUT_MS)
   if (!sent.ok || !sent.value.ok || !sent.value.body) throw new Error('Could not read the asset source.')
   const stream = Readable.fromWeb(sent.value.body as import('node:stream/web').ReadableStream)
@@ -623,7 +686,7 @@ export async function downloadAssetSource(url: string, file: string, signal?: Ab
 }
 
 export const resolveLocalAsset = (machine: string, handle: string, ticket: string, origin: string) =>
-  request<{ sha256: string; size: number; content_type: string }>('POST', '/v1/runner/asset-tickets/resolve',
+  request<{ sha256: string; size: number; content_type: string; revision?: number }>('POST', '/v1/runner/asset-tickets/resolve',
     { machine_id: machine, handle, ticket, origin })
 
 export const completeUpload = (url: string) => request<unknown>('POST', url)

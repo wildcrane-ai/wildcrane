@@ -4,6 +4,8 @@ import path from 'node:path'
 
 import { tryLock } from '../../cli/src/lib/lock'
 import { probeRunner, runnerSocketPath as lockPath } from '../../cli/src/lib/machine/runner'
+import { serveBoardSync } from './board-sync'
+import { drainBoardSync, runBoardRequest } from './task-folder'
 
 export type Holder = 'claude-code' | 'codex' | 'cursor' | 'dsh' | 'zcode' | 'kimi' | 'terminal'
 export type MachineLock = () => Promise<void>
@@ -67,12 +69,15 @@ export async function acquireMachine(kind: Holder): Promise<MachineLock> {
     if (!unlock) throw new RunnerAlreadyRunning()
   }
   const peers = new Set<net.Socket>()
+  let closing: Promise<void> | undefined
   const listen = () => new Promise<net.Server>((resolve, reject) => {
     const server = net.createServer((peer) => {
+      if (closing) return void peer.destroy()
       peers.add(peer)
       peer.on('error', () => {}).on('close', () => peers.delete(peer))
       // Older open settings pages read this marker during a Runner update.
-      peer.write(`${JSON.stringify({ kind, settings: 1 })}\n`)
+      peer.write(`${JSON.stringify({ kind, settings: 1, boardSync: 1 })}\n`)
+      serveBoardSync(peer, runBoardRequest)
     })
     server.once('error', reject)
     server.listen(where, () => {
@@ -94,11 +99,12 @@ export async function acquireMachine(kind: Holder): Promise<MachineLock> {
         throw retry
       })
     })
-    let closing: Promise<void> | undefined
-    return () => closing ??= new Promise((resolve) => {
-      server.close(() => { unlock?.(); resolve() })
+    return () => closing ??= (async () => {
       for (const peer of peers) peer.destroy()
-    })
+      await drainBoardSync()
+      await new Promise<void>(resolve => server.close(() => resolve()))
+      unlock?.()
+    })()
   } catch (error) {
     unlock?.()
     throw error

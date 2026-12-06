@@ -1,9 +1,4 @@
-// Every board this Runner keeps for Cloud goes back as it changes (#59), so the web shows what a
-// command did at once, in a job or not. Changes close together go as one write, and a job's go
-// `BUSY_MS` apart until it ends (#300); a folder's writes take turns with its jobs' reads and
-// writes. What could not go, at start or offline, goes again at the next look. What Cloud changed
-// comes down as it is hinted (#103): hints close together read once, and a folder a job holds
-// reads after the job.
+// Batch local edits and Cloud hints. While a job holds a folder, space pushes and defer pulls.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -63,25 +58,33 @@ export function watchBoards(machineId: string, ms: number, lookMs = LOOK_MS, pul
   const watched = new Map<string, Watched>()
   const due = new Map<string, ReturnType<typeof setTimeout>>()
   const afterJob = new Set<string>()
+  const pulling = new Set<string>()
   let closed = false
 
   const pull = async (ws: TaskFolder) => {
     if (closed) return
-    if (busy(ws.cwd)) return void afterJob.add(ws.cwd)
+    if (busy(ws.cwd) || pulling.has(ws.cwd)) return void afterJob.add(ws.cwd)
     afterJob.delete(ws.cwd)
+    pulling.add(ws.cwd)
     try {
-      const read = await pullChanges(ws)
-      if (!read.ok && read.code) console.error(`runner: the board in ${ws.cwd} was not read: ${read.error}`)
+      const read = await pullChanges(ws, () => closed)
+      if (!closed && !read.ok && read.code) console.error(`runner: the board in ${ws.cwd} was not read: ${read.error}`)
     } catch (error) {
       logRunner('board', 'failed', { stage: 'pull', code: errno(error) })
       console.error(`runner: the board in ${ws.cwd} was not read: ${error}`)
+    } finally {
+      pulling.delete(ws.cwd)
+      if (afterJob.has(ws.cwd)) void pull(ws)
     }
   }
 
-  const send = async (ws: TaskFolder, paths?: string[]) => {
-    const sent = await pushBoard(ws, machineId, paths)
-    if (!sent.ok && !sent.offline) console.error(`runner: the board in ${ws.cwd} was not sent: ${sent.code ? `[${sent.code}] ` : ''}${sent.error}`)
-    return sent
+  const schedulePush = (ws: TaskFolder, held: Watched, delay: number) => {
+    const job = busy(ws.cwd)
+    if (job && held.spaced && held.timer) return
+    clearTimeout(held.timer)
+    held.spaced = job
+    const now = Date.now()
+    held.timer = setTimeout(() => void flush(ws), Math.max(delay, held.retryAt - now, job ? held.sentAt + busyMs - now : 0))
   }
 
   const flush = async (ws: TaskFolder) => {
@@ -98,27 +101,20 @@ export function watchBoards(machineId: string, ms: number, lookMs = LOOK_MS, pul
     let retry = false
     held.sentAt = Date.now()
     try {
-      const sent = await send(ws, held.full ? undefined : paths)
+      const sent = await pushBoard(ws, machineId, held.full ? undefined : paths, () => closed)
+      if (!closed && !sent.ok && !sent.offline) console.error(`runner: the board in ${ws.cwd} was not sent: ${sent.code ? `[${sent.code}] ` : ''}${sent.error}`)
       if (!sent.ok || !sent.changed) held.sentAt = last
       if (sent.ok || (!sent.offline && !sent.conflict && !!(sent.tasks || sent.previews))) held.full = false
-      if (sent.ok) held.retryAt = 0
-      else {
-        retry = true
-        held.retryAt = Date.now() + lookMs
-        for (const p of paths) held.paths.add(p)
-      }
+      retry = !sent.ok
     } catch (error) {
       retry = true
-      held.retryAt = Date.now() + lookMs
-      for (const p of paths) held.paths.add(p)
       markUnsent(ws.cwd, true)
       console.error(`runner: the board in ${ws.cwd} was not sent: ${error}`)
     } finally {
+      held.retryAt = retry ? Date.now() + lookMs : 0
+      if (retry) for (const p of paths) held.paths.add(p)
       held.sending = false
-      if (!closed && held.paths.size && !held.timer) {
-        held.spaced = busy(ws.cwd)
-        held.timer = setTimeout(() => void flush(ws), Math.max(retry ? lookMs : ms, held.retryAt - Date.now(), held.spaced ? held.sentAt + busyMs - Date.now() : 0))
-      }
+      if (!closed && held.paths.size && !held.timer) schedulePush(ws, held, retry ? lookMs : ms)
     }
   }
 
@@ -140,11 +136,7 @@ export function watchBoards(machineId: string, ms: number, lookMs = LOOK_MS, pul
         if (syncRecord && (held.sending || Date.now() < held.retryAt) && fs.existsSync(path.join(ws.board, p))) return
         if (!p.startsWith('.sync/')) held.retryAt = 0
         held.paths.add(p)
-        const job = busy(ws.cwd)
-        if (job && held.spaced) return
-        clearTimeout(held.timer)
-        held.spaced = job
-        held.timer = setTimeout(() => void flush(ws), Math.max(ms, held.retryAt - Date.now(), job ? held.sentAt + busyMs - Date.now() : 0))
+        schedulePush(ws, held, ms)
       })
       watchers.push(watchRoot(parent))
       if (!state.startsWith(parent + path.sep)) watchers.push(watchRoot(state))
@@ -169,7 +161,7 @@ export function watchBoards(machineId: string, ms: number, lookMs = LOOK_MS, pul
       const fresh = !watched.has(ws.cwd) && watch(ws)
       const jobOver = watched.get(ws.cwd)?.spaced && !busy(ws.cwd)
       if (fresh || jobOver || (watched.has(ws.cwd) && unsent(ws.cwd))) void flush(ws)
-      if (afterJob.has(ws.cwd) && !busy(ws.cwd)) void pull(ws)
+      if (afterJob.has(ws.cwd)) void pull(ws)
     }
   }
   look()

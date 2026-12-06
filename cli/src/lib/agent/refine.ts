@@ -15,6 +15,7 @@ import { KANBAN } from '../paths'
 import { allCards, findCard } from '../view/read'
 import { byDispatchOrder, canRefine, hasOptions } from '../view/rules'
 import type { Card } from '../view/types'
+import { parsePreviewBlocks } from '../shared/preview-blocks'
 import { reviewAllows, reviewAuthorization } from '../shared/review-plan'
 import { taskReviewContext } from './env'
 import { startRun } from './start'
@@ -138,8 +139,9 @@ export function claimChanges(before: BoardMarks, sessionId: string): number[] {
 }
 
 export function refinementStep(card: Card): RefinementStep {
-  if (!canRefine(card)) return 'done'
-  return 'clarify'
+  if (!canRefine(card) || card.questions.length || !card.previews?.length) return 'done'
+  const saved = new Set(parsePreviewBlocks(card.body).blocks.map(block => block.id))
+  return card.previews.some(id => !saved.has(id)) ? 'clarify' : 'done'
 }
 
 export function refinementRequest(req: CommandRequest): AgentRequest | { error: string } {
@@ -152,10 +154,10 @@ export function refinementRequest(req: CommandRequest): AgentRequest | { error: 
     : refinementStep(card) === 'clarify'
   if (!canStart) {
     // Only the user's answers are in the way (#1366).
-    const waiting = card.questions.length > 0 && canRefine({ ...card, questions: [] })
+    const waiting = card.questions.length > 0
     return {
       error: waiting
-        ? `#${card.id} is waiting for the user to answer its open questions, so there is nothing to refine yet — the board refines it on its own once they are answered.`
+        ? `#${card.id} has open questions. Answer them in task chat before continuing.`
         : `a refine would not move #${card.id}`,
     }
   }
@@ -204,17 +206,9 @@ function refinesAfter(
   const mine = new Set(FOLLOWS_CREATED.has(action) ? changed.filter((id) => !before.has(id)) : changed)
   return cards
     .filter((card) => mine.has(card.id))
-    .filter((card) => {
-      if (card.openBlockers.length > 0) return false
-      if (refinementStep(card) !== 'done') return true
-      return !before.has(card.id) && card.status === 'planned' && !/<Preview\b/i.test(card.body) && !card.questions.length
-    })
+    .filter(card => !card.openBlockers.length && refinementStep(card) === 'clarify')
     .sort(byDispatchOrder)
-    .flatMap((card) => {
-      const step = refinementStep(card)
-      const nextAction = step === 'done' ? 'clarify' : step
-      return [{ action: nextAction, id: card.id, title: card.title, refineRound: 1 }]
-    })
+    .map(card => ({ action: 'clarify', id: card.id, title: card.title, refineRound: 1 }))
 }
 
 // The loop this run belonged to has ended with its card still worth refining. Nothing else
@@ -223,7 +217,7 @@ function refinesAfter(
 function stalledLine(cardId: number | null): string | null {
   const card = cardId === null ? null : currentCard(cardId)
   if (!card || card.isGroup || refinementStep(card) === 'done') return null
-  return `#${card.id} still needs planning. Refine it again or finish the plan and set --status planned.`
+  return `#${card.id} still needs selected Previews. Refine it again to prepare them.`
 }
 
 export interface RefinementFollowUp {
@@ -247,7 +241,7 @@ export function refinementRunsAfter(
   const starts = !allowed(undefined) ? [] : refinesAfter(run.action, changed, before).filter(
     req => req.id !== run.cardId || run.refineRound === undefined,
   )
-  const stalled = (run.refineRound !== undefined && stalledLine(run.cardId)) || undefined
+  const stalled = (!run.cloudExecution && run.refineRound !== undefined && stalledLine(run.cardId)) || undefined
   return {
     runs: starts,
     stalled,

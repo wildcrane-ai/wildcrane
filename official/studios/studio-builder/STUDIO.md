@@ -1,14 +1,16 @@
 ---
 name: Studio builder
 names:
-  zh: 搭建工作台
-description: Designs, updates, and publishes studios—including their Dashboards and UI—through reviewed drafts.
-summaries:
-  zh: 先确认工作台的设计，再保存为你的工作台。
-  en: Approve the studio's design, then it's saved as yours.
+  zh: 搭建工作室
+description:
+  en: Design, update, and publish Studios and their dashboards after reviewing a draft.
+  zh: 先确认工作室和仪表盘的设计，再保存或发布。
 entrypoints: [studio-authoring]
 needsArtifact: false
+buildPreviews: node skills/ui-mockup/scripts/check-mockup.mjs --studio check
 icon: studio-kit
+category: platform-tools
+featuredPreviews: [studio, dashboard, files]
 previews:
   market-research:
     icon: compare
@@ -22,10 +24,10 @@ previews:
     icon: studio
     title:
       en: Studio
-      zh: 工作台
+      zh: 工作室
     description:
       en: Review the STUDIO.md definition and real changes.
-      zh: 审阅工作台定义与实际改动差异。
+      zh: 审阅工作室定义与实际改动差异。
   dashboard:
     icon: screen
     title:
@@ -54,31 +56,51 @@ finished results a person reviews for details and quality). A task uses the Stud
 
 ## Work
 
-- For a new Studio, find relevant examples with `akb studio list` and read them with
-  `akb studio pull <id> <empty-folder>` to learn how to write a good Studio. When a cloneable
-  Studio fits most of the request, use `akb studio clone <id> <draft-folder>` and adapt the draft.
-- **Writing**: before writing or revising studio instructions, read and follow `akb guide write-prompt`.
-- **Definition**: use the `STUDIO.md` template below and link longer instructions as needed. Define Previews only for outputs needing human judgment—each with a stable ID, `en`/`zh` YAML title and description, and a short block naming the output, review checks, and components.
-- **Preview display**: use `akb components` to choose components and formats, including download-only attachments. Use `akb components Set Storyboard` for usage. If `akb components` is unavailable, run `akb raw components --studio studio-builder --docs`.
+### Base
+
+- **New Studio**: find relevant examples with `akb studio list` and read them with `akb studio pull <id> <empty-folder>`. When a cloneable Studio fits most of the request, start with `akb studio clone <id> <draft-folder>` and adapt it.
+- **Existing Studio**: pull with `akb studio pull <id> <empty-folder>`, keep an unchanged baseline, and edit a copy in the draft folder, preserving supporting files unless the requested change affects them.
+- **Stale base**: pull a fresh version into an empty folder, merge both sets of changes, and update the draft and review together. Ask only about semantic conflicts you cannot resolve.
+
+### Authoring
+
+- **Writing**: before writing or revising studio instructions, read and follow `$WILDCRANE_GUIDES_DIR/write-prompt.md`.
+- **Definition**: use the `STUDIO.md` template below and link longer instructions as needed.
 - **Setup**: add `## Setup` only for real prerequisites or saved preferences. Say when to ask for a required choice, what optional settings default to, and where to check and configure any local credentials.
 - **Planning**: add `## Planning` only when tasks need splitting or review guidance (omit for simple Studios); never stuff many deliverables or Previews into one card:
   ```text
   ├─ Multi-deliverable / parallelizable ─▶ Group Task: Pilot ─(blocked_by)─▶ Subtasks in parallel
   └─ Single coupled deliverable         ─▶ One card
   ```
-  Select each Preview once with `--previews`. For dependent drafts, document when to use `--mode confirm` (see `akb guide update-questions`).
+  Select each Preview once with `--previews`. For dependent drafts, document when to use `--mode confirm` (see `$WILDCRANE_GUIDES_DIR/update-questions.md`).
 - **Example**: use `--previews copy`. If final copy needs a confirmed idea, save the idea in `copy` and confirm it first. Otherwise, draft the final copy directly.
-- **Existing Studio definition**: start with `akb studio pull <id> <empty-folder>`, keep an unchanged baseline, and edit a copy in the draft folder, preserving supporting files unless the requested change affects them.
-- **Stale base**: pull a fresh version into an empty folder, merge both sets of changes, and update the draft and review together; ask only about semantic conflicts you cannot resolve.
-- **Icons**: follow references/icons.md for the Studio and optional Preview icons.
-- **Tools** Use scripts for standalone operations. Bundle reusable instructions and their resources as [Agent Skills](https://agentskills.io/specification) under `skills/`.
-- **Imports** Copy the skill and its resources at a fixed revision, and record the source URL and revision in its metadata.
-- **Memory**: leave memory out by default; when confirmed rules or preferences improve future work, follow [memory rules](references/memory.md).
+- **Icons**: follow [icon rules](references/icons.md) for the Studio and optional Preview icons.
+
+### Previews
+
+- **Definition**: define Previews only for outputs needing human judgment. Give each a stable ID, `en`/`zh` YAML title and description, and short Markdown guidance for the output, review checks, and components.
+- **Display**: read `$WILDCRANE_DOCS_DIR/components/index.md` to choose built-in components, formats, and Preview Frames, including download-only attachments. Read the named files in `$WILDCRANE_DOCS_DIR/components` for tag usage.
+- **Custom frames**: when no built-in renderer or Preview Frame fits (specialized formats, custom controls, or custom layout), build the reusable HTML frame in the Studio and write Studio instructions that teach task agents how to copy or build it into task assets and reference it. Follow [preview build rules](references/preview-build.md) and `$WILDCRANE_DOCS_DIR/preview-frames.md`.
+
+### Tools and memory
+
+- **Tools**: use scripts for standalone operations. Bundle reusable instructions and their resources as [Agent Skills](https://agentskills.io/specification) under `skills/`.
+- **Imports**: copy the skill and its resources at a fixed revision, and record the source URL and revision in its metadata.
+- **Memory**: leave memory out by default. When confirmed rules or preferences improve future work, follow [memory rules](references/memory.md).
 
 ### Studio template
 
 Replace the example metadata and instructions. Omit unused Setup and Planning sections.
-If there are no Previews, omit the Preview blocks and metadata and keep `## Previews` empty.
+Omit `previews` and its guidance when the Studio has no Previews.
+
+Write the `description` in the user's language by default. For a public Studio with translations,
+use a description map keyed by language tag.
+
+```yaml
+description:
+  en: Draft and review blog posts.
+  es: Redacta y revisa artículos de blog.
+```
 
 ```markdown
 ---
@@ -115,14 +137,14 @@ subdirectory of the folder bound to the project by default; record their paths.
 
 ## Previews
 
-<Preview id="draft">
+### draft
+
 Show the draft as an Asset; state what details and quality the reviewer should check.
-</Preview>
 ```
 
 ### Check it
 
-For Studio definition changes, run `akb studio validate <folder> --json` and fix the reported issues.
+For Studio definition changes, run `akb studio validate <folder>` and fix the reported issues.
 
 ### Try it
 
@@ -151,30 +173,22 @@ Separate feedback on preview form from sample content.
 
 ## Previews
 
-<Preview id="market-research">
+### market-research
 
 Use public sources to study the intended audience, how this work is done, and how existing tools present results. Recommend what to support first and why, and outline the common workflow.
 
 Show a short Markdown brief with linked evidence, assumptions, and choices for the user to confirm. Use the same sample request to show each recommended output's content, format, and presentation.
 
-</Preview>
+### studio
 
-<Preview id="studio">
+Run `akb studio preview <card> --folder <draft> --base <baseline>` (or `--base empty` for a new Studio). Show its `STUDIO.md` `<Asset>` preview tag(s) and any trial results using their recommended components.
 
-Run `akb studio preview <card> --folder <draft> --base <baseline>` (or `--base empty` for a new Studio). Show its `<Studio>` tag and any trial results using their recommended components.
-
-</Preview>
-
-<Preview id="dashboard">
+### dashboard
 
 Design or revise the internal Studio Dashboard (hosted under our domain) using
 [ui-mockup](skills/ui-mockup/SKILL.md).
 Recommended display: Asset for one screen; Set for several screens or states.
 
-</Preview>
-
-<Preview id="files">
+### files
 
 Show the command’s attachment tags for all file changes in the Studio folder. Omit this Preview when none are listed.
-
-</Preview>

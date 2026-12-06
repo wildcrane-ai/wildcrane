@@ -192,3 +192,25 @@ export function logRunner<C extends Component>(component: C, event: (typeof EVEN
     signal: allowed(SIGNALS, fields.signal),
   })
 }
+
+export function registrationFailure(): string | undefined {
+  try {
+    const fd = fs.openSync(path.join(runnerHome(), 'logs', 'runner.log'), fs.constants.O_RDONLY | NO_FOLLOW)
+    let lines: string[]
+    try {
+      const size = fs.fstatSync(fd).size
+      const buffer = Buffer.alloc(Math.min(size, 64 * 1024))
+      const read = fs.readSync(fd, buffer, 0, buffer.length, size - buffer.length)
+      lines = buffer.subarray(0, read).toString().trim().split('\n').reverse()
+    } finally { fs.closeSync(fd) }
+    for (const line of lines) {
+      if (!line.startsWith('{')) continue
+      try {
+        const row = JSON.parse(line)
+        if (row.component !== 'runner' || row.stage !== 'registration') continue
+        if (Date.now() - Date.parse(row.time) >= DAY_MS || row.event === 'connected') return
+        if (row.event === 'connection_refused' || row.event === 'reconnecting') return allowed(CODES, row.code)
+      } catch { /* A concurrent append may leave the final line incomplete. */ }
+    }
+  } catch { /* The Runner has not created a diagnostic log yet. */ }
+}

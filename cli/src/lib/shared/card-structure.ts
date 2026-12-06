@@ -2,12 +2,12 @@ import { countTodos } from '../board/assemble.ts'
 import { frontmatterEnd, parseFrontmatter, STATUSES } from '../frontmatter.ts'
 import { parseQuestionsBlock } from '../question-block.ts'
 import { unquote } from '../yaml.ts'
-import { cardHeading, todoHeading, todoLines } from './card-lines.ts'
+import { cardHeading, todoHeading } from './card-lines.ts'
 import type { SourceProblem } from './preview-blocks.ts'
 
 export interface CardStudioContext {
   studio?: string
-  previewIds?: readonly string[]
+  previews?: readonly { id: string; components?: readonly string[] }[]
   historicalPreviews?: readonly string[]
 }
 
@@ -25,7 +25,7 @@ function problem(file: string, line: number, path: string, code: string, message
 type Entry = { line: number; value: string }
 type Field = Entry & { block: Entry[] }
 
-export function cardHeaderProblems(file: string, text: string, context?: CardStudioContext, strict = false) {
+export function cardHeaderProblems(file: string, text: string, context?: CardStudioContext) {
   const lines = text.replace(/\r\n/g, '\n').split('\n')
   const end = frontmatterEnd(lines)
   const { meta } = parseFrontmatter(text)
@@ -113,7 +113,7 @@ export function cardHeaderProblems(file: string, text: string, context?: CardStu
     }
   }
   for (const name of required) {
-    if (!fields.has(name) && (strict || name === 'title')) {
+    if (!fields.has(name)) {
       add(1, name, 'missing-field', `Missing ${name}: in frontmatter`, 'Restore it with the board’s metadata commands.')
     }
   }
@@ -150,32 +150,4 @@ export function cardTodoProblems(file: string, visible: string[], inPreview = (_
   }
   if (!total && !problems.length) problems.push(problem(file, start + 1, 'Todo', 'todos', '## Todo has no counted steps', 'Add a step such as - [ ] Implement the requested behavior.'))
   return problems
-}
-
-export function newCardWriteProblems(file: string, source: string, previous: string | null, context?: CardStudioContext): SourceProblem[] {
-  if (source === previous) return []
-  const inspect = (text: string, before?: ReturnType<typeof cardHeaderProblems>) => {
-    const header = cardHeaderProblems(file, text, context, true)
-    const offset = header.end + 1
-    const visible = Array<string>(offset).fill('').concat(todoLines(header.lines.slice(offset).join('\n')))
-    const todos = header.meta ? cardTodoProblems(file, visible) : []
-    if (before?.meta && !visible.some(line => todoCandidate.test(line))
-      && todoLines(before.lines.slice(before.end + 1).join('\n')).some(line => todoHeading.test(line))) {
-      todos.push(problem(file, header.end + 2, 'Todo', 'todos', 'The existing ## Todo section is missing', 'Restore the task’s checklist.'))
-    }
-    return [...header.problems.filter(p => p.code !== 'missing-field' || p.path === 'title' || before?.fields.has(p.path)), ...todos]
-  }
-  const existing = new Map<string, number>()
-  const key = (p: SourceProblem) => JSON.stringify([p.path, p.code, p.message])
-  if (previous !== null) for (const p of inspect(previous)) {
-    const id = key(p)
-    existing.set(id, (existing.get(id) ?? 0) + 1)
-  }
-  return inspect(source, previous !== null ? cardHeaderProblems(file, previous) : undefined).filter(p => {
-    const id = key(p)
-    const count = existing.get(id) ?? 0
-    if (!count) return true
-    existing.set(id, count - 1)
-    return false
-  })
 }

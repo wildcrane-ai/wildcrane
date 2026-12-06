@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 import { call, workspaceTask } from '../lib/cloud/tasks'
 import { audioCloudCall, uploadAudio } from '../lib/cloud/audio-assets'
 import { requireResponse } from '../lib/cloud/response'
-import { BoardError } from '../lib/io'
+import { BoardError, say } from '../lib/io'
 import { TRANSCRIPTION_TIMEOUT_MS, transcriptionLanguage, type Transcript, type TranscriptionJob } from '../lib/shared/transcription'
 
 const exec = promisify(execFile)
@@ -106,6 +106,7 @@ export async function cmdTranscribe(media: string, options: Options, cwd: string
       await writeFile(vttTemp, webvtt(transcript))
       await rename(outTemp, out)
       await rename(vttTemp, vtt)
+      say(`Transcription job: ${id}\nJSON: ${out}\nWebVTT: ${vtt}`)
       return { id, out, vtt }
     } finally {
       await Promise.allSettled([rm(scratch, { recursive: true, force: true }), rm(outTemp, { force: true }), rm(vttTemp, { force: true })])

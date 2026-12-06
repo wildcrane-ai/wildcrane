@@ -4,5 +4,6 @@
 [ -n "${WILDCRANE_JOB:-}" ] && exit 0
 id=$(tr -d '\n' | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_.:-]*\)".*/\1/p')
 [ -n "$id" ] || exit 0
-akb="${WILDCRANE_HOME:-$HOME/.wildcrane}/bin/akb/akb"
-printf '{"additional_context":"WildCrane: this Cursor conversation id is %s. Run every akb command for discuss-goal as `CURSOR_CONVERSATION_ID=%s akb ...`. When `akb` is not on PATH, run `%s` in its place."}\n' "$id" "$id" "$akb"
+akb="${WILDCRANE_HOME:-$HOME/.wildcrane}/bin/cli/akb"
+akb=$(printf '%s' "$akb" | sed 's/\\/\\\\/g; s/"/\\"/g')
+printf '{"additional_context":"WildCrane: run the executable at `%s` for `akb` commands (quote the path), and set `CURSOR_CONVERSATION_ID=%s` for discuss-goal."}\n' "$akb" "$id"

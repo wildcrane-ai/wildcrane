@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { strFromU8, unzipSync } from 'fflate'
 import { PDFDocument } from 'pdf-lib'
 import { SaxesParser } from 'saxes'
-import type { OfficeExtension } from '../../artifact-sdk/src/internal/document'
+import type { OfficeExtension } from '../../preview-components/src/internal/document'
 import { ASSET_FILE_LIMIT } from '../../cli/src/lib/shared/file-limits'
 
 const formats = {

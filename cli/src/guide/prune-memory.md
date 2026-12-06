@@ -14,7 +14,7 @@ Project records remain relevant even when no Preview uses memory. Change only th
 - **rejected.md**: keep live user rejections, reasons and source IDs in their existing format; remove withdrawn rejections and items that merely shipped.
 - **redesign.md**: keep applicable design lessons; remove lessons that are obsolete, common knowledge or already covered by current rules.
 - **decisions.md**: keep live user decisions; remove superseded decisions and those fully covered by current documentation.
-- **project.md**: the existing `describe-project` flow maintains a concise description of what ships today, removing obsolete features and plans; leave its rewrite to that flow.
+- **project.md and goal-suggestions.md**: leave the project description and goal suggestions to `describe-project`.
 - **readme.md**: keep shipped outcomes not covered by current documentation; replace an entry with a link only after checking that the documentation covers it.
 
 Leave user-authored `MEMORY.md` rules unchanged and preserve references needed to trace or

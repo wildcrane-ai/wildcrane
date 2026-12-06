@@ -107,33 +107,6 @@ function signal(pids: number[], sig: NodeJS.Signals): void {
   }
 }
 
-function watcherProcesses(): { pid: number; command: string; startedAt: number; session: string }[] | undefined {
-  const command = WINDOWS ? 'powershell.exe' : 'ps'
-  const args = WINDOWS
-    ? ['-NoProfile', '-NonInteractive', '-Command', "Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine,@{Name='StartedAt';Expression={([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}} | ConvertTo-Json -Compress"]
-    : ['-A', '-ww', '-o', 'pid=,lstart=,command=']
-  const out = spawnSync(command, args, { encoding: 'utf8', timeout: 5_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: { ...process.env, LC_ALL: 'C' } })
-  if (out.status !== 0 || !out.stdout) return
-  let procs: { pid: number; command: string; startedAt: number }[]
-  try {
-    procs = WINDOWS
-      ? [].concat(JSON.parse(out.stdout)).map((p: { ProcessId: number; CommandLine: string; StartedAt: number }) => ({ pid: p.ProcessId, command: p.CommandLine ?? '', startedAt: p.StartedAt }))
-      : out.stdout.split('\n').flatMap((line) => {
-          const m = /^\s*(\d+)\s+(\S+\s+\S+\s+\d+\s+\d+:\d+:\d+\s+\d{4})\s+(.*)$/.exec(line)
-          return m ? [{ pid: Number(m[1]), command: m[3]!, startedAt: Date.parse(m[2]!) }] : []
-        })
-  } catch { return }
-  return procs.flatMap(proc => {
-    const match = /^"?[^\n]*?\bnode(?:\.exe)?"?\s+(?:"[^\n"]+\.mjs"|\S+\.mjs)\s+__watch\s+(\S+)(?:\s|$)/.exec(proc.command)
-    return match ? [{ ...proc, session: match[1]! }] : []
-  })
-}
-
-export function runWatchersStopped(sessions: ReadonlySet<string>): boolean {
-  const watchers = watcherProcesses()
-  return !!watchers && !watchers.some(proc => sessions.has(proc.session))
-}
-
 export interface Proc {
   pid: number
   ppid: number

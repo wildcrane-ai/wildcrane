@@ -8,7 +8,7 @@
 ## 写一篇产品概念说明
 
 ```text
-给刚接触 WildCrane 的读者写一篇文章，解释工作台、任务和 Preview。使用我附上的术语说明和配图。先给我看大纲，再交付 Markdown 和 HTML 正文。
+给刚接触 WildCrane 的读者写一篇文章，解释工作室、任务和 Preview。使用我附上的术语说明和配图。先给我看大纲，再交付 Markdown 和 HTML 正文。
 ```
 
 ![使用所提供配图的 HTML 文章](screenshots/article.png)

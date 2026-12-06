@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { previewComponentNames as previewComponents } from '../../../../artifact-sdk/src/internal/references.ts'
+import { previewComponentNames as previewComponents } from '../../../../preview-components/src/internal/references.ts'
 import { PREVIEW_ID } from './preview-blocks.ts'
 
 const language = /^[a-z]{2,3}(?:-[A-Za-z0-9]+)*$/
@@ -19,6 +19,17 @@ export const previewDefinitionsSchema = z.array(previewDefinitionSchema).max(50)
   }
 })
 export type PreviewDefinition = z.infer<typeof previewDefinitionSchema>
+
+export function formatPreviewDefinitions(definitions: readonly PreviewDefinition[]): string {
+  if (!definitions.length) return ''
+  return ['## Custom Preview definitions', ...definitions.map(({ id, title, instructions, components }) => [
+    `### ${id}`,
+    ...Object.entries(title).map(([language, text]) => `Title (${language}): ${text}`),
+    `Components: ${(components ?? previewComponents).join(', ') || 'none'}`,
+    '',
+    instructions,
+  ].join('\n'))].join('\n\n')
+}
 
 export function taskOnlyPreviews<T extends { id: string }>(studio: readonly { id: string }[], definitions: readonly T[]): T[] {
   const ids = new Set(studio.map(p => p.id))

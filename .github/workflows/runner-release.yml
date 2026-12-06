@@ -25,7 +25,7 @@ jobs:
         working-directory: cli
       - run: npm install
         working-directory: runner
-      - name: Check shared CLI behavior
+      - name: Check CLI landing and types
         run: npm run lint && npm test
         working-directory: cli
       - run: node scripts/publish.mjs

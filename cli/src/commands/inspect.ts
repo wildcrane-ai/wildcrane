@@ -1,4 +1,4 @@
-import { isAssetRef } from '../../../artifact-sdk/src/internal/task-assets'
+import { isAssetRef } from '../../../preview-components/src/internal/task-assets'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -7,7 +7,7 @@ import { parseFrontmatter } from '../lib/frontmatter'
 import { say } from '../lib/io'
 import { ASSETS, BOARD_STATE, KANBAN, REPO_ROOT, SESSIONS, die, rel } from '../lib/paths'
 import { executionOf } from '../lib/cloud/execution'
-import { bodySources } from '../../../artifact-sdk/src/internal/references'
+import { bodySources } from '../../../preview-components/src/internal/references'
 import type { DeliveryRecord, RunRecord } from '../lib/agent/types'
 
 interface PreviewHistory {
@@ -61,6 +61,42 @@ export function cmdInspect(id: number) {
     stages: p.stages.map(({ id, status, version }) => ({ id, status, version })), artifact: p.displayedArtifact ? { stageId: p.displayedArtifact.stageId, version: p.displayedArtifact.version, section: null, files: [...new Set([...Object.keys(p.displayedArtifact.assets).filter((key) => key !== 'folder'), ...bodySources(p.displayedArtifact.body)])].filter((file) => isAssetRef(file) || (!path.isAbsolute(file) && !/^[a-z][\w+.-]*:/i.test(file))) } : null })), []),
     delivery, runs, recovery,
     findings, unavailable: [...new Set(unavailable)] }
-  say(JSON.stringify(result, null, 2))
+  say(`Task #${id}\nCard file: ${rel(file)}\nAsset folder: ${result.asset_folder}`)
+  if (card?.questions.length) {
+    say('Questions:')
+    for (const [i, question] of card.questions.entries()) {
+      say(`- ${i + 1}. ${question.text}`)
+      for (const [j, option] of (question.options ?? []).entries()) {
+        say(`  - ${option}${question.recommend?.includes(j + 1) ? ' (recommended)' : ''}`)
+      }
+    }
+  }
+  if (card?.todos.length) {
+    say('Todo:')
+    for (const todo of card.todos) say(`- [${todo.done ? 'x' : ' '}] ${todo.text}`)
+  }
+  if (result.previews.length) say('Previews:')
+  for (const preview of result.previews) {
+    say(`- ${preview.agent}${preview.currentStageId ? ` · current stage ${preview.currentStageId}` : ''}`)
+    for (const stage of preview.stages) say(`  - ${stage.id} · ${stage.status}${stage.version != null ? ` · version ${stage.version}` : ''}`)
+    if (preview.artifact) {
+      say(`  - Artifact: ${preview.artifact.stageId} · version ${preview.artifact.version}`)
+      for (const file of preview.artifact.files) say(`    - ${file}`)
+    }
+  }
+  if (runs.length) say('Runs:')
+  for (const run of runs) say(`- ${run.id} · ${run.status}${run.sessionRecorded == null ? '' : ` · session recorded: ${run.sessionRecorded ? 'yes' : 'no'}`}`)
+  if (delivery) {
+    say(`Delivery: ${delivery.id} · ${delivery.status}\nDirectory: ${delivery.directory}`)
+    if (delivery.completedSteps.length) say(`Completed steps: ${delivery.completedSteps.join(', ')}`)
+  }
+  if (recovery) {
+    say(`Runner recovery: submission ${recovery.submitted === null ? 'unknown' : recovery.submitted ? 'recorded' : 'pending'}`)
+    if (recovery.pendingOperations.length) say(`Pending operations: ${recovery.pendingOperations.join(', ')}`)
+  }
+  if (result.unavailable.length) say(`Unavailable: ${result.unavailable.join(', ')}`)
+  say('Findings:')
+  if (!findings.length) say('- None')
+  for (const { source, message } of findings) say(`- ${source}: ${message}`)
   return result
 }

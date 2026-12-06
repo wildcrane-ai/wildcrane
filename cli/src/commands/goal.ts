@@ -1,19 +1,26 @@
+import { isStudioVersion, loadWorkspaceStudio, materializeStudio, readVersion } from '../lib/agent/cloud-studios'
 import fs from 'node:fs'
 import path from 'node:path'
 import { effectivePreviewCatalog, previewDefinitionsSchema, type PreviewDefinition } from '../lib/shared/preview-definitions'
 import { reviewPreviewIds, reviewPlanFromOptions, validateReviewPreviews, type ReviewPlan } from '../lib/shared/review-plan'
 
+import { studioName } from '../lib/shared/board-files'
 import { type Goal } from '../lib/shared/goal'
 import { goalDraftPath, readGoalDraft, writeGoalDraft } from '../lib/goal-draft'
 import { confirmRunnerBinding } from '../lib/cloud/runner-binding'
 import { say } from '../lib/io'
 import { die } from '../lib/paths'
 import { noStudioMessage } from '../lib/agent/studios'
+import { showStudioCatalog } from './studio'
+import { showPreviews } from './previews'
 import type { MoveResult } from '../lib/types'
+
+export type GoalMove = 'new' | 'save' | 'drop' | 'start'
 
 export interface GoalOptions {
   id?: string
   title?: string
+  body?: string
   bodyFile?: string
   studio?: string
   previews?: string
@@ -24,6 +31,7 @@ export interface GoalStudio {
   previews?: import("../lib/agent/studio-def").StudioPreview[]
   id: string
   name: string
+  version?: number
   description?: string
   when?: string
 }
@@ -47,14 +55,10 @@ function loadGoals() {
   return { held, write: () => writeGoalDraft(file, held) }
 }
 
-/** A built-in's short name, as `akb studio list` shows it: `wf_builtin_slide_deck` → `slide-deck`. */
-export const shortStudioId = (id: string) =>
-  id.startsWith('wf_builtin_') ? id.slice('wf_builtin_'.length).replace(/_/g, '-') : id
-
 export function studioOf(held: GoalsFile, asked: string): string {
   const wanted = asked.trim()
-  const found = held.studios.find((w) => w.id === wanted || shortStudioId(w.id) === wanted)
-  if (!found) die(`No studio \`${wanted}\` here. It has: ${held.studios.map((w) => shortStudioId(w.id)).join(', ')}.`)
+  const found = held.studios.find((w) => w.id === wanted || studioName(w.id) === wanted)
+  if (!found) die(`No studio \`${wanted}\` here. It has: ${held.studios.map((w) => studioName(w.id)).join(', ')}.`)
   return found.id
 }
 
@@ -77,9 +81,14 @@ export function splitBody(text: string): { outcome: string; acceptance: string[]
   return { outcome, acceptance }
 }
 
-function readBody(bodyFile: string | undefined): { outcome: string; acceptance: string[] } {
-  if (!bodyFile) die('--body-file is required; write the goal in a writable temporary file first.')
-  const text = fs.readFileSync(bodyFile, 'utf8')
+function readBody({ body, bodyFile }: GoalOptions): ReturnType<typeof splitBody> {
+  let text = body
+  if (bodyFile !== undefined) {
+    if (text !== undefined) die('Use only one of --body and --body-file.')
+    if (!bodyFile) die('--body-file must not be empty.')
+    text = fs.readFileSync(bodyFile, 'utf8')
+  }
+  if (text === undefined) die('Provide the goal body with --body or --body-file.')
   if (!text.trim()) die('The goal must not be empty.')
   return splitBody(text)
 }
@@ -92,27 +101,26 @@ function named(held: GoalsFile, id: string | undefined): Goal {
   return goal
 }
 
-export async function cmdGoal(args: string[], opts: GoalOptions, cwd = process.cwd()): Promise<MoveResult> {
+export async function cmdGoal(move: GoalMove, opts: GoalOptions, cwd = process.cwd()): Promise<MoveResult> {
   if (!goalDraftPath()) die('Goals exist only inside a WildCrane goal discussion.')
   const board = process.env.AI4KANBAN_BOARD?.trim()
   const check = board ? await confirmRunnerBinding(path.resolve(cwd, board)) : undefined
   const { held, write } = loadGoals()
-  const result = editGoal(args, opts, held)
+  const result = editGoal(move, opts, held)
   check?.()
   write()
   if ('dropped' in result) say(`Dropped goal ${result.id}.`)
   else if ('start' in result) say(`Goal ${result.id} starts as a task when this turn ends.`)
-  else say(`Goal ${result.id} will be saved when this turn ends: ${result.title} (${shortStudioId(result.studio)}).`)
+  else say(`Goal ${result.id} will be saved when this turn ends: ${result.title} (${studioName(result.studio)}).`)
   return result
 }
 
-export function editGoal(args: string[], opts: GoalOptions, held: GoalsFile) {
-  const sub = args[0] ?? ''
-  if (sub === 'new') {
+export function editGoal(move: GoalMove, opts: GoalOptions, held: GoalsFile) {
+  if (move === 'new') {
     const title = opts.title?.trim()
     if (!title) die('--title must not be empty')
     if (held.goals.filter(open).length >= MAX_GOALS) die(`A conversation holds at most ${MAX_GOALS} goals; drop one first.`)
-    const body = readBody(opts.bodyFile)
+    const body = readBody(opts)
     const studio = opts.studio ? studioOf(held, opts.studio) : fallbackStudio(held)
     const id = `new_${held.goals.filter((i) => i.id.startsWith('new_')).length + 1}`
     const preview_definitions = goalDefinitions(opts)
@@ -123,7 +131,8 @@ export function editGoal(args: string[], opts: GoalOptions, held: GoalsFile) {
 
   const goal = named(held, opts.id)
   if (goal.task) die(`${goal.id} is already a task; it no longer changes here.`)
-  if (sub === 'save') {
+  if (move === 'save') {
+    const body = opts.body !== undefined || opts.bodyFile !== undefined ? readBody(opts) : undefined
     const studio = opts.studio !== undefined ? studioOf(held, opts.studio) : goal.studio
     const preview_definitions = goalDefinitions(opts, goal.preview_definitions)
     const review_plan = goalReview(held, studio, opts, goal.review_plan ?? null, preview_definitions)
@@ -131,30 +140,31 @@ export function editGoal(args: string[], opts: GoalOptions, held: GoalsFile) {
       if (!opts.title.trim()) die('--title must not be empty')
       goal.title = opts.title.trim()
     }
-    if (opts.bodyFile !== undefined) Object.assign(goal, readBody(opts.bodyFile))
-    Object.assign(goal, { studio, review_plan })
+    Object.assign(goal, body, { studio, review_plan })
     if (opts.previewDefinitionsFile !== undefined) goal.preview_definitions = preview_definitions
     return { id: goal.id, title: goal.title, studio: goal.studio, review_plan, preview_definitions }
   }
-  if (sub === 'drop') {
+  if (move === 'drop') {
     goal.dropped = true
     return { id: goal.id, dropped: true }
   }
-  if (sub === 'start') {
-    goal.start = true
-    return { id: goal.id, start: true }
-  }
-  die('Use goal new, save, drop or start.')
+  goal.start = true
+  return { id: goal.id, start: true }
 }
 
 /** `akb studio list` inside a goal discussion: the workspace's installed studios. */
-export function cmdGoalStudios(held = loadGoals().held): MoveResult {
-  for (const w of held.studios) {
-    say(`${shortStudioId(w.id)}  ${w.name}`)
-    if (w.description && w.description !== w.name) say(`  ${w.description}`)
-    if (w.when) say(`  when        ${w.when}`)
-  }
-  return { studios: held.studios.map((w) => ({ ...w, id: shortStudioId(w.id) })) }
+export async function cmdGoalStudios(held = loadGoals().held): Promise<MoveResult> {
+  const studios = await Promise.all(held.studios.map(async row => {
+    const version = row.version
+    let cached = isStudioVersion(version) ? readVersion(row.id, version) : null
+    if (!cached) {
+      const fetched = await loadWorkspaceStudio(row.id)
+      if (fetched.ok && (!isStudioVersion(version) || fetched.value.version === version)) cached = fetched.value
+    }
+    return { ...row, id: studioName(row.id), ...(cached ? { folder: materializeStudio(cached) } : {}) }
+  }))
+  showStudioCatalog(studios)
+  return { studios }
 }
 
 
@@ -180,7 +190,5 @@ export function cmdGoalPreviews(studio: string, held = loadGoals().held): MoveRe
   const id = studioOf(held, studio)
   const catalog = held.studios.find((w) => w.id === id)?.previews
   if (!catalog) die('Preview outputs are unavailable; update Runner and try again.')
-  const previews = catalog
-  say(previews.map(p => `${p.id}\n  ${p.instructions}`).join('\n'))
-  return { previews, problems: [] }
+  return { previews: showPreviews(catalog), problems: [] }
 }

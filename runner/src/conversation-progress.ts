@@ -1,5 +1,5 @@
 import { CONVERSATION_PHASES } from '../../cli/src/lib/shared/conversation'
-import type { RunEvent } from '../../cli/src/lib/agent/wire'
+import type { RunEvent } from '../../cli/src/lib/agent/harnesses/shared/events'
 import type { ConversationProgress } from './api'
 
 /** One request and one cumulative snapshot per attempt; heartbeats stay independent. */

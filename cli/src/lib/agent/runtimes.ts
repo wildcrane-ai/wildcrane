@@ -1,6 +1,9 @@
 import fs from 'node:fs'
+import { DSH_ENDPOINT_KEY, dshEndpointBaseUrl } from '../shared/dsh-endpoint'
 import { DEFAULT_HARNESS, HARNESSES, MODEL_KEY, harnessByName } from './harnesses'
-import { configBlock, safeConfig, setSecret, writeConfig } from './settings'
+import { hasModelReasoning } from './harnesses/names'
+import type { ModelChoice } from './harnesses/models'
+import { configBlock, readEnvFile, safeConfig, setSecret, writeConfig } from './settings'
 import { refusal, type RunRefusal, type Saved } from './types'
 
 /** One runtime, as the board holds it. */
@@ -9,7 +12,7 @@ export interface Runtime {
   id: string
   /** The user's own words. Unique on the board, never empty, and nothing is keyed by it. */
   name: string
-  /** The CLI it runs — a name out of `HARNESSES`, or one this build doesn't ship. */
+  /** The CLI it runs. */
   harness: string
   /** That harness's own declared settings, plus the optional `command` override. A `secret`
    *  is never here: its value lives in `docs/kanban/.env` under `secretVar`'s name. */
@@ -51,18 +54,34 @@ export function readRuntimeCredentials(file: string): Record<string, Record<stri
 export function runRuntimeById(id: string): Runtime | undefined {
   const scope = executionRuntimes()
   return scope
-    ? [scope.default, ...Object.values(scope.picks)].find(row => row.id === id)
+    ? [scope.default, ...Object.values(scope.picks)].find(row => row.id === id && harnessByName(row.harness))
     : runtimeById(id)
 }
 
 // ---- reading ----------------------------------------------------------------
 
 export function readRuntimes(cfg: Record<string, unknown> = safeConfig()): Runtime[] {
-  const saved = Array.isArray(cfg.runtimes) ? cfg.runtimes.map(parseRuntime).filter(isRuntime) : null
-  const list = saved?.length ? dedupe(saved) : []
+  const list = dedupe(savedRuntimes(cfg).filter(r => harnessByName(r.harness)))
   const global = list.find((r) => r.id === GLOBAL_ID)
   const rest = list.filter((r) => r.id !== GLOBAL_ID)
   return [global ?? { id: GLOBAL_ID, name: GLOBAL_NAME, harness: DEFAULT_HARNESS.name, settings: {} }, ...rest]
+}
+
+const savedRuntimes = (cfg: Record<string, unknown>): Runtime[] =>
+  Array.isArray(cfg.runtimes) ? cfg.runtimes.map(parseRuntime).filter(isRuntime) : []
+
+export function cleanRuntimeConfig(): Saved {
+  // These board-managed keys belonged to the removed adapter. User-managed env references
+  // can be shared by other runtimes.
+  for (const key of Object.keys(readEnvFile())) {
+    if (!/^CURSOR_API_KEY(?:__\w+)?$/.test(key)) continue
+    const result = setSecret(key, '')
+    if (!result.ok) return result
+  }
+  const cfg = safeConfig()
+  const rows = savedRuntimes(cfg)
+  if (rows.some(row => !harnessByName(row.harness))) return save(readRuntimes(cfg))
+  return { ok: true }
 }
 
 // One entry as the file holds it, or null for a shape we can't read — a hand-edit that put a
@@ -119,6 +138,11 @@ export function setRuntimeSecret(id: string, settingKey: string, value: string):
   if (!setting?.env || setting.kind !== 'secret') {
     return { ok: false, ...refusal('runtimeKey', `"${settingKey}" is not a key ${runtime.name} takes.`, { key: settingKey, name: runtime.name }) }
   }
+  if (settingKey === DSH_ENDPOINT_KEY && value) {
+    const baseUrl = dshEndpointBaseUrl(runtime.settings.baseUrl ?? '')
+    if (!baseUrl) return { ok: false, ...refusal('runtimeKey', 'Enter a valid DSH endpoint base URL before saving its key.') }
+    value = JSON.stringify([baseUrl, value.trim()])
+  }
   return setSecret(runtimeSecretVar(setting.env, runtime), value)
 }
 
@@ -126,10 +150,11 @@ export function setRuntimeSecret(id: string, settingKey: string, value: string):
 
 export function readAgentRuntime(cfg: Record<string, unknown> = safeConfig()): Record<string, string> {
   const block = configBlock(cfg.agentRuntime)
+  const removed = new Set(savedRuntimes(cfg).filter(row => !harnessByName(row.harness)).map(row => row.id))
   const out: Record<string, string> = {}
   for (const [agent, value] of Object.entries(block)) {
     const name = typeof value === 'string' ? value.trim() : ''
-    if (name) out[agent] = name
+    if (name && !removed.has(name)) out[agent] = name
   }
   return out
 }
@@ -171,11 +196,6 @@ export function replaceAgentRuntimes(picks: Record<string, Runtime>): Saved {
   })
 }
 
-/** Drop one agent's pick. Called when the agent itself is deleted. */
-export function forgetAgentRuntime(agent: string): Saved {
-  return setAgentRuntime(agent, '')
-}
-
 // ---- writing the list --------------------------------------------------------
 
 /** Add a runtime, on the harness named. Its id is generated from the name to what
@@ -198,15 +218,20 @@ export function setRuntimeHarness(id: string, harness: string): Saved {
     if (runtime.harness === harness) return runtime
     const keep = new Set([...known.settings.map((s) => s.key), 'command'])
     keep.delete(MODEL_KEY)
+    if (hasModelReasoning(runtime.harness) || hasModelReasoning(harness)) keep.delete('reasoning')
     const settings = Object.fromEntries(Object.entries(runtime.settings).filter(([key]) => keep.has(key)))
     return { ...runtime, harness, settings }
   })
 }
 
-export function setRuntimeSetting(id: string, key: string, value: string): Saved {
+export function setRuntimeSetting(id: string, key: string, value: string, models: readonly ModelChoice[] = []): Saved {
   return change(id, (runtime) => {
     const settings = { ...runtime.settings }
     const next = value.trim()
+    if (hasModelReasoning(runtime.harness) && key === MODEL_KEY && next !== (settings[MODEL_KEY] ?? '')
+        && !models.find(model => model.id === next)?.reasoning?.some(choice => choice.value === settings.reasoning)) {
+      delete settings.reasoning
+    }
     if (next) settings[key] = next
     else delete settings[key]
     return { ...runtime, settings }
@@ -244,8 +269,7 @@ function save(list: Runtime[]): Saved {
 function writePicks(cfg: Record<string, unknown>, picks: Record<string, string>, list = readRuntimes(cfg)): void {
   const block: Record<string, string> = {}
   for (const [agent, pin] of Object.entries(picks)) {
-    const row = pickRuntime(list, pin)
-    if (keepsPick(row.id)) block[agent] = row.id
+    if (keepsPick(pin) && list.some(row => row.id === pin)) block[agent] = pin
   }
 
   if (Object.keys(block).length) cfg.agentRuntime = block

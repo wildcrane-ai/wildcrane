@@ -64,8 +64,7 @@ export interface Found {
   rel: string
 }
 
-// What a move hands back to the dispatcher: its own fields, which `--json` puts in the
-// answer next to the prose it printed.
+// Action fields returned in the Runner receipt.
 export interface MoveResult {
   [key: string]: unknown
 }

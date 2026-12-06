@@ -6,14 +6,18 @@ import { cloudEndpoints } from '../../cli/src/lib/cloud/config'
 import { machineId, runnerCwd } from './home'
 import { status, t } from './i18n'
 import { acceptAlphaUpdates } from './preferences'
-import { EXIT_ALREADY_RUNNING, EXIT_UPDATE } from './protocol'
+import { EXIT_ALREADY_RUNNING, EXIT_UPDATE, VERSION } from './protocol'
 import { compare, entryOf, install, versionDir, versionsDir } from './update'
 import { busy, hold } from './cache'
 import { errno, logRunner, startRunnerLogMaintenance } from './runner-log'
+import { akbHome, bundledAkb, writeAkbShim } from './akb'
 
 const ASK_MS = 5_000
 const CONNECT_MS = 2 * 60_000
 const RETRY_MS = 5 * 60_000
+const STABLE_UPDATE_MS = 15 * 60_000
+const ALPHA_UPDATE_MS = 60_000
+const PREFERENCE_CHECK_MS = 5_000
 const isVersion = (value: unknown): value is string => typeof value === 'string' && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(value)
 
 interface Candidate {
@@ -55,6 +59,7 @@ function verify(candidate: Candidate): void {
   if (state.retry?.version === candidate.version || (state.retry?.after ?? 0) <= Date.now()) delete state.retry
   if (candidate.target) remember(state, candidate.target)
   writeState(state)
+  standaloneAkb(path.dirname(candidate.entry))
   if (!changed) return
   for (const version of fs.readdirSync(versionsDir()).filter(isVersion)) {
     if (version !== candidate.version && !busy(versionDir(version))) fs.rmSync(versionDir(version), { recursive: true, force: true })
@@ -112,6 +117,22 @@ function verifiedCandidate(): Candidate | null {
 export function provenNewer(own: string): string | null {
   const verified = verifiedCandidate()
   return verified && compare(verified.version, own) > 0 ? verified.version : null
+}
+
+/** Plugins and local settings expose the same executable, independent of job bindings. */
+export function standaloneAkb(dist?: string): string | null {
+  const proven = dist ? null : provenNewer(VERSION)
+  let akb = bundledAkb(dist ?? (proven ? path.resolve(versionDir(proven), 'dist') : undefined))
+  if (proven && !fs.existsSync(akb.args.at(-1)!)) akb = bundledAkb()
+  if (!fs.existsSync(akb.args.at(-1)!)) return null
+  try {
+    const entry = writeAkbShim(akb, path.join(runnerCwd(), 'bin', 'cli'))
+    try { writeAkbShim(akb, akbHome()) } catch { /* Compatibility for earlier plugin hooks. */ }
+    return entry
+  } catch (e) {
+    console.error(`wildcrane: could not write the akb shim: ${e instanceof Error ? e.message : String(e)}`)
+    return null
+  }
 }
 
 const cached = (candidate: Candidate): boolean => candidate.entry === entryOf(versionDir(candidate.version))
@@ -180,7 +201,7 @@ export interface LaunchOptions {
   kind?: string
 }
 
-function runOnce(own: Candidate, candidate: Candidate, options: LaunchOptions, trial: boolean): Promise<Outcome> {
+function runOnce(own: Candidate, candidate: Candidate, options: LaunchOptions, trial: boolean, initialAlpha: boolean): Promise<Outcome> {
   const fields = { version: candidate.version, source: options.kind ?? 'terminal' }
   logRunner('launcher', 'starting', fields)
   return new Promise((resolve) => {
@@ -193,7 +214,6 @@ function runOnce(own: Candidate, candidate: Candidate, options: LaunchOptions, t
     let update: Candidate | null = null
     let checking = false
     const check = async () => {
-      if (checking || stopping || update) return
       checking = true
       try {
         const next = await findUpdate(own, candidate, fields.source, true)
@@ -207,7 +227,19 @@ function runOnce(own: Candidate, candidate: Candidate, options: LaunchOptions, t
         child.send({ type: 'update' }, () => {})
       } finally { checking = false }
     }
-    const poll = setInterval(() => { if (connected) void check().catch(() => {}) }, Number(process.env.WILDCRANE_UPDATE_MS) || 60_000)
+    const override = Number(process.env.WILDCRANE_UPDATE_MS)
+    let alpha = initialAlpha
+    const updateMs = () => override || (alpha ? ALPHA_UPDATE_MS : STABLE_UPDATE_MS)
+    let nextCheck = performance.now() + updateMs()
+    const poll = setInterval(() => {
+      if (!connected || !child.connected || checking || stopping || update) return
+      const enabled = acceptAlphaUpdates()
+      const now = performance.now()
+      if (enabled === alpha && now < nextCheck) return
+      alpha = enabled
+      nextCheck = now + updateMs()
+      void check().catch(() => {})
+    }, Math.min(PREFERENCE_CHECK_MS, override || PREFERENCE_CHECK_MS))
     let connected = false
     let timedOut = false
     let stopping = false
@@ -297,12 +329,14 @@ export async function launch(own: Candidate, options: LaunchOptions = {}): Promi
 async function supervise(own: Candidate, source: string, options: LaunchOptions): Promise<number> {
   const verified = verifiedCandidate()
   const current = verified && (cached(own) || compare(verified.version, own.version) > 0) ? verified : own
+  let alpha = acceptAlphaUpdates()
   let candidate = await findUpdate(own, current, source) ?? current
   let previous = candidate.version === current.version ? null : current
   while (!options.signal?.aborted) {
     if (previous && compare(candidate.version, previous.version) < 0) logRunner('launcher', 'rollback', { version: candidate.version, source })
-    const outcome = await runOnce(own, candidate, options, previous !== null)
+    const outcome = await runOnce(own, candidate, options, previous !== null, alpha)
     if ('exit' in outcome) return outcome.exit
+    alpha = acceptAlphaUpdates()
     if ('update' in outcome) {
       const latest = await askTarget(machineId())
       if (!latest?.restartable || latest.version !== outcome.update.version || waiting(latest, candidate.version)) {

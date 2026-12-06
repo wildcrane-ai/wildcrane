@@ -11,8 +11,9 @@ it on first start, and the Runner updates itself. One Runner serves every tool o
   folders and AI tools. Projects and tasks are on the web. In ZCode, ask in the conversation to
   open WildCrane settings, sign in, or add this folder to a project.
 - **Clarifying**: tell Claude what needs doing in the conversation; it shapes the goals and returns their web links. Review and start goals on the web.
-- **`akb`**: sessions you start yourself run the Runner's `akb` ahead of any installed one, and
-  find the board of a folder added to a project. Not on Windows.
+- **`akb`**: independent sessions use the WildCrane home's `bin/cli/akb` executable
+  (`bin/cli/akb.cmd` in Windows native shells). Claude Code adds its folder to `PATH`.
+  ZCode receives the full executable path in its session instructions.
 
 ## Install
 

@@ -8,7 +8,7 @@
 npx --yes wildcrane-opencode@latest install
 ```
 
-安装器先下载 WildCrane，再修改全局 `opencode.json(c)` 中的本插件条目。保留其他插件、注释、instructions、权限和用户技能。无需配置 MCP 或复制技能。插件注册三个原生工具，以及 `wildcrane-discuss-goal`、`wildcrane-tasks`、`wildcrane`（设置）三个技能；同名用户技能优先。
+安装器先下载 WildCrane，再修改全局 `opencode.json(c)` 中的本插件条目。保留其他插件、注释、instructions、权限和用户技能。无需配置 MCP 或复制技能。插件注册三个原生工具和三个技能：`wildcrane-discuss-goal` 用于讨论新工作，`wildcrane-card-chat` 用于已有任务卡片，`wildcrane` 用于打开设置。同名用户技能优先。
 
 让 OpenCode 打开 WildCrane 设置，即可登录、添加项目。讨论工作只保存目标，用户从网页开始；明确要求新建任务时会实际创建任务。插件只传工具参数及会话身份，不上传整段对话。
 

@@ -20,6 +20,5 @@ export function reviewQuestion(questions: Meta['questions']): CardQuestion | nul
 
 export function reviewOf(meta: Meta): true | CardQuestion | null {
   const questions = meta.questions ?? []
-  return reviewQuestion(questions)
-    ?? (questions.length || meta.status === 'planned' || meta.status === 'implementing' ? true : null)
+  return reviewQuestion(questions) ?? (questions.length ? true : null)
 }

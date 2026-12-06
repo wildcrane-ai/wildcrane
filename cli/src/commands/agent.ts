@@ -21,13 +21,18 @@ import {
   agentHarness,
   agentInfo,
   agentRun,
+  commandOf,
+  reasoningModel,
   settingSaveError,
   type HarnessAsk,
 } from '../lib/agent/resolve'
 import { agentNames, agentRoster } from '../lib/agent/roles'
-import { readRuntimes, replaceAgentRuntimes, secretVar, setHarness, setRuntimeSecret, setRuntimeSetting, type Runtime } from '../lib/agent/runtimes'
+import { readRuntimes, replaceAgentRuntimes, runtimeById, secretVar, setHarness, setRuntimeSecret, setRuntimeSetting, type Runtime } from '../lib/agent/runtimes'
 import { setSecret } from '../lib/agent/settings'
-import { HARNESSES, RAW_ARGS_KEY, harnessByName } from '../lib/agent/harnesses'
+import { HARNESSES, MODEL_KEY, RAW_ARGS_KEY, describeHarnessMatrix, harnessByName } from '../lib/agent/harnesses'
+import { discoverHarnessModels, type ModelChoice } from '../lib/agent/harnesses/models'
+import { hasModelReasoning } from '../lib/agent/harnesses/names'
+import { commandBinary, pathLookup } from '../lib/agent/installed'
 import type { HarnessSetting } from '../lib/agent/types'
 import { say } from '../lib/io'
 import { die } from '../lib/paths'
@@ -35,7 +40,7 @@ import type { MoveResult } from '../lib/types'
 
 /** `akb raw agent` and its words. Split here rather than in the dispatcher so the whole of the
  *  agent setting is one file. */
-export function cmdAgent(args: string[]): MoveResult {
+export function cmdAgent(args: string[]): MoveResult | Promise<MoveResult> {
   const [word, ...rest] = args
   switch (word) {
     case undefined:
@@ -57,8 +62,11 @@ export function cmdAgent(args: string[]): MoveResult {
 
 // What runs, and how it is set up — the whole of the answer in one screen: every runtime the
 // board holds, then every agent and the row it runs.
-function showAgent(): MoveResult {
-  const info = agentInfo()
+async function showAgent(): Promise<MoveResult> {
+  const info = await agentInfo()
+  const harnessMatrix = describeHarnessMatrix()
+  say(`Harnesses: ${harnessMatrix.map(({ name }) => name).join(', ')}`)
+  say('')
   say('Runtimes')
   for (const row of info.runtimes) {
     const gone = row.unknownHarness ? `   (${row.unknownHarness} — this version doesn't run it)` : ''
@@ -83,7 +91,7 @@ function showAgent(): MoveResult {
     say(`Your ui.config.json still holds a top-level "command". Nothing reads it — each runtime`)
     say(`carries its own command now.`)
   }
-  return { agent: info, agents }
+  return { agent: info, agents, harnessMatrix }
 }
 
 // Every agent on this board and the runtime it runs. A row in brackets is **Global default**
@@ -133,7 +141,7 @@ function valueOf(
 
 // The harness **Global default** runs. Every other runtime is untouched — this is the one row
 // it moves, and a setting the new harness doesn't declare goes with the old one.
-function useAgent(args: string[]): MoveResult {
+function useAgent(args: string[]): Promise<MoveResult> {
   const name = args[0]?.trim()
   if (!name) die('name a harness: akb raw agent use claude-code', { kind: 'needs-input' })
   const harness = knownHarness(name)
@@ -153,8 +161,11 @@ function setPicks(args: string[]): MoveResult {
     die('give the picks as one JSON argument', { kind: 'needs-input' })
   }
   const picks: Record<string, Runtime> = {}
-  for (const [agent, { secrets, ...row }] of Object.entries(given)) {
-    if (!row.id || !harnessByName(row.harness)) die(`"${agent}" names no runtime this version runs`, { kind: 'bad-value' })
+  const entries = Object.entries(given)
+  for (const [agent, row] of entries) {
+    if (!row?.id || !harnessByName(row.harness)) die(`"${agent}" names no runtime this version runs`, { kind: 'bad-value' })
+  }
+  for (const [agent, { secrets, ...row }] of entries) {
     picks[agent] = { ...row, name: row.name || row.id, settings: row.settings ?? {} }
     for (const setting of harnessByName(row.harness)!.settings) {
       if (setting.kind !== 'secret' || !setting.env) continue
@@ -217,14 +228,14 @@ function namedAgent(args: string[]): { agent?: string; rest: string[] } {
 // Which row is written: `--runtime <id>`, or the row `--agent <name>` runs, or **Global
 // default**. With no value the setting is cleared and the CLI's own default runs. Reading a key
 // back is never offered: a user who forgot theirs makes a new one.
-function setSetting(args: string[]): MoveResult {
+async function setSetting(args: string[]): Promise<MoveResult> {
   const { runtime: named, rest: left } = namedRuntime(args)
   const { agent, rest } = namedAgent(left)
   const ask = named ? { pin: named } : agent ? { agent } : undefined
   const runtime = named ?? agentHarness(agent).runtime
   const settings = activeSettings(ask)
   const key = rest[0]?.trim() ?? ''
-  const setting = settings.find((s) => s.key === key)
+  let setting = settings.find((s) => s.key === key)
   if (!setting) {
     const keys = settings.map((s) => s.key)
     die(`that runtime's harness has no "${key}" setting. It takes: ${keys.join(', ') || '(none)'}`, {
@@ -232,6 +243,8 @@ function setSetting(args: string[]): MoveResult {
       setting: key,
     })
   }
+  const row = runtimeById(runtime)
+  const harness = row && harnessByName(row.harness)
   const value = rest.slice(1).join(' ').trim()
 
   if (setting.kind === 'secret') {
@@ -243,10 +256,24 @@ function setSetting(args: string[]): MoveResult {
     return { runtime, setting: key, set: Boolean(value) }
   }
 
+  let models: ModelChoice[] | undefined
+  if (row && harness && hasModelReasoning(harness.name) && value &&
+      (key === 'reasoning' || (key === MODEL_KEY && row.settings.reasoning && row.settings[MODEL_KEY] !== value))) {
+    const command = commandOf(row.settings, harness)
+    const catalog = await discoverHarnessModels(harness.name, { allowProbe: pathLookup()(command), binary: commandBinary(command) })
+    if (key === 'reasoning') {
+      const current = runtimeById(runtime)
+      const selected = current?.harness === row.harness && current.settings.command === row.settings.command
+        ? reasoningModel(ask) : undefined
+      const choices = catalog.models.find(model => model.id === selected)?.reasoning
+      if (!choices?.length) die(`No ${harness.label} reasoning levels are known for the selected model.`, { kind: 'bad-value' })
+      setting = { ...setting, choices }
+    } else models = reasoningModel(ask, value) === value ? catalog.models : []
+  }
   const wrong = checkSetting(setting, value, ask)
   if (wrong) die(wrong, { kind: 'bad-value' })
 
-  const res = setRuntimeSetting(runtime, key, value)
+  const res = setRuntimeSetting(runtime, key, value, models)
   if (!res.ok) die(res.error ?? 'the setting could not be saved', { kind: 'save-failed' })
   say(
     value

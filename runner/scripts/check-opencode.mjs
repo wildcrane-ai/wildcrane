@@ -60,11 +60,14 @@ fs.writeFileSync(path.join(other, 'index.js'), 'export default {id:"other-plugin
 const configFile = path.join(configDir, 'opencode.jsonc')
 const before = { instructions: ['Keep this instruction'], permissions: { wildcrane_status: 'ask' }, plugins: [pathToFileURL(other).href] }
 fs.writeFileSync(configFile, '// Keep this comment\n' + JSON.stringify(before))
-const userFiles = [path.join(home, '.agents/skills/personal/SKILL.md'), path.join(dir, '.opencode/skills/wildcrane-tasks/SKILL.md')]
-for (const file of userFiles) {
+const userFiles = [
+  ['personal', path.join(home, '.agents/skills/personal/SKILL.md')],
+  ['wildcrane-card-chat', path.join(dir, '.opencode/skills/wildcrane-card-chat/SKILL.md')],
+].map(([name, file]) => {
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, `---\nname: ${file.includes('personal') ? 'personal' : 'wildcrane-tasks'}\ndescription: User skill\n---\nPreserve this user skill.\n`)
-}
+  fs.writeFileSync(file, `---\nname: ${name}\ndescription: User skill\n---\nPreserve this user skill.\n`)
+  return file
+})
 const contents = userFiles.map((f) => fs.readFileSync(f, 'utf8'))
 const read = () => JSON.parse(fs.readFileSync(configFile, 'utf8').replace('// Keep this comment\n', ''))
 const keep = () => {
@@ -123,8 +126,11 @@ try {
   }
   assert.ok(active, `Plugin activation failed: ${logs}`)
   const skills = (await get('/api/skill')).data
-  for (const name of ['wildcrane', 'wildcrane-discuss-goal', 'wildcrane-tasks']) assert.ok(skills.some((s) => s.name === name), `Missing ${name}`)
-  assert.match(skills.find((s) => s.name === 'wildcrane-tasks').content, /Preserve this user skill/)
+  for (const name of ['wildcrane', 'wildcrane-discuss-goal']) assert.ok(skills.some((s) => s.name === name), `Missing ${name}`)
+  assert.ok(!skills.some((s) => s.name === 'wildcrane-tasks'), 'Legacy WildCrane skill still registered')
+  const cardChat = skills.filter((s) => s.name === 'wildcrane-card-chat')
+  assert.equal(cardChat.length, 1)
+  assert.match(cardChat[0].content, /Preserve this user skill/)
   console.log('Native activation and project skill precedence: passed')
   await manage('remove')
   assert.deepEqual(read(), before)

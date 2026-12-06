@@ -1,12 +1,13 @@
+import { cacheEnv, cachePaths, cachePathsText, type CachePaths } from './cache-context'
 import { requirementsPending } from './answers'
 import recoverManual from '../../prompts/recover-manual.md'
-import { reviewBoundary, taskReviewBoundary } from '../shared/review-plan'
+import { reviewBoundary } from '../shared/review-plan'
 import { inPlaceLanding, recordDeliveryArchive, recordImplementationCommit } from './delivery-archive'
 import { DELIVERY_PHASE_ENV, deliveryPhase, SAVED_PREVIEW_FILE_ENV, taskReviewContext } from './env'
 import { connectionIdentity, connectionStopped, endConnection } from './connection-process'
-import { verifyCodexStopState } from './wire/codex-verify'
+import { verifyCodexStopState } from './harnesses/codex/verify'
 import { deliveryFor, findDelivery, openQuestions } from './deliveries'
-import { branchHeadCommit, gitCheckoutSummary, gitWorktreeStatus, lockDeliveryProject, PROJECT_CHECKOUT, verifiedDeliveryWorkspace } from './delivery-workspace'
+import { lockDeliveryProject, PROJECT_CHECKOUT, verifiedDeliveryWorkspace } from './delivery-workspace'
 import { deliveryCwd } from './commit-mode'
 import { cleanupCodingWorkspace } from '../studios/coding-delivery'
 import { isCodingStudio, studioName } from '../shared/board-files'
@@ -15,7 +16,9 @@ import { studioForRun } from './runner'
 import { runnerProject, workspaceTask } from '../cloud/tasks'
 import { missingStudioVersion, readRuntimeContext, readVersion, saveRuntimeContext, saveStudioSession, STUDIO_SNAPSHOT_ENV, type HeldVersion } from './cloud-studios'
 import { listedStudioVersion, studioContextBlocks } from './studio-shared'
-import { compactReview, contextAction, contextFingerprint, contextUpdate, reviewBlock, taskCardBlock, type ContextBlock } from './runtime-context'
+import { applyPromptBlocks, configurationBlock, contextAction, contextFingerprint, contextUpdate, reviewBlock, type ContextBlock } from './runtime-context'
+import { buildTaskContext, taskAction, taskDeliveryContext } from './context'
+import { taskChatFile } from './task-chats'
 import { parseStudioFile, studioLand, studioWork } from './studio-def'
 import { boardCommand } from './command'
 import { studioFor } from './studios'
@@ -31,34 +34,36 @@ import { studioFor } from './studios'
 // and what lets a run queued behind the shared-file lock keep waiting after whoever asked
 // for it has gone home.
 
-import { spawn, type ChildProcessByStdio, type StdioNull, type StdioPipe } from 'node:child_process'
+import type { ChildProcessByStdio, StdioNull, StdioPipe } from 'node:child_process'
 import type { Readable, Writable } from 'node:stream'
 import fs from 'node:fs'
+import path from 'node:path'
 
 import { conflictPrompt } from '../shared/board-conflicts'
 
-import { KANBAN, REPO_ROOT, SESSIONS_DIR } from '../paths'
+import { ASSETS, BOARD_STATE, KANBAN, REPO_ROOT, SESSIONS_DIR } from '../paths'
 import { eventsPathOf, readRuns, withStore } from './store'
-import { lastSessionTotal, ownCost, reportsSessionTotal } from './own-cost'
+import { lastSessionTotal, reportsSessionTotal } from './own-cost'
 import { cleanupDiscardedCards } from '../../commands/remove'
 import { cardFileOf, discardedCardsPrompt, studioRulesBlock } from './prompts'
 import { contextLimit, refreshCatalog } from './catalog'
 import { runEnv } from './flow'
-import { spawnable } from './spawnable'
+import { spawnPrepared } from './spawnable'
 import { endAgent, killMarked, processesStopped, runMark } from './stop'
 import { refineRunsAfter } from './follow'
 import { queueCompleted } from './propose'
 import { costLine, durationLine, modelLine, RESULT_MARKER, usageLine } from './log'
-import { createStderrFilter, streamFinished, type RunEvent } from './wire'
-import { compactTaskPrompt, restartPrompt, resumePrompt } from './prompts'
+import { harnessByName, requiresOriginalSession } from './harnesses'
+import { buildRun, restartPrompt, resumePrompt } from './prompts'
 import { openPlan } from './resolve'
-import { promptInput } from './harnesses/launch'
-import { createIdleWatchdog, IDLE_FAILURE, IDLE_MS } from './idle'
-import { idleStopConfirmed } from './wire/codex-background-types'
+import { executeHarnessTurn, promptInput, type HarnessPlan } from './harnesses/launch'
+import type { HarnessTurnResult } from './harnesses/transport'
+import { createIdleWatchdog, idleFailure } from './idle'
+import { idleStopConfirmed } from './harnesses/shared/cleanup'
 import { agentRecovery, backoffMs, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, pauseLine, planRetry, retryBudget, RETRY_FILE_ENV, retryContinuePrompt, retryLine, retryRecord, resumeBlocked, recoveryPrompt, syncRepairPrompt, waitForRetry, type ExecutionFailure, type RetryPause, type RetryRecord, type RetryRuntime, type SessionAction } from './retry'
 import { runtimeById } from './runtimes'
-import { executionFailure } from './wire/failures'
-import { isPollingTool, turnSubmitted } from './wire/events'
+import { executionFailure } from './harnesses/shared/failures'
+import { isPollingTool, turnSubmitted, type RunEvent } from './harnesses/shared/events'
 import { executionHeld, executionOf } from '../cloud/execution'
 import {
   claimChanges,
@@ -86,7 +91,6 @@ import {
   type CardClaim,
 } from './sessions'
 import { startResume, startRun } from './start'
-import type { TurnEnd } from './wire'
 import type { AgentRequest, ContextWindow, RunReason, RunRecord, RunStatus } from './types'
 
 // How long a run gets to end on its own after a stop asks it to, before it is killed
@@ -127,6 +131,8 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
   }
 
 
+  const taskFlow = taskAction(run.action, run.cardId)
+  const delivery = run.deliveryId ? findDelivery(run.deliveryId) : undefined
   let studio: HeldVersion | undefined
   try {
     const pin = run.studioPin
@@ -135,7 +141,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
       if (!held) throw new Error(missingStudioVersion(pin))
       process.env[STUDIO_SNAPSHOT_ENV] = JSON.stringify(pin)
       studio = held
-    } else {
+    } else if (!taskFlow || !delivery?.studio) {
       studio = listedStudioVersion(studioForRun({ action: run.action, id: run.cardId ?? undefined, studio: run.studio }))
     }
   } catch (error) {
@@ -150,7 +156,6 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
   const stoppingProject = (): boolean => stopping() || !!peekRun(sessionId)?.stopping
 
   const land = run.action === 'implement' && deliveryPhase() === 'land'
-  const delivery = run.deliveryId ? findDelivery(run.deliveryId) : undefined
   const coding = isCodingStudio(delivery?.studio?.id ?? studio?.id ?? run.studio)
   const codingLand = coding && land
   const localImplement = coding && run.deliveryPhase === 'implement' && !run.cloudExecution && !workspaceTask() && run.cardId !== null
@@ -284,7 +289,20 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
 
   // The keys are read here and nowhere else: the plan on disk carries the command and the
   // agent's name, never a key, and this is the one moment one is needed.
-  const active = openPlan(spec.plan, record.pictures)
+  let active: ReturnType<typeof openPlan>
+  try {
+    active = openPlan(spec.plan, record.pictures)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    log.write(`[board] ${message}\n`)
+    log.end()
+    try {
+      await closeRun(sessionId, { status: 'error', code: null, error: message })
+    } finally {
+      letGo()
+    }
+    return 1
+  }
   if (active.startNote) log.write(`[board] ${active.startNote}\n`)
   // Resume the recorded action, not another phase of the same delivery. A resume that could
   // only open a new session (#1321) brings the whole ask instead.
@@ -295,113 +313,117 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
     deliveryId: record.deliveryId,
     studio: record.studio,
   }
-  const compact = compactTaskPrompt(studioRequest)
   const task = workspaceTask()
   const scope = task ?? 'board-' + contextFingerprint(KANBAN)
   const fromSession = record.continues?.resumeId ?? (carriesSession(record) ? active.resumeId : undefined)
-  const previous = fromSession ? readRuntimeContext(scope, record.harness, fromSession) : undefined
+  const previous = fromSession && !(taskFlow && record.continues?.fork)
+    ? readRuntimeContext(scope, record.harness, fromSession) : undefined
   const action = land ? 'land' : contextAction(record.action)
-  const parsed = studio && parseStudioFile(studioName(studio.id), studio.files['STUDIO.md'] ?? '', 'STUDIO.md')
+  const parsed = !taskFlow && studio && parseStudioFile(studioName(studio.id), studio.files['STUDIO.md'] ?? '', 'STUDIO.md')
   const command = boardCommand()
-  const studioBlocks = studio ? studioContextBlocks(studio, action, parsed && 'def' in parsed ? parsed.def : { name: studio.name, rules: '' },
-    KANBAN, runnerProject(KANBAN), /^akb(?: |$)/.test(command) ? undefined : command + ' studio file') : []
+  const project = runnerProject(KANBAN)
+  const studioBlocks = !taskFlow && studio ? studioContextBlocks(studio, action, parsed && 'def' in parsed ? parsed.def : { name: studio.name, rules: '' },
+    KANBAN, project) : []
   const work = run.action === 'implement' && deliveryPhase() === 'implement'
   const studioRules = parsed && 'def' in parsed ? parsed.def.rules : delivery?.studio?.rules ?? ''
   const workRules = work && studioWork(studioRules)
-  const launchStudio = !land && (!work || !studioRules) && !compact && (spec.studioAtLaunch || record.resumedFrom)
+  const launchStudio = !taskFlow && !land && (!work || !studioRules) && (spec.studioAtLaunch || record.resumedFrom)
     ? studioRulesBlock(studioRequest, !studio) : ''
-  const card = compact ? cardFileOf(studioRequest.id) : ''
-  const manualRecovery = record.harness === 'antigravity' && record.resumedFrom ? recoverManual.trim() : ''
+  const manualRecovery = requiresOriginalSession(record.harness) && record.resumedFrom ? recoverManual.trim() : ''
   const reviewContext = taskReviewContext()
-  const savedPreviews = record.action === 'implement' && process.env[SAVED_PREVIEW_FILE_ENV]
+  const savedPreviews = (record.action === 'implement' || resolving) ? process.env[SAVED_PREVIEW_FILE_ENV] : undefined
   const review = reviewContext?.review
-  const studioPreviews = !compact && review?.preview_definitions?.length
+  const studioPreviews = !taskFlow && review?.preview_definitions?.length
     ? (deliveryFor(studioRequest)?.studio ?? studioFor(studioForRun(studioRequest)))?.previews
     : undefined
   const reviewOptions = { phase: resolving || deliveryPhase() === 'resolve' ? 'implement' : action }
-  const boundary = review && (compact
-    ? review.plan === null ? compactReview(review, reviewContext.assigned) : taskReviewBoundary(review, reviewContext.assigned, reviewOptions)
-    : reviewBoundary(savedPreviews ? { ...review, stages: review.stages.map(stage => ({ ...stage, snapshot: null })) }
-      : review, reviewContext.assigned, studioPreviews, reviewOptions))
-  const savedPrompt = (!compact || land) && savedPreviews
+  const boundary = !taskFlow && review && reviewBoundary(savedPreviews ? { ...review, stages: review.stages.map(stage => ({ ...stage, snapshot: null })) }
+    : review, reviewContext.assigned, studioPreviews, reviewOptions)
+  const savedPrompt = savedPreviews
     ? `Use the task inputs and pinned files listed in \`${savedPreviews}\`.`
     : ''
   const landRules = land && studioLand(studioRules)
-  const implementation = land && inPlace ? inPlaceLanding(delivery) : undefined
-  const isolated = delivery?.worktree && delivery.worktree !== PROJECT_CHECKOUT && delivery.branch && delivery.base
   const savedWorkspaceDir = deliveryCwd(delivery ?? {})
   const implementWorkspace = work && delivery?.worktree
-    ? delivery.branch
-      ? `Implement, test and commit on ${delivery.branch} in ${savedWorkspaceDir}.`
-      : `Implement and test in ${savedWorkspaceDir}.`
+    ? `Saved workspace: ${savedWorkspaceDir}.`
     : ''
-  const projectCheckout = land ? gitCheckoutSummary(REPO_ROOT) : undefined
-  const workspaceStatus = land && isolated && savedWorkspaceDir ? gitWorktreeStatus(savedWorkspaceDir) : undefined
-  const targetHead = land && delivery?.targetBranch ? branchHeadCommit(REPO_ROOT, delivery.targetBranch) : undefined
-  const taskHead = land && isolated ? branchHeadCommit(REPO_ROOT, delivery.branch!) : undefined
   const landingContext = land ? [
-    `Project folder: ${REPO_ROOT}${projectCheckout ? ` (${projectCheckout})` : ''}. Saved workspace: ${savedWorkspaceDir}${workspaceStatus ? ` (${workspaceStatus})` : ''}.`,
-    delivery?.targetBranch ? `Target branch: ${delivery.targetBranch}${targetHead ? ` (HEAD ${targetHead})` : ''}.` : '',
-    isolated ? `Task branch: ${delivery.branch} (base ${delivery.base}${taskHead ? `, HEAD ${taskHead}` : ''}).` : '',
-    implementation ? `Saved in-place implementation commit: ${implementation.commit}.` : '',
-    landRules && `## Land\n\n${landRules}\n\nRead linked Studio files with the Studio file command.`,
+    `Project folder: ${REPO_ROOT}. Saved workspace: ${savedWorkspaceDir}.`,
+    landRules && `## Land\n\n${landRules}\n\nRead linked Studio files under $WILDCRANE_STUDIO_DIR.`,
   ].filter(Boolean).join('\n\n') : ''
   const retryDiag = record.retry
     ? record.failure
       ? retryContinuePrompt(record.failure, record.retry.attempt, record.retry.of)
       : [`Previous execution failed: ${record.retry.reason}`, recoveryPrompt].join('\n\n')
     : ''
-  const blocks = (prior: typeof previous): ContextBlock[] => [
-    ...(card ? [taskCardBlock(card)] : []),
+  let paths: CachePaths
+  const legacyBlocks = (prior: typeof previous): ContextBlock[] => [
+    ['cache-paths', cachePathsText(paths, KANBAN, BOARD_STATE)],
     ['delivery-studio', (work || land) && studio ? 'Studio: ' + studio.name + '.' : ''],
     ...studioBlocks.filter(([key]) => key === 'studio' && !work && !land || !land && key === 'skills'),
-    reviewBlock(boundary ?? '', reviewContext?.fingerprint, prior),
-    ...studioBlocks.filter(([key]) => !land && key === 'setup' && compact || key === 'config' && (compact || spec.studioAtLaunch)),
+    reviewBlock(boundary || '', reviewContext?.fingerprint, prior),
+    studioBlocks.find(([key]) => key === 'config') ?? configurationBlock(''),
     ['inline-studio', launchStudio],
-    ['work', workRules ? `## Work\n\n${workRules}\n\nRead linked Studio files with the Studio file command.` : ''],
+    ['work', workRules ? `## Work\n\n${workRules}\n\nRead linked Studio files under $WILDCRANE_STUDIO_DIR.` : ''],
     ['implement-workspace', implementWorkspace], ['land', landingContext], ['approved-inputs', savedPrompt],
   ]
-  const context = contextUpdate(previous, blocks(previous))
+  let taskContext: ReturnType<typeof buildTaskContext> | undefined
+  try {
+    if (taskFlow) {
+      const card = cardFileOf(studioRequest.id, land || taskFlow === 'archive')
+      const history = task && /^task_[\w-]+$/.test(task) ? taskChatFile(task) : undefined
+      taskContext = buildTaskContext({
+        ref: String(record.cardId), action: taskFlow, board: KANBAN, project,
+        assetFolder: path.join(ASSETS, String(record.cardId)),
+        card: card || null, body: card ? fs.readFileSync(card, 'utf8') : '',
+        studio, frozenStudio: delivery?.studio, phase: deliveryPhase(), reviewPhase: reviewOptions.phase,
+        review, assigned: reviewContext?.assigned, reviewFingerprint: reviewContext?.fingerprint,
+        history: history && fs.existsSync(history) ? history : undefined, approvedInputs: savedPreviews,
+        delivery: delivery && (taskFlow === 'implement' || taskFlow === 'resolve')
+          ? [land && `Project folder: ${REPO_ROOT}`, taskDeliveryContext(record.cardId!, delivery, savedWorkspaceDir, command)].filter(Boolean).join('\n')
+          : undefined,
+      })
+    }
+    paths = taskContext?.env ?? cachePaths({ board: KANBAN, project, studio })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    log.write(`[board] ${message}\n`)
+    log.end()
+    try { await closeRun(sessionId, { status: 'error', code: null, error: message }) }
+    finally { letGo() }
+    return 1
+  }
+  const contextFor = (prior: typeof previous) => taskContext
+    ? applyPromptBlocks(taskContext.blocks, prior, 'all-changes')
+    : contextUpdate(prior, legacyBlocks(prior))
+  const context = contextFor(previous)
   const diagnostics = [process.env.AI4KANBAN_SYNC_DIAGNOSTIC ? syncRepairPrompt(process.env.AI4KANBAN_SYNC_DIAGNOSTIC) : '',
     retryDiag, conflictPrompt(KANBAN)]
   const rest = [manualRecovery, discardedCardsPrompt(record.discardedCards)]
   const assemble = (base: string, parts: string[]) => {
-    if (!compact) return [...diagnostics, ...parts, base, ...rest].filter(Boolean).join('\n\n')
+    if (!taskFlow) return [...diagnostics, ...parts, base, ...rest].filter(Boolean).join('\n\n')
     const split = base.indexOf('\n\n')
     const [ask, notes] = split === -1 ? [base, ''] : [base.slice(0, split), base.slice(split + 2)]
     return [...diagnostics, ask, ...parts, ...rest, notes].filter(Boolean).join('\n\n')
   }
-  const prompt = assemble(basePrompt, context.parts)
+  let prompt = assemble(basePrompt, context.parts)
+  let forkPending = !spec.plan.resumeId && !!spec.plan.forkSource
 
   // Cloud dispatches changes to the shared board independently of this task.
   const scansBoard = !sub && !(record.cloudExecution && (record.cardId !== null || record.action === 'review-dismissals'))
   const before = scansBoard ? markBoard() : new Map<number, string>()
-  active.renderer?.setRequiredImages?.(record.pictures ?? [])
-  const { command: cmd, args, stdin } = promptInput(active, prompt)
   const workDir = active.cwd ?? REPO_ROOT
-  // How long this run may say nothing. Read once, here, like every other setting a run
-  // uses: a limit changed mid-run belongs to the next run.
-  const silenceFor = IDLE_MS / 60_000
   // The catalogue the context ring's window comes from (#675), pulled behind the run rather
   // than in front of it: this supervisor outlives the download, and a run must never wait on
   // a network the board doesn't need. Whatever is already on disk answers until it lands.
   void refreshCatalog()
-  // A connector the board talks to is started differently in two ways: the prompt is sent
-  // in the conversation rather than spelled on the command line, and its stdin stays open,
-  // because that is the half of the conversation this end writes (agent/wire/client.ts).
-  const client = active.client
-  const restartBase = !client || record.cardId !== null || record.retry?.launching ? undefined
-    : record.resumedFrom ? restartPrompt(requestOf(record), record.deliveryId, false)
+  const restartBase = record.cardId !== null || record.retry?.launching ? undefined
     : record.continues && !record.continues.fork ? spec.prompt : undefined
-  const freshContext = restartBase ? contextUpdate(undefined, blocks(undefined)) : undefined
+  const freshContext = restartBase ? contextFor(undefined) : undefined
   const restart = restartBase && freshContext ? assemble(restartBase, freshContext.parts) : undefined
-  // A printing agent that reads its turns off stdin (#1540) is handed the prompt there, and
-  // stdin stays open until a turn ends with nothing left in the background.
-  // Spelled out rather than written inline so both shapes stay one spawn: stdin is a pipe
-  // for a conversation and closed for a command that only prints.
-  const stdio: [StdioNull | StdioPipe, StdioPipe, StdioPipe] = [client || stdin !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe']
-  // stdout and stderr are pipes whichever shape this is; only stdin differs.
-  let child: ChildProcessByStdio<Writable | null, Readable, Readable>
+  let plan: HarnessPlan = active
+  let child: ChildProcessByStdio<Writable | null, Readable, Readable> | undefined
+  let agentStartedAt = Date.now()
   if (record.retry?.launching && !await executionHeld(executionOf())) {
     log.end()
     await closeRun(sessionId, { status: 'error', code: null, error: joinNotes(record.retry.reason, pauseLine('authorization')), retryPause: 'authorization', failure: record.failure })
@@ -443,75 +465,10 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
       },
     })
   }
-  try {
-    const start = spawnable(cmd, args, {
-      // Where this run works: the project, or — inside a delivery with a worktree of its
-      // own (#303) — that worktree. Settled when the run was planned and written down with
-      // it, so the spawn, the connector's own folder flag and `PWD` are one answer.
-      cwd: workDir,
-      // The run's own id goes into the agent's environment, and this is the one place it
-      // can: the environment a run starts under is settled by the settings (resolve.ts),
-      // which never see a run id. It is what stops a run spawning a copy of itself —
-      // an agent inside a run that asks for a board action gets the flow printed instead
-      // (lib/agent/flow.ts).
-      env: runEnv({ ...active.env, [DELIVERY_PHASE_ENV]: deliveryPhase() }, sessionId),
-      shell: false,
-      // `claude -p` waits ~3s on a piped stdin, then logs a "no stdin data" warning into
-      // our log. Close stdin so the log is only agent output.
-      stdio,
-    })
-    child = spawn(start.command, start.args, start.options) as ChildProcessByStdio<Writable | null, Readable, Readable>
-  } catch (e) {
-    log.end()
-    patch(sessionId, (r) => {
-      r.unspawned = true
-    })
-    await closeRun(sessionId, { status: 'error', ok: false, code: null, error: String(e), failure: executionFailure(e) })
-    letGo()
-    return 1
-  }
-  // Read after the spawn, so the agent itself is never younger than its record (#1313).
-  const agentStartedAt = Date.now()
-  if (child.pid) {
-    patch(sessionId, (r) => {
-      r.agentPid = child.pid
-      r.agentStartedAt = agentStartedAt
-      r.managedProcess = client?.managedProcess
-      r.agentIdentity = client?.managedProcess ? connectionIdentity(child.pid!) : undefined
-    })
-  }
-
-  const renderer = active.renderer
-  // A source that reports events has its log text in them already.
-  const structured = !!renderer?.events || !!client?.structured
-  const append = (str: string) => {
-    if (!str) return
-    if (structured) logFile.write(str)
-    else log.write(str)
-  }
-  const drainEvents = () => {
-    for (const e of renderer?.events?.() ?? []) event(e)
-  }
-  let inputOpen = stdin !== undefined && !!child.stdin
-  const endInput = () => {
-    if (!inputOpen) return
-    inputOpen = false
-    child.stdin?.end()
-  }
-  if (inputOpen) {
-    child.stdin!.on('error', () => {})
-    child.stdin!.write(stdin!)
-  }
-  // A turn that ends with nothing left in the background is the last one.
   const completed = () => !!record.deliveryId && findDelivery(record.deliveryId)?.status === 'finished'
-  let finishCompletedTurn = () => {}
-  let turnsSeen = 0
-  const afterTurn = () => {
-    const turns = renderer?.turns?.() ?? []
-    if (turns.length === turnsSeen) return
-    turnsSeen = turns.length
-    if (completed()) finishCompletedTurn()
-    else if (renderer && streamFinished(renderer)) endInput()
+  const append = (str: string) => {
+    if (plan.transport.structured) logFile.write(str)
+    else log.write(str)
   }
   // Both ids are written into the record the first time the stream names them, and never
   // looked for again — every write takes the record's lock, and a run's output arrives in
@@ -557,7 +514,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
   let lastUsed = 0
   let lastLimit: number | undefined
   const gotContext = (reading: ContextWindow | undefined) => {
-    if (!reading?.used) return
+    if (reading?.used === undefined) return
     if (reading.used === lastUsed && lastLimit !== undefined && (reading.limit ?? lastLimit) === lastLimit) return
     lastUsed = reading.used
     // A connector's own window, or the catalogue's for the model this run named — so a run
@@ -569,68 +526,25 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
     })
   }
 
-  // stdout is the agent's event stream — render it to readable lines as it arrives, with
-  // the parser its own agent brings. stderr is plain text and passes through, whichever
-  // kind of command this is: it is where a CLI puts its warnings either way — minus the
-  // agent's own housekeeping chatter, which says nothing about the run.
-  //
-  // `touch` restarts the silence window and is set once the promise below is running, which
-  // is where the run can be ended. stdout is listened to even when nothing renders it: a
-  // conversation's protocol is still the agent talking.
-  let touch = (): void => {}
-  let activityVersion = 0
-  let endTerminal = () => {}
-  child.stdout.on('data', (d: Buffer) => {
-    if (renderer) {
-      append(renderer.push(d.toString()))
-      drainEvents()
-      gotResumeId(renderer.resumeId?.())
-      gotModel(renderer.model?.())
-      gotContext(renderer.context?.())
-      afterTurn()
-      if (renderer.terminalFailure?.()) endTerminal()
-    }
-    const version = renderer?.activity?.() ?? 0
-    if (version !== activityVersion) { activityVersion = version; touch() }
-  })
-  const errs = createStderrFilter(active.quietStderr)
-  child.stderr.on('data', (d: Buffer) => {
-    renderer?.stderr?.(d.toString())
-    const text = errs.push(d.toString())
-    if (text) log.write(text)
-  })
-
   let spawnError: string | undefined
   let spawnFailure: ExecutionFailure | undefined
   let spawnWhy: RunReason | undefined
-  child.on('error', (err) => {
-    // The one failure worth saying in our own words: the agent's binary isn't on this
-    // machine — or isn't on the PATH this run started with. "spawn claude ENOENT" tells a
-    // user nothing.
-    spawnFailure = executionFailure(err)
-    const missing = (err as NodeJS.ErrnoException)?.code === 'ENOENT'
-    spawnError = missing
-      ? `${cmd} isn't installed, or isn't on this run's PATH. Install it with: ${active.install}`
-      : String(err)
-    spawnWhy = missing ? { kind: 'notInstalled', args: { cmd, install: active.install } } : undefined
-    // No process, so no session either — whatever id the connector would have taken (#1321).
-    if (child.pid === undefined) {
-      patch(sessionId, (r) => {
-        r.unspawned = true
-      })
-    }
-    log.write(`\n[error] ${spawnError}`)
-  })
+  const totals = reportsSessionTotal(record.harness)
+  const carriedId = record.continues?.resumeId
+  const totalFrom = !totals
+    ? undefined
+    : record.resumedFrom
+      ? record.sessionCostFrom
+      : carriedId
+        ? record.sessionCostFrom ?? lastSessionTotal(carriedId, readRuns())
+        : undefined
 
   return await new Promise<number>((resolve) => {
     // Whichever path gets here first wins and the rest are no-ops: the child's own close,
     // and the backstop below.
     let done = false
-    // How the conversation ended, on a run the board talked to. It stands in for
-    // everything a printing agent's own output would have said.
-    let spoken: TurnEnd | undefined
-    // The idle clock belongs to this execution.
-    let silent = false
+    let turn: HarnessTurnResult | undefined
+    let timeoutFailure: ExecutionFailure | undefined
     let uncertainAtIdle = false
     let recordedProgress = 0
     let watchdog: ReturnType<typeof createIdleWatchdog> | undefined
@@ -654,15 +568,16 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
       done = true
       let asked = wanted
       watchdog?.close()
+      const silent = !!timeoutFailure
       // Its sub-runs end first, so what they leave is in the folder this close reads.
       const subRunsStopped = await stopSubRuns(sessionId)
       if (silent && !subRunsStopped) patch(sessionId, run => { run.cleanup = { status: 'unconfirmed', execution: sessionId, kept: [] } })
       const taskCompleted = completed()
-      if ((taskCompleted || releaseProject || localImplement) && (!client?.managedProcess || codingLand || localImplement)) {
+      if ((taskCompleted || releaseProject || localImplement) && (!plan.managedProcess || codingLand || localImplement)) {
         endChild()
         const mark = runMark(sessionId, agentStartedAt)
-        const root = child.pid ? { pid: child.pid, since: agentStartedAt, identity: peekRun(sessionId)?.agentIdentity } : undefined
-        const isDown = () => client?.managedProcess ? connectionStopped(root) : !root || processesStopped(mark, root)
+        const root = child?.pid ? { pid: child.pid, since: agentStartedAt, identity: peekRun(sessionId)?.agentIdentity } : undefined
+        const isDown = () => plan.managedProcess ? connectionStopped(root) : !root || processesStopped(mark, root)
         const until = Date.now() + STOP_GRACE_MS + STOP_CLOSE_MS
         while (!isDown() && Date.now() < until) await sleep(100)
         if (!isDown()) {
@@ -670,19 +585,8 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
           code = 1
         }
       }
-      if (renderer) {
-        append(renderer.flush())
-        drainEvents()
-        // The ids may have been in the last partial line, on a very short run.
-        gotResumeId(renderer.resumeId?.())
-        gotModel(renderer.model?.())
-        gotContext(renderer.context?.())
-      }
-      const errRest = errs.flush()
-      if (errRest) log.write(errRest)
-
       const endedAt = Date.now()
-      if (child.pid) patch(sessionId, (r) => { r.agentEndedAt = endedAt })
+      if (child?.pid) patch(sessionId, (r) => { r.agentEndedAt = endedAt })
       // A run somebody ended exits non-zero — we killed it — but that is not a failure, so
       // the ask, not the code it died with, names the outcome.
       // An implementation may exit cleanly after recording that it cannot continue. The
@@ -690,11 +594,12 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
       // for Resume rather than landing incomplete work.
       const blocker = peekRun(sessionId)?.blocker
       // And the same for a CLI that reports a failure on its stream and still exits 0.
-      // Only Claude Code does (agent/wire/stream.ts) — read after the flush above, so the
+      // Only Claude Code does (harnesses/claude-code/stream.ts) — read after the flush above, so the
       // closing event is in. A run that failed this way must not close as done: its card
       // would advance and the refinements behind it would run on work that never happened.
       const held = peekRun(sessionId) ?? record
-      const rendered = renderer?.failure?.() ?? (!taskCompleted && renderer?.background?.() ? 'The agent exited with unfinished background tasks.' : undefined)
+      const backgroundActive = !taskCompleted && (turn?.backgroundActive || !!plan.transport.background?.())
+      const rendered = backgroundActive ? 'The agent exited with unfinished background tasks.' : undefined
       if (inPlace && !land && !taskCompleted) {
         try {
           const saved = recordImplementationCommit(delivery.deliveryId, sessionId, implementationHead)
@@ -709,18 +614,17 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
           code = 1
         }
       }
-      const said = spawnError ?? (silent ? IDLE_FAILURE.summary : spoken?.error ?? rendered)
-      const failed = code !== 0 || spoken?.ok === false || !!rendered || silent || !!blocker
+      const said = timeoutFailure?.summary ?? spawnError ?? turn?.error ?? rendered
+      const failed = code !== 0 || turn?.ok === false || !!rendered || silent || !!blocker
       const failure: ExecutionFailure | undefined = failed && !asked
-        ? silent ? makeFailure('runtime', said ?? IDLE_FAILURE.summary, { code: IDLE_FAILURE.code, detail: said ?? IDLE_FAILURE.summary })
-          : spawnFailure ?? spoken?.failure ?? renderer?.executionFailure?.()
+        ? timeoutFailure ?? spawnFailure ?? turn?.failure
           ?? (!blocker ? held.validationFailure : undefined)
           ?? makeFailure('runtime', said ?? blocker?.cause ?? `Agent exited with code ${code}.`, {
             code: blocker ? 'execution_blocked' : 'execution_failed',
             detail: said ?? blocker?.cause ?? `Agent exited with code ${code}.`,
           })
         : undefined
-      const result = spoken ? spoken.result : renderer?.result()
+      const result = turn?.result
       let retryPause: RetryPause | undefined
       let retrying = false
       let resumeDiagnostic: string | undefined
@@ -730,21 +634,21 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
         const attempt = Math.max(held.retry?.attempt ?? 1, budget?.attempt() ?? 1)
         const missingSession = isSessionMissingFailure(failure)
         const mark = runMark(sessionId, agentStartedAt)
-        const root = child.pid ? { pid: child.pid, since: agentStartedAt, identity: held.agentIdentity } : undefined
-        const stopped = () => client?.managedProcess ? connectionStopped(root) : processesStopped(mark, root)
+        const root = child?.pid ? { pid: child.pid, since: agentStartedAt, identity: held.agentIdentity } : undefined
+        const stopped = () => plan.managedProcess ? connectionStopped(root) : processesStopped(mark, root)
         const until = Date.now() + STOP_GRACE_MS + STOP_CLOSE_MS
         while (!stopped() && Date.now() < until) await sleep(100)
         let isStopped = stopped()
-        const session = structured && !spawnFailure && !missingSession ? resumeSessionId(held) : undefined
+        const session = plan.transport.structured && !spawnFailure && !missingSession ? resumeSessionId(held) : undefined
         let unconfirmedCleanup = pendingOperations.size > 0 || !subRunsStopped || !!blocker
-          || !!renderer?.background?.() || spoken?.cleanup?.status === 'unconfirmed'
-          || (silent && (uncertainAtIdle || client?.managedProcess && !idleStopConfirmed(spoken?.cleanup, session)))
+          || backgroundActive || turn?.cleanup?.status === 'unconfirmed'
+          || (silent && (uncertainAtIdle || plan.managedProcess && !idleStopConfirmed(turn?.cleanup, session)))
         if (!silent && unconfirmedCleanup && isStopped && subRunsStopped && !blocker && session && record.harness === 'codex') {
           const verified = await verifyCodexStopState({
             session,
             cwd: held.cwd,
             deliveryId: held.deliveryId,
-            cleanup: spoken?.cleanup ?? held.cleanup,
+            cleanup: turn?.cleanup ?? held.cleanup,
             pendingIds: pendingOperations,
             eventsPath: eventsPathOf(sessionId),
             cardId: held.cardId,
@@ -757,10 +661,11 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
           else if (!verified.ownershipOk) unconfirmedCleanup = true
           else if (verified.found && verified.settled) unconfirmedCleanup = false
         }
-        const canResetReplay = !land && !silent && isStopped && !unconfirmedCleanup && !pendingOperations.size && !submitted
-          && (held.unspawned === true || (structured && !hadEffects && !record.resumedFrom))
+        const tracksSubmission = plan.transport.structured || plan.transport.promptInput === 'protocol'
+        const canResetReplay = !forkPending && !land && !silent && isStopped && !unconfirmedCleanup && !pendingOperations.size && !submitted
+          && (held.unspawned === true || (tracksSubmission && !hadEffects && !record.resumedFrom))
         const recovery = missingSession
-          ? (canResetReplay ? 'replay' : 'unsafe')
+          ? (canResetReplay && !requiresOriginalSession(record.harness) ? 'replay' : 'unsafe')
           : agentRecovery({
               stopped: isStopped,
               session,
@@ -857,24 +762,11 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
           },
         })
       }
-      const reported = spoken ? spoken.costUsd : renderer?.costUsd?.()
-      // A session total carries what the session it continues spent (#1480, #1483).
-      const totals = reportsSessionTotal(record.harness)
-      const sessionTotal = totals ? reported : undefined
-      const carriedId = record.continues?.resumeId
-      const totalFrom = !totals
-        ? undefined
-        : record.resumedFrom
-          ? record.sessionCostFrom
-          : carriedId
-            ? record.sessionCostFrom ?? lastSessionTotal(carriedId, readRuns())
-            : undefined
+      const sessionTotal = turn?.sessionCostUsd
       if (status === 'done') saveContext()
-      const totalCost = sessionTotal === undefined ? reported : ownCost(sessionTotal, totalFrom)
-      const usage = spoken ? spoken.usage : renderer?.usage?.()
-      // A connector the board TALKS to hands its reading back with the turn rather than on
-      // the stream, so this is where its ring gets its one update (#675).
-      if (spoken) gotContext(spoken.context)
+      const totalCost = turn?.costUsd
+      const usage = turn?.usage
+      gotContext(turn?.context)
       if (!sub) cleanupDiscardedCards(sessionId)
       const changed = scansBoard ? claimChanges(before, sessionId).filter((id) => !peekRun(sessionId)?.discardedCards?.some((c) => c.id === id)) : []
       const original = before
@@ -895,8 +787,10 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
       await new Promise<void>((closed) => log.end(closed))
 
       patch(sessionId, (r) => {
+        if (harnessByName(record.harness)?.contextFromResult && submitted && turn && !turn.context) delete r.context
         if (totalCost !== undefined) r.costUsd = totalCost
-        r.costIncomplete = (spoken ? spoken.costIncomplete : renderer?.costIncomplete?.()) || undefined
+        r.costSource = turn?.costSource
+        r.costIncomplete = turn?.costIncomplete || undefined
         if (sessionTotal !== undefined) r.sessionCostUsd = sessionTotal
         if (typeof totalFrom === 'number') r.sessionCostFrom = totalFrom
         if (usage) r.usage = usage
@@ -914,10 +808,9 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
       const noteWhy: RunReason[] = status === 'done' ? settled?.stalledWhy ?? [] : []
       // Only what the board said in its own words has a kind; an agent's own error has none,
       // and a screen shows nothing for it (#1241).
-      const saidOurs = !asked && silent && !spawnError
       const errorWhy: RunReason[] = [
         ...(spawnWhy ? [spawnWhy] : []),
-        ...(saidOurs ? [{ kind: 'silent' as const, args: { n: String(silenceFor) } }] : []),
+        ...(!asked && silent ? [{ kind: 'silent' as const, args: { n: String(plan.idleTimeoutMs / 60_000) } }] : []),
       ]
       if (sub) {
         await closeRun(sessionId, {
@@ -985,7 +878,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
           r.errorWhy = [...r.errorWhy ?? [], { kind: 'retryUnstarted', refusals: [next] }]
         })
       }
-      if (!land && status === 'error' && failure?.code === 'session_not_found' && spec.missingSessionRecovery &&
+      if (!land && !requiresOriginalSession(record.harness) && status === 'error' && failure?.code === 'session_not_found' && spec.missingSessionRecovery &&
           record.deliveryId && !submitted && !hadEffects && subRunsStopped && !stoppedByUser()) {
         const next = await resume(sessionId, { deliveryId: record.deliveryId, exact: true, notes: spec.missingSessionRecovery.notes })
         if ('error' in next) patch(sessionId, r => { r.error = joinNotes(r.error, next.error) })
@@ -1004,18 +897,16 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
     // commands it started go with it (#1302, #1499).
     let ending = false
     const endChild = () => {
-      if (ending) return
+      if (ending || !child) return
       ending = true
       try {
         child.stdin?.end()
       } catch {
         // already gone
       }
-      if (client?.managedProcess) endConnection(child)
+      if (plan.managedProcess) endConnection(child)
       else endAgent(child, runMark(sessionId), STOP_GRACE_MS)
     }
-
-    finishCompletedTurn = () => { endChild(); void finish(0, false) }
 
     // Putting the command down and declaring the run over whether or not its pipes come
     // with it. Both endings take this path: a stop, and the silence window running out.
@@ -1034,20 +925,19 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
         // the card's stage, a stopped run's question, and the delivery's next run. The
         // second timer is the bound — a landing that hangs cannot hold the process open.
         after(STOP_FINISH_MS, () => process.exit(0))
-        void finish(null, asked).finally(() => process.exit(0))
+        cancellation.abort()
+        after(0, () => void finish(null, asked).finally(() => process.exit(0)))
       })
     }
 
-    endTerminal = () => { watchdog?.close(); giveUp(false) }
-
     const cancellation = new AbortController()
-    const idle = new AbortController()
     let stopped = false
     const stoppedByUser = () => stopped || peekRun(sessionId)?.stopping === true
     const askToStop = () => {
       if (stopped) return
       stopped = true
-      cancellation.abort()
+      watchdog?.close()
+      if (plan.transport.promptInput === 'protocol' || plan.transport.prepareEnv) cancellation.abort()
       // Waiting between retry attempts (#525): there is no child to signal, so the wait is
       // cut short and the close it was holding open carries on as a stop.
       if (wakeUp) {
@@ -1065,80 +955,130 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
     process.on('SIGTERM', askToStop)
     process.on('SIGINT', askToStop)
 
-    watchdog = createIdleWatchdog(() => {
-      if (done || stopped || silent) return
-      silent = true
-      log.write(`\n[board] ${IDLE_FAILURE.summary}\n`)
-      uncertainAtIdle = pendingOperations.size > 0
-      patch(sessionId, run => {
-        run.failure = IDLE_FAILURE
-        if (client?.idleRecovery || uncertainAtIdle) run.cleanup = { status: 'unconfirmed', execution: sessionId, kept: [] }
-      })
-      if (client?.idleRecovery) idle.abort()
-      else { cancellation.abort(); giveUp(false) }
-    }, {
-      onProgress: record.parentId ? at => {
-        if (at - recordedProgress < 1000) return
-        recordedProgress = at
-        patch(sessionId, run => { run.lastProgressAt = at })
-      } : undefined,
-      childProgress: () => readRuns().reduce((latest, run) =>
-        run.parentId === sessionId ? Math.max(latest, run.lastProgressAt ?? 0) : latest, 0),
-      activeCommand: record.action === 'implement' && !land ? client?.activeCommand : undefined,
-    })
-    touch = watchdog.touch
-    observeActivity = watchdog.event
-
-    // The conversation, on a run the board talks to. It is the run: a command that answers
-    // back is a server and never exits on its own, so the turn's ending is the run's
-    // ending, and the process is closed out after it rather than waited on. What the turn
-    // says happened is the verdict — the exit code of a process we killed says nothing.
-    if (client) {
-      const toAgent = child.stdin
-      if (!toAgent) {
-        log.write(`\n[error] nothing could be written to ${cmd}, so there was no way to send it the task\n`)
-        void finish(1, false)
-      } else {
-        void client
-          .turn({
-            stdout: child.stdout,
-            stdin: toAgent,
-            prompt,
-            cwd: workDir,
-            // Only a resumed run carries a conversation to continue. A fresh run's session
-            // is opened inside the conversation, and its id comes back here.
-            resumeId: carriesSession(record) ? record.resumeId : undefined,
-            restartPrompt: restart,
-            log: append,
-            gotResumeId: (id, restarted) => gotResumeId(id, restarted),
-            gotModel: (model) => gotModel(model),
-            event,
-            gotContext,
-            completed,
-            activity: touch,
-            signal: cancellation.signal,
-            idleSignal: idle.signal,
-          })
-          .then((end) => {
-            if (done) return
-            spoken = end
-            if (end.cleanup) patch(sessionId, r => {
-              r.cleanup = uncertainAtIdle || silent && pendingOperations.size
-                ? { ...end.cleanup!, status: 'unconfirmed' }
-                : end.cleanup
-            })
-            endChild()
-            void finish(end.ok ? 0 : 1, peekRun(sessionId)?.stopping === true || stopped)
-          })
+    const startAttempt = async (): Promise<void> => {
+      const attempt = plan
+      const { command: cmd, args } = promptInput(attempt, prompt)
+      const stdio: [StdioNull | StdioPipe, StdioPipe, StdioPipe] = [
+        attempt.transport.promptInput === 'argument' ? 'ignore' : 'pipe', 'pipe', 'pipe',
+      ]
+      try {
+        let env = runEnv({ ...attempt.env, ...cacheEnv(paths), [DELIVERY_PHASE_ENV]: deliveryPhase() }, sessionId)
+        if (attempt.transport.prepareEnv) {
+          env = await attempt.transport.prepareEnv(env, workDir, text => log.write(text), cancellation.signal)
+          if (done) return
+          if (stoppedByUser()) return finish(null, true)
+        }
+        child = spawnPrepared(cmd, args, {
+          cwd: workDir, env,
+          shell: false, stdio,
+        }, attempt.prepare) as typeof child
+      } catch (error) {
+        patch(sessionId, r => { r.unspawned = true })
+        spawnFailure = executionFailure(error)
+        spawnError = spawnFailure.summary
+        await finish(null, stoppedByUser())
+        return
       }
+      const proc = child!
+      const since = agentStartedAt = Date.now()
+      if (proc.pid) patch(sessionId, r => {
+        r.agentPid = proc.pid
+        r.agentStartedAt = since
+        r.managedProcess = attempt.managedProcess
+        r.agentIdentity = attempt.managedProcess ? connectionIdentity(proc.pid!) : undefined
+      })
+      proc.on('error', err => {
+        spawnFailure = executionFailure(err)
+        const missing = (err as NodeJS.ErrnoException).code === 'ENOENT'
+        spawnError = missing ? `${cmd} isn't installed, or isn't on this run's PATH. Install it with: ${active.install}` : String(err)
+        spawnWhy = missing ? { kind: 'notInstalled', args: { cmd, install: active.install } } : undefined
+        if (!proc.pid) patch(sessionId, r => { r.unspawned = true })
+        log.write(`\n[error] ${spawnError}`)
+      })
+      proc.once('exit', () => {
+        if (!ending && !attempt.managedProcess) killMarked(runMark(sessionId), proc.pid ? { pid: proc.pid, since } : undefined)
+      })
+      const idle = new AbortController()
+      const attemptWatch = watchdog = createIdleWatchdog(() => {
+        if (done || stoppedByUser()) return
+        const failure = timeoutFailure = idleFailure(attempt.idleTimeoutMs)
+        log.write(`\n[board] ${failure.summary}\n`)
+        uncertainAtIdle = pendingOperations.size > 0
+        patch(sessionId, run => {
+          run.failure = failure
+          if (attempt.idleRecovery || uncertainAtIdle) run.cleanup = { status: 'unconfirmed', execution: sessionId, kept: [] }
+        })
+        if (attempt.idleRecovery) idle.abort(failure)
+        else { if (attempt.transport.promptInput === 'protocol') cancellation.abort(); giveUp(false) }
+      }, {
+        milliseconds: attempt.idleTimeoutMs,
+        onProgress: record.parentId ? at => {
+          if (at - recordedProgress < 1000) return
+          recordedProgress = at
+          patch(sessionId, run => { run.lastProgressAt = at })
+        } : undefined,
+        childProgress: () => readRuns().reduce((latest, run) =>
+          run.parentId === sessionId ? Math.max(latest, run.lastProgressAt ?? 0) : latest, 0),
+        activeCommand: record.action === 'implement' && !land ? () => attempt.transport.activeCommand?.() ?? false : undefined,
+      })
+      observeActivity = attemptWatch.event
+      const end = await executeHarnessTurn(attempt, {
+        child: proc, prompt, cwd: workDir, restartPrompt: restart,
+        resumeId: carriesSession(record) ? record.resumeId : undefined,
+        signal: cancellation.signal, idleSignal: idle.signal, completed,
+        onLog: append, onStderr: log.write, onEvent: event, onSession: gotResumeId,
+        onModel: gotModel, onContext: gotContext, onActivity: attemptWatch.touch,
+        onTerminalFailure: () => { attemptWatch.close(); giveUp(false) },
+      }, { previousSessionCostUsd: totalFrom })
+      attemptWatch.close()
+      if (done) return
+      if (end.canFallback && attempt.fallback && (!forkPending || spec.again) &&
+          !spawnFailure && !submitted && !hadEffects && !timeoutFailure && !stoppedByUser()) {
+        endChild()
+        const root = proc.pid ? { pid: proc.pid, since, identity: peekRun(sessionId)?.agentIdentity } : undefined
+        const stopped = () => attempt.managedProcess ? connectionStopped(root) : !root || processesStopped(runMark(sessionId, since), root)
+        const until = Date.now() + STOP_GRACE_MS + STOP_CLOSE_MS
+        while (!stopped() && Date.now() < until && !stoppedByUser()) await sleep(100)
+        if (!done && !stoppedByUser() && stopped()) {
+          try {
+            plan = attempt.fallback()
+            if (forkPending && spec.again) {
+              const fresh = contextFor(undefined)
+              prompt = assemble(buildRun({ ...spec.again, runtime: record.runtime }, false).prompt, fresh.parts)
+              sent = fresh.sent
+              forkPending = false
+              log.write(`[board] ${end.error} Starting a fresh session with the task context.\n`)
+            }
+          } catch (error) {
+            spawnFailure = executionFailure(error)
+            spawnError = spawnFailure.summary
+            turn = end
+            await finish(1, false)
+            return
+          }
+          runtimeSession = plan.resumeId ?? undefined
+          sawResumeId = !!runtimeSession
+          sawModel = false
+          patch(sessionId, r => {
+            r.resumeId = runtimeSession
+            if ((record.harness === 'grok' || record.harness === 'dsh') && spec.plan.forkSource) delete r.continues
+            if (r.model !== record.model) r.model = record.model
+          })
+          if (plan.startNote) log.write(`[board] ${plan.startNote}\n`)
+          ending = false
+          return startAttempt()
+        }
+      }
+      if (done) return
+      turn = end
+      if (end.cleanup) patch(sessionId, r => {
+        r.cleanup = uncertainAtIdle || timeoutFailure && pendingOperations.size ? { ...end.cleanup!, status: 'unconfirmed' } : end.cleanup
+      })
+      if (plan.transport.promptInput === 'protocol') endChild()
+      await finish(end.code !== undefined ? end.code : end.ok ? 0 : 1, stoppedByUser())
     }
+    void startAttempt()
 
-    // An agent that exited on its own leaves what it put in the background running, in a
-    // worktree about to go and often holding the pipe `close` waits on (#1499).
-    child.once('exit', () => {
-      if (!ending && !client?.managedProcess) killMarked(runMark(sessionId), child.pid ? { pid: child.pid, since: agentStartedAt } : undefined)
-    })
-    child.on('close', (code) => void finish(code, peekRun(sessionId)?.stopping === true || stopped))
   })
 }
 

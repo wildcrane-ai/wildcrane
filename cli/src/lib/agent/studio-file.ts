@@ -1,11 +1,15 @@
 import { cloudFlows } from './cloud-studios'
 import type { StudioDef } from './studio-def'
-export { STUDIO_ID, parseStudioFile, type StudioDef, type StudioPreview } from './studio-def'
+export { parseStudioFile, type StudioDef } from './studio-def'
 
 export function studioFileText(def: StudioDef): string {
   const { id, rules, previews, ...meta } = def
-  const map = Object.fromEntries(previews.map(({ id, instructions, ...display }) => [id, display]))
-  return `---\n${Object.entries({ ...meta, previews: map }).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join('\n')}\n---\n\n${rules}\n${previews.map(p => `\n<Preview id="${p.id}">\n\n${p.instructions}\n\n</Preview>\n`).join('')}`
+  const fields = Object.entries(meta).map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
+  if (previews.length) {
+    fields.push('previews:', ...previews.map(({ id, title, description, icon }) =>
+      `  ${JSON.stringify(id)}: ${JSON.stringify({ title, description, icon })}`))
+  }
+  return `---\n${fields.join('\n')}\n---\n\n${rules}\n`
 }
 
 // ---- Cloud's -----------------------------------------------------------------

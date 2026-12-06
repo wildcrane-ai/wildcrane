@@ -3,6 +3,7 @@
 // The commands that write a live card's frontmatter. The script owns the meta;
 // Write/Edit are for the body only.
 
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -10,7 +11,7 @@ import { die, warn, rel, TODO } from '../lib/paths'
 import { say } from '../lib/io'
 import { countBoardEvent, type BoardCount } from '../lib/machine/usage'
 import { slugify, validModules, parseIdList, dependencyCycle } from '../lib/validate'
-import { knownStudio, noStudioMessage, studioById, studioFor, studios } from '../lib/agent/studios'
+import { knownStudio, noStudioMessage, studioFor, studios } from '../lib/agent/studios'
 import { collectQuestions, readQuestionOps, type QuestionOpsInput } from '../lib/questions'
 import { applyQuestionOps, QuestionOpError, type QuestionOp, type QuestionOpsResult } from '../lib/question-ops'
 import { serializeFrontmatter, parseFrontmatter } from '../lib/frontmatter'
@@ -173,7 +174,11 @@ export function cmdCreate(opts: CreateOptions): MoveResult {
   const meta: Partial<Meta> = { title, status: 'todo', blocked_by, related, modules, studio, previews, source, questions }
   const scaffolded = !written && opts.body !== false
   const body = written ?? (scaffolded ? defaultBody() : '')
-  fs.writeFileSync(file, serializeFrontmatter(meta) + '\n\n' + body)
+  const draft = path.join(path.dirname(file), `.${randomUUID()}.tmp`)
+  try {
+    fs.writeFileSync(draft, serializeFrontmatter(meta) + '\n\n' + body)
+    fs.renameSync(draft, file)
+  } finally { fs.rmSync(draft, { force: true }) }
   const indexed = addReadmeRef(start, title, fileRel)
   say(start)
   say(
@@ -316,11 +321,6 @@ export function cmdUpdate(id: number, flags: UpdateOptions): MoveResult {
     meta.previews = previewsFlag(flags.previews, flow)
     changes.push('previews')
   }
-  // Open questions reopen planning.
-  if (meta.questions.length > 0 && meta.status === 'planned') {
-    meta.status = 'todo'
-    changes.push('status→todo (open questions)')
-  }
 
   const curRel = path.relative(TODO, file)
   const isSubtask = found.kind === 'file' && enclosingGroupRoot(file) !== null
@@ -372,7 +372,7 @@ export function updateCardQuestions(id: number, ops: QuestionOp[], compatibility
   }
   let done: QuestionOpsResult
   try {
-    done = applyQuestionOps(meta.questions, ops)
+    done = applyQuestionOps(meta.questions, ops, randomUUID)
   } catch (e) {
     if (e instanceof QuestionOpError) die(`#${id}: ${e.message}`)
     throw e
@@ -380,10 +380,6 @@ export function updateCardQuestions(id: number, ops: QuestionOp[], compatibility
   const { changes } = done
   meta.questions = done.questions
   const open = meta.questions.length
-  if (open > 0 && meta.status === 'planned') {
-    meta.status = 'todo'
-    changes.push('status→todo (open questions)')
-  }
   fs.writeFileSync(file, serializeFrontmatter(meta) + '\n' + body)
   const closed: BoardCount = activeDelivery(id) ? 'questions_closed_verify' : 'questions_closed_user'
   for (const _ of done.closed) countBoardEvent(closed)

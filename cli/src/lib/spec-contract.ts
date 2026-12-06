@@ -1,18 +1,23 @@
-import { parsePreviewBlocks } from './shared/preview-blocks'
+import { guidePath } from './guide'
+import { agentSectionOffset, parsePreviewBlocks, sourcePosition, withoutCode } from './shared/preview-blocks'
 import { studioFor } from './agent/studios'
 import fs from 'node:fs'
 import path from 'node:path'
+import { parse as parseYaml } from 'yaml'
 
 import { enclosingGroupRoot, idPrefix, isLegacyRecurring, walkMd } from './cards'
 import { ARCHIVE, BOARD_STATE, KANBAN, rel, TODO } from './paths'
 import { compareAttrs, compareKind, shotsProblem, storyboardProblem, type Shot } from './compare'
-import { assetName, storyboardMarkers, storyboardTag, studioTag } from './storyboard'
+import { assetName, storyboardMarkers, storyboardTag } from './storyboard'
 import { validatePreviewFiles } from './preview-files'
-import { isTaskAssetRef } from '../../../artifact-sdk/src/internal/task-assets'
+import { isTaskAssetRef } from '../../../preview-components/src/internal/task-assets'
+import { bodyComponentTags } from '../../../preview-components/src/internal/references'
+import { readShotList } from '../../../preview-components/src/internal/format/shots'
 import { resolveBoardAsset } from './machine/asset-path'
 import { dependencyCycle } from './validate'
 import { scanCardLines } from './shared/card-lines'
 import { cardHeaderProblems, cardTodoProblems, type CardStudioContext } from './shared/card-structure'
+import { BOARD_FILE_LIMIT } from './shared/file-limits'
 
 export { scanCardLines }
 
@@ -59,7 +64,11 @@ function enclosingGroups(file: string): number[] {
 export async function validateSpec(file: string, text: string, id?: number, context?: CardStudioContext, warn?: (message: string) => void): Promise<ContractError[]> {
   const errors: ContractError[] = []
   const add = (line: number, rule: string, message: string) => errors.push({ file: rel(file), line, rule, message })
-  const header = cardHeaderProblems(file, text, context, true)
+  if (Buffer.byteLength(text) > BOARD_FILE_LIMIT) {
+    add(1, 'card-size', `The card exceeds ${BOARD_FILE_LIMIT} bytes. Move large content into task assets and link to it.`)
+    return errors
+  }
+  const header = cardHeaderProblems(file, text, context)
   for (const p of header.problems) add(p.line, p.code, `${p.message}. ${p.hint}`)
   if (!header.meta) return errors
   const { lines, end, meta } = header
@@ -74,20 +83,31 @@ export async function validateSpec(file: string, text: string, id?: number, cont
     }
   }
 
-  const preview = parsePreviewBlocks(text, file)
+  const body = '\n'.repeat(end + 1) + lines.slice(end + 1).join('\n')
+  const preview = parsePreviewBlocks(body, file)
   for (const p of preview.problems) add(p.line, p.code, `${p.message}. ${p.hint}`)
-  const studio = studioFor(context?.studio ?? meta.studio)
-  const allowedPreviews = context?.previewIds ?? studio?.previews.map(p => p.id)
-  const historical = context?.historicalPreviews ?? []
-  const inPreview = (line: number) => preview.blocks.some(b => {
-    const start = text.slice(0, b.start).split('\n').length
-    const end = text.slice(0, b.end).split('\n').length
-    return line > start && line < end
-  })
-  for (const p of preview.blocks) {
-    if (allowedPreviews && !allowedPreviews.includes(p.id) && !historical.includes(p.id)) add(text.slice(0, p.start).split('\n').length, 'preview-id', `Unknown Preview ${p.id}. Use an ID from the task Studio.`)
-    if (text.indexOf('<!-- agent -->') >= 0 && p.start > text.indexOf('<!-- agent -->')) add(text.slice(0, p.start).split('\n').length, 'section-half', 'Move Preview results above <!-- agent -->.')
+  const catalog: CardStudioContext['previews'] = context?.previews ?? studioFor(context?.studio ?? meta.studio)?.previews
+  const byId = catalog && new Map(catalog.map(p => [p.id, p]))
+  const boundary = agentSectionOffset(body)
+  const previewLines: { start: number; end: number }[] = []
+  for (const block of preview.blocks) {
+    const { line } = sourcePosition(body, block.start)
+    previewLines.push({ start: line, end: sourcePosition(body, block.end).line })
+    const definition = byId?.get(block.id)
+    if (byId && !definition && !context?.historicalPreviews?.includes(block.id)) {
+      add(line, 'preview-id', `Unknown Preview ${block.id}. Use an ID from the task Studio.`)
+    }
+    if (block.start > boundary) add(line, 'section-half', 'Move Preview results above <!-- agent -->.')
+    const components = definition?.components
+    if (components) {
+      const used = new Set(Array.from(bodyComponentTags(block.instructions), tag => tag.name === 'Mockup' ? 'Asset' : tag.name))
+      if (/^ {0,3}<Set\b[^<>]*>[ \t]*$/m.test(withoutCode(block.instructions))) used.add('Set')
+      for (const name of used) if (!components.includes(name)) {
+        add(line, 'preview-component', `Preview ${block.id} does not allow ${name}. Use a component listed in the Preview definition.`)
+      }
+    }
   }
+  const inPreview = (line: number) => previewLines.some(({ start, end }) => line > start && line < end)
   const headings: { title: string; line: number }[] = []
   const markers: number[] = []
   const { visible, fence, comment } = scanCardLines(lines, end + 1)
@@ -109,14 +129,25 @@ export async function validateSpec(file: string, text: string, id?: number, cont
         if (!/\blabel="[^"]+"/.test(line)) add(i + 1, 'set-label', 'Add a non-empty label="..." attribute to the Set tag.')
       }
     }
+    if (/^\s*<(?:Asset|Compare|Storyboard|Set|Mockup)\b/.test(line)) {
+      const frame = /\sframe(?=\s|=|\/>)/.test(line.replace(/"[^"]*"|'[^']*'/g, ""))
+      if (frame && (!/^\s*<(?:Asset|Compare|Storyboard)\b/.test(line) || !/\sframe\s*=\s*(?:"[^"]*"|'[^']*')/.test(line))) {
+        add(i + 1, 'preview-frame', 'Write a quoted frame attribute on Asset, Compare, or Storyboard.')
+      }
+    }
     if (/^\s*<(?:Asset|Mockup)\b/.test(line)) {
       if (!/^\s*<(?:Asset|Mockup)\b[^<>]*\/>\s*$/.test(line) || (lines[i - 1]?.trim() && !BLOCK_LINE.test(lines[i - 1]!)) || (lines[i + 1]?.trim() && !BLOCK_LINE.test(lines[i + 1]!))) {
         add(i + 1, 'mockup-block', 'Put the self-closing <Asset ... /> tag on its own line, with blank lines separating it from prose.')
       }
-      if (!/\bsrc="[^"]+"/.test(line) || !/\blabel="[^"]+"/.test(line)) add(i + 1, 'mockup-attributes', 'Add non-empty src="..." and label="..." attributes to the Asset tag.')
-      const device = line.match(/\bdevice="([^"]*)"/)?.[1]
-      if (device !== undefined && device !== 'mobile' && device !== 'desktop') add(i + 1, 'mockup-device', `device="${device}" is not a device. Use device="mobile" or device="desktop".`)
-      const src = line.match(/\bsrc="([^"]*)"/)?.[1] ?? ''
+      const src = line.match(/\ssrc="([^"]*)"/)?.[1] ?? ''
+      const bundle = /^\s*<Asset\b/.test(line) && /\sbundle="[^"]+"/.test(line)
+      if ((!src && !bundle) || !/\slabel="[^"]+"/.test(line)) {
+        add(i + 1, 'mockup-attributes', 'Use a non-empty label and a src (or bundle for an Asset).')
+      }
+      if (/\sdevice(?=\s|=|\/>)/.test(line.replace(/"[^"]*"|'[^']*'/g, ""))) add(i + 1, 'mockup-device', 'Remove the retired device attribute from this Asset.')
+      if (/\sshots(?=\s|=|\/>)/.test(line.replace(/"[^"]*"|'[^']*'/g, "")) && !/\sshots\s*=\s*(?:"[^"]*"|'[^']*')/.test(line)) {
+        add(i + 1, 'preview-shots', 'Write a quoted shots attribute on Asset.')
+      }
       const variants = line.match(/\bvariants='([^']*)'/)?.[1]
       const why = variants === undefined ? null : variantsProblem(variants, src, file, id)
       if (why) add(i + 1, 'mockup-variants', why)
@@ -126,9 +157,6 @@ export async function validateSpec(file: string, text: string, id?: number, cont
     }
     if (/^\s*<Storyboard\b/.test(line) && (storyboardTag(line) === null || lines[i - 1]?.trim() || lines[i + 1]?.trim())) {
       add(i + 1, 'storyboard-block', 'Put one self-closing <Storyboard src="asset:storyboard.json" /> tag on its own line, with blank lines around it.')
-    }
-    if (/^\s*<Studio\b/.test(line) && (!studioTag(line) || lines[i - 1]?.trim() || lines[i + 1]?.trim())) {
-      add(i + 1, 'studio-block', 'Put one self-closing <Studio src="asset:studio-review/review.json" /> tag on its own line, with blank lines around it.')
     }
     if (/^\s*<Compare\b/.test(line)) {
       const attrs = compareAttrs(line)
@@ -157,7 +185,7 @@ export async function validateSpec(file: string, text: string, id?: number, cont
       const before = heading.line < markers[0]!
       if (((human.includes(heading.title) || specialist) && !before) || (agent.includes(heading.title) && before)) add(heading.line, 'section-half', `Move ## ${heading.title} ${human.includes(heading.title) || specialist ? 'above' : 'below'} <!-- agent -->.`)
       const rank = human.includes(heading.title) ? human.indexOf(heading.title) : specialist ? 2 : agent.includes(heading.title) ? 3 + agent.indexOf(heading.title) : -1
-      if (rank >= 0 && rank < lastOrder) add(heading.line, 'section-order', `## ${heading.title} is out of order. Follow the section order in akb guide writing.`)
+      if (rank >= 0 && rank < lastOrder) add(heading.line, 'section-order', `## ${heading.title} is out of order. Follow the section order in ${guidePath('writing')}.`)
       lastOrder = Math.max(lastOrder, rank)
     }
   }
@@ -174,8 +202,8 @@ export async function validateSpec(file: string, text: string, id?: number, cont
   if (markers.length !== 1) add(markers[1] ?? end + 2, 'boundary', `Found ${markers.length} <!-- agent --> boundaries; expected exactly one, between the human and agent sections.`)
   for (const problem of cardTodoProblems(file, visible, inPreview)) add(problem.line, problem.code, `${problem.message}. ${problem.hint}`)
   if (id !== undefined) {
-    errors.push(...validateStoryboards(file, id, text))
-    const attachments = await validatePreviewFiles(file, id, text, warn)
+    errors.push(...validateStoryboards(file, id, body))
+    const attachments = await validatePreviewFiles(file, id, body, warn)
     errors.push(...attachments.filter(problem => problem.rule !== 'asset-reference'
       || !errors.some(error => error.file === problem.file && error.line === problem.line)))
   }
@@ -251,19 +279,19 @@ function compareProblem(attrs: Record<string, string>, card: string, id: number)
   if (attrs.shots === undefined) return script ? shots('shots is required when b is a storyboard. Add shots="..." naming a storyboard or shots list of video a.') : null
   if (!video || !(script || compareKind(attrs.b!) === 'video')) return shots('shots is for a video beside another video or its storyboard. Remove it from this Compare tag.')
   const read = (at: string): { data: unknown } | { message: string } => {
-    const named = assetName(at, id, ['json'])
+    const named = assetName(at, id, ['json', 'yaml', 'yml'])
     if (!('name' in named)) return { message: `Compare shots is ${named.actual}; expected ${named.expected}.` }
     const file = existingAsset(card, id, at)
-    if (!file) return { message: `Compare shots ${at} names no file in this card's asset folder. Write the JSON there or fix the path.` }
+    if (!file) return { message: `Compare shots ${at} names no file in this card's asset folder. Write the shot list there or fix the path.` }
     try {
-      return { data: JSON.parse(fs.readFileSync(file, 'utf8')) }
+      return { data: readShotList(fs.readFileSync(file, 'utf8'), at, parseYaml) }
     } catch {
-      return { message: `${at} is not valid JSON.` }
+      return { message: `${at} is not valid ${/\.ya?ml$/i.test(at) ? 'YAML' : 'JSON'}.` }
     }
   }
   const list = read(attrs.shots)
   if ('message' in list) return shots(list.message)
-  const why = Array.isArray(list.data) ? shotsProblem(list.data) : storyboardProblem(list.data)
+  const why = Array.isArray(list.data) || /\.ya?ml$/i.test(attrs.shots) ? shotsProblem(list.data) : storyboardProblem(list.data)
   if (why) return shots(`${attrs.shots}: ${why}`)
   if (!script) return null
   const bad = storyboardProblem(board)
@@ -277,16 +305,11 @@ function compareProblem(attrs: Record<string, string>, card: string, id: number)
  *  owner agent's to check, with that agent's `scripts/validate-storyboard.mjs` (#992). */
 export function validateStoryboards(file: string, id: number, text: string): ContractError[] {
   const errors: ContractError[] = []
-  for (const [tag, tagOf, rule, fix] of [
-    ['Storyboard', storyboardTag, 'storyboard-src', 'Write the JSON there or fix the path.'],
-    ['Studio', studioTag, 'studio-src', 'Fix the path or freeze the draft with `akb studio preview <card> --folder <draft> --base <baseline>` and use the returned Studio tag.'],
-  ] as const) {
-    for (const marker of storyboardMarkers(text, tagOf)) {
-      const named = assetName(marker.src, id, ['json'])
-      const add = (message: string) => errors.push({ file: rel(file), line: marker.line, rule, message })
-      if (!('name' in named)) add(`${tag} src is ${named.actual}; expected ${named.expected}.`)
-      else if (!existingAsset(file, id, marker.src)) add(`${tag} src ${marker.src} names no file in this card's asset folder. ${fix}`)
-    }
+  for (const marker of storyboardMarkers(text)) {
+    const named = assetName(marker.src, id, ['json'])
+    const add = (message: string) => errors.push({ file: rel(file), line: marker.line, rule: 'storyboard-src', message })
+    if (!('name' in named)) add(`Storyboard src is ${named.actual}; expected ${named.expected}.`)
+    else if (!existingAsset(file, id, marker.src)) add(`Storyboard src ${marker.src} names no file in this card's asset folder. Write the JSON there or fix the path.`)
   }
   return errors
 }

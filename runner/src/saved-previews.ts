@@ -1,15 +1,18 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { assetRef, decodeFilePath, isAssetRef, isTaskAssetRef, relativeAssetRef, taskAssetPath } from '../../artifact-sdk/src/internal/task-assets'
-import { fileManifest, fileNameOf, relativeFileReference, splitFileReference } from '../../artifact-sdk/src/internal/file-references'
-import { mapReferences, referencesOf, typeOf } from '../../artifact-sdk/src/internal/manifest'
-import { bodyReferences, isObject, kindOf } from '../../artifact-sdk/src/internal/references'
+import { createHash } from 'node:crypto'
+import { cardAssetPath, isPathAssetManifest, isTaskAssetPath, assetRef, decodeFilePath, isAssetRef, isTaskAssetRef, relativeAssetRef, taskAssetPath } from '../../preview-components/src/internal/task-assets'
+import { fileManifest, fileNameOf, relativeFileReference, splitFileReference } from '../../preview-components/src/internal/file-references'
+import { mapReferences, referencesOf, typeOf } from '../../preview-components/src/internal/manifest'
+import { bodyReferences, isObject, kindOf } from '../../preview-components/src/internal/references'
 import { parsePreviewBlocks } from '../../cli/src/lib/shared/preview-blocks'
 import { makeFailure } from '../../cli/src/lib/agent/retry'
 import { isFlatReviewPlan, type SavedPreviewInputs, type TaskReview } from '../../cli/src/lib/shared/review-plan'
 import type { Assets, Call } from './api'
 import { syncStopped } from './sync-retry'
-import { cardAssetsDir, localMaterials, pullMaterials, readAsset, type TaskFolder } from './task-folder'
+import { download } from './api'
+import { localPathOfAsset } from '../../cli/src/lib/cloud/prepare-path-assets'
+import { cardAssetsDir, cardFile, localMaterials, pullMaterials, readAsset, type TaskFolder } from './task-folder'
 
 const remote = /^(?:[a-z][\w+.-]*:|\/|#)/i
 const artifactId = /^art_[a-z0-9]+$/i
@@ -39,6 +42,9 @@ export async function stageSavedPreviews(
 ): Promise<Call<string | undefined>> {
   const sections: { title: string; body: string; pins: Record<string, unknown>; sources: unknown }[] = []
   const contexts = new Set<string>()
+  const manifest = isPathAssetManifest(inputs?.assets) ? inputs.assets : null
+  const pins = inputs?.assets && !isPathAssetManifest(inputs.assets) ? inputs.assets : {}
+  const owner = path.relative(ws.board, cardFile(ws)).split(path.sep).join('/')
   const invalid = (name: string) => {
     const error = `Missing or invalid saved review evidence: ${name}`
     return { ok: false as const, code: 'bad_request', error, failure: makeFailure('validation', error) }
@@ -51,42 +57,95 @@ export async function stageSavedPreviews(
   async function stageSection({ title, body, pins, sources }: typeof sections[number], index: number) {
     const files = new Map<string, { file?: string; note: string }>()
     const folder = path.join(directory, String(index + 1))
+    if (manifest) {
+      const staged = new Map<string, string>()
+      async function save(key: string): Promise<Call<void>> {
+        if (stopped()) return syncStopped
+        if (!isTaskAssetPath(key) || staged.has(key)) return { ok: true, value: undefined }
+        const entry = manifest!.entries[key]
+        if (!entry?.source) {
+          staged.set(key, entry?.error ?? 'The attachment is unavailable.')
+          return { ok: true, value: undefined }
+        }
+        const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+        const source = entry.source
+        const local = localPathOfAsset(ws, key)
+        let bytes = local && fs.statSync(local, { throwIfNoEntry: false })?.isFile() ? fs.readFileSync(local) : null
+        if (bytes && digest(bytes) !== source.sha256) bytes = null
+        let expected = source.sha256
+        if (!bytes) {
+          const variant = entry.variants.original?.state === 'ready' ? 'original' : entry.default_variant
+          const selected = variant ? entry.variants[variant] : undefined
+          if (!variant || !selected?.sha256) {
+            staged.set(key, entry.error ?? 'The original is available on its source computer.')
+            return { ok: true, value: undefined }
+          }
+          expected = selected.sha256
+          const query = new URLSearchParams({ path: key, rev: String(manifest!.revision), variant, sha256: expected })
+          const fetched = await download(`/v1/tasks/${encodeURIComponent(ws.task)}/assets/file?${query}`)
+          if (!fetched.ok) return fetched
+          bytes = Buffer.from(fetched.value)
+        }
+        if (digest(bytes) !== expected) return { ok: false, code: 'invalid_response', error: 'Saved attachment bytes changed.' }
+        const file = path.join(folder, key)
+        fs.mkdirSync(path.dirname(file), { recursive: true })
+        fs.writeFileSync(file, bytes)
+        staged.set(key, file)
+        const dependencies = new Set([...(entry.dependencies ?? []), ...(entry.preview_scope?.paths ?? [])])
+        for (const child of dependencies) {
+          const saved = await save(child)
+          if (!saved.ok) return saved
+        }
+        return { ok: true, value: undefined }
+      }
+      const roots = bodyReferences(body).map(({ src, bundle }) => bundle === src && src.endsWith('/') ? src + 'index.html' : src)
+      for (const src of [...new Set([...roots, ...(Array.isArray(sources) ? sources.filter((src): src is string => typeof src === 'string') : [])])]) {
+        const key = cardAssetPath(src, owner, ws.number ?? undefined)
+        if (!key || !Object.hasOwn(manifest.entries, key)) continue
+        const saved = await save(key)
+        if (!saved.ok) return saved
+        files.set(src, { note: staged.get(key) ?? '' })
+      }
+      const attachments = [...files].map(([source, { note }]) => `- ${JSON.stringify(source)} · ${note}`)
+      return { ok: true as const, value: `## ${title}\n\n${body}${attachments.length ? '\n\nAttachments:\n' + attachments.join('\n') : ''}` }
+    }
 
     async function stage(source: string, types: string[] = []): Promise<Call<string | undefined>> {
       if (stopped()) return syncStopped
       const known = files.get(source)
       if (known) return { ok: true, value: known.file }
-      const { artifact, version, status, error, dependencies } = object(own(pins, source))
+      const { artifact, version, error, dependencies } = object(own(pins, source))
       const local = material(source)
-      const versionLabel = typeof version === 'number' ? `recorded version ${version}` : ''
+      const versionLabel = typeof version === 'number' ? `version ${version}` : ''
       const saved = (reason: string): Call<string | undefined> => {
         const file = local?.file
         files.set(source, { file, note: [file ? `local file: ${JSON.stringify(file)}` : 'unavailable', versionLabel, reason].filter(Boolean).join(' · ') })
         return { ok: true, value: file }
       }
-      if (error || status === 'pending' || status === 'failed' || typeof artifact !== 'string' || !artifactId.test(artifact)
+      if (typeof artifact !== 'string' || !artifactId.test(artifact)
         || typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) {
-        if (conflicting.has(identity(source))) return invalid(`${title} · ${source}`)
         return saved(typeof error === 'string' ? error : artifact ? 'Missing approved asset version.' : 'Missing asset record.')
       }
 
       const extension = path.posix.extname(splitFileReference(source)[0]).toLowerCase()
       const localPin = local?.pin?.artifact === artifact ? local.pin : undefined
-      const detected = kindOf(extension)
-      let kind: string = types.includes('tiled') ? 'tiled' : !extension ? localPin?.kind ?? detected : detected
+      let kind: string = (extension ? undefined : localPin?.kind) ?? kindOf(extension)
       const matches = local && localPin?.version === version
       const issue = ws.materialIssues?.[source]
-      const bytes = matches ? { ok: true as const, value: fs.readFileSync(local.file) }
-        : issue && !conflicting.has(identity(source)) ? { ok: false as const, error: issue, code: undefined }
-        : await readAsset(artifact, version, kind === 'html' ? 'html' : undefined)
+      let bytes: Call<Uint8Array>
+      try {
+        bytes = matches ? { ok: true, value: fs.readFileSync(local.file) }
+          : issue ? { ok: false, error: issue }
+          : await readAsset(artifact, version, kind === 'html' ? 'html' : undefined)
+      } catch {
+        return saved('The local attachment could not be read.')
+      }
       if (!bytes.ok) {
-        if (['unauthenticated', 'forbidden', 'unauthorized', 'permission_denied'].includes(bytes.code ?? '')) return bytes
-        if (conflicting.has(identity(source))) return invalid(`${title} · ${source} (version ${version}): ${bytes.error}`)
         return saved(bytes.error)
       }
       const basename = fileNameOf(source).replace(/[^\w. -]/g, '_')
-      const name = extension ? basename : basename + (({ html: '.html', storyboard: '.json', spritesheet: '.json', studio: '.json' } as Record<string, string>)[kind] ?? '')
-      const copy = path.join(folder, `${files.size + 1}-${name.replace(/\.tsx$/i, kind === 'html' ? '.html' : '.tsx')}`)
+      const name = extension ? basename : basename + (({ html: '.html', storyboard: '.json', studio: '.json' } as Record<string, string>)[kind] ?? '')
+      const copy = path.join(folder, `${files.size + 1}-${name.replace(/\.tsx$/i, '.html')}`)
       const entry = { file: matches ? local.file : copy, note: '' }
       files.set(source, entry)
       let content: Uint8Array = bytes.value
@@ -132,10 +191,14 @@ export async function stageSavedPreviews(
           })
           content = Buffer.from(typeof restored === 'string' ? restored : JSON.stringify(restored))
         }
-        fs.mkdirSync(folder, { recursive: true })
-        fs.writeFileSync(copy, content)
+        try {
+          fs.mkdirSync(folder, { recursive: true })
+          fs.writeFileSync(copy, content)
+        } catch {
+          return saved('The attachment could not be saved for this run.')
+        }
       }
-      entry.note = `${artifact}, version ${version} · ${matches && !changed ? 'local file: ' : ''}${JSON.stringify(entry.file)}`
+      entry.note = `${artifact}, version ${version} · ${matches && !changed ? 'local file: ' : ''}${JSON.stringify(entry.file)}${typeof error === 'string' ? ' · ' + error : ''}`
       return { ok: true, value: entry.file }
     }
 
@@ -154,7 +217,7 @@ export async function stageSavedPreviews(
       if (!result.ok) return result
     }
     const attachments = [...files].map(([source, { note }]) => `- ${JSON.stringify(source)} · ${note}`)
-    return { ok: true as const, value: `## ${title}\n\n${body}${attachments.length ? '\n\nPinned files:\n' + attachments.join('\n') : ''}` }
+    return { ok: true as const, value: `## ${title}\n\n${body}${attachments.length ? '\n\nAttachments:\n' + attachments.join('\n') : ''}` }
   }
 
   const flat = isFlatReviewPlan(review.plan)
@@ -173,9 +236,7 @@ export async function stageSavedPreviews(
       if (typeof evidence.context === 'string' && evidence.context.trim()) contexts.add(evidence.context.trim())
       const body = typeof snapshot?.body === 'string' ? snapshot.body : ''
       const blocks = parsePreviewBlocks(body).blocks
-      const frozen = Array.isArray(snapshot?.previews) ? snapshot.previews.filter(isObject) : []
       const title = `${node.id} · ${stage.status}`
-      const pins = { ...object(evidence.dependencies), ...object(evidence.assets) }
       if (!node.previews.length) {
         const saved = typeof evidence.content === 'string' ? evidence.content : body
         if (saved) add(title, saved, pins, [])
@@ -187,8 +248,7 @@ export async function stageSavedPreviews(
           if (flat) continue
           return invalid(`${title} · ${id}`)
         }
-        const legacyPins = object(frozen.find(preview => preview.id === id)?.assets)
-        add(`${title} · ${id}`, saved, { ...legacyPins, ...pins }, section.sources)
+        add(`${title} · ${id}`, inputs?.sections[id]?.body ?? saved, pins, inputs?.sections[id]?.sources ?? section.sources)
       }
     }
   }
@@ -196,32 +256,16 @@ export async function stageSavedPreviews(
     if (inputs.body) {
       const body = parsePreviewBlocks(inputs.body).blocks.reduceRight((text, block) =>
         text.slice(0, block.start) + text.slice(block.end), inputs.body).trim()
-      if (body) add('Task', body, inputs.assets, [])
+      if (body) add('Task', body, pins, [])
     }
     for (const [id, section] of Object.entries(inputs.sections)) {
-      add(flat && nodes.some(node => node.previews.includes(id)) ? `${id} · current draft` : id, section.body, inputs.assets, section.sources)
+      add(flat && nodes.some(node => node.previews.includes(id)) ? `${id} · current draft` : id, section.body, pins, section.sources)
     }
   }
-  const selected = new Map<string, Assets[string]>()
-  const firstPins = new Map<string, Assets[string]>()
-  const conflicting = new Set<string>()
-  const identity = (source: string) => {
-    const file = taskAssetPath(source, ws.number ?? undefined)
-    return file === null ? source : assetRef(file)
+  if (!manifest) {
+    const pulled = await pullMaterials(ws, pins as Assets, stopped)
+    if (!pulled.ok) return pulled
   }
-  for (const { pins } of sections) {
-    for (const [source, value] of Object.entries(pins)) {
-      const pin = object(value)
-      const key = identity(source)
-      const previous = firstPins.get(key)
-      if (previous && (previous.artifact !== pin.artifact || previous.version !== pin.version)) conflicting.add(key)
-      if (typeof pin.artifact !== 'string') continue
-      if (!previous) firstPins.set(key, pin as unknown as Assets[string])
-      if (!selected.has(source)) selected.set(source, pin as unknown as Assets[string])
-    }
-  }
-  const pulled = await pullMaterials(ws, Object.fromEntries(selected), stopped)
-  if (!pulled.ok) return pulled
   const material = localMaterials(ws)
   const output = [...contexts]
   for (const [index, section] of sections.entries()) {
@@ -230,21 +274,24 @@ export async function stageSavedPreviews(
     output.push(result.value)
   }
 
-  const sources = new Set(Object.keys(inputs?.assets ?? {}))
+  const sources = new Set(Object.keys(pins))
   const local = ws.number && cardAssetsDir(ws, ws.number)
   if (local && fs.existsSync(local)) {
     for (const file of fs.readdirSync(local, { recursive: true, withFileTypes: true })) {
-      if (file.isFile()) sources.add(assetRef(path.relative(local, path.join(file.parentPath, file.name)).split(path.sep).join('/')))
+      if (file.isFile()) {
+        const key = path.relative(local, path.join(file.parentPath, file.name)).split(path.sep).join('/')
+        if (!manifest?.entries['files/' + key]) sources.add(assetRef(key))
+      }
     }
   }
-  const supplemental = [...sources].filter(source => !firstPins.has(identity(source))).flatMap(source => {
+  const supplemental = [...sources].filter(source => !Object.hasOwn(pins, source)).flatMap(source => {
     const local = material(source)
     const problem = ws.materialIssues?.[source]
     return local || problem ? [`- ${JSON.stringify(source)} · ${local ? `local file: ${JSON.stringify(local.file)}` : 'unavailable'}${problem ? ` · ${problem}` : ''}`] : []
   })
   if (supplemental.length) output.push('## Local materials\n\n' + supplemental.join('\n'))
   if (!output.length) return { ok: true, value: undefined }
-  const manifest = path.join(directory, 'previews.md')
-  fs.writeFileSync(manifest, output.join('\n\n') + '\n')
-  return { ok: true, value: manifest }
+  const list = path.join(directory, 'previews.md')
+  fs.writeFileSync(list, output.join('\n\n') + '\n')
+  return { ok: true, value: list }
 }

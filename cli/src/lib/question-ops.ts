@@ -3,6 +3,7 @@
 // positions are 1-based against the list as it stands when that op runs.
 
 import type { Question, QuestionDraft } from './types.ts'
+import { numberedQuestions } from './question-block.ts'
 
 // `--agent` claims the question for a spec agent; left off an `--update`, the question keeps the
 // agent it had.
@@ -41,8 +42,8 @@ export interface QuestionOpsResult {
 }
 
 /** `asker` claims appended questions no op names an agent for. */
-export function applyQuestionOps(start: Question[], ops: QuestionOp[], asker?: string): QuestionOpsResult {
-  let questions = [...start]
+export function applyQuestionOps(start: Question[], ops: QuestionOp[], newId: () => string, asker?: string): QuestionOpsResult {
+  let questions: Question[] = numberedQuestions(start).map(({ question, id }) => ({ ...question, id }))
   const changes: string[] = []
   const closed: Question[] = []
   const positions = (op: QuestionOp, flag: string): number[] => questionPositions(op.ns ?? String(op.n), questions.length, flag)
@@ -58,12 +59,12 @@ export function applyQuestionOps(start: Question[], ops: QuestionOp[], asker?: s
       changes.push(`dropped ${ns.join(',')}`)
     } else if (op.kind === 'append') {
       const agent = op.question!.agent ?? asker
-      questions.push(agent ? { ...op.question!, agent } : op.question!)
+      questions.push({ ...op.question!, id: newId(), ...(agent ? { agent } : {}) })
       changes.push('appended')
     } else {
       const [n] = positions(op, 'update')
       const agent = op.question!.agent ?? questions[n! - 1]!.agent
-      questions[n! - 1] = { ...op.question!, ...(agent ? { agent } : {}) }
+      questions[n! - 1] = { ...op.question!, id: newId(), ...(agent ? { agent } : {}) }
       changes.push(`rewrote ${n}`)
     }
   }

@@ -1,24 +1,20 @@
 # Implement the approved requirements
 
-Build the approved requirements without reopening settled decisions or unrelated questions; without a card, create none.
+Build the approved requirements without reopening settled decisions or unrelated questions.
+Follow the current Studio's Work instructions.
 
-Before editing a Cloud task, use `akb task show <task>` to find its card, current approved
-requirements, approved inputs, Studio instructions and configuration. Read the saved chat or use
-`akb task chat <task>`. Apply relevant clarifications within the approved scope.
+Use the supplied task and delivery context. Before editing, re-read the card on disk and check
+the approved requirements and inputs. For missing Cloud task details, use `akb task show <task>`.
+Read the saved chat or use `akb task chat <task>`. Apply relevant clarifications within the approved scope.
 On resume, verify saved progress and reread inputs whose versions changed or whose context is missing.
 When answers update the approved requirements, verify existing work against them and continue
 in the same delivery workspace.
-Follow `akb guide writing` when updating a Preview.
-
-For Git deliveries, adapt the approved work to the current target branch and preserve its
-behavior and removals unless the task's core intent requires changing them. Stop the
-affected work and use `akb guide update-questions` only if those changes conflict with the
-task's core intent.
+Follow `$WILDCRANE_GUIDES_DIR/writing.md` when updating a Preview.
 
 Do not push, publish or deploy.
 
 - **Verification**: run required and minimal representative checks, reuse valid results, distinguish defects from environment or tool limits, stop retries that add no evidence, and finish when acceptance is proven.
 - **Authorization**: carry approval for necessary in-scope operations across tools and stages without asking again.
-- **Blockers**: resolve routine problems and use `akb guide update-questions` only for user-action blockers or out-of-scope decisions, stating attempts, impact and recommendation while continuing independent work.
-- **Defer**: follow `akb guide follow-up` for unrelated work and keep it from blocking delivery.
+- **Blockers**: resolve routine problems and use `$WILDCRANE_GUIDES_DIR/update-questions.md` only for user-action blockers or out-of-scope decisions, stating attempts, impact and recommendation while continuing independent work.
+- **Defer**: follow `$WILDCRANE_GUIDES_DIR/follow-up.md` for unrelated work and keep it from blocking delivery.
 - **Decisions**: record material, reversible build decisions under `## Worth noting after implementation`.

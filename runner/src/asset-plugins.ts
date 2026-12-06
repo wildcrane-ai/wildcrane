@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { officeExtension } from '../../artifact-sdk/src/internal/document'
+import { officeExtension } from '../../preview-components/src/internal/document'
 import type { AssetPlugin, AssetPlan } from '../../cli/src/lib/cloud/asset-plugin'
 import { installedOffice, renderOfficePdf } from './document-preview'
 
@@ -28,12 +28,24 @@ const derive = (profile: string, content_type: string, upload_original = false):
   upload_original, default_variant: 'preview', variants: { preview: { profile, content_type } },
 })
 
+async function probeImageSize(file: string) {
+  try {
+    const { stdout } = await run('ffprobe', ['-v', 'error', ...mediaInput, '-select_streams', 'v:0',
+      '-show_entries', 'stream=width,height', '-of', 'json', file], { timeout: 5000 })
+    const { width, height } = JSON.parse(stdout).streams[0] ?? {}
+    if (Number.isSafeInteger(width) && width > 0 && Number.isSafeInteger(height) && height > 0) return { width, height }
+  } catch { /* The image can still have a regular preview when probing is unavailable. */ }
+}
+
 const image: AssetPlugin = {
   id: 'image',
-  async plan({ content_type, size }) {
+  async plan({ path, content_type, size }) {
     if (!content_type.startsWith('image/')) return null
     const compatible = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml', 'image/avif'].includes(content_type)
-    return compatible && size <= 10 * MiB ? null : derive('image.webp.v1', 'image/webp')
+    if (compatible && size <= 10 * MiB) return null
+    const image_size = await probeImageSize(path)
+    const plan = derive('image.webp.v1', 'image/webp')
+    return image_size ? { ...plan, source_meta: { image_size } } : plan
   },
   derivations: media('image.webp.v1', 'image/webp', '.webp', ['-vf', "scale='min(1920,iw)':-1", '-frames:v', '1', '-c:v', 'libwebp', '-quality', '82']),
 }

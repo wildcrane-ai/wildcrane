@@ -89,12 +89,10 @@ const DISMISSAL_REVIEWER: AgentRole = {
   memory: [PLANNER_REJECTED],
 }
 
-// The role that keeps `memory/project.md` — what the project is today (#1268), on its
-// cadence (./settings.ts). It writes that file and nothing else.
 const PROJECT_WRITER: AgentRole = {
   name: 'project-writer',
-  gloss: 'describes what the project is today, for planning to follow',
-  memory: ['memory/project.md'],
+  gloss: 'describes the project as it is today and suggests goals',
+  memory: ['memory/project.md', 'memory/goal-suggestions.md'],
 }
 
 // The role that looks back at finished work (#534), one run per completion. What it
