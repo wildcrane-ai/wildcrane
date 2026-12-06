@@ -1,11 +1,15 @@
 # WildCrane for Grok Build
 
-Discuss goals, manage tasks, and open local WildCrane settings from Grok Build.
+Discuss goals, chat about existing task cards, and open local WildCrane settings from Grok Build.
 
 ## Install / 安装
 
-Needs macOS or Linux, Node 22+, and Grok Build (validated with 1.0.70).
-需要 macOS 或 Linux、Node 22+ 和 Grok Build（以 1.0.70 验证）。
+Needs macOS or Linux, Node 22+, and the unified Grok Build 2.x CLI.
+需要 macOS 或 Linux、Node 22+ 和统一版 Grok Build 2.x CLI。
+
+If you use Grok Build 1.x, upgrade and run `grok login` before installing the plugin.
+如果你使用 Grok Build 1.x，请先升级并运行 `grok login`，再安装插件。
+[Grok Build upgrade guide / 升级指南](https://docs.grok.com/build/whats-new#how-to-update)
 
 ```sh
 grok plugin install wildcrane-ai/wildcrane@grok-plugin --trust
@@ -16,10 +20,14 @@ WildCrane Runner on first use. No Claude Code installation or manual MCP configu
 needed. Open a new Grok session after installing.
 `--trust` 允许插件启动本机 MCP 服务，首次使用会下载 Runner。无需安装 Claude Code 或手填 MCP；安装后新开 Grok 会话。
 
-Tell Grok what you want to build; it saves goals for you to review and **Start** on the web.
-Ask it to list or change your tasks, or run `/wildcrane` to open settings and sign in.
+Use `discuss-goal` to shape new work with Grok. Review saved goals and select **Start** on the web.
+Use `card-chat` to ask about an existing task card or request changes to it.
+Run `/wildcrane` to open settings and sign in.
 Existing WildCrane login, projects and billing apply; Grok credentials are never read or migrated.
-描述要做的事情后，在网页审阅并启动目标；也可让 Grok 列出或操作任务。`/wildcrane` 打开本机设置以登录。沿用 WildCrane 登录、项目和计费，不读取或迁移 Grok 凭据。
+
+使用 `discuss-goal` 与 Grok 讨论新工作，并在网页审阅和启动已保存的目标。
+使用 `card-chat` 询问现有任务卡或请求修改。运行 `/wildcrane` 打开本机设置并登录。
+沿用 WildCrane 登录、项目和计费，不读取或迁移 Grok 凭据。
 
 ## Update and recover / 更新与恢复
 
