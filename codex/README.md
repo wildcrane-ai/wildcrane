@@ -8,17 +8,15 @@ on first start, and the Runner updates itself.
 
 - **Needs**: Codex 0.159 or later, and Node 22 or later (found on the PATH or in the usual nvm,
   Volta, Homebrew, fnm, asdf and mise places).
-- **Goals**: tell Codex what you want to build; it asks in the conversation and saves the goals,
-  replying with one line and a link per goal. Review, change the studio, discard and **Start** on
-  the web: Codex never starts a task.
+- **`discuss-goal`** helps you shape new work with Codex. On the web, review saved goals, change
+  their Studio, discard them, or select **Start**.
+- **`card-chat`** lets you ask Codex about an existing task card or request changes to it.
 - **Settings**: `$wildcrane` opens this computer's settings in the browser — sign-in, project
   folders and AI tools.
-- **Tasks**: ask Codex to look up or manage tasks with `akb`.
 - **Updates**: when a newer plugin is released, Codex mentions it the first time you ask for your
   WildCrane status in a conversation.
 - **`akb`**: when none is installed, Codex is told the full path of the Runner's, which finds the
   board of a folder added to a project. The plugin provides both shell and CMD shims on Windows.
-- **Approvals**: Codex asks before each WildCrane tool call unless you approve it for the session.
 
 ## Install
 
@@ -49,7 +47,6 @@ After a rebuild, `codex plugin remove wildcrane@wildcrane` and add it again: Cod
 ## Check it
 
 ```sh
-cd runner && npm test                          # the component's tools, lock and lifecycle
 plugins/codex/server/bin/wildcrane codex </dev/null && echo started
 ```
 
