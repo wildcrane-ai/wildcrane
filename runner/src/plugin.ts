@@ -19,8 +19,9 @@ import { refusal } from './folders'
 import { machineId, runnerHome, useRunnerHome } from './home'
 import { linesFor } from './i18n'
 import { pluginInfo, type PluginInfo } from './plugin-version'
-import { EXIT_ALREADY_RUNNING, EXIT_OUTDATED, VERSION } from './protocol'
+import { EXIT_ALREADY_RUNNING, EXIT_OUTDATED, EXIT_REFUSED, VERSION } from './protocol'
 import * as settings from './settings'
+import { accountGeneration } from './settings-control'
 import { closeSettings, openSettings } from './settings-server'
 import { captureRunnerOutput } from './runner-log'
 
@@ -126,10 +127,16 @@ let runner: { close(): Promise<void>; renew(): void } | null = null
 /** `outdated`: Cloud refused this Runner and it could not update; it stays off until the host restarts. */
 let runnerState: 'off' | 'already-running' | 'running' | 'outdated' = 'off'
 let runnerRetryAt = 0
+let runnerRefusedFor: string | null = null
 let host: Host = 'claude-code'
 
 function run(): void {
-  if (runner || runnerState === 'outdated' || process.env.WILDCRANE_JOB || !readSession() || Date.now() < runnerRetryAt) return
+  if (runner || runnerState === 'outdated' || process.env.WILDCRANE_JOB || Date.now() < runnerRetryAt) return
+  const session = readSession()
+  if (!session) {
+    runnerRefusedFor = null
+    return
+  }
   if (runnerState === 'already-running') {
     runnerRetryAt = Date.now() + 30_000
     void probeRunner(runnerSocketPath()).then(held => {
@@ -140,12 +147,14 @@ function run(): void {
     })
     return
   }
+  const attempt = `${session.subject}:${accountGeneration()}:${settings.runnerReconnectGeneration()}`
+  if (runnerRefusedFor === attempt) return
   runnerState = 'running'
   const abort = new AbortController()
   const entry = path.join(path.dirname(fileURLToPath(import.meta.url)), 'runner.mjs')
   let renew = () => {}
   const done = launch({ version: VERSION, entry }, {
-    signal: abort.signal, quiet: true, kind: host,
+    signal: abort.signal, quiet: true, kind: host, stopOnRefusal: true,
     onSpawn: (send) => { renew = () => send('renew') },
     onMessage: (message) => {
       if (message.type === 'connected') runnerState = 'running'
@@ -155,7 +164,8 @@ function run(): void {
   const exited = (code?: number) => {
     runner = null
     runnerState = code === EXIT_OUTDATED ? 'outdated' : code === EXIT_ALREADY_RUNNING ? 'already-running' : 'off'
-    runnerRetryAt = Date.now() + 30_000
+    runnerRefusedFor = code === EXIT_REFUSED ? attempt : null
+    runnerRetryAt = code === EXIT_REFUSED ? 0 : Date.now() + 30_000
   }
   void done.then(exited, () => exited())
 }

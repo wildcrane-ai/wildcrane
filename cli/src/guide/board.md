@@ -14,7 +14,7 @@ docs/kanban/
 ├── rules/          `config.md` — project defaults; `studios/<studio>/config.md` — Studio configuration
 │                   `<agent>.md` — project background-task instructions, set with
 │                   `akb studio instructions`
-└── modules.md      one line per module — `$WILDCRANE_GUIDES_DIR/module-map.md` writes it
+└── memory/agents/planner/planning.md — planning decisions, rejections and redesign lessons
 ```
 
 ## Task ID

@@ -1,7 +1,7 @@
 # Learn from tasks the user removed
 
 Read the removed tasks listed for you and keep what their reasons say about what the user
-lastingly does not want in `rejected.md` files. Writing nothing is a complete result; most
+lastingly does not want in planning memory. Writing nothing is a complete result; most
 reasons say nothing lasting.
 
 The flow lists new task rejections (each card's file in `.archive/`), each with the reason the user gave.
@@ -9,10 +9,7 @@ The flow lists new task rejections (each card's file in `.archive/`), each with 
 - **Only what the user stated**: read the task and its reason together. Keep a note only
   where the reason states a lasting preference or constraint that would decide future tasks
   — "we don't serve enterprise SSO requests", not "duplicate" or "not now". Never infer one.
-- **Where it goes**: `docs/kanban/memory/agents/planner/<module>/rejected.md` for the module in
-  `docs/kanban/modules.md` the preference is about, or
-  `docs/kanban/memory/agents/planner/rejected.md` when it spans modules; create it if missing.
-  Never invent a module.
+- **Where it goes**: write under Rejections in `docs/kanban/memory/agents/planner/planning.md`.
 - **One line each**: `- **<what not to do>**: <why, in the user's terms> (#<id>, ...)`; always keep sources.
 - **Merge, don't repeat**: fold an equivalent preference into the existing line and add the new source.
 - **The later word stands**: where a new reason contradicts a line, rewrite that line to the

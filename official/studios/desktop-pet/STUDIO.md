@@ -53,7 +53,7 @@ Run the bundled scripts with `uv run --script` or Python 3.10+ with Pillow and N
 ## Work
 
 - **Design**: Accept text, photos, and one or more character references. Use the eight [style presets](references/style-presets.md) and offer 2–3 candidates when style is unspecified.
-- **Animate**: Make pixel actions locally by default with [code-only sprite animation](skills/sprite-animation-code/SKILL.md). Use supplied motion references when they help. Follow [sprite animation](skills/sprite-animation/SKILL.md) for non-pixel strips.
+- **Animate**: Make pixel actions locally by default with [code-only sprite animation](skills/sprite-animation-code/SKILL.md). Use supplied motion references when they help. Follow [sprite animation](skills/sprite-animation/SKILL.md) for non-pixel strips—generate real pose sheets instead of shearing, cut-pasting, or drawing mismatched geometric props over a static image.
 - **Package**: Follow [export targets](references/export-targets.md) for nine states, sixteen gaze directions, and platform formats. Build and validate the packs with `scripts/pet_package.py` before review.
 
 ## Land

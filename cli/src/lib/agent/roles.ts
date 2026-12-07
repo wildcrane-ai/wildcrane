@@ -16,18 +16,11 @@ import path from 'node:path'
 
 import { specAgentCatalog } from '../agents/catalog'
 import { agentLines } from '../agents'
-import { PLANNER, agentMemoryDir, agentMemoryFile, agentMemoryFiles, memoryNamesOf, plannerCopies } from '../memory'
+import { agentMemoryFile, agentMemoryFiles, memoryNamesOf } from '../memory'
+import { PLANNER, PLANNING_PATH } from '../planning-memory'
 import { KANBAN, rel } from '../paths'
 import { agentForFlow, contractProblems, flowsOfAgent } from './stages'
 import type { SpecAgentSetting } from './types'
-
-// The planner's three, board-relative — where every planning memory lives (#805). Named
-// once here because the two content roles read and write the same files: a board that
-// remembered its content decisions somewhere else would be a board whose pruner could only
-// ever read half of what it decided.
-const [PLANNER_DECISIONS, PLANNER_REJECTED, PLANNER_REDESIGN] = ['decisions.md', 'rejected.md', 'redesign.md'].map(
-  (name) => `memory/agents/${PLANNER}/${name}`,
-) as [string, string, string]
 
 /** One role: an agent the board ships, named by the work rather than by a flow. */
 export interface AgentRole {
@@ -71,8 +64,7 @@ const MEMORY_PRUNER: AgentRole = {
 // from the whole exchange rather than from one turn — which is how a "what if" thrown out
 // and taken back stops becoming a decision.
 //
-// It owns no memory file: it writes into the set the conversation's own card points at — a
-// module's, the project's, or a spec agent's own — so a list of all of them says nothing.
+// It owns no memory file: it writes to planning memory and the Previews the conversation concerns.
 //
 // `review-memory` is an event entry rather than a stage (./stages.ts): the day coming round
 // is what starts one.
@@ -82,11 +74,11 @@ const MEMORY_REVIEWER: AgentRole = {
   memory: [],
 }
 
-// Learns from task removals and writes the planner's `rejected.md`.
+// Learns from task removals and writes under Rejections in planning memory.
 const DISMISSAL_REVIEWER: AgentRole = {
   name: 'dismissal-reviewer',
   gloss: 'learns what you do not want from the reasons you give when removing tasks',
-  memory: [PLANNER_REJECTED],
+  memory: [PLANNING_PATH],
 }
 
 const PROJECT_WRITER: AgentRole = {
@@ -138,7 +130,7 @@ const PROPOSER: AgentRole = {
 const PLANNER_ROLE: AgentRole = {
   name: PLANNER,
   gloss: 'plans every card, to its studio\'s rules',
-  memory: [PLANNER_DECISIONS, PLANNER_REJECTED, PLANNER_REDESIGN],
+  memory: [PLANNING_PATH],
   hidden: true,
 }
 
@@ -213,13 +205,7 @@ export interface RosterEntry {
   ownMemory: string[]
 }
 
-// Every memory file a role declares, repo-relative, with each module's copy of a planner
-// file (#1484).
-const memoryOf = (role: AgentRole): string[] =>
-  role.memory.flatMap((file) => {
-    const at = path.join(KANBAN, file)
-    return path.dirname(at) === agentMemoryDir(PLANNER) ? plannerCopies(path.basename(at)) : [at]
-  }).map(rel)
+const memoryOf = (role: AgentRole): string[] => role.memory.map(file => rel(path.join(KANBAN, file)))
 
 // Which of an agent's declared files live in its own folder — the names, so a screen can
 // draw a row per file without re-deriving where it sits.

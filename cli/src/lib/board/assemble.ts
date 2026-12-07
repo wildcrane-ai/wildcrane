@@ -42,13 +42,3 @@ export function attachBlockers(cards: Card[], pending: { id: number; title: stri
       .map((b) => ({ id: b.id, title: b.title }))
   }
 }
-
-/** The module map's names — the **bolded name** at the front of each line, nothing else. */
-export function moduleNamesFrom(text: string): string[] {
-  const names: string[] = []
-  for (const line of text.split('\n')) {
-    const m = line.match(/^\s*[-*]\s+\*\*([^*]+)\*\*/)
-    if (m) names.push(m[1]!.trim())
-  }
-  return names
-}

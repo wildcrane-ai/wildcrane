@@ -14,8 +14,6 @@ export interface ChatToReview {
   key: string
   /** The archived card it belongs to. */
   card: { id: number; title: string }
-  /** The card's own `modules:` — whose planning folder its notes go in. */
-  modules: string[]
   studio: string
   previews: string[]
   /** The card's opening, as written: background for the review, never a reason to run one. */
@@ -59,7 +57,6 @@ interface ChatMessage {
 interface ArchivedCard {
   id: number
   title: string
-  modules: string[]
   studio: string
   previews: string[]
   rejected: boolean
@@ -73,7 +70,7 @@ function readArchived(id: number): ArchivedCard | null {
     const file = found.kind === 'group' ? path.join(found.target, 'root.md') : found.target
     const { meta, body } = parseFrontmatter(fs.readFileSync(file, 'utf8'))
     if (!meta) return null
-    return { id, title: meta.title, modules: meta.modules ?? [], studio: meta.studio ?? '', previews: meta.previews ?? [], rejected: meta.rejected, body }
+    return { id, title: meta.title, studio: meta.studio ?? '', previews: meta.previews ?? [], rejected: meta.rejected, body }
   } catch {
     return null
   }
@@ -85,7 +82,6 @@ function handed(key: string, messages: ChatMessage[], card: ArchivedCard): ChatT
   return {
     key,
     card: { id: card.id, title: card.title },
-    modules: [...new Set(card.modules)],
     studio: card.studio,
     previews: [...new Set([...card.previews, ...extractPreviewBlocks(card.body).map(p => p.id)])],
     summary: closed(summaryOf(card.body)),

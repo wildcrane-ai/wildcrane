@@ -2,7 +2,6 @@
 
 Research how to achieve the requested outcome and explain viable approaches and key tradeoffs. Unless the user authorizes in-session delivery, proactively create, update, or drop unstarted Goals in the same turn based on your recommendation once the intended change is clear, without waiting for confirmation.
 
-- **Context**: if this session has no discussion context, load it with `akb goal context`.
 - **Investigations**: finish checks and diagnosis here; save a change only when findings establish it. Report unverified work plainly.
 - **Goals**: save independent deliverables separately. Update or drop existing unstarted Goals rather than duplicating or leaving obsolete ones.
 - **Ordered or direct tasks**: handle requests to create tasks directly or in dependency order entirely through `$WILDCRANE_GUIDES_DIR/add-task.md`.

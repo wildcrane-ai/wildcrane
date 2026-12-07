@@ -28,7 +28,6 @@ export interface Meta {
   status: string
   blocked_by: number[]
   related: number[]
-  modules: string[]
   /** The studio this card runs on (#715) — a studio's stable id, never its name, so
    *  renaming one leaves every card pointing at it. Empty on a card written before the field
    *  and on a board that picks no studios, and both read as the default studio. */

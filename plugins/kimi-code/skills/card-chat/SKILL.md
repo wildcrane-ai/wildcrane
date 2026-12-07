@@ -1,6 +1,6 @@
 ---
 name: card-chat
-description: Use when the user asks about, discusses, or acts on an existing WildCrane task card.
+description: Use when the user asks about, discusses, or acts on an existing WildCrane task card and <guide name="card-chat"> is absent.
 ---
 
-If this session has no task context, find the task with `akb task list` if needed, then run `akb task context <task> --action card-chat` and follow it.
+If `<guide name="card-chat">` for the requested card is already in this session, use it and skip loading. Otherwise, find the task with `akb task list` if needed, then run `akb task context <task> --action card-chat` once and follow its output.

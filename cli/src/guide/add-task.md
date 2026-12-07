@@ -4,8 +4,7 @@ Create new work with `akb task create`; read its `--help` for options.
 
 - **Previews**: follow "Preview selection" in `$WILDCRANE_GUIDES_DIR/board.md` for the new task's Studio. Include the chosen Previews in the request so refinement saves them (pass `--previews` only on direct requests that support it), and check `akb task review <id>` before reporting them as saved.
 - **Dependencies**: create prerequisite tasks first and pass their IDs with `--blocked-by` for any ordered or dependent task, grouped or standalone.
-- **Modules**: read `docs/kanban/modules.md` and relevant project context; follow
-  `$WILDCRANE_GUIDES_DIR/module-map.md` when no tag fits.
+- **Project context**: read relevant project files and `docs/kanban/memory/agents/planner/planning.md` before drafting.
 
 ## Group tasks
 

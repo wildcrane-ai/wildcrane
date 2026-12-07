@@ -118,7 +118,7 @@ export function cardId(value: string): number {
   return n
 }
 
-/** A repeatable, comma-separated list — `--modules a,b --modules c` is three names. */
+/** A repeatable, comma-separated list — `--related 1,2 --related 3` is three IDs. */
 export function collectList(value: string, previous: string[] = []): string[] {
   return previous.concat(
     value

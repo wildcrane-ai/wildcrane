@@ -240,8 +240,6 @@ export interface Card {
    *  as the default studio. */
   studio: string
   previews?: string[]
-  /** The parts of the product this card touches (names from `docs/kanban/modules.md`). */
-  modules: string[]
   /** The card body below the frontmatter (markdown). */
   body: string
   /** Where it came from. Read on the card's own page only, and absent when nothing is known

@@ -1,23 +1,15 @@
 import fs from 'node:fs'
+import path from 'node:path'
 
-import { rel, writeRootIgnoreIfMissing, KANBAN, TODO, README, CONFIG, KANBAN_GITIGNORE, MODULES_MD, ROOT_GITIGNORE } from '../lib/paths'
+import { rel, writeRootIgnoreIfMissing, KANBAN, TODO, README, CONFIG, KANBAN_GITIGNORE, ROOT_GITIGNORE } from '../lib/paths'
 import { CONFIG_TEMPLATE } from '../lib/config-template'
 import { say } from '../lib/io'
 import { scaffoldProjectMemory, type Scaffolded } from '../lib/memory'
+import { upgradeLocalPlanningMemory } from '../lib/planning-memory'
+import { runnerBoardRoot } from '../lib/machine/project'
 import { TASKS_HEADING } from '../lib/readme'
 import { cleanRuntimeConfig } from '../lib/agent/runtimes'
 import type { MoveResult } from '../lib/types'
-
-const MODULES_TEMPLATE = `# Modules
-
-What this project is made of — one line per module, each led by its **bolded name**, then
-what it is and the paths it covers. A module is a part of the product that grows on its
-own, judged by meaning, not by folder.
-
-If a line here disagrees with the repo you just read, fix the line.
-
-_(not filled in yet — build the map from the repo before tagging a card.)_
-`
 
 function boardReadme(): string {
   return `# Board
@@ -35,13 +27,6 @@ function writeConfigIfMissing() {
   if (fs.existsSync(CONFIG)) return false
   fs.mkdirSync(KANBAN, { recursive: true })
   fs.writeFileSync(CONFIG, CONFIG_TEMPLATE)
-  return true
-}
-
-function writeModulesIfMissing() {
-  if (fs.existsSync(MODULES_MD)) return false
-  fs.mkdirSync(KANBAN, { recursive: true })
-  fs.writeFileSync(MODULES_MD, MODULES_TEMPLATE)
   return true
 }
 
@@ -83,24 +68,21 @@ export function cmdInit(): MoveResult {
     const added: string[] = [
       ...writeSkeletonIfMissing(),
       writeConfigIfMissing() && rel(CONFIG),
-      writeModulesIfMissing() && rel(MODULES_MD),
       writeGitignoreIfMissing() && rel(KANBAN_GITIGNORE),
       writeRootIgnoreIfMissing() && rel(ROOT_GITIGNORE),
     ].filter(Boolean) as string[]
+    const runnerRoot = runnerBoardRoot(KANBAN)
+    if (!runnerRoot || !fs.existsSync(path.join(runnerRoot, '.akb', 'base.json'))) upgradeLocalPlanningMemory(KANBAN)
     const scaffolded: Scaffolded[] = []
     const project = scaffoldProjectMemory()
     if (project) scaffolded.push(project)
     say(added.length ? `board already exists at ${rel(KANBAN)}/ — added the missing ${added.join(', ')}` : `board already exists at ${rel(KANBAN)}/ — nothing to do`)
-    if (added.includes(rel(MODULES_MD))) {
-      say(`  next: fill in ${rel(MODULES_MD)} (see "The module map")`)
-    }
     return { board: rel(KANBAN), created: false, added, memory_paths: scaffolded.map((s) => rel(s.dir)) }
   }
   fs.mkdirSync(TODO, { recursive: true })
   fs.writeFileSync(README, boardReadme())
   writeConfigIfMissing()
   scaffoldProjectMemory()
-  writeModulesIfMissing()
   writeGitignoreIfMissing()
   writeRootIgnoreIfMissing()
   say(`initialised board at ${rel(KANBAN)}/`)

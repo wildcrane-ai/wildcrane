@@ -24,23 +24,18 @@ and that judgement is the whole job.
   place — never leave both and never add a second.
 - **Honour "don't record this"**: told in the conversation not to record something, write no
   note for it. If one is already there from an earlier review, delete it now.
-- **Where it goes**: a durable choice goes in the planner's `decisions.md` as one
-  `**<key>**: <call>` line under the topic that fits, without its rationale; a design lesson
-  goes in its `redesign.md` under the relevant topic as
-  `- ❌ **<mistake>** → ✅ <what the design should be instead, one line>.`, written as guidance
-  for future tasks, not a history of the fix. Both go in the folder of the module each
-  conversation is listed with. Each conversation names its `studio` and
-  involved `previews`. Use the cached folders shown by `akb studio list` to read each Studio’s
-  `STUDIO.md` and apply its memory policy to the affected Previews, preserving its scopes. Without a
-  Preview memory policy, create no Preview memory; retain planner/module memory duties.
-  Distill settled feedback into reusable preferences (dos) and corrections (don'ts), retaining
-  their scope; never copy raw reviews.
+- **Planning memory**: write in `docs/kanban/memory/agents/planner/planning.md`. Keep durable
+  choices under Decisions as `**<key>**: <call>` without rationale. Keep design lessons under
+  Redesign as `- ❌ **<mistake>** → ✅ <preferred design>`, one reusable lesson per line.
+- **Preview memory**: use the conversation's Studio and Previews to find the cached
+  `STUDIO.md` via `akb studio list`. Write only where its Preview memory policy applies.
+  Preserve scope and distill reusable preferences or corrections without copying raw reviews.
 - **What the card settled**: the summary says what the card was about and earns no note. A
   `Worth noting` line is a decision the user approved, by answering it or letting it stand, so
   it can be a choice but never a correction, and it earns a planner note only where the user's
   own words in the conversation back it; a line under
-  `Overruled by the user` is a call the user reversed, so it goes in `redesign.md`: the relevant
-  Preview's when its Studio policy provides for it, otherwise the planner's.
+  `Overruled by the user` is a call the user reversed. Record the lesson in the relevant Preview
+  memory when its Studio policy covers it, or under Redesign in planning memory.
 - **Change nothing else**: no card, no open question, no code. The memory
   files are the whole of what this run writes.
 - **Say what you wrote**: finish by reporting each conversation you read, and for each the

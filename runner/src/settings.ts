@@ -22,8 +22,23 @@ let signing: { url: string | null; failed: string | null } | null = null
 let signAbort: AbortController | null = null
 let stopping = false
 let callback = () => {}
-const notify = () => {
+const reconnectFile = () => path.join(runnerHome(), 'settings-reconnect')
+export function runnerReconnectGeneration(): string {
+  try { return fs.readFileSync(reconnectFile(), 'utf8') } catch { return '' }
+}
+function requestRunnerReconnect(): void {
+  const target = reconnectFile()
+  const generation = crypto.randomUUID()
+  const temporary = `${target}.${generation}.tmp`
   fs.mkdirSync(runnerHome(), { recursive: true, mode: 0o700 })
+  try {
+    fs.writeFileSync(temporary, generation, { mode: 0o600 })
+    fs.renameSync(temporary, target)
+  } finally { fs.rmSync(temporary, { force: true }) }
+}
+const notify = (reconnect = true) => {
+  fs.mkdirSync(runnerHome(), { recursive: true, mode: 0o700 })
+  if (reconnect) requestRunnerReconnect()
   fs.writeFileSync(path.join(runnerHome(), 'settings-refresh'), crypto.randomUUID(), { mode: 0o600 })
   callback()
 }
@@ -106,10 +121,10 @@ export async function removeFolder(project: string) {
   return { removed: true }
 }
 
-export async function connections(only?: unknown) {
+export async function connections(only?: unknown, reconnect = false) {
   const one = RUNTIMES.find((name) => name === only)
   const found = await detectRuntimes(true, one)
-  if (!one) notify()
+  if (!one) notify(reconnect)
   return { akb: standaloneAkb(), connections: found.map((r) => {
     const state: 'notInstalled' | 'signedOut' | 'ready' = !r.installed ? 'notInstalled' : r.loggedIn === false ? 'signedOut' : 'ready'
     return { name: r.name, label: LABELS[r.name], state, version: r.version ?? null, command: state === 'signedOut' ? hints(r.name).login ?? null : null }
@@ -169,16 +184,23 @@ export async function settingsState(context: SettingsContext, retryTransport = f
 /** 文件夹只存在服务端上下文中，浏览器提交的路径不能成为授权。 */
 const selected = new WeakMap<SettingsContext, { path: string; subject: string; creation?: { key: string; name: string; workspace: string; project?: string } }>()
 export async function settingsAction(action: string, body: Record<string, unknown>, context: SettingsContext): Promise<unknown> {
-  if (action === 'state') return settingsState(context, body.retry === true)
+  if (action === 'state') {
+    const retry = body.retry === true
+    if (retry) requestRunnerReconnect()
+    return settingsState(context, retry)
+  }
   if (action === 'updates') {
     if (typeof body.acceptAlphaUpdates !== 'boolean') return { error: 'bad_request' }
-    try { saveAlphaUpdates(body.acceptAlphaUpdates); return { acceptAlphaUpdates: acceptAlphaUpdates() } }
+    const previous = acceptAlphaUpdates()
+    try { saveAlphaUpdates(body.acceptAlphaUpdates) }
     catch { return { error: 'preferences_write', acceptAlphaUpdates: acceptAlphaUpdates() } }
+    if (previous !== body.acceptAlphaUpdates) requestRunnerReconnect()
+    return { acceptAlphaUpdates: acceptAlphaUpdates() }
   }
   if (action === 'signIn') { startSignIn(); return { signing } }
   if (action === 'cancelSignIn') { cancelSignIn(); return { signing } }
   if (action === 'signOut') return signOut()
-  if (action === 'connections') return connections(body.name)
+  if (action === 'connections') return connections(body.name, body.retry === true)
   if (!readSession()) return { error: 'signed_out' }
   if (action === 'pick') {
     try {

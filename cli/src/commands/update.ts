@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 
 import { BOARD_LINK_HINT, runBoard, selectBoard } from '../lib/board-cli'
 import { boardProject, repairStudioCaches, studioVerification, syncStudios } from '../lib/agent/cloud-studios'
-import { guidePath, materializeGuides } from '../lib/guide'
+import { materializeGuides } from '../lib/guide'
 import { materializeDocs } from '../lib/docs'
 import { refreshStudioRules } from '../lib/agent/studio-rules-cache'
 import { readSession } from '../lib/cloud/session'
@@ -22,7 +22,6 @@ const NAME = 'wildcrane'
 const REPO = 'https://github.com/wildcrane-ai/wildcrane'
 
 export const NEWER_LINE = `npm install -g ${NAME}@latest`
-const UNFILLED = '_(not filled in yet'
 
 export interface SetupContext {
   dir: string
@@ -102,7 +101,6 @@ async function repairBoard(root: string, report: Report, named?: string | null):
   report.sayDid()
   await boardMove(root, ['init'], board)
   checkConfig(board, report)
-  checkModules(board, report)
   return board
 }
 function checkConfig(board: string, report: Report): void {
@@ -117,15 +115,6 @@ function checkConfig(board: string, report: Report): void {
   }
 }
 
-function checkModules(board: string, report: Report): void {
-  const file = path.join(board, 'modules.md')
-  const map = read(file)
-  if (map && map.includes(UNFILLED)) {
-    report.notes.push(
-      `${file} is still blank. Follow \`${guidePath('module-map')}\` from the project.`,
-    )
-  }
-}
 function sayCommandVersion(): void {
   const latest = latestVersion()
   say('')

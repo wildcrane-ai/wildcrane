@@ -67,7 +67,7 @@ export function watchBoards(machineId: string, ms: number, lookMs = LOOK_MS, pul
     afterJob.delete(ws.cwd)
     pulling.add(ws.cwd)
     try {
-      const read = await pullChanges(ws, () => closed)
+      const read = await pullChanges(ws, () => closed, machineId)
       if (!closed && !read.ok && read.code) console.error(`runner: the board in ${ws.cwd} was not read: ${read.error}`)
     } catch (error) {
       logRunner('board', 'failed', { stage: 'pull', code: errno(error) })

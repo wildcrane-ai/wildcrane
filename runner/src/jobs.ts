@@ -87,6 +87,7 @@ export const TEST_MS = 30_000
 
 interface Shared {
   authorize?: (job: Job) => Promise<boolean | api.Call<boolean>>
+  onChatKept?: () => void
   machineId: string
   api: Pick<typeof api, 'claimJob' | 'renewJob' | 'openLog' | 'finishJob' | 'readTask' | 'listStudios' | 'readRejections' | 'markReviewed' | 'readChat' | 'readDecisions' | 'listChats' | 'uploadReplyImage' | 'readReplyHistory' | 'downloadJobAttachment'>
   plan: typeof realPlan
@@ -1357,6 +1358,9 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       return marked
     })
   }
+  const keepReply = (reply: string | undefined) => {
+    if (keepChat(job, reply)) deps.onChatKept?.()
+  }
   const recoverBoard = async (folder: TaskFolder) => {
     if (!recovering && !priorExecution) return true
     if (checkpoint.completed) return true
@@ -1441,7 +1445,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     if (checkpoint.completed) {
       const done = checkpoint.completed
       if (done.outcome === 'failed' || !ws) return finishClaimed(done.outcome, done.reason, done.report)
-      return sendResult(done.report, () => keepChat(job, done.report.reply))
+      return sendResult(done.report, () => keepReply(done.report.reply))
     }
     if (job.attachments.some((image) => image.content === undefined)) {
       const stream = watching()
@@ -1917,7 +1921,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     }
     const mergedRetries = retryHistory(result.report)
     const report = { ...result.report, ...(mergedRetries.length ? { retries: mergedRetries } : {}) }
-    return sendResult({ ...report, ...proof }, () => keepChat(job, report.reply))
+    return sendResult({ ...report, ...proof }, () => keepReply(report.reply))
   }
 
   const launchAttempt = async (plan: Plan) => {
@@ -2139,7 +2143,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     if (stream.asked() && (ws && !reply || job.runtime === 'antigravity')) return finishClaimed('stopped', '', said)
     return finishClaimed(failure ? 'failed' : 'done', failure, said)
   }
-  if (!stream.lost()) return sendResult(said, () => keepChat(job, said.reply))
+  if (!stream.lost()) return sendResult(said, () => keepReply(said.reply))
 }
 
 /** A periodic agent, on the project's folder here; a job for a project with none here fails. */

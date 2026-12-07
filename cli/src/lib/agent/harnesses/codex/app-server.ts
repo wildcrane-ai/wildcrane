@@ -5,10 +5,11 @@ import { isSessionMissingFailure, isSessionMissingText, makeFailure, type Execut
 import { executionFailure } from '../shared/failures'
 import { codexFailure } from './failures'
 import { bounded, CONVERSATION_MS } from '../../../shared/conversation'
+import type { LocalReplyPart } from '../../../shared/reply-parts'
 import type { RunClient, ClientTurn, TurnEnd } from '../shared/client'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { batch, CODEX_SETTLE_MS, settlementPrompt, type ManagedWork } from './background'
+import { batch, CODEX_SETTLE_MS, settlementPrompt, summary, type ManagedWork } from './background'
 import { itemTerminal, STOPPED_CLEANUP_DETAIL } from '../shared/cleanup'
 import { activeTerminalHandles, codexWork, terminalKey } from './work'
 import { createCodexStreamRenderer } from './stream'
@@ -124,14 +125,16 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
   let host: Json = {}
   let cleanup: Cleanup = { status: 'confirmed', execution, kept: [] }
   let hostCleanup: 'confirmed' | 'unconfirmed' | undefined
-  let settlement: { work: ManagedWork[]; polled: Set<string>; messages: { raw: Json; completed: boolean }[] } | undefined
+  let settlement: { work: ManagedWork[]; polled: Set<string>; reply?: Json } | undefined
+  const settlementReplies: string[] = []
   let replySnapshots = new Map<string, string>()
-  const visible = new Set<string>()
+  const visible = new Map<string, string>()
   const retained = new Map<string, string>()
   let settleTimer: ReturnType<typeof setTimeout> | undefined
   const presented = new Map<string, string>()
   const offered = new Map<string, string>()
   const snapshot = (w: ManagedWork) => JSON.stringify([w.threadId, w.processId, w.status, w.exitCode, w.result])
+  const hasResult = (w: ManagedWork) => w.status !== 'running' && w.status !== 'unknown'
   const childEvents = new Map<string, string>()
   const freshOutput = progressSnapshots()
   const seenItems = new Set<string>()
@@ -170,7 +173,7 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
     count(0)
     io.stdout.off('close', closed)
     io.stdin.off('error', inputFailed)
-    if (settlement) flushMessages(work.work().some(w => !w.intentionalStop && !['running', 'unknown'].includes(w.status) && presented.get(w.id) !== snapshot(w)))
+    if (settlement && cleanup.status === 'confirmed') note('Codex cleanup ended before background results were verified.')
     if (classified?.code === 'codex_ownership_unconfirmed') {
       cleanup = { ...cleanup, status: 'unconfirmed', detail: classified.detail ?? classified.summary }
     }
@@ -181,12 +184,13 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
     const cost = priceUsd(provider, model, usage)
     const combinedUsage = usage && child.usage ? addUsage(usage, child.usage) : usage ?? child.usage
     const costUsd = cost === undefined ? child.costUsd : cost + (child.costUsd ?? 0)
-    const failedWork = work.work().filter(w => !w.intentionalStop && ['failed', 'interrupted'].includes(w.status))
-      .map(w => w.result || `Background work ${w.id} ${w.status}.`).join('\n')
-    const failure = error || (cleanup.status === 'unconfirmed' ? cleanup.detail : undefined) || failedWork || undefined
+    const failure = error || (cleanup.status === 'unconfirmed' ? cleanup.detail : undefined)
     if (failure) io.event?.({ kind: 'error', data: { text: failure } })
-    const code = !error && cleanup.status === 'confirmed' && failedWork ? 'completed_operation_failed' : 'execution_failed'
-    resolve({ ok: !failure, ...(failure && !initializedConnection && !io.signal?.aborted && !io.idleSignal?.aborted ? { canFallback: true } : {}), error: failure, failure: failure ? classified ?? makeFailure('runtime', failure, { code, detail: failure }) : undefined, cleanup, result: renderer.result(), replyParts: renderer.replyParts?.(), usage: combinedUsage, context, costUsd, costIncomplete: child.costIncomplete || (cost === undefined && child.costUsd !== undefined) || undefined })
+    const mainReply = renderer.result()
+    const result = settlementReplies.length ? [mainReply, ...settlementReplies].filter(Boolean).join('\n\n') : mainReply
+    const replyParts: LocalReplyPart[] = renderer.replyParts?.().filter(part => part.type !== 'text') ?? []
+    if (result) replyParts.push({ type: 'text', text: result })
+    resolve({ ok: !failure, ...(failure && !initializedConnection && !io.signal?.aborted && !io.idleSignal?.aborted ? { canFallback: true } : {}), error: failure, failure: failure ? classified ?? makeFailure('runtime', failure, { code: 'execution_failed', detail: failure }) : undefined, cleanup, result, replyParts, usage: combinedUsage, context, costUsd, costIncomplete: child.costIncomplete || (cost === undefined && child.costUsd !== undefined) || undefined })
   }
   const closed = () => {
     const reason = 'Codex connection closed before all work and results finished.'
@@ -243,10 +247,20 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
       childEvents.set(w.id, w.status)
     }
   }
-  const flushMessages = (report: boolean) => {
-    if (!settlement) return
-    const messages = settlement.messages.splice(0)
-    if (report) for (const { raw, completed } of messages) emit(completed ? 'item.completed' : 'item.started', { item: { ...raw, type: 'agent_message' } })
+  const observeVisibleResults = (raw: Json) => {
+    if (raw.type === 'commandExecution' && typeof raw.exitCode === 'number') {
+      const entry = work.entries.get(terminalKey(threadId, str(raw.id)))
+      if (entry && hasResult(entry)) visible.set(entry.id, snapshot(entry))
+    } else if (raw.type === 'collabAgentToolCall') {
+      for (const [id, rawState] of Object.entries(obj(raw.agentsStates))) {
+        const state = obj(rawState)
+        const status = state.status === 'errored' ? 'failed' : state.status === 'shutdown' ? 'interrupted' : state.status
+        const entry = work.entries.get(`agent:${id}`)
+        if (entry && hasResult(entry) && entry.status === status && entry.result === summary(str(state.message))) {
+          visible.set(entry.id, snapshot(entry))
+        }
+      }
+    }
   }
   const item = (raw: Json, completed: boolean, proof = true) => {
     if (ended) return
@@ -255,14 +269,16 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
     const key = `${id}:${completed}`
     if (seenItems.has(key)) return
     seenItems.add(key)
-    if (raw.type === 'agentMessage' && completed && raw.phase !== 'commentary' && str(raw.text).trim()) {
-      const eligible = new Set([...(settlement?.work.map(w => w.id) ?? []), ...visible])
-      replySnapshots = new Map([...work.entries.values()].filter(w => eligible.has(w.id) && !['running', 'unknown'].includes(w.status)).map(w => [w.id, snapshot(w)]))
-    }
-    if (settlement && raw.type === 'agentMessage') {
-      if (proof) began()
-      settlement.messages.push({ raw, completed })
-      return
+    if (raw.type === 'agentMessage' && raw.phase !== 'commentary') {
+      if (completed) {
+        replySnapshots = new Map(visible)
+        for (const entry of settlement?.work ?? []) {
+          if (hasResult(entry) && !replySnapshots.has(entry.id)) replySnapshots.set(entry.id, snapshot(entry))
+        }
+        if (!str(raw.text).trim()) replySnapshots.clear()
+        if (settlement) settlement.reply = raw
+      }
+      if (settlement) { if (proof) began(); return }
     }
     const types: Record<string, string> = { agentMessage: 'agent_message', commandExecution: 'command_execution', fileChange: 'file_change', mcpToolCall: 'mcp_tool_call', webSearch: 'web_search', imageGeneration: 'image_generation' }
     const type = types[str(raw.type)]
@@ -360,8 +376,8 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
         settleTimer = undefined
         const pending = settlement
         for (const before of pending.work) {
-          const current = work.entries.get(before.id)!
-          if (current.threadId !== before.threadId || current.processId !== before.processId) throw Error('Codex background ownership changed during cleanup.')
+          const current = work.entries.get(before.id)
+          if (!current || current.threadId !== before.threadId || current.processId !== before.processId) throw Error('Codex background ownership changed during cleanup.')
           if (current.status === 'running') {
             if (current.kind === 'terminal' && current.processId && retained.get(current.id) === current.processId && host.instance) current.disposition = 'keep'
             else if (current.kind === 'terminal' && current.processId && current.intentionalStop) {
@@ -371,20 +387,20 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
             else throw Error(`Background work ${current.id} is still running; neither a necessary wait nor service retention could be verified.`)
           } else if (current.status === 'unknown') throw Error(`Background work ${current.id} disappeared without a verified result.`)
           else {
+            if (!current.intentionalStop && replySnapshots.get(current.id) !== snapshot(current)) {
+              if (before.status === 'running' && (current.kind === 'agent' || pending.polled.has(current.id))) continue
+              throw Error(`Codex did not deliver the new result for ${current.id} in a final reply.`)
+            }
             current.disposition = current.intentionalStop ? 'stopped' : 'collected'
-            if (!current.intentionalStop && replySnapshots.get(current.id) !== snapshot(current)) throw Error(`Codex did not deliver the new result for ${current.id} in a final reply.`)
           }
         }
-        const report = work.work().some(w => !w.intentionalStop && !['running', 'unknown'].includes(w.status) && replySnapshots.get(w.id) === snapshot(w) && presented.get(w.id) !== snapshot(w))
-        flushMessages(report)
-        if (report) for (const [id, value] of replySnapshots) presented.set(id, value)
         settlement = undefined
       }
-      const outstanding = work.work().filter(w => offered.get(w.id) !== snapshot(w) && presented.get(w.id) !== snapshot(w) && w.disposition !== 'keep' && w.disposition !== 'unconfirmed' && !(w.intentionalStop && !['running', 'unknown'].includes(w.status)))
+      const outstanding = work.work().filter(w => offered.get(w.id) !== snapshot(w) && presented.get(w.id) !== snapshot(w) && w.disposition !== 'keep' && w.disposition !== 'unconfirmed' && !(w.intentionalStop && hasResult(w)))
       if (outstanding.length) {
         const entries = batch(outstanding).map(w => ({ ...w }))
         for (const entry of entries) offered.set(entry.id, snapshot(entry))
-        settlement = { work: entries, polled: new Set(), messages: [] }
+        settlement = { work: entries, polled: new Set() }
         armCleanup()
         await start(settlementPrompt(entries, execution, !!host.instance))
         return
@@ -437,10 +453,7 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
         const id = terminalKey(source, str(raw.id))
         if (!retained.has(id)) ownCommands.add(id)
       }
-      if (source === threadId && active) {
-        if (raw.type === 'commandExecution') visible.add(terminalKey(source, str(raw.id)))
-        if (raw.type === 'collabAgentToolCall') for (const id of Object.keys(obj(raw.agentsStates))) visible.add(`agent:${id}`)
-      }
+      if (source === threadId && active && msg.method === 'item/completed' && !historicalTurns.has(itemTurn)) observeVisibleResults(raw)
       armCleanup()
       if (source === threadId && obj(p.item).type !== 'agentMessage') item(obj(p.item), msg.method === 'item/completed', false)
     }
@@ -506,7 +519,7 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
       const id = str(turn.id)
       if (completedTurns.has(id)) return
       completedTurns.add(id)
-      for (const raw of list(turn.items)) { work.observe(threadId, raw); item(raw, true) }
+      for (const raw of list(turn.items)) { work.observe(threadId, raw); observeVisibleResults(raw); item(raw, true) }
       if (idling) return
       if (turn.status !== 'completed') {
         const reason = str(obj(turn.error).message) || `Codex turn ${str(turn.status)}.`
@@ -518,7 +531,13 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
       clearTimeout(settleTimer)
       settleTimer = undefined
       work.freeze()
-      if (!settlement) for (const [id, value] of replySnapshots) presented.set(id, value)
+      for (const [id, value] of replySnapshots) presented.set(id, value)
+      const reply = settlement?.reply
+      const update = str(reply?.text).trim()
+      if (update && update !== 'No update.') {
+        settlementReplies.push(update)
+        emit('item.completed', { item: { ...reply, type: 'agent_message', phase: 'commentary' } })
+      }
       count(work.work().filter(w => w.status === 'running' && w.disposition !== 'keep').length)
       void check()
     }

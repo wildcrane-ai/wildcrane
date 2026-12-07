@@ -162,9 +162,8 @@ function resolutionOf(record: ConflictRecord, value: unknown): { path: string; c
       const front = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(normalizeCardFrontmatter(f.content))?.[1]
       const parsed = parseDocument(front ?? '')
       const fields = parsed.toJS() as Record<string, unknown> | null
-      if (!front || parsed.errors.length || !fields || typeof fields.title !== 'string' || ['title', 'status', 'blocked_by', 'related', 'modules', 'questions'].some(key => !(key in fields))
-        || ['blocked_by', 'related', 'modules', 'questions'].some(key => !Array.isArray(fields[key]))
-        || (fields.modules as unknown[]).some(v => typeof v !== 'string')
+      if (!front || parsed.errors.length || !fields || typeof fields.title !== 'string' || ['title', 'status', 'blocked_by', 'related', 'questions'].some(key => !(key in fields))
+        || ['blocked_by', 'related', 'questions'].some(key => !Array.isArray(fields[key]))
         || ['blocked_by', 'related'].some(key => (fields[key] as unknown[]).some(v => !Number.isSafeInteger(v) || Number(v) < 1))) refuse(record, `Invalid card metadata: ${f.path}`, 'invalid-usage')
       const meta = parseFrontmatter(f.content).meta
       if (!meta?.title?.trim() || !STATUSES.includes(meta.status)) refuse(record, `Invalid card metadata: ${f.path}`, 'invalid-usage')

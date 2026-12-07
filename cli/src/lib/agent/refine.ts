@@ -68,7 +68,6 @@ const wroteOf = (card: Card): string =>
         card.title,
         card.related,
         card.questions.map((q) => [q.text, q.mode ?? '', q.options ?? [], q.recommend ?? []]),
-        card.modules,
         asMoved(card.isGroup ? subtaskLinesToIds(card.body) : card.body),
       ]),
     )

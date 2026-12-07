@@ -193,7 +193,6 @@ export function withCreateOptions(command: Command, legacy = false): Command {
     .option('--studio <id>', "the Studio from `akb studio list`")
     .option('--blocked-by <ids>', 'numbers of open prerequisites (comma-separated, repeatable)', collectList)
     .option('--related <ids>', 'numbers of related open tasks (comma-separated, repeatable)', collectList)
-    .option('--modules <names>', 'the parts of the project it touches, validated against modules.md', collectList)
     .option('--slug <slug>', 'the filename to write it under (default: from the title)')
     .option('--source <ref>', "where it came from: a plan's path, plan:<id>, #<id> or a URL. Repeatable", collect)
 }
@@ -237,7 +236,6 @@ export function declareBoardMoves(program: Command, cli: BoardCliOptions, groups
     .option('--related <ids>', 'ids of open cards this one relates to', collectList)
     .option('--add-blocked-by <ids>', 'append ids to blocked_by, keeping the ids already there', collectList)
     .option('--add-related <ids>', 'append ids to related, keeping the ids already there', collectList)
-    .option('--modules <names>', 'the parts of the project it touches', collectList)
     .option('--source <ref>', "where it came from: a plan's path, plan:<id>, #<id> or a URL. Repeatable; \"\" clears the list", collect)
     .option('--add-source <ref>', 'append one source, keeping the ones already there. Repeatable', collect)
     .option('--slug <slug>', 'rename the file')
@@ -308,7 +306,6 @@ export function declareBoardMoves(program: Command, cli: BoardCliOptions, groups
         'with its finished delivery and is not listed). Only cards the board landed are listed — a card archived by hand, ' +
         'committed by hand, or built by a studio that leaves files instead of a commit is not among them.',
     )
-    .option('-m, --module <name>', 'only the cards tagged with that module, validated against modules.md')
     .option('--stale', 'only the cards untouched past the threshold, stalest first, with the days each has sat')
     .option('--archived', 'the cards that landed and were archived, oldest first, each with its landed commit')
     .option(

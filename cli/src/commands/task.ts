@@ -1,6 +1,6 @@
 import { materializeDocs } from '../lib/docs'
 import { cardAssetPath, isPathAssetManifest } from '../../../preview-components/src/internal/task-assets'
-import { hasInPlaceArchiveCommit, landingOf, recordDeliveryArchive } from '../lib/agent/delivery-archive'
+import { hasInPlaceArchiveCommit, landingOf, recordDeliveryArchive, requireCompleteArchiveTodos } from '../lib/agent/delivery-archive'
 import { cleanupCodingWorkspace } from '../lib/studios/coding-delivery'
 import { isCodingStudio } from '../lib/shared/board-files'
 import { lockDeliveryProject } from '../lib/agent/delivery-workspace'
@@ -41,7 +41,7 @@ import { withBoardLock } from '../lib/lock'
 import { readRemoval, writeRemoval, type TaskOperationResult } from '../lib/cloud/task-operation'
 import type { ArchiveInput } from '../lib/shared/delivery-evidence'
 import { assetsFile, implementationDiscussionFile, legacyStudioRuleFile, projectConfigFile, studioConfigFile, studioName } from '../lib/shared/board-files'
-import { withSyncLock, type BoardFile } from '../lib/shared/board-conflicts'
+import { withSyncLock } from '../lib/shared/board-conflicts'
 import { cmdRemove, recoveredArchiveHandoff } from './remove'
 import { updateCardQuestions } from './card'
 import { BoardError, say, warn } from '../lib/io'
@@ -49,13 +49,12 @@ import { runnerBoardRoot } from '../lib/machine/project'
 import { cloudError, cloudProblem, hasText, invalidResponse, isRecord, readCloudJson, requireResponse } from '../lib/cloud/response'
 import { ASSETS, die, REPO_ROOT, projectRootOf, setBoardDir, shellWord } from '../lib/paths'
 import { extractPreviewBlocks } from '../lib/shared/preview-blocks'
-import { parseFrontmatter } from '../lib/frontmatter'
+import { normalizeCardFrontmatter, parseFrontmatter } from '../lib/frontmatter'
 import { readQuestionOps } from '../lib/questions'
 import { applyQuestionOps, questionPositions, QuestionOpError } from '../lib/question-ops'
 import type { Typed } from '../lib/cli/shared'
 import type { MoveResult } from '../lib/types'
-import { moduleNamesFrom } from '../lib/board/assemble'
-import { parseTaskNumbers, validModules } from '../lib/validate'
+import { parseTaskNumbers } from '../lib/validate'
 
 const refuse = (message: string, code: string): never => { throw cloudError({ code, message, retryable: false }) }
 
@@ -381,7 +380,7 @@ export async function taskShow(id: string, location: TaskLocation = {}): Promise
   if (task.project) say(`Project: ${task.project}`)
   if (files.card_file || task.studio) say(`Card file: ${files.card_file ?? 'unavailable on this computer'}`)
   if (files.asset_folder) say(`Asset folder: ${files.asset_folder}`)
-  if (card) say(`\n${card.body.trim()}`)
+  if (card) say(`\n${normalizeCardFrontmatter(card.body).trim()}`)
   else if (task.studio) say('The card has not been generated yet.')
   const questions = parseFrontmatter(card?.body ?? '').meta?.questions ?? []
   if (card) {
@@ -429,10 +428,9 @@ export interface TaskCreateOptions {
   previewDefinitionsFile?: string
   blockedBy?: string[]
   related?: string[]
-  modules?: string[]
 }
 
-async function taskCreateMetadata(opts: TaskCreateOptions, target: string, location: TaskLocation): Promise<CardFields> {
+async function taskCreateMetadata(opts: TaskCreateOptions, target: string): Promise<CardFields> {
   const blockers = parseTaskNumbers(opts.blockedBy ?? [], 'blocked-by')
   const related = parseTaskNumbers(opts.related ?? [], 'related')
   const open = new Set<number>()
@@ -446,23 +444,9 @@ async function taskCreateMetadata(opts: TaskCreateOptions, target: string, locat
       if (!open.has(number)) die(`--${flag} points at #${number}, which is not an open task in this project.`, 'bad-args')
     }
   }
-  let modules: string[] = []
-  if (opts.modules?.length) {
-    const board = linkedBoard(location)
-    const map = board && runnerProject(board) === target ? path.join(board, 'modules.md') : null
-    let contents: string | null
-    if (map && fs.existsSync(map)) {
-      contents = fs.readFileSync(map, 'utf8')
-    } else {
-      const result = await cloud<{ files: BoardFile[] }>('GET', `/v1/projects/${enc(target)}/board`)
-      contents = result.files.find(file => file.path === `projects/${target}/modules.md`)?.content ?? null
-    }
-    modules = validModules(opts.modules, contents === null ? null : moduleNamesFrom(contents), map ?? 'modules.md')
-  }
   return {
     ...(blockers.length && { blocked_by: blockers.map(String) }),
     ...(related.length && { related: related.map(String) }),
-    ...(modules.length && { modules }),
   }
 }
 
@@ -493,7 +477,7 @@ export async function taskCreate(request: string, opts: TaskCreateOptions, locat
   if (opts.previewDefinitionsFile !== undefined) {
     body.preview_definitions = previewDefinitionsSchema.parse(JSON.parse(fs.readFileSync(opts.previewDefinitionsFile, 'utf8')))
   }
-  const metadata = await taskCreateMetadata(opts, target, location)
+  const metadata = await taskCreateMetadata(opts, target)
   if (Object.keys(metadata).length) body.metadata = metadata
   return createdTask(await cloud<Task>('POST', '/v1/tasks', body))
 }
@@ -511,7 +495,7 @@ async function createFollowUp(title: string, request: string, opts: TaskCreateOp
   const ref = current ?? await taskRef(number, location)
   const source = requireTask(await cloud<Task>('GET', `/v1/tasks/${enc(ref)}`))
   if (!source.project) return refuse('The source task has no project.', 'no_project')
-  const metadata = await taskCreateMetadata(opts, source.project, location)
+  const metadata = await taskCreateMetadata(opts, source.project)
   const key = `akb-follow-up-${createHash('sha256').update(`${source.id}\n${opts.slug}`).digest('hex')}`
   return cloud<Task>('POST', '/v1/tasks', {
     title, request, source: 'api', source_context: { agent: 'proposer', task: source.id }, run: true,
@@ -777,12 +761,13 @@ export async function taskArchive(asked: string, location: TaskLocation = {}): P
   const current = localTaskTarget(location)
   const currentRef = current && (ref === current.task || /^\d+$/.test(ref) && Number(ref) === current.number)
   const session = insideRun()
-  const run = session ? peekRun(session) : undefined
-  const boundDelivery = deliveryPhase() === 'land'
-    ? run?.deliveryId ?? process.env[DELIVERY_ID_ENV]
-    : undefined
-  const checkDelivery = (number: number) => {
-    if (!boundDelivery) return
+  const phase = deliveryPhase()
+  const archiveContext = (number: number, land: boolean) => {
+    const run = session ? peekRun(session) : undefined
+    const boundDelivery = land ? run?.deliveryId ?? process.env[DELIVERY_ID_ENV] : undefined
+    const requireCompleteTodos = land || (run?.cardId === number && run.status === 'running' &&
+      run.action === 'implement' && !!run.deliveryId)
+    if (!boundDelivery) return { run, boundDelivery, requireCompleteTodos }
     const saved = findDelivery(boundDelivery)
     const active = activeDelivery(number)
     if (!saved || saved.deliveryId !== boundDelivery || saved.cardId !== number ||
@@ -791,30 +776,35 @@ export async function taskArchive(asked: string, location: TaskLocation = {}): P
         active && active.deliveryId !== boundDelivery) {
       return refuse('The archive does not match this delivery.', 'conflict')
     }
-    return saved
+    return { run, boundDelivery, requireCompleteTodos, saved }
   }
-  if (currentRef && deliveryPhase() === 'implement') return refuse('Archive is unavailable during implementation.', 'conflict')
+  if (currentRef && phase === 'implement') return refuse('Archive is unavailable during implementation.', 'conflict')
   if (!workspaceTask() && /^\d+$/.test(ref) && !board) {
     if (linked(location)) return refuse('Select the linked kanban folder with --board before archiving a local card.', 'invalid_link')
     const found = resolveBoard('archive', { board: location.board, dir: location.dir ?? null, cwd: location.cwd ?? process.cwd(), installHint: BOARD_LINK_HINT })
     useBoard(found, !!location.dir)
     const number = Number(ref)
     return withCreationLock(() => withBoardLock(() => {
-      if (deliveryPhase() === 'implement') return refuse('Archive is unavailable during implementation.', 'conflict')
-      const delivery = checkDelivery(number)
+      if (phase === 'implement') return refuse('Archive is unavailable during implementation.', 'conflict')
+      const { saved: delivery, boundDelivery, requireCompleteTodos } = archiveContext(number, phase === 'land')
       if (delivery?.targetBranch && (!hasInPlaceArchiveCommit(number) || !landingOf(delivery))) {
         return refuse('The saved implementation commit could not be verified on the target branch.', 'conflict')
       }
       const existing = locateArchived(number)
       if (existing && !locate(number)) {
         const file = existing.kind === 'group' ? path.join(existing.target, 'root.md') : existing.target
-        const { meta } = parseFrontmatter(fs.readFileSync(file, 'utf8'))
+        const { meta, body } = parseFrontmatter(fs.readFileSync(file, 'utf8'))
         if (!meta?.archived || meta.rejected) return refuse('This task is not eligible for archive.', 'conflict')
-        const receipt = activeDelivery(number) ? recoveredArchiveHandoff(number) : { archived_to: path.relative(found.root, existing.target) }
+        const active = activeDelivery(number)
+        if (active && requireCompleteTodos && existing.kind === 'file') {
+          if (meta.questions.length) return refuse('Resolve the open questions before archiving.', 'conflict')
+          requireCompleteArchiveTodos(body)
+        }
+        const receipt = active ? recoveredArchiveHandoff(number) : { archived_to: path.relative(found.root, existing.target) }
         recordDeliveryArchive(number, session, boundDelivery)
         return archived(receipt)
       }
-      const result = cmdRemove(number, 'completed', { archivingTask: true })
+      const result = cmdRemove(number, 'completed', { archivingTask: true, requireCompleteTodos })
       recordDeliveryArchive(number, session, boundDelivery)
       return archived(result)
     }))
@@ -832,22 +822,27 @@ export async function taskArchive(asked: string, location: TaskLocation = {}): P
   const number = numberOf(task.key)
   if (project !== task.project || !Number.isSafeInteger(number)) return archived({ task: (await archive(task.id)).id })
 
-  const { prepare, delivery, landing, file, land } = await withSyncLock(board, async () => {
+  const { prepare, delivery, landing, file, land, run, boundDelivery } = await withSyncLock(board, async () => {
     setBoardDir(board, path.resolve(board, '../..'))
     const own = task.id === workspaceTask()
-    if (own && deliveryPhase() === 'implement') return refuse('Archive is unavailable during implementation.', 'conflict')
-    const land = own && deliveryPhase() === 'land'
-    const delivery = (land ? checkDelivery(number) : undefined) ?? activeDelivery(number) ??
+    if (own && phase === 'implement') return refuse('Archive is unavailable during implementation.', 'conflict')
+    const land = own && phase === 'land'
+    const { run, boundDelivery, requireCompleteTodos, saved } = archiveContext(number, land)
+    const delivery = saved ?? activeDelivery(number) ??
       (land ? endedDelivery(String(number)) : undefined)
     const landing = delivery && landingOf(delivery)
     if (land && (!hasInPlaceArchiveCommit(number) || delivery?.targetBranch && !landing)) {
       return refuse('The saved implementation commit could not be verified. Apply it to the target branch and retry from Land.', 'conflict')
     }
     const found = (fs.existsSync(path.join(board, 'todo')) && locate(number)) || locateArchived(number)
-    if (!found && land && task.status !== 'done') return refuse('The task card is missing from the Land workspace. Refresh the board and retry.', 'not_found')
+    if (!found && requireCompleteTodos && task.status !== 'done') {
+      return refuse('The task card is missing from the delivery workspace. Refresh the board and retry.', 'not_found')
+    }
     const file = found && (found.kind === 'group' ? path.join(found.target, 'root.md') : found.target)
-    const prepare = file && task.status !== 'done' ? prepareLocalArchiveInput(board, project, task.id, number, file) : undefined
-    return { prepare, delivery, landing, file, land }
+    const prepare = file && task.status !== 'done'
+      ? prepareLocalArchiveInput(board, project, task.id, number, file, requireCompleteTodos && found.kind === 'file')
+      : undefined
+    return { prepare, delivery, landing, file, land, run, boundDelivery }
   }, { migrateState: false })
   const input = prepare ? {
     ...await prepare(),

@@ -1,6 +1,6 @@
 ---
 name: discuss-goal
-description: Use to discuss new work and prepare a WildCrane goal the user can start on the web.
+description: Use to discuss new work and prepare a WildCrane goal when <guide name="discuss-goal"> is absent.
 ---
 
-If this session already has Goal context, use it. Otherwise, run `akb goal context` and follow it.
+If `<guide name="discuss-goal">` is already in this session, use it and skip loading. Otherwise, run `akb goal context` once and follow its output.

@@ -20,7 +20,7 @@ export function normalizeCardFrontmatter(text: string): string {
   const end = frontmatterEnd(lines)
   const header: string[] = []
   for (let i = 1; i < end; i++) {
-    if (/^priority:/.test(lines[i]!)) {
+    if (/^(?:priority|modules):/.test(lines[i]!)) {
       while (i + 1 < end && /^[ \t]+\S/.test(lines[i + 1]!)) i++
       continue
     }
@@ -38,7 +38,6 @@ export function serializeFrontmatter(m: Partial<Meta>): string {
   out.push(`status: ${STATUSES.includes(status) ? status : 'todo'}`)
   out.push(`blocked_by: [${(m.blocked_by || []).join(', ')}]`)
   out.push(`related: [${(m.related || []).join(', ')}]`)
-  out.push(`modules: [${(m.modules || []).join(', ')}]`)
   // The studio this card runs on (#715) — its stable id.
   if (m.studio) out.push(`studio: ${yamlScalar(m.studio)}`)
   // One per line, never `[a, b]`: an address may hold a comma.
@@ -140,8 +139,7 @@ export function parseFrontmatter(text: string): { meta: Meta | null; body: strin
     meta.questions = meta.questions ? [normalizeQuestion(meta.questions)] : ([] as Question[])
   }
   if (typeof meta.status === 'string') meta.status = currentStatus(meta.status)
-  // modules is an optional string list; a card written before this field parses as [].
-  if (!Array.isArray(meta.modules)) meta.modules = []
+  delete meta.modules
   // Retired fields: `channels:` (#718), `decided:` (#1255), `verify:` (#1329), `release:`
   // (#1671), `schedule:` (#169) and `roi:` (#206). A card still carrying one reads as the
   // ordinary card it now is, and the field drops out on the next rewrite.

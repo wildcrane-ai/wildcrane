@@ -11,12 +11,12 @@ export interface CardStudioContext {
   historicalPreviews?: readonly string[]
 }
 
-const required = ['title', 'status', 'blocked_by', 'related', 'modules', 'questions']
-const lists = new Set(['blocked_by', 'related', 'modules', 'previews', 'source'])
+const required = ['title', 'status', 'blocked_by', 'related', 'questions']
+const lists = new Set(['blocked_by', 'related', 'previews', 'source'])
 const flags = new Set(['preview_approved', 'rejected'])
 const rejection = new Set(['rejected_reason', 'rejected_at', 'rejected_by'])
 const scalars = new Set(['title', 'status', 'studio', 'archived', 'restored', ...flags, ...rejection])
-const legacy = new Set(['cadence', 'last_run', 'channels', 'decided', 'verify', 'release', 'schedule', 'roi', 'phases', 'stages', 'phase', 'priority'])
+const legacy = new Set(['cadence', 'last_run', 'channels', 'decided', 'verify', 'release', 'schedule', 'roi', 'phases', 'stages', 'phase', 'priority', 'modules'])
 
 function problem(file: string, line: number, path: string, code: string, message: string, hint: string): SourceProblem {
   return { file, line, column: 1, path, code, message, hint }
@@ -45,7 +45,7 @@ export function cardHeaderProblems(file: string, text: string, context?: CardStu
     const match = raw.match(/^([A-Za-z_]+):\s*(.*)$/)
     if (match) {
       const name = match[1]!
-      if (fields.has(name) && name !== 'priority') add(i + 1, name, 'duplicate-field', `Field ${name} is repeated`, `Keep one ${name}: entry.`)
+      if (fields.has(name) && name !== 'priority' && name !== 'modules') add(i + 1, name, 'duplicate-field', `Field ${name} is repeated`, `Keep one ${name}: entry.`)
       current = { line: i + 1, value: match[2]!, block: [] }
       fields.set(name, current)
       ended = false

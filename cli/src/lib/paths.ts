@@ -24,7 +24,6 @@ export let ARCHIVE = ''
 // The folder under ARCHIVE where a Runner lays out the rejections Cloud has not had learned.
 export const REJECTIONS_TO_REVIEW = '.sync'
 export let README = ''
-export let MODULES_MD = ''
 export let CONFIG = ''
 export let KANBAN_GITIGNORE = ''
 export let AGENTS = ''
@@ -116,7 +115,6 @@ function setBoard(kanban: string, root: string, flag: string): string {
   TODO = path.join(KANBAN, 'todo')
   ARCHIVE = path.join(KANBAN, '.archive')
   README = path.join(TODO, 'README.md')
-  MODULES_MD = path.join(KANBAN, 'modules.md')
   CONFIG = path.join(KANBAN, 'config.md')
   KANBAN_GITIGNORE = path.join(KANBAN, '.gitignore')
   AGENTS = path.join(KANBAN, 'agents')

@@ -8,9 +8,9 @@
 
 ### HTML & TSX
 
-- **Built-in frames**: use `frame="responsive"` for fixed screens or `frame="responsive-full"` for full content height. Both offer MacBook, landscape iPad, unfolded foldable, and portrait iPhone (`$WILDCRANE_DOCS_DIR/preview-frames.md`).
-- **Fixed canvas**: omit `frame` and declare `<meta name="wildcrane-preview-canvas" content="<width>x<height>">` in `<head>` or `export const previewCanvas = { width, height }` in TSX to scale proportionally.
-- **Fluid & custom frames**: omit `frame` and canvas size to render 1:1 at full width. Use `bundle="asset:site/"` without `src` (pass `src` only for a non-`index.html` entry) for directories with relative dynamic imports or other runtime assets. Follow `$WILDCRANE_DOCS_DIR/preview-frames.md` for `window.wildcranePreview` height reporting and toolbar controls.
+- **Built-in frames**: use `frame="responsive"` for multi-device or full-page screens, or `frame="responsive-full"` for full content height. Both offer MacBook, landscape iPad, unfolded foldable, and portrait iPhone (`$WILDCRANE_DOCS_DIR/preview-frames.md`).
+- **Fluid & standalone components**: omit `frame` and canvas size to render 1:1 at the container width with automatic height fitting — preferred for standalone components and partial UI that do not need device viewports. Use `bundle="asset:site/"` without `src` (pass `src` only for a non-`index.html` entry) for directories with relative dynamic imports or other runtime assets. Follow `$WILDCRANE_DOCS_DIR/preview-frames.md` for custom `window.wildcranePreview` height reporting and toolbar controls.
+- **Fixed canvas**: omit `frame` and declare `<meta name="wildcrane-preview-canvas" content="<width>x<height>">` in `<head>` or `export const previewCanvas = { width, height }` in TSX only for fixed-size designs that scale proportionally.
 
 ### Images
 

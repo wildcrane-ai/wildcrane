@@ -140,7 +140,6 @@ export const FLOWS: Flow[] = [
     action: 'prune-memory',
     argument: '',
     gloss: 'squeeze the memory back down to what helps planning',
-    more: ['The project, the modules and the agents, in one run.'],
   },
   // The chat reviewer's one flow (#748, #2065): a Runner's Cloud task chats, never a card.
   {

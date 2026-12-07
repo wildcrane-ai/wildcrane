@@ -11,9 +11,7 @@
 export const PRINT_FLOW_HELP = `
 Print it, or run it
   --print     print the flow to follow in the current session, filled in for this board:
-              the card's own path, the steps it has left, the memory file its modules point
-              at, the flows the job is done by in full, and the
-              command that closes the job — because nothing is watching you finish.
+              the card's path, remaining steps, relevant memory, full workflow, and closing command.
   (no flag)   start a separate session with its own context.
 
   Inside a task session, board actions print their flows. Prepare requested Previews there.

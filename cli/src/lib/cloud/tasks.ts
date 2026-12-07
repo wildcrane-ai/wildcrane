@@ -114,7 +114,6 @@ export interface NewTask {
 }
 
 export interface CardFields {
-  modules?: string[]
   related?: string[]
   blocked_by?: string[]
 }

@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { requireCompleteArchiveTodos } from '../agent/delivery-archive'
 import { assetsFile, BOARD_FILE_LIMIT, numberOfCard } from '../shared/board-files'
 import { normalizeCardFrontmatter, parseFrontmatter } from '../frontmatter'
 import { preparePathAssets } from './prepare-path-assets'
@@ -16,7 +17,9 @@ function readOptional(file: string): string | null {
   }
 }
 
-export function prepareLocalArchiveInput(board: string, project: string, task: string, number: number, file: string): () => Promise<ArchiveInput> {
+export function prepareLocalArchiveInput(board: string, project: string, task: string, number: number, file: string,
+  requireCompleteTodos = false,
+): () => Promise<ArchiveInput> {
   const refuse = (code: string, message: string): never => { throw cloudError({ code, message, retryable: false }) }
   const base = JSON.parse(fs.readFileSync(path.join(board, '..', 'base.json'), 'utf8')) as {
     files?: Record<string, { seq: number; content: string }>
@@ -26,11 +29,12 @@ export function prepareLocalArchiveInput(board: string, project: string, task: s
   const cardPath = path.relative(board, file).split(path.sep).join('/')
   const original = fs.readFileSync(file, 'utf8')
   const content = normalizeCardFrontmatter(original)
-  const meta = parseFrontmatter(content).meta
+  const { meta, body } = parseFrontmatter(content)
   if (!meta || meta.rejected || !!meta.archived !== cardPath.startsWith('.archive/')) {
     refuse('conflict', 'The local task card is ineligible. Repair its frontmatter or restore the removed task before archiving.')
   }
   if (meta?.questions.length) refuse('conflict', 'Resolve the open questions before archiving.')
+  if (requireCompleteTodos) requireCompleteArchiveTodos(body)
   if (Buffer.byteLength(content) > BOARD_FILE_LIMIT) refuse('payload_too_large', 'The card is too large. Move long results into attachments and retry.')
   const tracked = Object.entries(base.files ?? {}).filter(([name]) => name.startsWith(root)
     && numberOfCard(name.slice(root.length)) === number)

@@ -117,10 +117,10 @@ function App() {
   onExpired = () => setDisconnected(true)
   const opened = (value: boolean) => setOpen((n) => n + (value ? 1 : -1))
 
-  const checkTools = useCallback(async () => {
+  const checkTools = useCallback(async (retry = false) => {
     setTools(null)
     try {
-      const found = await api('connections')
+      const found = await api('connections', { retry })
       if (found.error) setPageError(message(found.error))
       else { setTools(found.connections); if (found.akb) setAkb(found.akb) }
     } catch { setPageError(t.offline) }
@@ -361,7 +361,7 @@ function App() {
     <section className="mt-8">
       <div className="mb-3 flex items-center justify-between">
         <h2 className={H2}>{t.tools}</h2>
-        <Button variant="ghost" size="sm" onClick={() => void checkTools()}><FiRefreshCw size={12} /> {t.recheck}</Button>
+        <Button variant="ghost" size="sm" onClick={() => void checkTools(true)}><FiRefreshCw size={12} /> {t.recheck}</Button>
       </div>
       <div className={cn(SECTION, 'px-4')}>
         {!tools && <p className="py-3 text-nb-ink-soft">{t.detecting}</p>}

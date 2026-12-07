@@ -6,7 +6,7 @@ import { cloudEndpoints } from '../../cli/src/lib/cloud/config'
 import { machineId, runnerCwd } from './home'
 import { status, t } from './i18n'
 import { acceptAlphaUpdates } from './preferences'
-import { EXIT_ALREADY_RUNNING, EXIT_UPDATE, VERSION } from './protocol'
+import { EXIT_ALREADY_RUNNING, EXIT_REFUSED, EXIT_UPDATE, VERSION } from './protocol'
 import { compare, entryOf, install, versionDir, versionsDir } from './update'
 import { busy, hold } from './cache'
 import { errno, logRunner, startRunnerLogMaintenance } from './runner-log'
@@ -199,6 +199,7 @@ export interface LaunchOptions {
   onSpawn?: (send: (type: string) => void) => void
   quiet?: boolean
   kind?: string
+  stopOnRefusal?: boolean
 }
 
 function runOnce(own: Candidate, candidate: Candidate, options: LaunchOptions, trial: boolean, initialAlpha: boolean): Promise<Outcome> {
@@ -303,6 +304,7 @@ function runOnce(own: Candidate, candidate: Candidate, options: LaunchOptions, t
         logRunner('launcher', 'startup_failed', { ...fields, code: 'already_running' })
         return resolve({ exit: EXIT_ALREADY_RUNNING })
       }
+      if (code === EXIT_REFUSED && options.stopOnRefusal) return resolve({ exit: EXIT_REFUSED })
       if (code === EXIT_UPDATE && update && !stopping) return resolve({ update })
       const failed = timedOut ? 'timeout' : 'crashed'
       if (!connected && !stopping && (trial || code === null || code === 1)) {

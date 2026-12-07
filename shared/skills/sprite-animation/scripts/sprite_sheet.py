@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Iterable
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from pixel_frames import (
     fit_frame, fit_to_grid, integer, load_rgba, pixel_palette, read_ground, snap_palette, write_action,
@@ -123,14 +123,23 @@ def remove_flat_background(
     out_rgb = rgb.copy()
     is_green_screen = bg[1] > max(bg[0], bg[2]) + 35
     if is_green_screen:
-        # Remove green spill along edge pixels adjacent to background.
-        edge_mask = (alpha > 0) & (alpha < 250)
+        # Remove green spill on semi-transparent pixels plus a 2px border ring next to transparent background.
+        semi = (alpha > 0) & (alpha < 250)
+        bg_near = np.array(
+            Image.fromarray(((alpha < 250).astype(np.uint8) * 255), "L").filter(ImageFilter.MaxFilter(5))
+        ) > 0
+        edge_mask = semi | ((alpha >= 250) & bg_near)
         if np.any(edge_mask):
             r_c = out_rgb[edge_mask, 0]
             g_c = out_rgb[edge_mask, 1]
             b_c = out_rgb[edge_mask, 2]
             limit = np.maximum(r_c, b_c)
+            excess = g_c - limit
             out_rgb[edge_mask, 1] = np.minimum(g_c, limit)
+            faint_halo = (alpha[edge_mask] < 140) & (excess > 25.0)
+            if np.any(faint_halo):
+                ey, ex = np.where(edge_mask)
+                alpha[ey[faint_halo], ex[faint_halo]] *= 0.45
     else:
         # Un-premultiply color contribution of flat bg on semi-transparent border pixels.
         edge_mask = (alpha > 12) & (alpha < 245)
@@ -142,7 +151,7 @@ def remove_flat_background(
     out = np.zeros_like(rgba)
     out[:, :, :3] = np.clip(out_rgb, 0, 255).astype(np.uint8)
     out[:, :, 3] = np.clip(alpha, 0, 255).astype(np.uint8)
-    out[out[:, :, 3] <= 8, 3] = 0
+    out[out[:, :, 3] <= 8] = 0
     return Image.fromarray(out, "RGBA")
 
 
@@ -242,20 +251,28 @@ def frame_into_cell(
     scale: float,
     bottom_margin_px: int,
     extra_lift_px: int = 0,
+    anchor_x: float | None = None,
+    anchor_bottom: float | None = None,
 ) -> Image.Image:
-    nw = max(1, int(round(crop.width * scale)))
-    nh = max(1, int(round(crop.height * scale)))
-    # Clamp if a pose (e.g. arms wide) exceeds cell bounds with 4px safety margin.
+    eff_scale = scale
+    nw = max(1, int(round(crop.width * eff_scale)))
+    nh = max(1, int(round(crop.height * eff_scale)))
     max_w = cell_w - 8
     max_h = cell_h - 8
     if nw > max_w or nh > max_h:
         clamp = min(max_w / nw, max_h / nh)
-        nw = max(1, int(round(nw * clamp)))
-        nh = max(1, int(round(nh * clamp)))
+        eff_scale *= clamp
+        nw = max(1, int(round(crop.width * eff_scale)))
+        nh = max(1, int(round(crop.height * eff_scale)))
     resized = crop.resize((nw, nh), Image.Resampling.LANCZOS)
     cell = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
-    x = (cell_w - nw) // 2
-    y = cell_h - bottom_margin_px - nh - extra_lift_px
+    if anchor_x is not None:
+        x = int(round(cell_w / 2.0 - anchor_x * eff_scale))
+    else:
+        x = (cell_w - nw) // 2
+    x = max(4, min(cell_w - nw - 4, x))
+    bottom_scaled = anchor_bottom * eff_scale if anchor_bottom is not None else float(nh)
+    y = int(round(cell_h - bottom_margin_px - extra_lift_px - bottom_scaled))
     y = max(4, min(cell_h - nh - 4, y))
     cell.alpha_composite(resized, (x, y))
     return cell
@@ -315,6 +332,109 @@ def segment_vertical_bands(rgba: np.ndarray, row_count: int) -> list[tuple[int, 
     return [(cuts[i], cuts[i + 1]) for i in range(row_count)]
 
 
+def segment_connected_frames(
+    rgba: np.ndarray,
+    row_count: int,
+    count: int,
+    min_area: int,
+) -> list[dict] | None:
+    """Separate N non-touching poses via 2D connected components so diagonal overhangs never bleed."""
+    h, w, _ = rgba.shape
+    mask = rgba[:, :, 3] > 20
+    labels = np.zeros((h, w), dtype=np.int32)
+    comps: list[dict] = []
+    cid = 0
+    for y in range(h):
+        for x in range(w):
+            if mask[y, x] and labels[y, x] == 0:
+                cid += 1
+                q = deque([(y, x)])
+                labels[y, x] = cid
+                x0 = x1 = x
+                y0 = y1 = y
+                area = 0
+                while q:
+                    cy, cx = q.popleft()
+                    area += 1
+                    if cx < x0:
+                        x0 = cx
+                    if cx > x1:
+                        x1 = cx
+                    if cy < y0:
+                        y0 = cy
+                    if cy > y1:
+                        y1 = cy
+                    for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
+                        if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and labels[ny, nx] == 0:
+                            labels[ny, nx] = cid
+                            q.append((ny, nx))
+                if area >= min_area:
+                    comps.append({"id": cid, "area": area, "bbox": (x0, y0, x1 + 1, y1 + 1)})
+
+    if len(comps) < count:
+        return None
+    comps.sort(key=lambda c: c["area"], reverse=True)
+    main = comps[:count]
+    median_main = float(np.median([c["area"] for c in main]))
+    if main[-1]["area"] < median_main * 0.15:
+        return None
+    # Fall back to 1D cuts when detached parts rival main bodies in size (e.g. split floating characters).
+    if len(comps) > count and comps[count]["area"] >= main[-1]["area"] * 0.45:
+        return None
+
+    per_row = count // row_count
+    main.sort(key=lambda c: (c["bbox"][1] + c["bbox"][3]) / 2.0)
+    ordered: list[dict] = []
+    for r in range(row_count):
+        row_items = main[r * per_row : (r + 1) * per_row]
+        row_items.sort(key=lambda c: (c["bbox"][0] + c["bbox"][2]) / 2.0)
+        for item in row_items:
+            item["row"] = r
+            item["members"] = {item["id"]}
+            ordered.append(item)
+
+    max_attach = max(64.0, 0.22 * (w / max(per_row, 1)))
+    for extra in comps[count:]:
+        ex = (extra["bbox"][0] + extra["bbox"][2]) / 2.0
+        ey = (extra["bbox"][1] + extra["bbox"][3]) / 2.0
+        best = None
+        best_dist = max_attach
+        for item in ordered:
+            bx0, by0, bx1, by1 = item["bbox"]
+            d = math.hypot(max(bx0 - ex, 0.0, ex - bx1), max(by0 - ey, 0.0, ey - by1))
+            if d <= best_dist:
+                best_dist = d
+                best = item
+        if best is not None:
+            best["members"].add(extra["id"])
+
+    frames: list[dict] = []
+    for item in ordered:
+        member_mask = np.isin(labels, list(item["members"]))
+        ys, xs = np.where(member_mask)
+        x0 = max(0, int(xs.min()) - 2)
+        y0 = max(0, int(ys.min()) - 2)
+        x1 = min(w, int(xs.max()) + 3)
+        y1 = min(h, int(ys.max()) + 3)
+        sub = rgba[y0:y1, x0:x1].copy()
+        keep = np.isin(labels[y0:y1, x0:x1], list(item["members"]))
+        keep_aa = np.array(Image.fromarray((keep.astype(np.uint8) * 255), "L").filter(ImageFilter.MaxFilter(3))) > 0
+        sub[~keep_aa] = 0
+        bx0, by0, bx1, by1 = item["bbox"]
+        frames.append(
+            {
+                "crop": Image.fromarray(sub, "RGBA"),
+                "row": item["row"],
+                "y_bottom": by1,
+                "anchor_x": (bx0 + bx1) / 2.0 - x0,
+                "anchor_bottom": float(by1 - y0),
+                "body_w": bx1 - bx0,
+                "body_h": by1 - by0,
+            }
+        )
+    return frames
+
+
 def cmd_extract_strip(args: argparse.Namespace) -> None:
     img = Image.open(args.input)
     clean = remove_flat_background(
@@ -331,43 +451,91 @@ def cmd_extract_strip(args: argparse.Namespace) -> None:
     if per_row * row_count != args.count:
         raise SystemExit(f"--count ({args.count}) must be divisible by --rows ({row_count}).")
 
-    crops: list[tuple[Image.Image, int]] = []  # (cropped sprite, y_bottom in band)
-    for r, (y0, y1) in enumerate(segment_vertical_bands(full_rgba, row_count)):
-        band = full_rgba[y0:y1, :, :]
-        intervals = segment_horizontal_strip(band, per_row)
-        for x0, x1 in intervals:
-            sub = band[:, x0:x1, :]
-            sub = prune_small_noise(sub, min_area=args.min_area)
-            bbox = alpha_bbox(sub)
-            if bbox is None:
-                raise SystemExit(f"Empty frame detected at row={r}, interval=({x0}, {x1}).")
-            bx0, by0, bx1, by1 = bbox
-            crop = Image.fromarray(sub[by0:by1, bx0:bx1, :], "RGBA")
-            crops.append((crop, by1))
+    frames = segment_connected_frames(full_rgba, row_count, args.count, args.min_area)
+    if frames is None:
+        frames = []
+        for r, (y0, y1) in enumerate(segment_vertical_bands(full_rgba, row_count)):
+            band = full_rgba[y0:y1, :, :]
+            intervals = segment_horizontal_strip(band, per_row)
+            for x0, x1 in intervals:
+                sub = band[:, x0:x1, :]
+                sub = prune_small_noise(sub, min_area=args.min_area)
+                bbox = alpha_bbox(sub)
+                if bbox is None:
+                    raise SystemExit(f"Empty frame detected at row={r}, interval=({x0}, {x1}).")
+                bx0, by0, bx1, by1 = bbox
+                crop = Image.fromarray(sub[by0:by1, bx0:bx1, :], "RGBA")
+                frames.append(
+                    {
+                        "crop": crop,
+                        "row": r,
+                        "y_bottom": by1,
+                        "anchor_x": crop.width / 2.0,
+                        "anchor_bottom": float(crop.height),
+                        "body_w": crop.width,
+                        "body_h": crop.height,
+                    }
+                )
 
-    # Shared scale across the strip so the character does not shrink/grow across frames.
-    target_h = int(round(args.cell_h * args.fill_height))
-    target_w = int(round(args.cell_w * args.fill_width))
-    median_h = float(np.median([c.height for c, _ in crops]))
-    max_w_raw = float(max(c.width for c, _ in crops))
-    scale = min(target_h / max(median_h, 1.0), target_w / max(max_w_raw, 1.0))
+    # Shared scale across the strip so the character stays consistent across frames and actions.
+    target_h = args.cell_h * args.fill_height
+    target_w = args.cell_w * args.fill_width
+    if args.base:
+        base_clean = remove_flat_background(
+            Image.open(args.base),
+            tolerance=args.tolerance,
+            softness=args.softness,
+            bg_hex=args.bg_color,
+            force_key=False,
+        )
+        base_box = alpha_bbox(np.array(base_clean))
+        if base_box is None:
+            raise SystemExit(f"No visible foreground in --base image: {args.base}")
+        bw, bh = base_box[2] - base_box[0], base_box[3] - base_box[1]
+        base_scale = min(target_w / max(bw, 1), target_h / max(bh, 1))
+        ref_w, ref_h = bw * base_scale, bh * base_scale
+        if args.ref_frame is not None:
+            try:
+                ref = frames[args.ref_frame]
+            except IndexError:
+                raise SystemExit(f"--ref-frame {args.ref_frame} is out of range for {len(frames)} frames.") from None
+            scale = min(ref_w / max(ref["body_w"], 1), ref_h / max(ref["body_h"], 1))
+        else:
+            median_h = float(np.median([f["body_h"] for f in frames]))
+            max_w_raw = float(max(f["body_w"] for f in frames))
+            scale = min(ref_h / max(median_h, 1.0), target_w / max(max_w_raw, 1.0))
+    else:
+        median_h = float(np.median([f["body_h"] for f in frames]))
+        max_w_raw = float(max(f["body_w"] for f in frames))
+        scale = min(target_h / max(median_h, 1.0), target_w / max(max_w_raw, 1.0))
 
     bottom_margin = int(round(args.cell_h * args.bottom_margin))
-    baseline_y = max(yb for _, yb in crops)
+    row_baselines: dict[int, int] = {}
+    for f in frames:
+        r = f["row"]
+        row_baselines[r] = max(row_baselines.get(r, 0), f["y_bottom"])
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    # Remove stale PNGs in out_dir so frame count matches cleanly.
     for old in out_dir.glob("*.png"):
         old.unlink()
 
     saved: list[str] = []
-    for idx, (crop, yb) in enumerate(crops):
+    for idx, f in enumerate(frames):
         lift_px = 0
         if args.preserve_lift:
-            lift_px = int(round((baseline_y - yb) * scale))
+            lift_px = int(round((row_baselines[f["row"]] - f["y_bottom"]) * scale))
             lift_px = max(0, min(int(args.cell_h * 0.28), lift_px))
-        cell = frame_into_cell(crop, args.cell_w, args.cell_h, scale, bottom_margin, extra_lift_px=lift_px)
+        cell = frame_into_cell(
+            f["crop"],
+            args.cell_w,
+            args.cell_h,
+            scale,
+            bottom_margin,
+            extra_lift_px=lift_px,
+            anchor_x=f["anchor_x"],
+            anchor_bottom=f["anchor_bottom"],
+        )
         frame_path = out_dir / f"{idx:02d}.png"
         cell.save(frame_path)
         saved.append(str(frame_path))
@@ -672,6 +840,8 @@ def main(argv: Iterable[str] | None = None) -> None:
     p_ext.add_argument("--fill-height", type=float, default=0.80)
     p_ext.add_argument("--fill-width", type=float, default=0.84)
     p_ext.add_argument("--bottom-margin", type=float, default=0.07)
+    p_ext.add_argument("--base", default=None, help="Optional canonical base character image to match cross-action scale.")
+    p_ext.add_argument("--ref-frame", type=int, default=None, help="Optional frame index (e.g. 0 or -1) matching --base pose.")
     p_ext.add_argument("--preserve-lift", action="store_true")
     p_ext.add_argument("--tolerance", type=float, default=42.0)
     p_ext.add_argument("--softness", type=float, default=28.0)

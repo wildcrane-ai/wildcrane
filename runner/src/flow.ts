@@ -626,7 +626,7 @@ export function cardFlags(ws: TaskFolder, fields: api.CardFields | undefined): s
   if (!fields) return []
   const open = (keys: string[] | undefined) => (keys ?? []).map((k) => Number(/(\d+)$/.exec(k)?.[1]))
     .filter((n) => n > 0 && n !== ws.number && findCard(ws.board, n)?.startsWith(path.join(ws.board, 'todo') + path.sep))
-  const lists: [string, (string | number)[]][] = [['--modules', fields.modules ?? []], ['--related', open(fields.related)], ['--blocked-by', open(fields.blocked_by)]]
+  const lists: [string, (string | number)[]][] = [['--related', open(fields.related)], ['--blocked-by', open(fields.blocked_by)]]
   return [
     ...(fields.previews !== undefined ? ['--previews', fields.previews.join(',')] : []),
     ...lists.flatMap(([flag, list]) => list.length ? [flag, list.join(',')] : []),

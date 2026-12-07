@@ -10,7 +10,7 @@ import path from 'node:path'
 import { die, warn, rel, TODO } from '../lib/paths'
 import { say } from '../lib/io'
 import { countBoardEvent, type BoardCount } from '../lib/machine/usage'
-import { slugify, validModules, parseIdList, dependencyCycle } from '../lib/validate'
+import { slugify, parseIdList, dependencyCycle } from '../lib/validate'
 import { knownStudio, noStudioMessage, studioFor, studios } from '../lib/agent/studios'
 import { collectQuestions, readQuestionOps, type QuestionOpsInput } from '../lib/questions'
 import { applyQuestionOps, QuestionOpError, type QuestionOp, type QuestionOpsResult } from '../lib/question-ops'
@@ -57,7 +57,6 @@ export interface CreateOptions {
   title: string
   blockedBy?: string[]
   related?: string[]
-  modules?: string[]
   slug?: string
   /** `--no-body`: Commander stores the negation, so this is false only when it was typed. */
   body?: boolean
@@ -140,7 +139,6 @@ export function validateCreate(opts: CreateOptions) {
   if (!title) die('--title must not be empty')
   const blocked_by = parseIdList(opts.blockedBy ?? [], 'blocked-by')
   const related = parseIdList(opts.related ?? [], 'related')
-  const modules = validModules(opts.modules ?? [])
   const studio = studioFlag(opts.studio)
   const flow = studioFor(studio)
   const previews = opts.previews === undefined ? undefined : previewsFlag(opts.previews, flow)
@@ -149,11 +147,11 @@ export function validateCreate(opts: CreateOptions) {
   const questions = collectQuestions(opts.asked ?? [])
   const draft = bodyFromFile(opts)
   const written = draft ? normalizeBody(draft) : null
-  return { title, blocked_by, related, modules, studio, previews, source, questions, written }
+  return { title, blocked_by, related, studio, previews, source, questions, written }
 }
 
 export function cmdCreate(opts: CreateOptions): MoveResult {
-  const { title, blocked_by, related, modules, studio, previews, source, questions, written } = validateCreate(opts)
+  const { title, blocked_by, related, studio, previews, source, questions, written } = validateCreate(opts)
   if (opts.id === undefined) die('请通过 `akb task create --title "<title>"` 创建卡片，由 Cloud 分配编号', { kind: 'needs-cloud' })
   const start = opts.id
   const slug = slugify(opts.slug !== undefined ? opts.slug : title)
@@ -171,7 +169,7 @@ export function cmdCreate(opts: CreateOptions): MoveResult {
 
   // validation passed → write
   countBoardEvent('cards_created_asked')
-  const meta: Partial<Meta> = { title, status: 'todo', blocked_by, related, modules, studio, previews, source, questions }
+  const meta: Partial<Meta> = { title, status: 'todo', blocked_by, related, studio, previews, source, questions }
   const scaffolded = !written && opts.body !== false
   const body = written ?? (scaffolded ? defaultBody() : '')
   const draft = path.join(path.dirname(file), `.${randomUUID()}.tmp`)
@@ -199,7 +197,6 @@ export interface UpdateOptions {
   related?: string[]
   addBlockedBy?: string[]
   addRelated?: string[]
-  modules?: string[]
   slug?: string
   source?: string[]
   addSource?: string[]
@@ -299,10 +296,6 @@ export function cmdUpdate(id: number, flags: UpdateOptions): MoveResult {
   if (flags.addRelated !== undefined) {
     meta.related = appendIds(meta.related, parseIdList(flags.addRelated, 'add-related'))
     changes.push('related')
-  }
-  if (flags.modules !== undefined) {
-    meta.modules = validModules(flags.modules)
-    changes.push('modules')
   }
   // `--source ""` clears the list.
   if (flags.source !== undefined) {

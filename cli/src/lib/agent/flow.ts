@@ -13,7 +13,7 @@ import { locate, locateArchived } from '../cards'
 import { parseFrontmatter } from '../frontmatter'
 import { say } from '../io'
 import { findGuide } from '../guide'
-import { PLANNER, agentMemoryDir } from '../memory'
+import { PLANNING_PATH } from '../planning-memory'
 import { die, rel, ARCHIVE, BOARD_STATE, KANBAN, MEMORY, REPO_ROOT } from '../paths'
 import type { Meta, MoveResult } from '../types'
 import { deliveryCwd } from './commit-mode'
@@ -306,7 +306,6 @@ function conversationBlock(chat: ChatToReview): string[] {
     `<conversation card="${card}" kind="card">`,
     `studio: ${chat.studio || '(none)'}`,
     `previews: ${chat.previews.length ? chat.previews.join(', ') : '(none)'}`,
-    `modules: ${chat.modules.length ? chat.modules.join(', ') : '(none)'}`,
     ...(chat.summary ? ['summary:', chat.summary] : []),
     ...(chat.settled ? ['settled on the card:', chat.settled] : []),
     ...(chat.transcript ? ['transcript:', chat.transcript] : []),
@@ -454,7 +453,7 @@ function buildFlow(req: AgentRequest, program: string): Flow {
       )
       facts.push(
         ...field('memory', [
-          `${rel(agentMemoryDir(PLANNER))}/<module>/ — decisions.md, rejected.md, redesign.md: where a planning note goes, the planner's own files for one spanning modules`,
+          `${rel(path.join(KANBAN, PLANNING_PATH))} — write planning decisions and redesign lessons here`,
           `${rel(MEMORY)}/ — Studio memory policies determine Preview targets and scopes`,
         ]),
       )

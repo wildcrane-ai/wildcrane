@@ -305,7 +305,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
   withCreateOptions(withShared(task.command('create')))
     .argument('[request...]', 'what the task should do')
     .summary('prepare a task from a request or write a local card from a title')
-    .description('Pass a request with --studio to prepare a Cloud task asynchronously (add --blocked-by, --related, or --modules as needed). ' +
+    .description('Pass a request with --studio to prepare a Cloud task asynchronously (add --blocked-by or --related as needed). ' +
       'Use --source "#<card-number>" and --slug with a request for a follow-up that inherits the source project and Studio without --studio or Preview options. ' +
       'Use --title to allocate a number in Cloud and write a local card without selecting Previews.')
     .option('--project <id>', 'for a request: the project; default: this folder’s linked one')
@@ -786,7 +786,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     .summary('the flows the board works by, shipped with this command')
     .description(
       'A printed flow already carries the flows its action is done by, so this is for the rest: how the ' +
-        'board works at all, the module map, updating, the local UI. `guide board` is the card ' +
+        'board works, how to update it, and the local UI. `guide board` is the card ' +
         'format, the layout and the memory set.',
     )
     .addHelpText('after', '\nIn an agent session, read guides under `$WILDCRANE_GUIDES_DIR` and product docs at `$WILDCRANE_DOCS_DIR/index.md`.')

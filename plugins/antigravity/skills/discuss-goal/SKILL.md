@@ -1,8 +1,8 @@
 ---
 name: discuss-goal
-description: Use to discuss new work and prepare a WildCrane goal the user can start on the web.
+description: Use to discuss new work and prepare a WildCrane goal when <guide name="discuss-goal"> is absent.
 ---
 
-In a WildCrane web discussion, use the supplied Goal context.
+If `<guide name="discuss-goal">` is already in this session, use it and skip loading.
 
-In an independent chat, call `wildcrane_draft_read` with the current directory as `path`. Pass the returned `discussion` as `discussionId` on later reads. Run `akb goal context` and follow it, using the returned `akb` path and `WILDCRANE_DISCUSSION=<the returned discussion>`.
+Otherwise, call `wildcrane_draft_read` with the current directory as `path`, pass the returned `discussion` as `discussionId` on later reads, and run `akb goal context` once with the returned `akb` path and `WILDCRANE_DISCUSSION=<the returned discussion>` and follow its output.

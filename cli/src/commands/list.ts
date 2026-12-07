@@ -1,8 +1,7 @@
 // ---- list ------------------------------------------------------------------
 //
 // The open board at a glance, one block per card — id, title, meta, summary line,
-// and the file to read for the rest. `--module <m>` narrows it to the cards tagged
-// with one module.
+// and the file to read for the rest.
 //
 // `--stale` asks a different question: which cards have sat untouched past the board's
 // threshold, stalest first, and what is holding each one. Age comes from git (lib/card-age),
@@ -14,9 +13,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { die, rel, ARCHIVE, TODO, MODULES_MD } from '../lib/paths'
+import { die, rel, ARCHIVE, TODO } from '../lib/paths'
 import { say } from '../lib/io'
-import { moduleNames } from '../lib/validate'
 import { parseFrontmatter } from '../lib/frontmatter'
 import { walkMd, walkDirs, idPrefix, boardCardIds, isLegacyRecurring, pendingLandBlockers } from '../lib/cards'
 import { formatStamp, parseStamp } from '../lib/cadence'
@@ -35,7 +33,6 @@ interface Row {
   title: string
   status: string
   blocked_by: number[]
-  modules: string[]
   questions: Question[]
   summary: string
   // `--stale` only: when git last saw the card, and how long ago that was.
@@ -78,7 +75,6 @@ function openRows(): Row[] {
       title: (meta && meta.title) || base.replace(/^\d+-/, '').replace(/\.md$/, ''),
       status: (meta && meta.status) || 'todo',
       blocked_by: (meta && meta.blocked_by) || [],
-      modules: (meta && meta.modules) || [],
       questions: (meta && meta.questions) || [],
       summary: summaryLine(body),
     })
@@ -95,15 +91,15 @@ const holdsOn = (row: Row, open: Set<number>): Hold[] =>
 // never sits stuck the way a subtask can.
 const canGoStale = (row: Row): boolean => !row.isRoot
 
-function cmdStale(rows: Row[], all: Row[], scope: string, mod: string | null): MoveResult {
+function cmdStale(rows: Row[]): MoveResult {
   const days = staleAfter()
   const ages = cardAges()
   if (ages === null) {
     say(`not a git repository — a card's age is the date git last saw its file, so there is nothing to list.`)
-    return { cards: [], module: mod, staleAfter: days }
+    return { cards: [], staleAfter: days }
   }
 
-  const open = new Set([...all.map(r => r.id), ...pendingLandBlockers().map(c => c.id)])
+  const open = new Set([...rows.map(r => r.id), ...pendingLandBlockers().map(c => c.id)])
   const stale = rows
     .filter(canGoStale)
     .map((r) => ({ row: r, age: ages.get(r.file) }))
@@ -112,11 +108,11 @@ function cmdStale(rows: Row[], all: Row[], scope: string, mod: string | null): M
 
   const cards = stale.map(({ row, age }) => ({ ...row, file: rel(row.file), ...age }))
   if (!stale.length) {
-    say(`nothing ${scope} has sat ${days}+ days.`)
-    return { cards, module: mod, staleAfter: days }
+    say(`nothing on the board has sat ${days}+ days.`)
+    return { cards, staleAfter: days }
   }
 
-  say(`${plural(stale.length, 'stale card')} ${scope} — untouched ${days}+ days, stalest first:`)
+  say(`${plural(stale.length, 'stale card')} on the board — untouched ${days}+ days, stalest first:`)
   for (const { row, age } of stale) {
     const holds = holdsOn(row, open)
     say('')
@@ -124,7 +120,7 @@ function cmdStale(rows: Row[], all: Row[], scope: string, mod: string | null): M
     say(`    sat ${plural(age.days, 'day')} · last touched ${age.lastTouched} · ${holds.map((h) => h.text).join(' · ') || 'nothing holding it'}`)
     if (row.summary) say(`    ${row.summary}`)
   }
-  return { cards, module: mod, staleAfter: days }
+  return { cards, staleAfter: days }
 }
 
 // Where each archived card's file is, by id — one walk. A group root is its `root.md`.
@@ -180,7 +176,6 @@ function cmdArchived(opts: ListOptions): MoveResult {
 
 /** `akb raw list`, as its command declares it (lib/cli/board.ts). */
 export interface ListOptions {
-  module?: string
   stale?: boolean
   archived?: boolean
   since?: string
@@ -190,36 +185,23 @@ export interface ListOptions {
 export function cmdList(opts: ListOptions): MoveResult {
   if (opts.archived) {
     if (opts.stale) die('--archived and --stale answer different questions — pass one of them.')
-    if (opts.module !== undefined) die('--module does not apply to --archived; narrow it with --studio.')
     return cmdArchived(opts)
   }
   if (opts.since !== undefined) die('--since only applies to --archived.')
   if (opts.studio !== undefined) die('--studio only applies to --archived.')
 
-  const all = openRows()
-  let rows = all
-  let scope = 'on the board'
-  const mod = opts.module
-  if (mod !== undefined) {
-    const known = moduleNames()
-    if (known === null) die(`no ${rel(MODULES_MD)} yet — the board has no module map to filter by`)
-    if (!known.includes(mod)) {
-      die(`unknown module "${mod}". known modules: ${known.join(', ') || '(none)'}`)
-    }
-    rows = rows.filter((r) => r.modules.includes(mod))
-    scope = `tagged \`${mod}\``
-  }
-  if (opts.stale) return cmdStale(rows, all, scope, mod === undefined ? null : mod)
+  const rows = openRows()
+  if (opts.stale) return cmdStale(rows)
 
   // Return board-relative paths in the receipt.
   const cards = rows.map((r) => ({ ...r, file: rel(r.file) }))
 
   if (!rows.length) {
-    say(`no open cards ${scope}.`)
-    return { cards, module: mod === undefined ? null : mod }
+    say(`no open cards on the board.`)
+    return { cards }
   }
 
-  say(`${plural(rows.length, 'open card')} ${scope}:`)
+  say(`${plural(rows.length, 'open card')} on the board:`)
   for (const r of rows) {
     const meta = [r.status]
     if (r.isRoot) meta.push('group root')
@@ -231,5 +213,5 @@ export function cmdList(opts: ListOptions): MoveResult {
     say(`    ${meta.join(' · ')}`)
     if (r.summary) say(`    ${r.summary}`)
   }
-  return { cards, module: mod === undefined ? null : mod }
+  return { cards }
 }

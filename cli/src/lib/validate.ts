@@ -2,14 +2,12 @@
 //
 // Reading the command line is Commander's (lib/cli/), and so is refusing an unknown option
 // or a value outside a fixed set. What is left here is the checking a command line cannot
-// do on its own: whether a module is on the map, whether an id names an open card. A
-// hallucinated one is a hard error rather than a silently written field.
+// do on its own, such as whether an ID names an open card.
 
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { die, warn, rel, MODULES_MD } from './paths'
-import { moduleNamesFrom } from './board/assemble'
+import { die } from './paths'
 import { idPrefix, locate, walkMd } from './cards'
 import { STATUSES, parseFrontmatter } from './frontmatter'
 
@@ -22,37 +20,6 @@ export { slugify } from './slug'
 // tracked in the UI registry, not here. A missing status reads as `todo`, so cards
 // written before this field still parse.
 export { STATUSES }
-
-// The module map (docs/kanban/modules.md) lists the project's parts, one per line,
-// each led by its **bolded name**. Parse just that bolded name at the front of a line —
-// nothing else on the line. Returns null when there's no map yet (a pre-map install), so
-// callers can skip the field instead of failing.
-export function moduleNames(): string[] | null {
-  if (!fs.existsSync(MODULES_MD)) return null
-  return moduleNamesFrom(fs.readFileSync(MODULES_MD, 'utf8'))
-}
-
-// Validate tags against the module map.
-// No map yet → the field is skipped (returns []), not an error, so a pre-map install still
-// works. An unknown name is a hard error whose message lists the known names and says how
-// to add one — that message is the whole refresh path, so a new module gets on the map the
-// moment someone tags a card with it.
-export function validModules(mods: string[], known = moduleNames(), map = rel(MODULES_MD)): string[] {
-  if (known === null) {
-    if (mods.length) warn(`no ${map} yet — skipping --modules ${mods.join(', ')}.`)
-    return []
-  }
-  const unknown = mods.filter((mod) => !known.includes(mod))
-  if (unknown.length) {
-    die(
-      `unknown module(s): ${unknown.join(', ')}. known modules: ${known.join(', ') || '(none)'}. ` +
-        `if this really is a new part of the project, add a line to ${map} first ` +
-        `(\`- **<name>** — <what it is>.\`), then tag the card — that line is how the map grows.`,
-      { kind: 'unknown-module', modules: unknown, known },
-    )
-  }
-  return mods
-}
 
 export function parseTaskNumbers(raw: string[], name: string): number[] {
   const parts = raw.map((s) => s.trim().replace(/^#/, '')).filter(Boolean)

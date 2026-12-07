@@ -8,6 +8,7 @@ import { guidePath } from '../lib/guide'
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { requireCompleteArchiveTodos } from '../lib/agent/delivery-archive'
 import { heldByDelivery } from '../lib/agent/deliveries'
 import { cardCreation, creationOf, readRuns, runIsLive, withStore } from '../lib/agent/store'
 import { runnerProject, workspaceTask } from '../lib/cloud/tasks'
@@ -114,7 +115,7 @@ interface Rejection {
   discard: boolean
 }
 
-function stampLeaving(cards: { id: number; file: string }[], rejection: Rejection | null): void {
+function stampLeaving(cards: { id: number; file: string }[], rejection: Rejection | null, requireCompleteTodos = false): void {
   const day = formatDay()
   const stamp = rejection && !rejection.discard
     ? { reason: rejection.reason, at: new Date().toISOString(), by: insideRun() || workspaceTask() ? 'agent' as const : 'user' as const }
@@ -122,6 +123,7 @@ function stampLeaving(cards: { id: number; file: string }[], rejection: Rejectio
   for (const card of cards) {
     if (!fs.existsSync(card.file)) continue
     const text = fs.readFileSync(card.file, 'utf8')
+    if (requireCompleteTodos) requireCompleteArchiveTodos(parseFrontmatter(text).body)
     const stamped = stampLeavingIn(text, day, stamp)
     if (stamped !== text) fs.writeFileSync(card.file, stamped)
   }
@@ -129,6 +131,7 @@ function stampLeaving(cards: { id: number; file: string }[], rejection: Rejectio
 
 export interface RemoveOptions {
   archivingTask?: boolean
+  requireCompleteTodos?: boolean
   pendingLand?: boolean
   /** This removal is the board closing a group root under its last subtask (#299). The
    *  root's own enclosing group is not chased any further, and no memory note is asked
@@ -226,7 +229,8 @@ function removeCard(id: number, metric: Metric, options: RemoveOptions): MoveRes
   // The last write the cards get, and it has to happen before the move: after it there is
   // no card under `todo/` left to write.
   if (dest) {
-    stampLeaving(leaving, metric === 'rejected' ? { reason: options.reason?.trim() ?? '', discard: options.discard === true } : null)
+    stampLeaving(leaving, metric === 'rejected' ? { reason: options.reason?.trim() ?? '', discard: options.discard === true } : null,
+      options.requireCompleteTodos && found.kind === 'file')
     fs.mkdirSync(ARCHIVE, { recursive: true })
     fs.renameSync(found.target, dest)
   } else {

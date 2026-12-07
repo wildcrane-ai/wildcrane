@@ -147,7 +147,6 @@ export interface Flow {
 
 export interface CardFields {
   previews?: string[]
-  modules?: string[]
   related?: string[]
   blocked_by?: string[]
 }

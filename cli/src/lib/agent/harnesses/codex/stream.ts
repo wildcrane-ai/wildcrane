@@ -1,4 +1,4 @@
-import type { ExecutionFailure } from '../../retry'
+import { makeFailure, type ExecutionFailure } from '../../retry'
 import { codexFailure } from './failures'
 // Codex JSONL becomes readable logs and structured events. The final message is the reply;
 // model, price and context facts come from the run's own rollout.
@@ -147,25 +147,50 @@ export function createCodexStreamRenderer(carried = false): StreamRenderer {
   const started = new Set<string>()
   const background = createBackgroundTasks()
   const subagents = new Set<string>()
-  const collab = (item: Json) => {
+  const commands = new Set<string>()
+  let needsReply = false
+  const collab = (item: Json, done: boolean) => {
     if (item.type !== 'collab_tool_call') return
-    for (const [id, raw] of Object.entries(obj(item.agents_states))) {
+    const states = { ...obj(item.agents_states) }
+    if (item.tool === 'spawn_agent' && Array.isArray(item.receiver_thread_ids)) {
+      for (const id of item.receiver_thread_ids) if (typeof id === 'string' && id) states[id] ??= { status: 'running' }
+    }
+    for (const [id, raw] of Object.entries(states)) {
       const state = obj(raw)
       const status = str(state.status)
       if (!['pending_init', 'running', 'completed', 'interrupted', 'errored', 'shutdown', 'not_found'].includes(status)) continue
       const previous = background.results().find(t => t.id === id)
-      const running = status === 'pending_init' || status === 'running'
-      if ((running || ['shutdown', 'not_found'].includes(status)) && previous && previous.status !== 'running') continue
+      const pending = !done || status === 'pending_init' || status === 'running' || status === 'not_found'
+      if ((pending || status === 'shutdown') && previous && previous.status !== 'running') continue
       if (!subagents.has(id)) {
         subagents.add(id)
         events.subagent(`agent:${id}`, str(item.prompt) || 'Agent')
       }
-      if (running) events.progressSnapshot(`agent:${id}`, str(state.message))
-      const failed = !running && status !== 'completed'
-      if (background.update(id, running ? 'running' : failed ? 'failed' : 'completed', str(state.message)) && !running) {
-        events.toolResult(`agent:${id}`, failed ? 'failed' : 'completed', str(state.message))
+      const result = str(state.message)
+      if (pending) {
+        background.update(id, 'running', result)
+        events.progressSnapshot(`agent:${id}`, result)
+      } else {
+        const outcome = status === 'completed' ? 'completed' : 'failed'
+        if (background.update(id, outcome, result)) {
+          needsReply = true
+          events.toolResult(`agent:${id}`, outcome, result)
+        }
       }
     }
+  }
+  const command = (item: Json, done: boolean) => {
+    const id = str(item.id)
+    if (item.type !== 'command_execution' || !id) return
+    if (item.status === 'in_progress') commands.add(id)
+    else if (done && (typeof item.exit_code === 'number' || item.status === 'declined') && commands.delete(id)) needsReply = true
+  }
+  const pending = () => commands.size + background.count()
+  const executionFailure = () => {
+    if (failure) return failure
+    const reason = pending() ? 'Codex exited without confirming that all background work finished.'
+      : needsReply ? 'Codex did not return a final reply after its background results.' : undefined
+    return reason ? makeFailure('runtime', reason, { code: 'background_unfinished' }) : undefined
   }
 
   // Look beside the stream for what the stream doesn't say. Nothing to look for until the
@@ -205,13 +230,17 @@ export function createCodexStreamRenderer(carried = false): StreamRenderer {
         // resumed run reports the thread it continued, which is the same thread.
         if (!threadId) threadId = str(ev.thread_id).trim() || undefined
         return ''
-      case 'item.started':
-        collab(obj(ev.item))
-        itemEvents(events, started, obj(ev.item), false)
-        return renderStarted(obj(ev.item))
+      case 'item.started': {
+        const item = obj(ev.item)
+        collab(item, false)
+        command(item, false)
+        itemEvents(events, started, item, false)
+        return renderStarted(item)
+      }
       case 'item.updated': {
         const item = obj(ev.item)
-        collab(item)
+        collab(item, false)
+        command(item, false)
         if (item.type === 'todo_list') itemEvents(events, started, item, false)
         if (item.type === 'command_execution' && started.has(str(item.id))) {
           events.progressSnapshot(`command:${str(item.id)}`, str(item.aggregated_output))
@@ -220,7 +249,8 @@ export function createCodexStreamRenderer(carried = false): StreamRenderer {
       }
       case 'item.completed': {
         const item = obj(ev.item)
-        collab(item)
+        collab(item, true)
+        command(item, true)
         // view_image is input to the tool, never an outward reply.
         if (item.type === 'mcp_tool_call' && !/view_image|read_image|open_image/.test(str(item.tool))) {
           const content = obj(item.result).content
@@ -242,7 +272,10 @@ export function createCodexStreamRenderer(carried = false): StreamRenderer {
         // the tail by the registry.
         if (item.type === 'agent_message') {
           const said = str(item.text).trim()
-          if (item.phase !== 'commentary' && (said || pictures.length)) final = said
+          if (item.phase !== 'commentary' && (said || pictures.length)) {
+            final = said
+            needsReply = false
+          }
         }
         return renderCompleted(item)
       }
@@ -308,9 +341,9 @@ export function createCodexStreamRenderer(carried = false): StreamRenderer {
     },
     costIncomplete: () => childSpend(subagents, since).costIncomplete || (childSpend(subagents, since).costUsd !== undefined && priceUsd(facts?.provider, turn()?.model ?? facts?.model, own()) === undefined) || undefined,
     resumeId: () => threadId,
-    failure: () => failure?.summary ?? background.failure(),
-    executionFailure: () => failure,
-    background: () => subagents.size ? background.count() : undefined,
+    failure: () => executionFailure()?.summary,
+    executionFailure,
+    background: pending,
     events: events.events,
     activity: events.activity,
   }

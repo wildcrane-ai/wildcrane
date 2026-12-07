@@ -60,7 +60,7 @@ export type AgentAction =
    *  nothing for a human — what it cannot settle stays in the memory file. */
   | 'prune-memory'
   | 'review-memory'
-  /** Learn from the user's task removal reasons and update the planner's `rejected.md`. */
+  /** Learn from the user's task removal reasons and update the planner's `planning.md`. */
   | 'review-dismissals'
   /** Rewrite `memory/project.md`, what the project is today (#1268) — the project writer's
    *  one flow. It names no card and writes only that file. */

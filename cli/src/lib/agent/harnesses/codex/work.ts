@@ -5,7 +5,7 @@ import { summary, type ManagedWork } from './background'
 const list = (value: unknown): Json[] => Array.isArray(value) ? value.map(obj) : []
 export const terminalKey = (thread: string, item: string) => `terminal:${thread}:${item}`
 
-async function* terminals(rpc: Rpc, threadId: string, alive: () => boolean, verify = false) {
+async function* terminals(rpc: Rpc, threadId: string, alive: () => boolean) {
   let cursor: string | undefined
   const cursors = new Set<string>()
   do {
@@ -16,7 +16,7 @@ async function* terminals(rpc: Rpc, threadId: string, alive: () => boolean, veri
     }
     const page = await rpc.call('thread/backgroundTerminals/list', { threadId, ...(cursor === undefined ? {} : { cursor }) })
     if (!alive()) return
-    if (verify && (!Array.isArray(page.data) || page.nextCursor != null && typeof page.nextCursor !== 'string')) {
+    if (!Array.isArray(page.data) || page.nextCursor != null && typeof page.nextCursor !== 'string') {
       throw Error('Codex background terminal state is unconfirmed.')
     }
     for (const terminal of list(page.data)) {
@@ -30,7 +30,7 @@ async function* terminals(rpc: Rpc, threadId: string, alive: () => boolean, veri
 
 export async function activeTerminalHandles(rpc: Rpc, threadId: string, alive: () => boolean): Promise<Map<string, string>> {
   const handles = new Map<string, string>()
-  for await (const { itemId, processId } of terminals(rpc, threadId, alive, true)) {
+  for await (const { itemId, processId } of terminals(rpc, threadId, alive)) {
     handles.set(terminalKey(threadId, itemId), processId)
   }
   return handles
@@ -48,13 +48,15 @@ export function codexWork() {
     const id = `agent:${threadId}`
     const previous = entries.get(id)
     const status = str(raw.status)
-    if (['shutdown', 'notFound', 'not_found'].includes(status) && previous && previous.status !== 'running') return
+    if (['shutdown', 'notFound', 'not_found'].includes(status) && previous && !['running', 'unknown'].includes(previous.status)) return
     const state = ['pendingInit', 'running', 'pending_init'].includes(status) ? 'running'
       : status === 'completed' ? 'completed'
         : ['interrupted', 'shutdown'].includes(status) ? 'interrupted'
-          : ['errored', 'notFound', 'not_found'].includes(status) ? 'failed' : undefined
+          : status === 'errored' ? 'failed'
+            : ['notFound', 'not_found'].includes(status) ? 'unknown' : undefined
     if (!state) return
     entries.set(id, { ...previous, id, threadId, kind: 'agent', status: state, result: summary(str(raw.message)) })
+    background.add(id)
   }
   const observe = (threadId: string, raw: Json) => {
     if (!own(threadId)) return
@@ -94,6 +96,7 @@ export function codexWork() {
       status: running ? 'running' : exitCode !== undefined ? exitCode === 0 ? 'completed' : 'failed' : 'unknown',
       result: summary(str(raw.aggregatedOutput) || previous?.result || ''), exitCode,
     })
+    if (running && processId) background.add(id)
   }
   const observeTurn = (threadId: string, turn: Json) => {
     if (!children.has(threadId)) return
@@ -132,7 +135,7 @@ export function codexWork() {
       const result = await rpc.call('thread/backgroundTerminals/terminate', { threadId, processId })
       if (!alive()) return
       if (result.terminated !== true) throw Error('Codex did not acknowledge terminating the background terminal.')
-      for await (const terminal of terminals(rpc, threadId, alive, true)) {
+      for await (const terminal of terminals(rpc, threadId, alive)) {
         if (terminal.itemId === itemId || terminal.processId === processId) throw Error('The background terminal is still listed after termination.')
       }
       if (!alive()) return

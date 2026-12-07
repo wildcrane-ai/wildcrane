@@ -10,7 +10,7 @@ needsArtifact: false
 buildPreviews: node skills/ui-mockup/scripts/check-mockup.mjs --studio check
 icon: studio-kit
 category: platform-tools
-featuredPreviews: [studio, dashboard, files]
+featuredPreviews: [studio, sample, dashboard]
 previews:
   market-research:
     icon: compare
@@ -26,8 +26,16 @@ previews:
       en: Studio
       zh: 工作室
     description:
-      en: Review the STUDIO.md definition and real changes.
-      zh: 审阅工作室定义与实际改动差异。
+      en: Review the Studio definition and changes to supporting files.
+      zh: 审阅工作室定义和附属文件改动。
+  sample:
+    icon: file
+    title:
+      en: Sample
+      zh: 样品
+    description:
+      en: Review what the Studio produces from a representative request.
+      zh: 审阅工作室处理典型请求的试跑结果。
   dashboard:
     icon: screen
     title:
@@ -36,14 +44,6 @@ previews:
     description:
       en: Review internal Studio Dashboard layouts, interactions, and UI mockups.
       zh: 审阅挂载在当前域名下的内部 Studio Dashboard 布局、交互及原型设计。
-  files:
-    icon: file
-    title:
-      en: Files
-      zh: 附属文件
-    description:
-      en: Review supporting scripts, guides, and references.
-      zh: 审阅配套脚本、指南与参考文件。
 ---
 
 A Studio is a workbench for one kind of work: a toolbox and optional Previews (drafts or
@@ -51,8 +51,10 @@ finished results a person reviews for details and quality). A task uses the Stud
 
 ## Planning
 
-- **Card**: name the target studio or say it is new, the requested outcome, and a draft folder under this card’s assets. Give a new studio a sample request for its trial.
-- **Research**: recommend Market research when public evidence can inform a new Studio’s audience, workflow, or outputs. If the Studio draft depends on confirmed findings, use `--previews studio,market-research` and confirm the findings first.
+- **Card**: name the target Studio or say it is new, the requested outcome, and a draft folder under this card’s assets. Give each planned trial a representative sample request.
+- **Select Previews** with `akb task review <task> --previews <ids>`. Default to `studio,sample` for a new Studio. For definition edits, select `studio` and add `sample` when a trial would help assess output changes.
+- **Review order**: when both are selected, `sample` depends on confirmation of `studio`.
+- **Research**: recommend Market research when public evidence can inform a new Studio’s audience, workflow, or outputs. When the draft depends on the findings, include `market-research` in the Review Plan, save it, and confirm the findings first.
 
 ## Work
 
@@ -148,19 +150,17 @@ For Studio definition changes, run `akb studio validate <folder>` and fix the re
 
 ### Try it
 
-Try only new studios.
+Run a trial when `sample` is selected.
 
-- **Sample**: use the card's sample request, or write a typical one and mark it as made up.
-- **Run**: after validation, follow the draft's work instructions and prepare only outputs needed by the sample request; save each result under `trial/<preview-id>.md` in the task's Asset folder, with its assets beside it.
+- **Confirm the draft**: if `studio` is also selected, save its Preview and assets, then ask the user to confirm the draft with `--mode confirm` (see `$WILDCRANE_GUIDES_DIR/update-questions.md`). Wait for confirmation before running the trial against that draft.
+- **Sample request**: use the card's sample request, or write a typical one and mark it as made up.
+- **Run**: validate the draft, then follow its work instructions to produce only what the sample request needs. Save results and their assets under `trial/` in the task's Asset folder, using `trial/<preview-id>.md` for Preview results.
 - **Isolation**: create no cards and write no memory. Simulate questions and record their recommended answers before continuing.
-- **Rerun**: after changes, rerun only affected outputs.
 
 ### Feedback
 
-Separate feedback on preview form from sample content.
-
-- **Form**: fix the Studio’s generic instructions, then rerun a new studio's trial or update an existing studio's review.
-- **Content**: change sample facts and wording only in the sample or trial result.
+- **Form**: fix the Studio’s generic instructions and refresh `studio`, selecting it if needed. If `sample` is selected, confirm the revised draft before rerunning only the affected outputs.
+- **Content**: edit only the sample results, including their facts and wording.
 - **Lessons**: record each form correction under the card's `### Overruled by the user` as an authoring mistake and a better rule that applies across studios.
 
 ## Land
@@ -181,14 +181,14 @@ Show a short Markdown brief with linked evidence, assumptions, and choices for t
 
 ### studio
 
-Run `akb studio preview <card> --folder <draft> --base <baseline>` (or `--base empty` for a new Studio). Show its `STUDIO.md` `<Asset>` preview tag(s) and any trial results using their recommended components.
+Run `akb studio preview <card> --folder <draft> --base <baseline>` (or `--base empty` for a new Studio). Paste all printed Asset and Set tags here to show `STUDIO.md` and each changed supporting file.
+
+### sample
+
+Show the trial results from `trial/` using components suited to the output.
 
 ### dashboard
 
 Design or revise the internal Studio Dashboard (hosted under our domain) using
 [ui-mockup](skills/ui-mockup/SKILL.md).
 Recommended display: Asset for one screen; Set for several screens or states.
-
-### files
-
-Show the command’s attachment tags for all file changes in the Studio folder. Omit this Preview when none are listed.

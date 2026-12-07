@@ -4,6 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { normalizeCardFrontmatter } from './frontmatter'
 import { walkMd } from './cards'
 import { BOARD_STATE, TODO } from './paths'
 
@@ -22,9 +23,7 @@ export function backfillCardStudios(): void {
       if (end < 0) continue
       const head = text.slice(0, end)
       if (!/\ntitle:/.test(head) || /\nstudio:/.test(head)) continue
-      const modules = /\nmodules:[^\n]*/.exec(head)
-      const at = modules ? modules.index + modules[0].length : end
-      fs.writeFileSync(file, `${text.slice(0, at)}\nstudio: coding${text.slice(at)}`)
+      fs.writeFileSync(file, normalizeCardFrontmatter(`${head}\nstudio: coding${text.slice(end)}`))
     }
     fs.mkdirSync(BOARD_STATE, { recursive: true })
     fs.writeFileSync(mark, '')

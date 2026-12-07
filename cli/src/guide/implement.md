@@ -11,10 +11,10 @@ When answers update the approved requirements, verify existing work against them
 in the same delivery workspace.
 Follow `$WILDCRANE_GUIDES_DIR/writing.md` when updating a Preview.
 
-Do not push, publish or deploy.
+Do not push, publish, or deploy unless the approved requirements explicitly call for the action.
 
 - **Verification**: run required and minimal representative checks, reuse valid results, distinguish defects from environment or tool limits, stop retries that add no evidence, and finish when acceptance is proven.
 - **Authorization**: carry approval for necessary in-scope operations across tools and stages without asking again.
-- **Blockers**: resolve routine problems and use `$WILDCRANE_GUIDES_DIR/update-questions.md` only for user-action blockers or out-of-scope decisions, stating attempts, impact and recommendation while continuing independent work.
+- **Blockers**: resolve routine problems and continue independent work. If a required item cannot be completed in its delivery stage or a decision exceeds the approved scope, record an open question with attempts, impact, and recommendation using `$WILDCRANE_GUIDES_DIR/update-questions.md` and pause the affected work.
 - **Defer**: follow `$WILDCRANE_GUIDES_DIR/follow-up.md` for unrelated work and keep it from blocking delivery.
 - **Decisions**: record material, reversible build decisions under `## Worth noting after implementation`.

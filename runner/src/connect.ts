@@ -1,9 +1,7 @@
 import { clearStudioSnapshots } from './goals'
 // Staying connected: register, keep a Realtime topic open for hints, re-register on a timer
 // to stay the account's Runner, keep a presence connection so Cloud sees it go (#2163), and
-// read the waiting jobs on every connect and hint. Project schedules are checked every minute,
-// the cache is cleaned at the start and once a day (#2147), and the boards kept here go back to
-// Cloud as they change (#59) and come down as Cloud's change (#103).
+// read waiting jobs on connect and hint. Schedules wake on demand and at their next deadline.
 
 import { connectCloudLive, type LiveConnection } from '../../cli/src/lib/cloud/live'
 import { adoptLegacy } from './folders'
@@ -12,7 +10,7 @@ import path from 'node:path'
 import { runnerHome } from './home'
 import { accountGeneration, executorRecord } from './settings-control'
 import { readSession } from '../../cli/src/lib/cloud/session'
-import { askDueAgents, nextMinute } from './agents'
+import { askDueAgents } from './agents'
 import { followAkb, sweepAkb } from './akb-version'
 import * as api from './api'
 import { startAssetDerivations } from './asset-derivations'
@@ -33,6 +31,7 @@ import { errno, logRunner } from './runner-log'
 import { openAgentFolder, openTaskFolder } from './task-folder'
 import { logSync } from './sync-debug'
 import { canKeepFlow, reclaimFlowWorkerAfterExit, retireSyncWorker, reclaimFlowWorkers, flowWorkerEntry, hasFlowWorker, launchFlowWorker, stopFlowWorker, watchFlowWorker } from './flow-worker'
+import { watchSchedules } from './schedules'
 
 /** Re-register this often: it is what keeps the computer counted as connected, inside Cloud's
  *  15-minute lease. */
@@ -54,8 +53,6 @@ export interface Options {
   /** Called each time Cloud accepts the registration after it did not. */
   onConnected?: () => void
   onReconnecting?: () => void
-  /** When the periodic agents are next looked at. */
-  nextLook?: (now: number) => number
   kind: Holder
 }
 
@@ -116,7 +113,7 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
       const folders = await api.listFolders(registration!.machineId)
       if (!validAccount()) return false
       return folders.ok ? folders.value.folders.some(f => f.project === job.project && f.path === job.projectDir) : folders
-    } }), runtimes: () => base.runtimes().then(redetected) }
+    } }), runtimes: () => base.runtimes().then(redetected), onChatKept: schedules.wake }
   }
 
   /** Tell Cloud where things stand, and hear which akb to run. */
@@ -169,41 +166,25 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
     timer = setTimeout(tick, ms)
   }
 
-  let looking = false
-  let lookAgain = false
-  const agentsDue = async () => {
-    if (closed || !connected || !registration || !validAccount()) return
-    if (looking) { lookAgain = true; return }
-    looking = true
-    try {
-      const { machineId, runtimes } = registration
-      const results = await Promise.allSettled([askDueAgents(machineId), reviewChats(machineId, runtimes)])
-      for (const result of results) {
-        if (result.status === 'rejected') console.error('runner: scheduled runs could not be checked', result.reason)
-      }
-      if (results.some(result => result.status === 'fulfilled' && result.value)) void readJobs()
-    } catch (e) {
-      console.error(`runner: the periodic agents were not looked at: ${e instanceof Error ? e.message : String(e)}`)
-    } finally {
-      looking = false
-      if (lookAgain) {
-        lookAgain = false
-        void agentsDue()
+  const schedules = watchSchedules(async deadlines => {
+    const active = () => !closed && connected && validAccount()
+    if (!registration || !active()) return
+    const { machineId, runtimes } = registration
+    const results = await Promise.allSettled([askDueAgents(machineId, active, deadlines.agents), reviewChats(machineId, runtimes, active, deadlines)])
+    const check = { budgetResetAt: Infinity, queued: false, retry: false }
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        console.error('runner: scheduled runs could not be checked', result.reason)
+        check.retry = true
+      } else {
+        check.budgetResetAt = Math.min(check.budgetResetAt, result.value.budgetResetAt)
+        check.queued ||= result.value.queued
+        check.retry ||= result.value.retry
       }
     }
-  }
-  let agentsTimer: ReturnType<typeof setTimeout> | null = null
-  const lookNext = () => {
-    if (closed) return
-    const now = Date.now()
-    const at = (options.nextLook ?? nextMinute)(now)
-    agentsTimer = setTimeout(() => {
-      void agentsDue()
-      lookNext()
-    }, Math.max(10, at - now))
-    agentsTimer.unref?.()
-  }
-  lookNext()
+    if (check.queued && active()) void readJobs()
+    return check
+  })
 
   let sweeping = false
   let swept = false
@@ -273,7 +254,12 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
       status(idle())
       options.onConnected?.()
       derivations ??= startAssetDerivations(registration.machineId)
+      const hadLive = !!live
       openLive()
+      if (!live) {
+        schedules.realtime(false)
+        schedules.wake()
+      } else if (hadLive) schedules.wake()
       presence ??= keepPresence(registration.machineId, undefined, (job) => {
         replyHint(job, 'presence')
       })
@@ -281,7 +267,6 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
       if (watchMs !== null) boards ??= watchBoards(registration.machineId, watchMs)
       // Detection also refreshes install and login state.
       void deps().runtimes()
-      void agentsDue()
     }
     await readJobs()
     if (!live?.joined()) boards?.pullAll()
@@ -302,7 +287,7 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
           return
         }
         if (payload.schedule === true) {
-          void agentsDue()
+          schedules.wake()
           return
         }
         if (payload.diff) {
@@ -311,6 +296,7 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
         }
         if (typeof payload.board === 'string') {
           if (typeof payload.head_seq === 'number') boards?.hint(payload.board, payload.head_seq, payload.machine as string | undefined)
+          schedules.wake()
           return
         }
         if (payload.reply === true && typeof payload.jobId === 'string' && /^[0-9a-f-]{36}$/i.test(payload.jobId)) {
@@ -322,15 +308,15 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
           void readJobs('realtime')
         }
       },
-      onReady: (firstTime) => {
+      onReady: () => {
         derivations?.wake()
-        if (!firstTime) void agentsDue()
         void sweep()
         void readJobs('reconnected')
         boards?.pullAll()
       },
       onState: (state, reason) => {
         derivations?.realtime(state === 'joined')
+        schedules.realtime(state === 'joined')
         logRunner('runner', state === 'joined' ? 'connected' : 'reconnecting', { ...logFields(), stage: 'realtime', code: reason })
         console.info('reply-dispatch', { event: state, reason, at: new Date().toISOString() })
       },
@@ -540,7 +526,7 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
       if (timer) clearTimeout(timer)
       clearTimeout(claimRetry)
       clearTimeout(flowClaimRetry)
-      if (agentsTimer) clearTimeout(agentsTimer)
+      schedules.stop()
       clearInterval(modelsTimer)
       stopModels()
       clearInterval(sweepTimer)

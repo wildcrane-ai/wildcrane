@@ -6,8 +6,10 @@ import { parseFrontmatter } from '../frontmatter.ts'
 /** The board folders kept in Cloud; anything else on a board is this computer's own. */
 const ROOTS = ['todo/', '.archive/', 'memory/', 'studios/', 'assets/', 'rules/']
 
-/** The board's settings at its root (#2106): the module map and the project's settings. */
-export const SETTINGS = ['modules.md', 'config.md']
+const SETTINGS = ['config.md']
+
+export const LEGACY_MODULE_MAP = 'modules.md'
+export const BOARD_COMMIT_FILE_LIMIT = 2000
 
 /** A settings file: one of those, an agent's rule, or the rule for a studio's cards. */
 export const isSettingsPath = (path: string) => SETTINGS.includes(path) || path === projectConfigFile

@@ -16,5 +16,5 @@ description: Build, frame, and validate offline UI screen mockups (TSX from exis
 ## Check and submit
 
 - **Show**: Add one Asset per screen with a short label in the board's language and the mockup file as its `src` (`asset:<screen>.tsx` or `asset:<page>.html`). Use `variants` on the same Asset for language choices. Group three or more related screens in a Set.
-- **Responsive frame**: Add `frame="responsive"` on responsive HTML and TSX Assets (leave device chrome and safe areas to the frame). For fixed-size designs, declare a canvas size (`$WILDCRANE_DOCS_DIR/components/Asset.md`) and omit `frame`. Follow explicit single-device requirements.
+- **Framing**: Add `frame="responsive"` (or `frame="responsive-full"` for full height) on multi-device or full-page HTML and TSX screens (leave device chrome and safe areas to the frame). Omit `frame` and canvas size for standalone components or partial UI so they render 1:1 and auto-fit content height. Declare a canvas size (`$WILDCRANE_DOCS_DIR/components/Asset.md`) only for fixed-size designs. Follow explicit single-device requirements.
 - **Check**: Run `akb task validate <id>` and inspect the card at each device size and in each language. Fix validation and layout issues before submitting.

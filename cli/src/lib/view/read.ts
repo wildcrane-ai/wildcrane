@@ -63,7 +63,6 @@ function buildCard(id: number, file: string, relFromTodo: string): Card | null {
     questions: meta.questions,
     studio: meta.studio,
     previews: meta.previews,
-    modules: meta.modules,
     body: body.replace(/^\n+/, '').replace(/\s+$/, ''),
     todos: countTodos(todoSection(body)),
     isGroup: false, // readGroup flips this on the one card that is a root

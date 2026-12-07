@@ -13,7 +13,6 @@ import discussGoal from '../guide/discuss-goal.md'
 import followUp from '../guide/follow-up.md'
 import implement from '../guide/implement.md'
 import settleBackground from '../guide/settle-background.md'
-import moduleMap from '../guide/module-map.md'
 import pruneMemory from '../guide/prune-memory.md'
 import reviewMemory from '../guide/review-memory.md'
 import reviewRejections from '../guide/review-rejections.md'
@@ -69,7 +68,6 @@ const sources = {
   'reflect': { when: 'propose the work just-completed cards leave behind', text: reflect },
   'write-agent': { when: 'create or change an agent, including one built from a skill — its AGENT.md, files, memory, and how to check it', text: writeAgent },
   'write-prompt': { when: "write or change any prompt's text — an agent, a skill, a guide, or a prompt in code", text: writePrompt },
-  'module-map': { when: 'write or rebuild docs/kanban/modules.md', text: moduleMap },
 } satisfies Record<typeof GUIDE_TOPICS[number], Omit<Guide, 'name'>>
 
 export const GUIDES: Guide[] = GUIDE_TOPICS.map(name => ({ name, ...sources[name] }))

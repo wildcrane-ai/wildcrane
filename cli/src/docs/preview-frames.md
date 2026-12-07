@@ -16,8 +16,8 @@ The offline copy is `$WILDCRANE_DOCS_DIR/preview-frames.md`.
 
 Read `$WILDCRANE_DOCS_DIR/components/index.md` to see the current list of built-in frames, supported formats, and components.
 
-- `responsive` — fixed viewports for MacBook (1470 × 956, default), landscape iPad (1180 × 820), unfolded foldable (890 × 626), and portrait iPhone (402 × 874). Longer pages scroll inside the device. MacBook has no bezel, iPad and foldable have a slim rounded bezel, and iPhone has phone chrome and safe areas.
-- `responsive-full` — expands to the full content height at the same four widths without device chrome, including after layout changes.
+- `responsive` — fixed viewports for MacBook (1470 × 956, default), landscape iPad (1180 × 820), unfolded foldable (890 × 626), and portrait iPhone (402 × 874). Longer pages scroll inside the device. MacBook has no bezel, iPad and foldable have a slim rounded bezel, and iPhone has phone chrome and safe areas. On MacBook, isolated content with large surrounding margins auto-fits up to 1:1 with a toolbar toggle back to the full viewport.
+- `responsive-full` — expands to the full content height in the card at the same four widths without device chrome, including after layout changes, with the same MacBook auto-fit behavior.
 - `motion` — plays HyperFrames in 16:9 (1920 × 1080) or 9:16 (1080 × 1920). The stage starts in landscape, muted and looping, and the host provides a playback bar.
 
 ```markdown
@@ -34,7 +34,9 @@ Read `$WILDCRANE_DOCS_DIR/components/index.md` to see the current list of built-
 
 Hover or focus a device icon to see the viewport dimensions, or the width in full-height mode. The selected device carries across previews on the same task, including Set items, Compare sides, Storyboard pages, and fullscreen. Screenshots keep their original layout. Add `frame` on individual Assets inside a Set. Automated render checks use MacBook and iPhone, or the declared size for a fixed canvas.
 
-Responsive frames accept `.html`, `.htm`, or `.tsx`. Omit `frame` with `bundle=` or a fixed preview canvas (`previewCanvas` / `wildcrane-preview-canvas`). A Storyboard's `size` still applies to unframed pages and images.
+In fullscreen, the preview starts fitted to the selected device and longer pages scroll inside it. Pinch or double-tap to zoom, drag to pan, and use Reset to return to the fitted view. Use View landscape to rotate the preview on a phone.
+
+Responsive frames accept `.html`, `.htm`, or `.tsx`. Omit `frame` and canvas size for standalone components or fluid HTML/TSX so they render 1:1 at the container width and auto-fit height (explicit `window.wildcranePreview.resize()` overrides auto-measured height). Also omit `frame` with `bundle=` or a fixed preview canvas (`previewCanvas` / `wildcrane-preview-canvas`). A Storyboard's `size` still applies to unframed pages and images.
 
 Use `motion` on an Asset or Compare containing HyperFrames `.html` or `.htm` with a `data-composition-id` root. A Compare may pair the composition with a video, a second composition, or ordinary HTML. The aspect options affect only the compositions. Read `context.sharedState["motion-aspect-ratio"]` and subscribe with `onContext` to adapt a composition's layout live. Fixed compositions fit inside the selected viewport. Use `setControls` for optional settings such as a theme.
 

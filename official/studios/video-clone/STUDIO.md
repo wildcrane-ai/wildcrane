@@ -14,8 +14,8 @@ previews:
       en: Breakdown and estimate
       zh: 节奏拆解与费用
     description:
-      en: Review the source beats, how each will be recreated, and estimated generation costs.
-      zh: 分段审阅原片节奏、复刻方式和预计生成费用。
+      en: Review the source beats, proposed subject and design, and estimated generation costs.
+      zh: 分段审阅原片节奏，并确认主题、设计方案和预计生成费用。
   video:
     icon: video
     title:
@@ -30,12 +30,15 @@ category: audio-video
 ## Planning
 
 - **Split by reference**: Keep one reference video on one card. For multiple references, follow `$WILDCRANE_GUIDES_DIR/add-task.md` to create a group with one child card per video.
-- **Review plan**: Select `format,video` and prepare `format` first. Use `--mode confirm` for the breakdown and any estimated generation cost (see `$WILDCRANE_GUIDES_DIR/update-questions.md`). Wait for confirmation before starting production or paid generation.
+- Select `format,video` and prepare `format` first. Use `--mode confirm` for the breakdown, subject and design direction, and any estimated generation cost (see `$WILDCRANE_GUIDES_DIR/update-questions.md`). Wait for confirmation before starting production or paid generation.
 
 ## Work
 
 - **Reference**: Use a playable video from the task's Asset folder. Follow the [reference acquisition skill](skills/reference-acquisition/SKILL.md) for a supplied link or delegated search. Ask for the source if none is available.
-- **Production**: Choose suitable methods for the reference, including live action, talking heads and AI-generated footage. Combine MP4 footage, HyperFrames for coded animation, and HTML overlays for captions, stickers or UI as needed. Use the user's assets or original placeholders for branding, copy and media.
+- **Production** preserves the reference's pacing, shot sequence and motion techniques. Combine live action, talking heads, generated media, HyperFrames animation and HTML overlays as needed.
+  - Follow the user's brief. Use supplied or original copy and media, and adapt the design to any supplied brand.
+  - If the brief leaves the subject open, choose a new subject that fits the reference's visual style and mood. For product or brand videos, invent a plausible brand in a different product or industry category.
+  - Make the recreation visually distinct through its palette, typography and key visual details.
 - **Revisions**: Reuse accepted assets. Update the affected parts of the project, re-render the MP4 and refresh the video comparison.
 
 ## Land
@@ -46,7 +49,7 @@ Publish the approved editable project to the template catalog and deliver the re
 
 ### format
 
-Follow the [breakdown guide](references/format.md). Show the source in one video `<Asset>` with `format.yaml` for segment playback and notes. Include the estimated cost for any paid generation.
+Follow the [breakdown guide](references/format.md). Show the source in one video `<Asset>` with `format.yaml` for segment playback and notes.
 
 ### video
 

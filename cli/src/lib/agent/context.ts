@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { normalizeCardFrontmatter } from '../frontmatter'
 import { GUIDES } from '../guide'
 import { BoardError } from '../io'
 import { studioName } from '../shared/board-files'
@@ -144,7 +145,7 @@ export function buildTaskContext(ctx: TaskContext) {
     cachePathBlock(env, ctx.board),
     { key: 'card-path', text: card ? `<task path="${attribute(card)}">\nRe-read the card file on disk before editing.` : `<task>\n${cardPath}`,
       updated: card ? `Task card path updated: ${card}\nRe-read the card file on disk before editing.` : cardPath, identity: cardPath },
-    { key: 'card-body', text: `${body.trim()}\n</task>${chat ? `\n${files}` : ''}`, identity: 'card-body' },
+    { key: 'card-body', text: `${normalizeCardFrontmatter(body).trim()}\n</task>${chat ? `\n${files}` : ''}`, identity: 'card-body' },
     { key: 'project', text: project, updated: project, cleared: 'Project context cleared.' },
     { key: 'asset-folder', text: assetFolder, updated: assetFolder, cleared: 'Asset folder context cleared.' },
     ...(!chat ? [{ key: 'task-files', text: files }, { key: 'delivery', text: ctx.delivery ?? '' }] : []),
@@ -160,13 +161,14 @@ export function buildTaskContext(ctx: TaskContext) {
 export function buildGoalContext(goals: Goal[] | undefined, history: string | undefined, workspace?: string, board?: string) {
   const env = cachePaths({ workspace })
   const current = goals?.filter(goal => !goal.dropped).slice(0, 10)
+  const goalList = current?.length ? ['Current Goals:', ...current.map(goal =>
+    `- ${goal.id} · ${oneLine(goal.title)} · ${goal.studio} · ${goal.task ? 'started as ' + (goal.task.key ?? goal.task.id) : 'not started'}`,
+  )].join('\n') : current ? 'No goals yet.' : 'No saved Goal list is available for this session.'
   const blocks: PromptBlock[] = [
     guideBlock('discuss-goal'),
     cachePathBlock(env, board),
     { key: 'history', text: history ? `Discussion history: ${history}` : '' },
-    { key: 'goals', text: current?.length ? ['Current Goals:', ...current.map(goal =>
-      `- ${goal.id} · ${oneLine(goal.title)} · ${goal.studio} · ${goal.task ? 'started as ' + (goal.task.key ?? goal.task.id) : 'not started'}`,
-    )].join('\n') : current ? 'No goals yet.' : '' },
+    { key: 'goals', text: block('goals', goalList) },
   ]
   return { blocks, env }
 }
