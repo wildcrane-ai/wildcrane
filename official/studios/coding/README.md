@@ -12,12 +12,6 @@ These examples come from WildCrane’s own development tasks. The images show th
 
 Review rendered desktop and mobile layouts and refine the interaction and copy before implementation.
 
-```text
-Add a Dashboards shortcut to the desktop sidebar and mobile More menu. Show the list of published dashboards and open the selected dashboard in a new tab. Hide the shortcut when none are published.
-```
-
-![UI design Preview showing the expanded Dashboards menu and two published dashboards](screenshots/dashboard-design-en.webp)
-
 ### API contracts and database schemas
 
 Confirm request parameters, response shapes, backward compatibility, and index changes before writing business logic or migrations.

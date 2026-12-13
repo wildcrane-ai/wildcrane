@@ -1,13 +1,4 @@
-// A run's log file — the durable record, and the only thing every process can read.
-//
-// One file per run, under `sessions/` in this board's own folder on the machine (#590). The
-// run writes it as it goes, so anyone can follow any run, including one they did not start;
-// and it outlives both the command that started the run and the process that watched it.
-//
-// A few bookkeeping stamps go in at the close, each on its own marker line. The record in
-// sessions.json answers these while it holds the run, but it keeps only the newest — the
-// log file is what is left afterwards, so the numbers are stamped here too and read back
-// out. They are stripped before the log is shown, so they never read as agent output.
+// Stamp the final result and usage in the log so they survive pruning the run record.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -35,46 +26,32 @@ export const USAGE_MARKER = '<<<kanban:usage>>>'
 /** How many RUNS' logs to keep on disk. */
 export const KEEP_LOGS = 100
 
-/** Keep the newest KEEP_LOGS runs on disk and delete the rest; called as each run closes.
- *
- *  Counted in RUNS, not files. A run leaves a `.watch.log` beside its `.log`, and sometimes
- *  a `.plan.json`, an `.asks.json` or an `.images` folder of what was pasted into the sheet
- *  that started it (#517) — under a file budget those sidecars eat the history (halving it,
- *  at least), and a run could lose its log while its sidecars stayed. The record drops a
- *  finished run whose log is gone, so what this keeps is what the run list can still show. */
-export function pruneLogs(): void {
+const STRAY_MS = 24 * 60 * 60 * 1000
+const SIDECAR = /\.(?:watch\.log|events\.jsonl|plan\.json(?:\.tmp)?|asks\.json(?:\.tmp)?|images)$/
+
+/** Keep logs by run and expire sidecars whose main log is gone. */
+export function pruneLogs(live: ReadonlySet<string>): void {
   try {
-    // A run's own log dates it; its sidecars go whenever it does.
-    const runs = fs
-      .readdirSync(SESSIONS_DIR)
-      .filter((f) => f.endsWith('.log') && !f.endsWith('.watch.log'))
-      .map((f) => ({ id: f.slice(0, -'.log'.length), t: fs.statSync(path.join(SESSIONS_DIR, f)).mtimeMs }))
-      .sort((a, b) => b.t - a.t)
-    const kept = new Set(runs.slice(0, KEEP_LOGS).map((r) => r.id))
-    const drop = new Set(runs.slice(KEEP_LOGS).map((r) => r.id))
-    for (const f of fs.readdirSync(SESSIONS_DIR)) {
-      const dot = f.indexOf('.')
-      const id = dot === -1 ? f : f.slice(0, dot)
-      // A pictures folder whose run never started — a sheet closed while the window was
-      // gone, so nothing was there to empty it. It is dropped once it is old enough that no
-      // box could still be holding it open.
-      const stray = f.endsWith('.images') && !kept.has(id) && !drop.has(id) && stale(f)
-      if (!stray && !drop.has(id)) continue
-      try {
-        // `.images` is a folder; everything else a run leaves is one file.
-        fs.rmSync(path.join(SESSIONS_DIR, f), { recursive: true, force: true })
-      } catch {
-        // ignore
-      }
+    const files = fs.readdirSync(SESSIONS_DIR)
+    const runs = files.flatMap(name => {
+      if (!name.endsWith('.log') || name.endsWith('.watch.log')) return []
+      const stat = fs.statSync(path.join(SESSIONS_DIR, name), { throwIfNoEntry: false })
+      return stat?.isFile() ? [{ id: name.slice(0, -'.log'.length), t: stat.mtimeMs }] : []
+    }).sort((a, b) => b.t - a.t)
+    const kept = new Set(runs.slice(0, KEEP_LOGS).map(run => run.id))
+    const drop = new Set(runs.slice(KEEP_LOGS).map(run => run.id))
+    for (const name of files) {
+      const suffix = SIDECAR.exec(name)
+      if (!suffix && !name.endsWith('.log')) continue
+      const id = name.slice(0, suffix?.index ?? -'.log'.length)
+      if (live.has(id) || kept.has(id)) continue
+      if (!drop.has(id) && (!suffix || !stale(name) || fs.existsSync(path.join(SESSIONS_DIR, `${id}.log`)))) continue
+      try { fs.rmSync(path.join(SESSIONS_DIR, name), { recursive: true, force: true }) } catch {}
     }
   } catch {
-    // no folder yet, nothing to prune
+    // No log directory yet, or another closer is pruning it.
   }
 }
-
-/** How long a box of pictures with no run behind it is left alone — comfortably longer than
- *  a create sheet stays open, so nothing is taken out from under one being typed into. */
-const STRAY_MS = 24 * 60 * 60 * 1000
 
 function stale(name: string): boolean {
   try {

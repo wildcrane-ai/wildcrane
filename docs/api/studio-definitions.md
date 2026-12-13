@@ -9,7 +9,6 @@ metadata and order. The Markdown body gives workflow, delivery and Preview guida
 ---
 name: Coding
 description: Plan and deliver software changes.
-dashboardUrl: https://example.com/templates
 category: software-web
 featuredPreviews: [prompts]
 icon: software
@@ -54,8 +53,9 @@ or Set for more than two files.
   Optional `maturity` is `stable` (the default) or `experimental`. Optional
   `featuredPreviews` lists one to three distinct, defined Preview IDs in display order.
   The catalog uses the first three Previews in definition order when omitted.
-- **Follow-ups**: Optional `allowedFollowUps` is a string of admission rules for Follow-up and
-  Reflect. Omit it or leave it blank to disable both. Built-in Coding is enabled by default.
+- **Follow-ups**: One optional, nonempty top-level `## Follow-up` section defines
+  admission rules for Follow-up and Reflect. Omit it to disable both. Built-in Coding
+  includes the section. The retired `allowedFollowUps` frontmatter field fails validation.
 - **Schema**: use one shared strict JSON Schema, with additionalProperties:false for
   Studio metadata and each Preview metadata object, explicit locale keys, no coercion,
   and existing glyph/path-part icon constraints. Reject nulls, malformed or duplicate YAML
@@ -67,7 +67,9 @@ or Set for more than two files.
 - **Preview order**: `previews` is optional. Its YAML key order sets catalog order. Use stable
   IDs when editing titles or icons. Existing definitions with legacy body tags remain readable.
 - **Context**: planning uses Markdown guidance from the pinned Studio definition. Delivery
-  uses its current phase instructions and reads linked guidance as needed.
+  uses its current phase instructions and reads linked guidance as needed. Planning and
+  delivery omit `## Follow-up` from their Studio instructions. Follow-up and Reflect use
+  the source Studio's current published section on demand.
 - **References**: keep safe local links to optional references, scripts and shared resources.
   Reject missing paths, traversal, absolute paths and escaping symlinks. Resolve
   `$WILDCRANE_STUDIO_DIR/<path>` against the package and `$WILDCRANE_GUIDES_DIR/<topic>.md`
@@ -83,7 +85,7 @@ or Set for more than two files.
   Both devices display only the current result; Set remains the file selector inside it.
 - **Studio definition validation**: CLI validation, create and update, Cloud writes, and official packaging
   use the same sections, YAML metadata and reference checks. Reject invalid input
-  atomically. Existing published definitions, task pins and review baselines remain readable.
+  atomically.
   Source diagnostics identify the file, line, column, field or section path, code and repair
   hint; validators report errors without modifying files. The Agent fixes editable drafts
   from these diagnostics and reruns validation before continuing its authorized operation.
@@ -114,6 +116,7 @@ HTTP writes report the same problems in `bad_request` error details and create n
 | studio-land-empty | The section has no instructions | Describe delivery, checks and what to record |
 | studio-land-duplicate | Studio body has multiple `## Land` headings | Combine instructions under one heading |
 | studio-work-missing / studio-work-empty / studio-work-duplicate | Missing, empty or repeated `## Work` | Describe the workflow under one heading |
+| studio-follow-up-empty / studio-follow-up-duplicate | Empty or repeated `## Follow-up` | Use one section with admission rules, or omit it |
 | studio-reference | Missing or unsafe linked resource or unknown Guide | Correct the indicated reference |
 
 ## CLI
@@ -246,17 +249,12 @@ Other existing Studio fields remain present. Existing authentication and workspa
 still apply.
 
 Studio and marketplace catalog entries expose `maturity` and any declared `category`,
-`featuredPreviews`, and `dashboardUrl`. Studio and marketplace details, readable task Studio versions, and
-marketplace install and uninstall responses carry the same metadata. Entries expose
+`featuredPreviews`. Studio and marketplace details, readable task Studio versions, and marketplace
+install and uninstall responses carry the same metadata. Entries expose
 the English or default text as `description` and `when`, with translations in `summaries`.
 With `include=usage`, each workspace entry includes `taskCount`, the number of visible
 tasks created with the Studio across projects in the requested workspace, including
 archived tasks.
-
-`dashboardUrl` is an optional absolute HTTPS URL with a hostname and no embedded credentials.
-Studio creation, updates and marketplace publishing validate it in `files["STUDIO.md"]`.
-It initializes the dashboard for workspaces without a saved link or a deployed hosted dashboard.
-See [workspace dashboard links](../../cloud/endpoints.md#dashboards) for binding and removal.
 
 ```sh
 curl -H 'Authorization: Bearer <credential>' 'https://api.ai4kanban.dev/v1/studios'
@@ -335,7 +333,9 @@ open Goals that use it return `404 not_found`.
 ### `GET /v1/marketplace/studios?workspace=<id>`
 
 Returns `{data, next}`. Each entry includes the catalog metadata, its installation
-status in the workspace, and `previews: [{id, title?}]` in YAML order with localized title maps.
+status in the workspace, and `previews: [{id, title?, icon?: AgentIcon}]` in YAML
+order. Titles are localized maps. Icons use the Studio metadata format (a named
+glyph or an array of SVG path descriptors) and are omitted when undefined.
 
 ### `POST /v1/marketplace/studios`
 
@@ -436,4 +436,5 @@ Runners bind an execution to the version selected during preparation and validat
 the ZIP and file digests before caching it. Other tasks on the machine can reuse
 that version after confirming its metadata with Cloud.
 Published packages store the catalog fields in `catalog.json` for compatibility with
-older Runners. Pulling a Studio restores the declared fields to `STUDIO.md`.
+older Runners. Pulling a Studio restores the declared fields to `STUDIO.md`. Follow-up
+admission rules stay in the `STUDIO.md` body.

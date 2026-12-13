@@ -15,18 +15,32 @@ export const MOVED: Record<string, string> = {
   log: 'run log',
   stop: 'run stop',
   resume: 'run resume',
-  cancel: 'delivery cancel',
-  discard: 'delivery cancel',
+  cancel: 'task cancel-build <task>',
+  discard: 'task cancel-build <task>',
   version: '--version',
 }
 
 /** The whole refusal for a word that used to be a command, or '' when it never was. */
-export function movedTo(word: string, program: string): string {
+export function movedTo(word: string, program: string, verb?: string): string {
+  if (word === 'delivery') {
+    const akb = program.replace(/ raw$/, '')
+    const removed = `\`${program} delivery${verb ? ` ${verb}` : ''}\` was removed.`
+    const next: Record<string, string> = {
+      answered: 'Remove this step. The Implement session handles changes from answers.',
+      cancel: `Use \`${akb} task cancel-build <task>\`.`,
+      discard: `End the build with \`${akb} task cancel-build <task>\`.`,
+      resume: `Use \`${akb} task resume <task>\` or \`${akb} run resume <run-id>\`.`,
+      complete: `Use \`${akb} task archive <task>\` during Land.`,
+      inspect: `Use \`${akb} task inspect <task>\`.`,
+      reconcile: `Use \`${akb} task resume <task>\` to recover execution.`,
+      release: `Use \`${akb} task cancel-build <task>\` to end a local build.`,
+    }
+    return `${removed} ${next[verb ?? ''] ?? `Use \`${akb} task --help\` for task commands.`}`
+  }
   // Inside `akb raw` the words are already where they belong.
   if (/ raw$/.test(program)) {
     return word === 'archive' ? `Use \`${program.slice(0, -4)} task archive <task>\` to archive a task.` : ''
   }
-  if (word === 'approve') return 'Preview approval has been retired. Open the task to continue.'
   if (word === 'cloud') {
     return `\`${program} cloud\` is gone: use \`${program} account\`, \`${program} tool\` or \`${program} template\`.`
   }

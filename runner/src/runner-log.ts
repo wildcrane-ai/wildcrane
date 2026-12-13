@@ -19,7 +19,7 @@ const EVENTS = {
   launcher: ['starting', 'startup_failed', 'connected', 'exited', 'update_ready', 'update_failed', 'update_deferred', 'rollback'],
   runner: ['starting', 'startup_failed', 'connected', 'reconnecting', 'connection_refused', 'exited'],
   worker: ['starting', 'exited'],
-  task: ['exited'],
+  task: ['exited', 'stopping', 'finish'],
   board: ['failed'],
   preview: ['failed', 'optional_asset_missing'],
 } as const
@@ -37,6 +37,9 @@ const CODES = new Set([
   'EACCES', 'EADDRINUSE', 'EIO', 'EMFILE', 'ENOENT', 'ENOSPC', 'ENOTDIR', 'EPERM', 'EROFS',
 ])
 const SIGNALS = new Set(['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGKILL', 'SIGABRT', 'SIGQUIT', 'SIGSEGV'])
+const STOP_REASONS = new Set(['cloud_stop', 'lease_lost', 'idle_timeout'])
+const STOP_CHANNELS = new Set(['ws', 'renew'])
+const OUTCOMES = new Set(['done', 'failed', 'conflict', 'stopped'])
 const VERSION = /^\d{1,9}\.\d{1,9}\.\d{1,9}(?:-(?:alpha|beta|rc|test)(?:\.\d{1,9}){0,3})?$/
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const JOB_ID = /^[a-z0-9_-]{1,128}$/i
@@ -55,6 +58,10 @@ type Fields = {
   status?: unknown
   exitCode?: unknown
   signal?: unknown
+  reason?: unknown
+  channel?: unknown
+  outcome?: unknown
+  acknowledged?: unknown
 }
 
 const allowed = (values: Set<string>, value: unknown) => typeof value === 'string' && values.has(value) ? value : undefined
@@ -190,6 +197,14 @@ export function logRunner<C extends Component>(component: C, event: (typeof EVEN
     status: integer(fields.status, 100, 599),
     exitCode: integer(fields.exitCode, 0, 255),
     signal: allowed(SIGNALS, fields.signal),
+    ...(component === 'task' && event === 'stopping' ? {
+      reason: allowed(STOP_REASONS, fields.reason),
+      channel: fields.reason === 'cloud_stop' ? allowed(STOP_CHANNELS, fields.channel) : undefined,
+    } : {}),
+    ...(component === 'task' && event === 'finish' ? {
+      outcome: allowed(OUTCOMES, fields.outcome),
+      acknowledged: typeof fields.acknowledged === 'boolean' ? fields.acknowledged : undefined,
+    } : {}),
   })
 }
 

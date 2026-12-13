@@ -15,6 +15,8 @@ import type { MoveResult } from '../lib/types'
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const CAPTURED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/
 const MAX_BYTES = 50 * 1024 * 1024
+const SHOWCASE_FILE = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/
+const SHOWCASE_IMAGE = /\.(png|jpe?g|webp|gif)$/i
 
 const WITHOUT = 'You can continue without a template.'
 const UNAVAILABLE = 'Templates are not available right now. Try again later.'
@@ -380,20 +382,39 @@ export async function templateShowcase(name: string, dir: string): Promise<MoveR
   } catch {
     return refuse('showcase.json is not valid JSON.')
   }
+  if (!isRecord(meta)) refuse('showcase.json must contain an object.')
+  const localized = meta.localizedCovers
+  const coverFiles = new Set<string>()
+  if (localized !== undefined) {
+    if (!isRecord(localized) || Object.keys(localized).length === 0) {
+      refuse('localizedCovers must name an image for en or zh.')
+    }
+    for (const [locale, file] of Object.entries(localized)) {
+      if (locale !== 'en' && locale !== 'zh') refuse('localizedCovers only supports en and zh.')
+      if (typeof file !== 'string' || !SHOWCASE_FILE.test(file) || !SHOWCASE_IMAGE.test(file)) {
+        refuse(`localizedCovers.${locale} must name a PNG, JPEG, WebP or GIF file.`)
+      }
+      coverFiles.add(file)
+    }
+  }
   const sides = [meta.original, meta.recreation].filter((s): s is Record<string, unknown> => !!s && typeof s === 'object')
   const pages = (Array.isArray(meta.pages) ? meta.pages : []).flatMap((p: unknown) =>
     p && typeof p === 'object' ? [(p as Record<string, unknown>).image, (p as Record<string, unknown>).video] : [p],
   )
-  const named = [meta.cover, ...pages, ...sides.flatMap((s) => [s.image, s.video])].filter((p): p is string => typeof p === 'string')
+  const named = new Set([meta.cover, ...pages, ...sides.flatMap((s) => [s.image, s.video]), ...coverFiles]
+    .filter((p): p is string => typeof p === 'string'))
   const form = new FormData()
   form.set('meta', JSON.stringify(meta))
-  for (const p of new Set(named)) {
+  for (const p of named) {
+    if (!SHOWCASE_FILE.test(p)) refuse(`"${p}" must be a file name in ${dir}.`)
     const at = path.join(dir, p)
     if (!fs.existsSync(at)) refuse(`${at} does not exist.`)
-    form.append(`media:${p}`, new Blob([fs.readFileSync(at)]), p)
+    const bytes = fs.readFileSync(at)
+    if (coverFiles.has(p) && bytes.length === 0) refuse(`${at} is empty.`)
+    form.append(`media:${p}`, new Blob([bytes]), p)
   }
   const done = requireResponse(await asJson<{ name: string; files: number }>(await ask(`/${encodeURIComponent(name)}/showcase`, { method: 'PUT', body: form })),
-    'a showcase publication receipt', value => value.name === name && value.files === new Set(named).size)
+    'a showcase publication receipt', value => value.name === name && value.files === named.size)
   say(`Updated ${name}'s showcase: ${done.files} files.`)
   return { name, files: done.files }
 }

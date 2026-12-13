@@ -9,9 +9,11 @@ export function transcriptionLanguage(value: unknown): value is string {
   return typeof value === 'string' && (value === 'auto' || languages.has(value))
 }
 
+export type TimedWord = { text: string; start_ms: number; end_ms: number }
+
 export interface Transcript {
   language: string | null
-  segments: { id: string; text: string; start_ms: number; end_ms: number }[]
+  segments: { id: string; text: string; start_ms: number; end_ms: number; words?: TimedWord[] }[]
 }
 
 export type TranscriptionJob = { id: string } & (

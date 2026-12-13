@@ -46,6 +46,7 @@ export interface HarnessTransport {
   readonly structured: boolean
   readonly managedProcess?: boolean
   readonly idleRecovery?: boolean
+  readonly cancelOnAbort?: boolean
   readonly promptInput: 'argument' | 'stdin' | 'protocol'
   readonly note?: string
   readonly useImagePaths?: boolean
@@ -63,6 +64,7 @@ export function protocolTransport(argv: string[], client: RunClient): HarnessTra
     structured: !!client.structured,
     managedProcess: client.managedProcess,
     idleRecovery: client.idleRecovery,
+    cancelOnAbort: client.cancelOnAbort,
     promptInput: 'protocol',
     background: client.background,
     activeCommand: client.activeCommand,

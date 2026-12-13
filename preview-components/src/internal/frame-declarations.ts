@@ -66,8 +66,8 @@ export function frameDeclarations(body: string, graph: Collected[]) {
     } else if (component === compare.name) {
       const sides = [attrs.a, attrs.b]
       const pages = sides.filter((src): src is string => typeof src === 'string' && frameWeb(src, frame))
-      if (attrs.shots !== undefined || !pages.length) {
-        report(motion ? 'Expected a HyperFrames HTML file beside HTML or video, without shots=.'
+      if ((!motion && attrs.shots !== undefined) || !pages.length) {
+        report(motion ? 'Expected a HyperFrames HTML file beside HTML or video.'
           : 'Expected two webpages or one webpage and one screenshot without shots=.')
         return
       }

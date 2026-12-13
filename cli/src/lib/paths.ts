@@ -8,7 +8,6 @@ import { BoardError, warn as sayWarning, type BoardErrorOptions } from './io'
 import {
   INDEX_LOCK as INDEX_LOCK_NAME,
   ASSETS_FOLDER,
-  SESSIONS_FILE,
   SESSIONS_FOLDER,
   SESSIONS_LOCK as SESSIONS_LOCK_NAME,
   UI_CONFIG_FILE,
@@ -42,9 +41,6 @@ export let LOCK = ''
 // Each person's own, in the board's machine state: never committed, never uploaded (#1271).
 export let UI_CONFIG = ''
 export let ENV_FILE = ''
-// The one record of what is running — every process reads and writes it, so a run started
-// in a terminal and one started from a button are in the same list (lib/agent/sessions.ts).
-export let SESSIONS = ''
 // One log file per run, named by the run's id. The durable record: a run can be reread
 // long after the command that started it is gone.
 export let SESSIONS_DIR = ''
@@ -92,7 +88,7 @@ export function writeRootIgnoreIfMissing(): boolean {
 export const shellWord = (value: string): string =>
   /^[\w./:@=-]+$/.test(value) ? value : `"${value.replace(/["`$\\]/g, '\\$&')}"`
 
-export let BOARD_FLAG = ''
+export let BOARD_ARGS: [flag: '--board' | '--dir', folder: string] | undefined
 
 /** Where a board folder's project is: the nearest `.git` at or above it, else `rootAbove`.
  *  `.akb/` and the repository `.gitignore` are the project's, so two boards in one
@@ -108,10 +104,10 @@ export function projectRootOf(board: string): string {
 }
 
 // Point every path above at one board. Called once per command, before the command runs.
-function setBoard(kanban: string, root: string, flag: string): string {
+function setBoard(kanban: string, root: string, args?: typeof BOARD_ARGS): string {
   REPO_ROOT = path.resolve(root)
   KANBAN = path.resolve(kanban)
-  BOARD_FLAG = flag
+  BOARD_ARGS = args
   TODO = path.join(KANBAN, 'todo')
   ARCHIVE = path.join(KANBAN, '.archive')
   README = path.join(TODO, 'README.md')
@@ -128,7 +124,6 @@ function setBoard(kanban: string, root: string, flag: string): string {
   BOARD_STATE = machine
   UI_CONFIG = path.join(machine, UI_CONFIG_FILE)
   ASSETS = path.join(machine, ASSETS_FOLDER)
-  SESSIONS = path.join(machine, SESSIONS_FILE)
   SESSIONS_DIR = path.join(machine, SESSIONS_FOLDER)
   SESSIONS_LOCK = path.join(machine, SESSIONS_LOCK_NAME)
   INDEX_LOCK = path.join(machine, INDEX_LOCK_NAME)
@@ -142,16 +137,14 @@ function setBoard(kanban: string, root: string, flag: string): string {
   return REPO_ROOT
 }
 
-/** Point every path at `<root>/docs/kanban` — a project named by `--dir`, or found by the
- *  walk up. `named` is whether `--dir` chose it, which is what BOARD_FLAG reports. */
 export function setBoardRoot(root: string, named = false): string {
   const project = path.resolve(root)
-  return setBoard(path.join(project, 'docs', 'kanban'), project, named ? ` --dir ${shellWord(project)}` : '')
+  return setBoard(path.join(project, 'docs', 'kanban'), project, named ? ['--dir', project] : undefined)
 }
 
-export function setBoardDir(board: string, root?: string): string {
+export function setBoardDir(board: string, root?: string, named = true): string {
   const folder = path.resolve(board)
-  return setBoard(folder, root ?? projectRootOf(folder), ` --board ${shellWord(folder)}`)
+  return setBoard(folder, root ?? projectRootOf(folder), named ? ['--board', folder] : undefined)
 }
 
 setBoardRoot(process.cwd())

@@ -13,7 +13,8 @@ export * from "./tags";
 
 export { DEFAULT_PREVIEW_CANVAS } from "./preview-canvas";
 
-export type ArticleFile = { text: string; href: string };
+export type InlineImage = { load?: () => Promise<{ url: string } | { access: () => Promise<AssetAccess> }>; pending?: boolean; retry?: () => void };
+export type ArticleFile = { text: string; href: string; image?: (src: string) => InlineImage | undefined };
 
 /** What one artifact version draws as, once loaded. */
 export type Drawn = {
@@ -21,7 +22,6 @@ export type Drawn = {
   /** A whole HTML document, for the frame's iframe. */
   doc?: string;
   page?: string;
-  renewPage?: () => Promise<string | undefined>;
   scripts?: boolean;
   frame?: PreviewFrame;
   legacyDevice?: LegacyDevicePreview;
@@ -55,7 +55,7 @@ export type CompareSpec = {
   label: string;
   aLabel: string;
   bLabel: string;
-  load: () => Promise<CompareSides | { sides: [MockupView, MockupView] }>;
+  load: () => Promise<CompareSides | { sides: [MockupView, MockupView]; shots?: Shot[] }>;
 };
 
 /** A developer's component (#2006), framed on its own origin. `load` fails for any reason the
@@ -81,13 +81,16 @@ export type WorkbookSpec = { file: { name: string; load: () => Promise<string> }
 export type CaptionFile = {
   src: string;
   loading?: true;
+  retry?: () => void;
   load?: () => Promise<Cue[]>;
   download?: NonNullable<MockupView["download"]>;
 };
 
 /** What the card page draws for one tag: a preview still to load, or the note saying why not. */
 export type MockupView = Drawn & {
+  reload?: () => Promise<MockupView>;
   notice?: string;
+  retry?: () => void;
   component?: ComponentSpec;
   /** Loaded once it scrolls near (#906). `screen` marks an HTML page, laid out on a device. */
   deferred?: { load: () => Promise<Drawn>; screen: boolean; pageKey?: string };

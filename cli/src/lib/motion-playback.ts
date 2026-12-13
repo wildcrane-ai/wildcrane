@@ -89,6 +89,7 @@ export function mountMotion(aspect: string) {
   }, { once: true });
 
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const audioSelector = 'audio[data-start]:not([muted]), video[data-start]:not([muted]):is(:not([data-has-audio]), [data-has-audio="true"])';
   const report = () => {
     const runtime = frame.__player;
     const duration = runtime?.getDuration();
@@ -107,8 +108,17 @@ export function mountMotion(aspect: string) {
       }
       return;
     }
-    if (last?.time === time && last.duration === duration && last.paused === paused && last.rate === rate && last.muted === muted) return;
-    last = { duration, time, paused, rate, muted, ready: true, loop: true, hasAudio: false };
+    const hasAudio = Array.from(document.querySelectorAll<HTMLMediaElement>(audioSelector)).some(media => {
+      if (!media.currentSrc && !media.getAttribute("src") && !media.querySelector("source[src]")) return false;
+      if (media.localName === "audio" || media.dataset.hasAudio === "true") return true;
+      const video = media as HTMLVideoElement & {
+        audioTracks?: { length: number }; mozHasAudio?: boolean; webkitAudioDecodedByteCount?: number;
+      };
+      return (video.audioTracks?.length ?? 0) > 0 || video.mozHasAudio === true || (video.webkitAudioDecodedByteCount ?? 0) > 0;
+    });
+    if (last?.time === time && last.duration === duration && last.paused === paused && last.rate === rate &&
+        last.muted === muted && last.hasAudio === hasAudio) return;
+    last = { duration, time, paused, rate, muted, ready: true, loop: true, hasAudio };
     sdk.setPlayback(last);
   };
   const timer = setInterval(report, 80);

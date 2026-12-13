@@ -38,7 +38,10 @@ export type StoryboardFrameView = {
   alt: string;
   href: string | null;
   ratio: number | null;
+  load?: () => Promise<StoryboardFrameView>;
+  retry?: () => void;
   html?: Drawn;
+  reload?: () => Promise<StoryboardFrameView>;
   /** The picture's or page's original file, to download. */
   file?: { name: string; load: () => Promise<string> };
   /** Anything but a picture or a slide's page: drawn as its Asset (#526). */
@@ -50,7 +53,7 @@ export type StoryboardSlideView = Omit<StoryboardSlide, "preview"> & { preview: 
 export type StoryboardView = {
   src: string;
   storyboard: true;
-  /** The page shape a missing picture is drawn in: the first readable picture's, else 16:9. */
+  /** The page shape a missing picture is drawn in: the first known frame's, else the storyboard canvas. */
   ratio: number;
   size: StoryboardSize;
   shots: StoryboardShotView[] | null;

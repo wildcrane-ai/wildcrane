@@ -8,7 +8,6 @@
 // One answer, read three ways: the card page's pill and the line under it, the sentence a
 // refused board move gives, and the hold that lets Resolve through while a delivery waits.
 
-import { boardCommand } from './command'
 import type { DeliveryRecord } from './types'
 
 /** Where a delivery stands. Three of these are pauses: nothing moves until the user acts. */
@@ -60,12 +59,6 @@ const upper = (text: string): string => (text ? text[0]!.toUpperCase() + text.sl
 const end = (text: string): string => (/[.!?)]$/.test(text) ? text : `${text}.`)
 
 
-// The command that ends a stopped build with no card (#428). A carded delivery says the card
-// page's controls instead; this one has no page to say them on.
-const cancelCommand = (delivery: DeliveryRecord): string => `${boardCommand()} delivery cancel ${delivery.deliveryId}`
-
-const backInMotion = (delivery: DeliveryRecord): string => `\`${cancelCommand(delivery)}\` ends it and leaves the branch.`
-
 /** Where this delivery stands, given how many open questions its card carries.
  *
  *  The questions are passed in rather than read here: this file is asked from inside the
@@ -95,11 +88,10 @@ export function deliveryState(delivery: DeliveryRecord, questions: number): Deli
       // With no card there is no page to build again from, so the line names the command
       // that is the way out (#428).
       line: delivery.cardId === null
-        ? `${upper(end(stopped.why))} ${backInMotion(delivery)}`
+        ? `${upper(end(stopped.why))} Use the saved run ID to resume.`
         : `${upper(end(stopped.why))} Fix it, then \`Build again\`.`,
       paused: true,
       kind: stopped.reason === 'uncommitted' ? 'uncommitted' : 'stopped',
-      command: delivery.cardId === null ? cancelCommand(delivery) : undefined,
       raw: upper(end(stopped.why)),
     }
   }

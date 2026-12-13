@@ -10,7 +10,7 @@ on first start, and the Runner updates itself.
   Volta, Homebrew, fnm, asdf and mise places).
 - **`discuss-goal`** helps you shape new work with Codex. On the web, review saved goals, change
   their Studio, discard them, or select **Start**.
-- **`card-chat`** lets you ask Codex about an existing task card or request changes to it.
+- **`task`** lets you discuss, refine, revise, resolve questions, implement, or land an existing task.
 - **Settings**: `$wildcrane` opens this computer's settings in the browser — sign-in, project
   folders and AI tools.
 - **Updates**: when a newer plugin is released, Codex mentions it the first time you ask for your

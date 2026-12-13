@@ -16,6 +16,8 @@ Runner shares six concurrent requests across asset transfers in its process. It 
 
 ## Read
 
+Standalone previews read `GET /v1/tasks/{id}/asset-preview` or `GET /v1/shared/{token}/asset-preview` for the asset manifest and its card path. Add `?artifact={id}&version={version}` to resolve one legacy artifact version through the same permissions.
+
 Task and shared asset endpoints accept `POST …/assets/access` with `{ path, rev, mode?, sources?, variants? }`. The candidates are ready, preparing or unavailable. Shares expose the files reached by the shared card and their declared dependencies. `GET|HEAD …/assets/file?path=&rev=&variant=&sha256=&ticket=` supports ETags and byte ranges. Use `path` and `rev` on every read. Unready variants may return `503` with `Retry-After`.
 
 Bundle sessions use a separate origin and serve native relative URLs within the entry's declared bundle. A ticket remains valid through an unrelated manifest revision while the bundle's scope and served files match. Reads also check the ticket expiry and current access. Local candidates use the Runner's loopback service, which verifies the machine, origin, path grant and file fingerprint before serving bytes.

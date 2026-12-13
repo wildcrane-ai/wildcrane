@@ -1,21 +1,10 @@
-import { activeDelivery, syncAudit } from './deliveries'
+import { activeDelivery, syncAudit, taskBuild } from './deliveries'
 import { deliveryPhase, insideRun } from './env'
 import { REPO_ROOT } from '../paths'
 import { checkoutAt, containsCommit, PROJECT_CHECKOUT, verifiedWorkspace } from './delivery-workspace'
 import { withStore } from './store'
-import { countTodos } from '../board/assemble'
-import { cloudError } from '../cloud/response'
-import { todoSection } from '../shared/card-lines'
 import type { DeliveryRecord } from './types'
 import { currentBranch, git, headCommit } from './worktree'
-
-export function requireCompleteArchiveTodos(body: string): void {
-  const { total, done } = countTodos(todoSection(body))
-  if (done < total) throw cloudError({
-    code: 'conflict', retryable: false,
-    message: 'Complete the remaining items in ## Todo before archiving, or record an open question and pause the delivery.',
-  })
-}
 
 export function inPlaceLanding(delivery: DeliveryRecord) {
   const branch = delivery.targetBranch
@@ -76,7 +65,7 @@ export function recordDeliveryArchive(card: number | null, session = insideRun()
     const run = session ? store.runs.find(row => row.sessionId === session) : undefined
     const delivery = store.deliveries.find(row => row.deliveryId === (id ?? run?.deliveryId)
       && row.status === 'active' && row.cardId === card)
-    if (!delivery) return
+    if (!delivery || card !== null && !taskBuild(card, delivery.deliveryId, store)) return
     const result = landingOf(delivery)
     const now = Date.now()
     if (result) {

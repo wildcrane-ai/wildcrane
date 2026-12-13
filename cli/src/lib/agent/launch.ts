@@ -14,24 +14,21 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { KANBAN, REPO_ROOT, SESSIONS_DIR } from '../paths'
+import { discoversBoard } from '../board-cli'
+import { BOARD_ARGS, KANBAN, REPO_ROOT, SESSIONS_DIR } from '../paths'
+import { cliCommand } from './command'
 import { RUN_ENV, STOP_ENV } from './env'
 
 /** The built file this code is running as. */
-export const SELF = fileURLToPath(import.meta.url)
+const SELF = fileURLToPath(import.meta.url)
 
 // Set by scripts/build.mjs alone. Anywhere else SELF is not the command — in a test bundle it
 // is the test file, and spawning that runs the tests again, each copy starting the next.
 declare const __AKB_BUILT__: boolean | undefined
 const BUILT = typeof __AKB_BUILT__ !== 'undefined'
 
-/** Which board the watcher is pointed at. `--dir` only ever reaches `<project>/docs/kanban`,
- *  so a board named outright — `--board`, or a UI that called `setBoardDir` — has to be named
- *  again here, or the watcher reads the wrong board, finds no spec, and the run dies at
- *  once. */
 function boardArgs(): string[] {
-  const standard = path.join(REPO_ROOT, 'docs', 'kanban')
-  return KANBAN === standard ? ['--dir', REPO_ROOT] : ['--board', KANBAN]
+  return BOARD_ARGS ?? (discoversBoard(KANBAN, REPO_ROOT) ? [] : ['--board', KANBAN])
 }
 
 /** What the watcher starts under: the caller's environment without the marks of the run or
@@ -53,7 +50,7 @@ export function spawnWatcher(sessionId: string): number | undefined {
   try {
     const child = spawn(process.execPath, [SELF, '__watch', sessionId, ...boardArgs()], {
       cwd: REPO_ROOT,
-      env: watcherEnv(),
+      env: { ...watcherEnv(), AI4KANBAN_COMMAND: cliCommand() },
       // Its own process group, so a Ctrl-C in the terminal that started the run doesn't
       // reach the agent — and so a stop can signal this run and nothing else.
       detached: true,

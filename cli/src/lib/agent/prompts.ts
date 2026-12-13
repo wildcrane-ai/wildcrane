@@ -1,18 +1,15 @@
 import { deliveryPhase, taskReviewContext } from './env'
-import backgroundQuestions from '../../prompts/background-questions.md'
-import revisionBoundary from '../../prompts/revision-boundary.md'
-import { executionOf } from '../cloud/execution'
-import { runnerProject, workspaceTask } from '../cloud/tasks'
+import { runnerProject } from '../cloud/tasks'
 import { reviewPreviewIds } from '../shared/review-plan'
 import fs from 'node:fs'
 import path from 'node:path'
-import { locate, locateArchived } from '../cards'
+import { cardFile, locateArchived } from '../cards'
 import { memoryDirectories } from '../memory'
 import { ARCHIVE, boardText, GOAL_SUGGESTIONS_MD, KANBAN, rel, MEMORY, PROJECT_MD, REPO_ROOT } from '../paths'
 import { roleSettingsBlock } from '../agents'
-import { boardCommand, commandNote, docsNote } from './command'
-import { taskAction, taskActionTitle, taskGuide, type ContextAction } from './context'
-import { activeDelivery, deliveryFor, endedDelivery, findDelivery, withStudio } from './deliveries'
+import { boardCommand, commandNote, promptCommand } from './command'
+import { taskAction } from './context'
+import { deliveryFor, endedDelivery, findDelivery, withStudio } from './deliveries'
 import { field } from './facts'
 import { recordedOutputs } from './outputs'
 import { readArchive } from '../view/archive'
@@ -21,9 +18,8 @@ import { studioFiles, studioSections } from './studio-shared'
 import { CARD_TEMPLATE_FILE } from '../shared/studio-files'
 import { cardMeta, cardStudioId, studioFor } from './studios'
 import { followUpAdmission } from './cloud-studios'
-import { contextAction } from './runtime-context'
-import { implementationDiscussionFile, isCodingStudio } from '../shared/board-files'
-import { studioLand, studioWork } from './studio-def'
+import { isCodingStudio } from '../shared/board-files'
+import { studioLand, studioTaskRules, studioWork } from './studio-def'
 import { studioConfigContext } from './studio-config'
 import { roleNamed } from './roles'
 import { ruleBlock, ruleOwner } from './rules'
@@ -37,11 +33,7 @@ import { isRetired, notCompletedWhy } from './types'
 export const RESUME_PROMPT = 'Continue work.'
 
 // What a build resumed in its own session says, then why the delivery is still open.
-const DELIVERY_RESUME = `Continue delivery %s. %r`
-
-// Where a restarted build's requirements are. A card file can have moved under the delivery,
-// so read its approved copy; a cardless build quotes its frozen requirements instead.
-const DELIVERY_RESUME_CARD = `Build the card as the delivery holds it, not as the file reads now: \`%c\` prints the approved copy.`
+const DELIVERY_RESUME = `Continue the saved implementation. %r`
 
 const firstLine = (text?: string) => (text ?? '').split('\n').map((l) => l.trim()).find(Boolean)
 
@@ -64,27 +56,19 @@ function stopReason(deliveryId: string): string | undefined {
 
 /** Resume the same action; a build gets only its stop reason, since its session has the rest. */
 export function resumePrompt(deliveryId: string | undefined, action: AgentAction, cardId?: number, phase = deliveryPhase()): string {
-  if (cardId !== undefined && action === 'implement' && phase === 'land') return landPrompt(cardId)
-  if (deliveryId && action === 'implement' && compactTaskPrompt({ action, id: cardId })) {
-    return deliveryResumePrompt(deliveryId, cardId!, stopReason(deliveryId))
-  }
-  if (cardId !== undefined && compactTaskPrompt({ action, id: cardId })) {
-    return [
-      `Continue task #${cardId}. ${followTaskGuide(taskAction(action, cardId)!)}`,
-      action === 'edit' && NO_IMPLEMENT,
-      ['archive', 'edit', 'approve'].includes(action) && backgroundQuestions.trim(),
-      commandAlias(boardCommand()),
-    ].filter(Boolean).join('\n\n')
+  if (compactTaskPrompt({ action, id: cardId })) {
+    if (deliveryId && action === 'implement') {
+      return [`Continue task #${cardId}.`,
+        phase !== 'land' && stopReason(deliveryId)].filter(Boolean).join('\n\n')
+    }
+    return `Continue task #${cardId}.`
   }
   if (!deliveryId || action !== 'implement') return RESUME_PROMPT
-  return DELIVERY_RESUME.replace('%s', deliveryId).replace('%r', stopReason(deliveryId) ?? '').trim()
+  return DELIVERY_RESUME.replace('%r', stopReason(deliveryId) ?? '').trim()
 }
 
 /** Where a delivery's approved requirements are, for a build that starts a new session. */
-function deliveryRequirements(deliveryId: string, cardId: number | null): string {
-  if (cardId !== null) {
-    return DELIVERY_RESUME_CARD.replace('%c', `${boardCommand()} task implement ${cardId} --print`)
-  }
+function deliveryRequirements(deliveryId: string): string {
   const delivery = findDelivery(deliveryId)
   const approved = delivery?.approved.trim()
   if (!approved) return ''
@@ -95,60 +79,26 @@ function deliveryRequirements(deliveryId: string, cardId: number | null): string
   return `Follow \`$WILDCRANE_GUIDES_DIR/implement.md\`: create no card and build exactly this approved requirement and nothing more — "${approved}".`
 }
 
-// The actions whose ask can be said again from the record alone. A resume drops what the
-// user typed on purpose — it was already in the conversation being continued — so an action
-// that is mostly those words (a revise's request, a reject's reason, a create's requirement,
-// a plan's version) has nothing left to rebuild from, and is not restarted. A `write` run is
-// left out for the same reason: the note naming the files it was asked for is its whole job.
-const RESTARTABLE: ReadonlySet<AgentAction> = new Set<AgentAction>([
-  'implement',
-  'clarify',
-  'resolve',
-  'approve',
-  'archive',
-])
-
-/** Restart a lost conversation with its original action. Builds recover approved requirements;
- *  other restartable actions receive their own ask. */
-export function restartPrompt(req: AgentRequest, deliveryId?: string, includeStudio = true): string | undefined {
-  // A run that names neither a card nor a delivery has no ask to write down again.
-  if (req.id === undefined && !req.deliveryId && !deliveryId) return undefined
-  if (deliveryId && req.action === 'implement' && compactTaskPrompt(req)) {
-    return [deliveryResumePrompt(deliveryId, req.id!, stopReason(deliveryId)), req.notes, settingsBlock(req), ruleBlock(req, frozenRules(req))]
-      .filter(Boolean).join('\n\n')
-  }
-  if (deliveryId && req.action === 'implement') return [
+/** Task runs rebuild their context in the watcher. Cardless builds recover their saved requirements here. */
+export function restartPrompt(req: Pick<AgentRequest, 'id' | 'action'>, deliveryId?: string, cwd?: string): string | undefined {
+  if (compactTaskPrompt(req)) return resumePrompt(deliveryId, req.action, req.id)
+  if (!deliveryId || req.action !== 'implement') return undefined
+  return [
     RESUME_PROMPT,
-    `Continue delivery ${deliveryId}. ${deliveryRequirements(deliveryId, req.id ?? null)}`.trim(),
-    commandNote(boardCommand()),
-    includeStudio && studioRulesBlock({ ...req, deliveryId }),
-  ].filter(Boolean).join('\n\n')
-  if (!RESTARTABLE.has(req.action)) return undefined
-  return [RESUME_PROMPT, buildRun(req, includeStudio).prompt].join('\n\n')
+    `Continue the saved implementation. ${deliveryRequirements(deliveryId)}`.trim(),
+    commandNote(promptCommand(KANBAN, cwd)),
+  ].join('\n\n')
 }
-
-// Nothing here asks a run to refine the card afterwards. A command does one job and stops;
-// the refinement sessions that follow are started once it ends (`refine.ts`), so each has
-// its own log and can be stopped on its own.
-
-// A revision request says what the card should say, not "go build it"; without this line an
-// agent takes "make it handle empty input" as the work itself and writes code. Only `edit`
-// carries it — create has its own "Create task only" line.
-const NO_IMPLEMENT = revisionBoundary.trim()
 
 /** The ask and the board command to use, without the flow's rules.
  *  Printed flows append those rules separately (`flow.ts`). */
-export function buildAsk(rawReq: AgentRequest): string {
+export function buildAsk(rawReq: AgentRequest, cwd?: string): string {
   const req = withStudio(rawReq)
-  const command = boardCommand()
-  const ask = [actionPrompt(req, command), commandNote(command)].filter(Boolean).join(' ')
+  const command = promptCommand(KANBAN, cwd)
   // `docs/kanban` in these words is this board's real folder (#407) — the same swap the
   // flows get, so the ask and the flow it names never disagree about where the board is.
-  return realPaths(boardText([ask, componentsBlock(req)].filter(Boolean).join('\n\n')), req)
-}
-
-function componentsBlock(req: AgentRequest): string {
-  return studioForRun(req) ? 'Read Preview Component usage in `$WILDCRANE_DOCS_DIR/components/index.md`.' : ''
+  const ask = realPaths(boardText(actionPrompt(req, command)), req)
+  return [ask, commandNote(command)].filter(Boolean).join(' ')
 }
 
 // A sub-run's folder may hold no board (#1352), so it is given the real places. Filled in
@@ -157,18 +107,13 @@ const BOARD_FOLDER = '<board folder>'
 const CARD_FILE = '<card file>'
 const PROJECT_FOLDER = '<project folder>'
 
-export function cardFileOf(id: number | undefined, includeArchive = false): string {
-  const found = id === undefined ? null : locate(id) ?? (includeArchive ? locateArchived(id) : null)
-  return found ? (found.kind === 'group' ? path.join(found.target, 'root.md') : found.target) : ''
-}
-
 function realPaths(text: string, req: AgentRequest): string {
   if (req.action !== 'sub') return text
   return text
     .split(BOARD_FOLDER)
     .join(KANBAN)
     .split(CARD_FILE)
-    .join(cardFileOf(req.id))
+    .join(req.id === undefined ? '' : cardFile(req.id) ?? '')
     .split(PROJECT_FOLDER)
     .join(REPO_ROOT)
 }
@@ -178,14 +123,12 @@ export function studioRulesBlock(req: AgentRequest, includeConfig = true): strin
   const flow = studioFor(studioForRun(req))
   if (!flow && !frozen) return ''
   const id = frozen?.id ?? flow!.id
-  const meta = req.id !== undefined ? cardMeta(req.id) : null
-  const review = taskReviewContext()?.review
-  const selected = review ? reviewPreviewIds(review.plan) : meta?.previews
   const rules = frozen?.rules ?? flow?.rules ?? ''
-  const legacyPreviews = (frozen?.previews ?? []).filter(
-    (preview): preview is typeof preview & { instructions: string } => Boolean(preview.instructions?.trim()),
-  )
-  const phase = req.action === 'implement' && (deliveryPhase() ?? (isCodingStudio(id) ? 'implement' : undefined))
+  const phase = req.action === 'implement' ? deliveryPhase() ?? (isCodingStudio(id) ? 'implement' : undefined) : undefined
+  const config = includeConfig && studioConfigContext(id, runnerProject(KANBAN), phase === 'land' ? 'land' : req.action, file => {
+    try { return fs.readFileSync(path.join(KANBAN, file), 'utf8') } catch { return undefined }
+  })
+  const shared = studioSections(id)
   if (phase === 'implement' || phase === 'land') {
     const section = phase === 'land' ? studioLand(rules) : studioWork(rules)
     return [
@@ -194,39 +137,37 @@ ${section}
 
 Read linked Studio files under $WILDCRANE_STUDIO_DIR.
 </studio>`,
-      ...(selected?.length ? ['For selected Previews, read the guidance in the task’s Studio definition and follow `$WILDCRANE_GUIDES_DIR/writing.md` for task outputs.', `Selected Preview IDs: ${JSON.stringify(selected)}`] : []),
-      ...legacyPreviews.filter(preview => selected?.includes(preview.id)).map(p => `### ${p.id}\n${p.instructions}`),
-      includeConfig && studioConfigContext(id, runnerProject(KANBAN), phase, file => {
-        try { return fs.readFileSync(path.join(KANBAN, file), 'utf8') } catch { return undefined }
-      }),
-      ...studioSections(id),
+      config,
+      ...shared,
     ].filter(Boolean).join('\n\n')
   }
-  const admission = followUpAdmission(id)
+
+  const meta = req.id !== undefined ? cardMeta(req.id) : null
+  const review = taskReviewContext()?.review
+  const selected = review ? reviewPreviewIds(review.plan) : meta?.previews
+  const legacyPreviews = (frozen?.previews ?? []).filter(
+    (preview): preview is typeof preview & { instructions: string } => Boolean(preview.instructions?.trim()),
+  )
   const template = studioFiles(id)?.[CARD_TEMPLATE_FILE]?.trim()
   return [
-    '<studio>', rules,
-    ...(admission ? ['Follow-up admission rules:', admission] : []),
+    '<studio>', studioTaskRules(rules),
     'Previews describe outputs only. Follow the task’s review plan for approvals. Apply the Studio’s guidance for selected Previews and follow `$WILDCRANE_GUIDES_DIR/writing.md` for task outputs.',
     ...(selected?.length ? [`Selected Preview IDs: ${JSON.stringify(selected)}`] : []),
     ...legacyPreviews.map(p => `### ${p.id}\n${p.instructions}`),
-    'Follow the task’s review requirements. Once required approvals are in place, follow `$WILDCRANE_GUIDES_DIR/implement.md` and the Studio’s delivery instructions.',
     '</studio>',
     ...(template ? [`<card-template>\n${template}\n</card-template>`] : []),
-    includeConfig && studioConfigContext(id, runnerProject(KANBAN), contextAction(req.action), (file) => {
-      try { return fs.readFileSync(path.join(KANBAN, file), 'utf8') } catch { return undefined }
-    }),
-    ...studioSections(id),
+    config,
+    ...shared,
     ...memoryDirectories().map(dir => `Memory directory: ${dir}`),
   ].filter(Boolean).join('\n\n')
 }
 
 /** The words one run is given, this board's own rule for the flow last (#306). It goes
  *  after everything else the board writes, so nothing of the board's follows the user's. */
-export function buildPrompt(rawReq: AgentRequest, includeStudio = true): string {
+function buildPrompt(rawReq: AgentRequest, cwd: string): string {
   const req = withStudio(rawReq)
   const paths = req.action === 'describe-project' ? describeProjectPaths().join('\n') : ''
-  return [buildAsk(req), paths, includeStudio && studioRulesBlock(req), settingsBlock(req), ruleBlock(req, frozenRules(req))]
+  return [buildAsk(req, cwd), paths, settingsBlock(req), ruleBlock(req, frozenRules(req))]
     .filter(Boolean)
     .join('\n\n')
 }
@@ -284,116 +225,11 @@ export function compactTaskPrompt(req: Pick<AgentRequest, 'id' | 'action'>): boo
   return !!taskAction(req.action, req.id)
 }
 
-const landingInstructions = `Follow the Studio's Land instructions. Check existing results before applying pending changes.`
-
-const landPrompt = (card: number) => `Land the saved work for task #${card}. ${followTaskGuide('implement', 'land')}`
-
-function followTaskGuide(action: ContextAction, phase = deliveryPhase()): string {
-  const guide = `Follow \`$WILDCRANE_GUIDES_DIR/${taskGuide(action, phase)}.md\`.`
-  if (action !== 'implement') return guide
-  return phase === 'land' ? `${landingInstructions} ${guide}`
-    : `${guide} Follow the Studio's Work instructions. Build and verify in the saved delivery workspace.`
-}
-
-function commandAlias(command: string): string {
-  return /^akb(?: |$)/.test(command) ? '' : `Use \`${command}\` for \`akb\`.`
-}
-
-function deliveryResumePrompt(deliveryId: string, id: number, why?: string): string {
-  const command = boardCommand()
-  return [
-    `Continue delivery ${deliveryId} for task #${id}. ${followTaskGuide('implement')}`,
-    why,
-    commandAlias(command),
-    implementationDiscussion({ id }),
-  ].filter(Boolean).join('\n\n')
-}
-
-export function taskActionAsk(req: AgentRequest, action: NonNullable<ReturnType<typeof taskAction>>): string {
-  const id = req.id!
-  const title = action === 'implement' && deliveryPhase() === 'land' ? `Land the saved work for task #${id}`
-    : action === 'approve' ? `Prepare the unlocked Previews for task #${id}` : taskActionTitle(action, id, req.title)
-  return [
-    `${title}. ${followTaskGuide(action)}`,
-    action === 'resolve' && 'Apply the supplied answers to the open questions.',
-    req.notes && (action === 'revise' ? `Requested change: ${req.notes}` : `Extra notes: ${req.notes}`),
-    action === 'revise' && NO_IMPLEMENT,
-    ['archive', 'revise', 'approve'].includes(action) && backgroundQuestions.trim(),
-  ].filter(Boolean).join('\n\n')
-}
-
-function cardTurn(req: AgentRequest, action: NonNullable<ReturnType<typeof taskAction>>): string {
-  const command = boardCommand()
-  return [
-    taskActionAsk(req, action),
-    action === 'resolve' && answeredNote(req.id, command),
-    commandAlias(command),
-    docsNote(),
-    action === 'implement' ? implementationDiscussion(req) : carriedNote(req),
-    settingsBlock(req),
-    ruleBlock(req, frozenRules(req)),
-  ].filter(Boolean).join('\n\n')
-}
-
-export function buildRun(rawReq: AgentRequest, includeStudio = true): { prompt: string; notes: string[] } {
-  const notes: string[] = []
-  const req = withStudio(rawReq)
-  const action = taskAction(req.action, req.id)
-  return { prompt: action ? cardTurn(req, action) : buildPrompt(req, includeStudio), notes }
-}
-
-/** What a conflict run is aimed at, and what its flow is typed with: the card
- *  where there is one, the delivery itself where there is not (#428). */
-
-
-/** What a pass applying answers is told when a delivery is already building the card (#637).
- *  It is the one thing that can tell a confirmation from a change; the board never compares
- *  the card's text, and reads silence as unchanged (#831). Empty when nothing is building the card. */
-function answeredNote(cardId: number | undefined, command: string): string {
-  const delivery = cardId === undefined ? undefined : activeDelivery(cardId)
-  if (!delivery) return ''
-  return (
-    `Record how the answers affect delivery ${delivery.deliveryId} before closing the questions. Run \`${command} delivery answered ${delivery.deliveryId} --changed "<why>"\` ` +
-    `if the approved requirements changed, or \`${command} delivery answered ${delivery.deliveryId} --unchanged "<why>"\` otherwise.`
-  )
-}
-
-function implementationDiscussion(req: Pick<AgentRequest, 'id' | 'carry'>): string {
-  if (deliveryPhase() === 'land') return ''
-  let transcript = req.carry?.transcript
-  const task = workspaceTask()
-  if (!transcript && task && /^task_[\w-]+$/.test(task) && req.id !== undefined && executionOf()?.card === req.id) {
-    const saved = path.join(KANBAN, implementationDiscussionFile(task))
-    if (fs.existsSync(saved)) transcript = saved
-  }
-  return transcript
-    ? `This card came out of a discussion. The card is the final word; the read-only transcript at \`${transcript}\` ` +
-        `is background reference only — consult it on demand if the card leaves details out, using keyword search or ` +
-        `sectioned reads rather than reading the whole file.`
-    : ''
-}
-
-// What a run is told on a session it carried on (#1304): the ask beside it is the whole task,
-// and the card outranks whatever the session remembers of it.
-function carriedNote(req: AgentRequest): string {
-  // Nothing carried on, a Cloud task reads the discussion it came from (#2146).
-  if (req.session !== 'resume' && req.session !== 'fork') {
-    return req.carry?.transcript
-      ? `This card came out of a discussion. The card is the final word: the discussion only fills in the background, ` +
-          `and what it dropped stays dropped. Read it for what the card leaves out: \`${req.carry.transcript}\``
-      : ''
-  }
-  // A discussion's session was told to change no file (#271), so a build must hear that is over.
-  const held =
-    req.session === 'resume'
-      ? 'This session refined this card before.'
-      : "This session is a copy of the discussion this card came from, and that discussion's rules ended with it: follow this ask."
-  return `${held} The card as it reads now outranks what you remember of it, and what was dropped along the way stays dropped: read it again before you act.`
+export function buildRun(req: AgentRequest, cwd: string): string {
+  return compactTaskPrompt(req) ? '' : buildPrompt(req, cwd)
 }
 
 function actionPrompt(req: AgentRequest, command: string): string {
-  const action = taskAction(req.action, req.id)
-  if (action) return taskActionAsk(req, action)
   // Retired (#438, #1203): nothing starts these any more, so there is no ask left to write.
   if (isRetired(req.action)) return ''
   switch (req.action) {

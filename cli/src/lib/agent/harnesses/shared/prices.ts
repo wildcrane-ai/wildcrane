@@ -26,6 +26,7 @@ interface Price {
 
 // OpenAI Standard short-context rates: https://developers.openai.com/api/docs/pricing.
 const OPENAI: Record<string, Price> = {
+  'gpt-6.3-astra': { input: 8, cachedInput: 0.4, output: 40 },
   'gpt-6.2-astra': { input: 8, cachedInput: 0.4, output: 40 },
   'gpt-6.2-sol': { input: 2, cachedInput: 0.1, output: 10 },
   'gpt-6.1-sol': { input: 2, cachedInput: 0.1, output: 10 },

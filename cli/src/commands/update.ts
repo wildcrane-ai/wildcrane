@@ -8,8 +8,8 @@ import { materializeGuides } from '../lib/guide'
 import { materializeDocs } from '../lib/docs'
 import { refreshStudioRules } from '../lib/agent/studio-rules-cache'
 import { readSession } from '../lib/cloud/session'
-import { goalDraftPath, readGoalDraft } from '../lib/goal-draft'
-import type { GoalsFile } from './goal'
+import { DISCUSSION_ENV } from '../lib/agent/env'
+import { readDiscussion } from './goal-cloud'
 import { cloudScope } from './studio'
 import { runnerHome } from '../lib/machine/runner'
 import { projectRootOf } from '../lib/paths'
@@ -70,10 +70,10 @@ export async function cmdUpdate(ctx: SetupContext): Promise<MoveResult> {
     const { problem } = studioVerification()
     if (problem) report.notes.push(`Studio sync: ${problem.message}`)
   }
-  const goals = !ctx.board && goalDraftPath()
+  const discussion = !ctx.board && process.env[DISCUSSION_ENV]?.trim()
   if (readSession()) {
     try {
-      const workspace = goals ? readGoalDraft<GoalsFile>(goals).workspace
+      const workspace = discussion ? (await readDiscussion(discussion)).workspace
         : repaired && boardProject() ? (await cloudScope()).workspace : undefined
       if (workspace) report.did.push(`Refreshed workspace Studio configuration: ${await refreshStudioRules(workspace)}`)
     } catch (error) {

@@ -41,19 +41,16 @@ A board run carries `KANBAN_RUN` in its environment. Never unset or bypass it (f
 ## Task actions
 
 Open cards use `todo` before implementation and `implementing` during implementation.
-A saved task without selected Previews goes to Waiting Review. A task with selected Previews
-can start its first refinement. In Waiting Review, answer open questions in task chat and
-execute when blockers and active work have cleared.
+Task requests start refinement on creation. Tasks authorized to execute with no selected
+Previews and no unfinished prerequisites start implementation immediately. In Waiting Review,
+answer open questions in task chat and execute when prerequisites and active work have cleared.
 
 ## Group task
 
 A group lives in `todo/<id>-<slug>/`: `root.md` tracks the whole job and each subtask is its
 own card beside it; `$WILDCRANE_GUIDES_DIR/add-task.md` says how to build one. The root's `## Todo` lists the
-subtasks, one line each ending in `#<subid>`: archiving a subtask ticks its line, rejecting
-one strikes it through, and resolving the last line archives the root in the same run, with
-any open question or unticked todo of its own. A board a Runner keeps leaves that close to
-Cloud, which waits for the root to be queued with no step on it. A root listing no subtasks is
-only closed by hand.
+subtasks, one line each ending in `#<subid>`. Archiving a subtask ticks its line and rejecting
+one strikes it through.
 
 ## Task context
 
@@ -77,6 +74,6 @@ the Studio's fallback. Keep credentials out of cards, configuration, synced file
 
 ## Preview selection
 
-- **Read the Studio first**: before choosing Previews, read its instructions, relevant linked files, and configuration. For another Studio, use the cached folder shown by `akb studio list` and read the matching board configuration.
+- **Read the Studio first**: before choosing Previews, follow the target Studio's instructions, relevant linked files, and configuration; read them if they are not already in context.
 - **Built-in Previews first**: match deliverables that need review to the Studio's built-in Previews; never replace a built-in Preview with a custom one or mix a built-in Preview's deliverable into a custom Preview.
 - **Custom Previews as fallback**: define a custom Preview only when built-in Previews cannot cover a deliverable that needs review, and leave general task plans in the card or goal body unless the Studio defines a Preview for them.

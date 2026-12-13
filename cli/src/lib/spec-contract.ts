@@ -251,9 +251,6 @@ function variantsProblem(raw: string, src: string, card: string, id?: number): s
   return null
 }
 
-/** What is wrong with a Compare tag's files (#1740), or null: `a` and `b` are any files in this
- *  card's asset folder but another compare (#526). `shots` is for video `a` beside a video or a
- *  storyboard of it (#1803), and required with the storyboard; it may itself be a storyboard. */
 function compareProblem(attrs: Record<string, string>, card: string, id: number): { rule: string; message: string } | null {
   const src = (message: string) => ({ rule: 'compare-src', message })
   const shots = (message: string) => ({ rule: 'compare-shots', message })
@@ -273,11 +270,12 @@ function compareProblem(attrs: Record<string, string>, card: string, id: number)
     const data = (files[side] = json(file)) as { a?: unknown; b?: unknown } | null
     if (typeof data?.a === 'string' && typeof data.b === 'string') return src(`Compare ${side} ${attrs[side]} is another compare. Compare its two files directly.`)
   }
+  const motion = attrs.frame === 'motion'
   const video = compareKind(attrs.a!) === 'video'
   const board = files.b as { shots?: unknown } | null
-  const script = video && Array.isArray(board?.shots)
+  const script = !motion && video && Array.isArray(board?.shots)
   if (attrs.shots === undefined) return script ? shots('shots is required when b is a storyboard. Add shots="..." naming a storyboard or shots list of video a.') : null
-  if (!video || !(script || compareKind(attrs.b!) === 'video')) return shots('shots is for a video beside another video or its storyboard. Remove it from this Compare tag.')
+  if (!motion && !(video && (script || compareKind(attrs.b!) === 'video'))) return shots('shots is for a motion Compare or a video beside another video or its storyboard. Remove it from this Compare tag.')
   const read = (at: string): { data: unknown } | { message: string } => {
     const named = assetName(at, id, ['json', 'yaml', 'yml'])
     if (!('name' in named)) return { message: `Compare shots is ${named.actual}; expected ${named.expected}.` }
@@ -291,7 +289,7 @@ function compareProblem(attrs: Record<string, string>, card: string, id: number)
   }
   const list = read(attrs.shots)
   if ('message' in list) return shots(list.message)
-  const why = Array.isArray(list.data) || /\.ya?ml$/i.test(attrs.shots) ? shotsProblem(list.data) : storyboardProblem(list.data)
+  const why = motion || Array.isArray(list.data) || /\.ya?ml$/i.test(attrs.shots) ? shotsProblem(list.data, motion) : storyboardProblem(list.data)
   if (why) return shots(`${attrs.shots}: ${why}`)
   if (!script) return null
   const bad = storyboardProblem(board)

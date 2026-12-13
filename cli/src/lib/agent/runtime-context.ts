@@ -51,6 +51,7 @@ export function compactReview(review: AgentReview, assigned?: readonly string[])
     const pending = (review.approvals ?? []).filter(approval => 'preview' in approval)
     return [
       'Review · flat plan',
+      ...(review.execution_authorized === undefined ? [] : [review.execution_authorized ? 'Delivery authorized.' : 'Planning only.']),
       'Selected Previews: ' + (review.plan.previews.join(', ') || 'none'),
       ...(review.plan.rule ? ['Review rule: ' + review.plan.rule] : []),
       ...(pending.length ? ['Pending approvals:', ...pending.map(({ preview, stage, question }) =>
@@ -59,7 +60,7 @@ export function compactReview(review: AgentReview, assigned?: readonly string[])
   }
   const authorization = reviewAuthorization(review, assigned)
   if (authorization.kind === 'changed') return 'Review · authorization changed. Read the task again.'
-  if (!review.stages.length) return 'Review · ' + (review.plan === null ? 'planning only' : 'no extra review')
+  if (!review.stages.length) return 'Review · ' + (authorization.kind === 'plan' ? 'planning only' : 'no extra review')
   const nodePreviews = new Map((review.plan ?? []).map(node => [node.id, node.previews]))
   const starts = new Map(review.approvals?.map(action => [action.stage, 'starts' in action ? action.starts : []]))
   const unlocked = new Set(authorization.kind === 'stages' ? authorization.nodes.map(node => node.id) : [])
@@ -79,13 +80,10 @@ export function compactReview(review: AgentReview, assigned?: readonly string[])
 export const configurationBlock = (text: string): ContextBlock => ['config', text, 'Studio configuration cleared.']
 
 export function reviewFingerprint(review: TaskReview): string {
-  return contextFingerprint(JSON.stringify([review.revision, review.stages.map(stage => stage.revision)]))
+  return contextFingerprint(JSON.stringify([review.revision, review.stages.map(stage => stage.revision), review.execution_authorized]))
 }
 
 export function reviewBlock(text: string, fingerprint?: string, previous?: SentContext): ContextBlock {
   return ['review', previous?.review && /^Review ·/.test(text) ? text.replace(/^Review/, 'Review updated') : text,
     'Review context cleared. Read the current task.', text && JSON.stringify([text, fingerprint])]
 }
-
-export const contextAction = (action: string): string =>
-  action === 'clarify' ? 'refine' : action === 'edit' ? 'revise' : action

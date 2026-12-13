@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 
 import { execFile } from "node:child_process";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { escapeHtml, parseCues, relativeHref } from "./captions.mjs";
 
 const exec = promisify(execFile);
-const usage = "Usage: node scripts/init.mjs --video <source.mp4> [--cues <cues.json|subtitles.vtt|subtitles.srt>] [--css <style.css>] [--start <seconds>] [--duration <seconds>] [--out <subtitles.hf.html>]";
+const usage = "Usage: node scripts/init.mjs --video <source.mp4> [--cues <cues.json|subtitles.vtt|subtitles.srt>] [--css <style.css> | --template <dir>] [--start <seconds>] [--duration <seconds>] [--out <subtitles.hf.html>]";
 const seconds = (value) => Number(value.toFixed(9));
 
 async function probeVideo(video) {
@@ -78,29 +78,36 @@ function cueContent(cue) {
   return html + escapeHtml(cue.text.slice(cursor));
 }
 
-function cueClips(cues, start, duration) {
+function cueClips(cues, start, duration, includeContext) {
+  if (!cues.some(cue => cue.end_ms / 1000 > start && cue.start_ms / 1000 < start + duration)) return [];
   const laneEnds = [];
   return cues.flatMap((cue, index) => {
+    let lane = laneEnds.findIndex((end) => end <= cue.start_ms);
+    if (lane === -1) lane = laneEnds.length;
+    laneEnds[lane] = cue.end_ms;
+
     const sourceStart = cue.start_ms / 1000;
     const sourceEnd = cue.end_ms / 1000;
     const from = seconds(Math.max(0, sourceStart - start));
     const to = seconds(Math.min(duration, sourceEnd - start));
-    if (to <= from) return [];
-    let lane = laneEnds.findIndex((end) => end <= from);
-    if (lane === -1) lane = laneEnds.length;
-    laneEnds[lane] = to;
-    return `      <span id="cue-${index + 1}" class="subtitle-clip" data-source-start="${sourceStart}" data-source-end="${sourceEnd}" style="--cue-lane:${lane}"><span class="cue">${cueContent(cue)}</span></span>`;
+    const inRange = to > from;
+    if (!inRange && !includeContext) return [];
+    const lang = typeof cue.lang === "string" && /^[a-z0-9-]+$/i.test(cue.lang)
+      ? cue.lang : /\p{Script=Han}/u.test(cue.text) ? "zh-Hans" : "en";
+    const speaker = typeof cue.speaker === "string" || typeof cue.speaker === "number" ? String(cue.speaker) : "";
+    const details = includeContext ? ` lang="${lang}" data-speaker="${escapeHtml(speaker)}" data-index="${index}"${inRange ? "" : " data-context"}` : "";
+    return `      <span id="cue-${index + 1}" class="subtitle-clip" data-source-start="${sourceStart}" data-source-end="${sourceEnd}"${details} style="--cue-lane:${lane}"><span class="cue">${cueContent(cue)}</span></span>`;
   });
 }
 
-function buildHtml({ width, height, fps, start, duration, hasAudio, videoSrc, cssHref, cues }) {
-  const clips = cueClips(cues, start, duration);
+function buildHtml({ width, height, fps, start, duration, hasAudio, videoSrc, cssHref, motionHref, runtimeHref, cues }) {
+  const clips = cueClips(cues, start, duration, Boolean(motionHref));
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Video subtitles</title>
-  ${clips.length ? '<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>' : ""}
+  ${clips.length ? `<script src="${runtimeHref || "https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"}"></script>` : ""}
   <style>
     * { box-sizing: border-box; }
     html, body { margin: 0; overflow: hidden; background: #000; }
@@ -114,6 +121,7 @@ function buildHtml({ width, height, fps, start, duration, hasAudio, videoSrc, cs
       --subtitle-highlight: #ffd54f;
       --subtitle-rise: 0.5em;
       --subtitle-grow: 0;
+      --subtitle-unit: ${Math.min(height, width) / 540}px;
       font: 600 ${Math.max(12, Math.round(Math.min(height * 0.045, width * 0.06)))}px/1.35 system-ui, sans-serif;
     }
     .subtitle-clip {
@@ -147,23 +155,60 @@ function buildHtml({ width, height, fps, start, duration, hasAudio, videoSrc, cs
     ${clips.length ? `<div id="subtitles" class="clip subtitle-layer" data-start="0" data-duration="${duration}" data-track-index="1" data-track-kind="captions">
 ${clips.join("\n")}
     </div>` : ""}
-  </div>${clips.length ? timeline : ""}
+  </div>${clips.length ? timeline(motionHref) : ""}
 </body>
 </html>
 `;
 }
 
-const timeline = `
-  <script>
+const timeline = (motionHref) => `
+  <script${motionHref ? ' type="module"' : ""}>
+    ${motionHref ? `import * as motion from ${JSON.stringify(motionHref)};` : ""}
     const sourceStart = Number(document.querySelector("#video").dataset.mediaStart);
     const duration = Number(document.querySelector("#root").dataset.duration);
+    const layer = document.querySelector("#subtitles");
     const tl = gsap.timeline({ paused: true });
     const local = (time) => Math.round((time - sourceStart) * 1e9) / 1e9;
 
-    for (const clip of document.querySelectorAll(".subtitle-clip")) {
-      const cue = clip.querySelector(".cue");
-      const start = local(Number(clip.dataset.sourceStart));
-      const end = local(Number(clip.dataset.sourceEnd));
+    ${motionHref ? `
+    if (typeof motion.animateWords !== "function") {
+      if (typeof window.subtitleMotion !== "function") throw new Error("Expected motion.js to export animateWords.");
+      const clips = [...layer.querySelectorAll(".subtitle-clip")].map(element => {
+        const cue = element.querySelector(".cue");
+        if ([...cue.childNodes].some(node => node.nodeType === Node.TEXT_NODE && /[^\\s\\p{P}]/u.test(node.textContent))) {
+          cue.textContent = cue.textContent;
+        }
+        return {
+          element, cue,
+          start: local(Number(element.dataset.sourceStart)),
+          end: local(Number(element.dataset.sourceEnd)),
+          speaker: element.dataset.speaker,
+          index: Number(element.dataset.index),
+          words: [...cue.querySelectorAll(".word")].map(element => ({
+            element, start: local(Number(element.dataset.wordStart)), end: local(Number(element.dataset.wordEnd)),
+          })),
+        };
+      });
+      const paint = window.subtitleMotion({ clips });
+      const clock = { time: 0 };
+      paint(0);
+      tl.to(clock, { time: duration, duration, ease: "none", onUpdate: () => paint(clock.time) });
+    } else {
+      for (const clip of layer.querySelectorAll("[data-context]")) clip.remove();
+    ` : ""}
+
+    const cues = [...layer.querySelectorAll(".subtitle-clip")].map(clip => ({
+      element: clip.querySelector(".cue"),
+      start: Number(clip.dataset.sourceStart),
+      end: Number(clip.dataset.sourceEnd),
+      words: [...clip.querySelectorAll(".word")].map(element => ({
+        element, start: Number(element.dataset.wordStart), end: Number(element.dataset.wordEnd),
+      })),
+    }));
+
+    for (const { element: cue, start: sourceIn, end: sourceOut, words } of cues) {
+      const start = local(sourceIn);
+      const end = local(sourceOut);
       const enter = Math.min(0.18, (end - start) / 3);
       const exit = Math.min(0.12, (end - start) / 3);
 
@@ -182,35 +227,58 @@ const timeline = `
       fade(start, enter, true);
       fade(end - exit, exit, false);
 
-      for (const word of cue.querySelectorAll(".word")) {
-        const from = local(Number(word.dataset.wordStart));
-        const to = local(Number(word.dataset.wordEnd));
+      ${motionHref ? "" : `for (const word of words) {
+        const from = local(word.start);
+        const to = local(word.end);
         if (to <= 0 || from >= duration) continue;
-        tl.set(word, { "--highlighted": 1 }, Math.max(0, from));
-        if (to < duration) tl.set(word, { "--highlighted": 0 }, to);
-      }
+        tl.set(word.element, { "--highlighted": 1 }, Math.max(0, from));
+        if (to < duration) tl.set(word.element, { "--highlighted": 0 }, to);
+      }`}
     }
 
+    ${motionHref ? "motion.animateWords({ gsap, timeline: tl, layer, sourceStart, duration, cues });\n    }" : ""}
     window.__timelines = window.__timelines || {};
     window.__timelines.main = tl;
   </script>`;
 
+async function templateFiles(dir) {
+  const manifest = resolve(dir, "template.md");
+  const css = resolve(dir, "style.css");
+  const motion = resolve(dir, "motion.js");
+  const runtime = resolve(dir, "gsap.min.js");
+  const [frontmatter, style, script, gsap] = await Promise.all([
+    readFile(manifest, "utf8").then(text => /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)?.[1]),
+    stat(css),
+    stat(motion, { throwIfNoEntry: false }),
+    stat(runtime, { throwIfNoEntry: false }),
+  ]);
+  if (!/^category:[ \t]*(?:subtitle|"subtitle"|'subtitle')[ \t]*(?:#.*)?$/m.test(frontmatter ?? "")) {
+    throw new Error(`${manifest} must declare category: subtitle.`);
+  }
+  if (!style.isFile()) throw new Error(`${css} must be a file.`);
+  if (script && !script.isFile()) throw new Error(`${motion} must be a file.`);
+  if (gsap && !gsap.isFile()) throw new Error(`${runtime} must be a file.`);
+  return { manifest, css, motion: script ? motion : null, runtime: gsap ? runtime : null };
+}
+
 async function main() {
   const { values } = parseArgs({ options: {
-    video: { type: "string" }, cues: { type: "string" }, css: { type: "string" },
+    video: { type: "string" }, cues: { type: "string" }, css: { type: "string" }, template: { type: "string" },
     start: { type: "string" }, duration: { type: "string" }, out: { type: "string" }, help: { type: "boolean" },
   } });
   if (values.help) return console.log(usage);
   if (!values.video) throw new Error(usage);
+  if (values.css !== undefined && values.template !== undefined) throw new Error("Choose either --template or --css.");
 
   const video = resolve(values.video);
   const output = resolve(values.out ?? resolve(dirname(video), "subtitles.hf.html"));
   const dir = dirname(output);
-  const css = values.css ? resolve(values.css) : null;
-  if ([video, css, values.cues && resolve(values.cues)].includes(output)) {
+  const template = values.template !== undefined ? await templateFiles(resolve(values.template)) : null;
+  const css = template?.css ?? (values.css ? resolve(values.css) : null);
+  if ([video, css, template?.manifest, template?.motion, template?.runtime, values.cues && resolve(values.cues)].includes(output)) {
     throw new Error("Choose a separate output HTML file.");
   }
-  if (css) await access(css);
+  if (css && !template) await access(css);
   const [media, cues] = await Promise.all([probeVideo(video), loadCues(values.cues)]);
   const start = seconds(Number(values.start ?? 0));
   if (!Number.isFinite(start) || start < 0 || start >= media.duration) throw new Error("Invalid --start for the source duration.");
@@ -221,6 +289,8 @@ async function main() {
   await mkdir(dir, { recursive: true });
   await writeFile(output, buildHtml({
     ...media, start, duration, cues, videoSrc: relativeHref(dir, video), cssHref: css ? relativeHref(dir, css) : "",
+    motionHref: template?.motion ? relativeHref(dir, template.motion) : "",
+    runtimeHref: template?.runtime ? relativeHref(dir, template.runtime) : "",
   }));
   console.log(`Wrote ${output} (${media.width}x${media.height} @ ${media.fps} fps, ${start}s–${seconds(start + duration)}s)`);
 }

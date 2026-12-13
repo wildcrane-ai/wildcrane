@@ -13,7 +13,7 @@ const account = () => readSession()?.subject
 const send = (peer: net.Socket, data: unknown) => peer.write(JSON.stringify(data) + '\n')
 
 type Stopped = () => boolean
-type Reply<T> = { value: T } | { error: string }
+type Reply<T> = { value: T } | { error: string; code?: string; path?: string }
 type BindStudio = (snapshot: StudioPin) => void
 
 export async function coordinateBoard<T>(request: () => unknown, stopped: Stopped, cancelled: T, local: () => Promise<T>,
@@ -43,7 +43,7 @@ export async function coordinateBoard<T>(request: () => unknown, stopped: Stoppe
       })
     })
     if (reply && active()) {
-      if ('error' in reply) throw new Error(reply.error)
+      if ('error' in reply) throw Object.assign(new Error(reply.error), { code: reply.code, path: reply.path })
       return reply.value
     }
     if (active()) await delay(250)
@@ -66,7 +66,9 @@ export function serveBoardSync(peer: net.Socket, run: (request: unknown, stopped
       })
       if (!peer.destroyed) send(peer, { value })
     } catch (error) {
-      if (!peer.destroyed) send(peer, { error: error instanceof Error ? error.message : String(error) })
+      const held = error as { code?: string; kind?: string; path?: string; details?: { code?: string } } | null
+      if (!peer.destroyed) send(peer, { error: error instanceof Error ? error.message : String(error),
+        code: held?.details?.code ?? held?.code ?? held?.kind, path: held?.path })
     }
   })
 }

@@ -106,6 +106,12 @@ function createParts(tail: Tail, activity: () => void) {
   const tools = new Set<string>()
   // What each call was named, kept because the event carrying its result names only the id.
   const named = new Map<string, string>()
+  let textPart = ''
+  const textTo = (partId: string, text: string) => {
+    if (partId && textPart && textPart !== partId) tail.end()
+    textPart = partId
+    tail.text(text)
+  }
 
   const say = (partId: string, kind: string, text: string) => {
     const before = written.get(partId) ?? ''
@@ -114,7 +120,7 @@ function createParts(tail: Tail, activity: () => void) {
     written.set(partId, text)
     activity()
     if (kind === 'reasoning' || kind === 'thought') tail.thought(fresh)
-    else tail.text(fresh)
+    else textTo(partId, fresh)
   }
 
   return {
@@ -125,7 +131,7 @@ function createParts(tail: Tail, activity: () => void) {
       const partId = str(part.partId)
       if (type === 'text' || type === 'reasoning' || type === 'thought') {
         if (partId) say(partId, type, str(part.text))
-        else if (str(part.text)) { activity(); tail.text(str(part.text)) }
+        else if (str(part.text)) { activity(); textTo('', str(part.text)) }
         return
       }
       if (type !== 'tool') return
@@ -155,7 +161,7 @@ function createParts(tail: Tail, activity: () => void) {
       written.set(partId, (written.get(partId) ?? '') + delta)
       activity()
       if (field === 'reasoning') tail.thought(delta)
-      else tail.text(delta)
+      else textTo(partId, delta)
     },
     /** A piece of the turn, as `model.streaming` sends it. */
     streaming(payload: Json) {
@@ -199,7 +205,7 @@ export interface ZcodeOptions {
 
 /** A client for `zcode app-server`. */
 export function createZcodeClient(options: ZcodeOptions = {}): RunClient {
-  return { turn: (io) => oneTurn(io, options) }
+  return { structured: true, turn: (io) => oneTurn(io, options) }
 }
 
 // What a board run may do, said once as the session opens.
@@ -362,7 +368,7 @@ async function configureModel(rpc: Rpc, sessionId: string, opened: Json, options
   const thoughtLevel = options.reasoning
   if (!thoughtLevel || io.signal?.aborted) return model
 
-  const warn = () => io.log(`[board] ZCode reasoning level ${JSON.stringify(thoughtLevel)} did not take effect on ${model || 'this session'}; using the session's native setting.\n`)
+  const warn = () => note(io, `[board] ZCode reasoning level ${JSON.stringify(thoughtLevel)} did not take effect on ${model || 'this session'}; using the session's native setting.\n`)
   if (!reasoningChoices(available(settings, 'thoughtLevel')).some(choice => choice.value === thoughtLevel)) {
     warn()
     return model
@@ -383,10 +389,16 @@ async function configureModel(rpc: Rpc, sessionId: string, opened: Json, options
 // any other failure the same line would point a wrong model id at the key box.
 const MISSING_KEY = /missing an API key/i
 
+function note(io: ClientTurn, text: string): void {
+  io.log(text)
+  io.event?.({ kind: 'log', data: { text } })
+}
+
 function stopped(io: ClientTurn, why: string): void {
   io.log(`[error] ${why}\n`)
+  io.event?.({ kind: 'error', data: { text: why } })
   if (MISSING_KEY.test(why)) {
-    io.log("[board] paste a Z.AI or BigModel Coding Plan key into ZCode's key box in Configuration.\n")
+    note(io, "[board] paste a Z.AI or BigModel Coding Plan key into ZCode's key box in Configuration.\n")
   }
 }
 
@@ -407,7 +419,11 @@ function rejectsAttachments(error: unknown): boolean {
 }
 
 async function oneTurn(io: ClientTurn, options: ZcodeOptions): Promise<TurnEnd> {
-  const tail = createTail(io.log)
+  let toolAfterMessage = false
+  const tail = createTail(io.log, text => {
+    toolAfterMessage = false
+    io.event?.({ kind: 'message', data: { text } })
+  })
   const parts = createParts(tail, () => io.activity?.())
   const activityEvents = createEventCollector()
   const activeCalls = new Set<string>()
@@ -416,14 +432,17 @@ async function oneTurn(io: ClientTurn, options: ZcodeOptions): Promise<TurnEnd> 
   // work, and both would bury it.
   let live = false
   let sessionId = ''
-  let ended: ((end: TurnStop) => void) | undefined
-  const finished = new Promise<TurnStop>((resolve) => {
-    ended = resolve
+  let resolve!: (end: TurnStop) => void
+  const finished = new Promise<TurnStop>((done) => {
+    resolve = done
   })
+  const ended = (end: TurnStop) => {
+    live = false
+    resolve(end)
+  }
   const cancelled = () => {
     const response = tail.end()
-    if (response) io.event?.({ kind: 'message', data: { text: response } })
-    ended?.({ ok: false, error: 'Execution stopped.', response })
+    ended({ ok: false, error: 'Execution stopped.', response })
   }
   io.signal?.addEventListener('abort', cancelled, { once: true })
 
@@ -439,10 +458,13 @@ async function oneTurn(io: ClientTurn, options: ZcodeOptions): Promise<TurnEnd> 
             const part = obj(payload.part)
             const state = obj(part.state)
             const type = str(envelope.type)
+            // Close the preceding message before reporting the call that followed it.
+            event(envelope, parts, ended)
             const id = str(payload.toolCallId) || str(part.callId) || str(part.partId)
             const name = str(payload.toolName) || str(part.tool) || str(state.title)
             if (id && name && !activeCalls.has(id)) {
               activeCalls.add(id)
+              toolAfterMessage = true
               if (/^(?:Task|Agent|delegate_task|spawn_agent)$/i.test(name)) activityEvents.subagent(id, name)
               else activityEvents.toolCall(id, name, /^(?:bash|shell|execute|run_command|terminal)$/i.test(name) ? 'execute' : 'other')
             }
@@ -460,7 +482,6 @@ async function oneTurn(io: ClientTurn, options: ZcodeOptions): Promise<TurnEnd> 
                 content: [{ type: 'content', content: { text: output } }] })
             }
             for (const e of activityEvents.events()) io.event?.(e)
-            event(envelope, parts, ended!)
           }
         }
         return
@@ -553,9 +574,8 @@ async function oneTurn(io: ClientTurn, options: ZcodeOptions): Promise<TurnEnd> 
     // `session/send` answers as soon as the prompt is accepted. The turn is over when the
     // session says so, or when the connection goes away under it.
     const done = await finished
-    // The message the log ends on, or — on a build that streamed nothing we could render —
-    // the one the ending event repeats. Never both, and never nothing when the agent spoke.
-    const result = tail.end() || done.response || undefined
+    const lastMessage = tail.end()
+    const result = done.response?.trim() || (toolAfterMessage ? undefined : lastMessage)
     const usage = done.usage ?? ownUsage(await tokensOf(rpc, sessionId), before)
     const context = await contextOf(rpc, sessionId)
     if (!done.ok) {

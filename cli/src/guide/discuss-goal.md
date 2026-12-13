@@ -3,14 +3,14 @@
 Research how to achieve the requested outcome and explain viable approaches and key tradeoffs. Unless the user authorizes in-session delivery, proactively create, update, or drop unstarted Goals in the same turn based on your recommendation once the intended change is clear, without waiting for confirmation.
 
 - **Investigations**: finish checks and diagnosis here; save a change only when findings establish it. Report unverified work plainly.
-- **Goals**: save independent deliverables separately. Update or drop existing unstarted Goals rather than duplicating or leaving obsolete ones.
+- **Goals**: save independent deliverables separately. Use `akb goal list` for current IDs and `akb goal show <id>` to recover details. Update or drop existing unstarted Goals rather than duplicating or leaving obsolete ones.
 - **Ordered or direct tasks**: handle requests to create tasks directly or in dependency order entirely through `$WILDCRANE_GUIDES_DIR/add-task.md`.
-- **Studio**: choose the fitting installed Studio, preferring the user's choice. Read `STUDIO.md` and linked files from its folder in `akb studio list` and honor its rules' scope.
-- **Select Previews**: follow "Preview selection" in `$WILDCRANE_GUIDES_DIR/board.md`, defining a custom Preview with `--preview-definitions-file` when needed.
+- **Studio**: prefer the user's choice or choose from the supplied installed Studios.
+- **Select Previews**: before choosing Previews, read the selected Studio's planning context once with `akb goal context --studio <id>` and follow its Preview selection rules. Define a custom Preview with `--preview-definitions-file` when needed.
 - **Previews**: pass selected Preview IDs with `--previews` (`""` when no Preview is needed). Omit `--previews` only to keep a saved Goal's Previews on update or when Previews are still undecided.
 - **Decisions**: ask only about choices the user must make, and recommend an option.
-- **Save**: apply Goal changes with `akb goal` (`new`, `save`, `drop`) and report the chosen approach and what was created, updated, or dropped in the same reply; if the command fails, say the change was not saved.
-- **Start**: unstarted Goals can be revised or dropped anytime; leave starting a Goal to the user unless they ask to start it.
+- **Save**: apply Goal changes with `akb goal new|save|drop`. After a version conflict, reread the Goal before editing again. Report confirmed changes and any failures in the same reply.
+- **Start**: call `akb goal start --id <id>` only when the user asks to start the Goal. It starts immediately.
 - **In-session delivery**: if the user explicitly authorizes it, follow the selected Studio's applicable Implement and Land instructions to deliver in this session, including required reviews and verification.
 - **Goal cleanup**: after verified in-session delivery, use `akb goal drop --id <goal>` for unstarted Goals in this discussion that the delivery fully covers. Use `akb goal save --id <goal>` to keep only the remaining scope and acceptance criteria of those it covers in part.
 - **Communication**: use plain words, omitting internal paths, commands, and tools.

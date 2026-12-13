@@ -9,7 +9,6 @@ import { workspaceTask } from '../cloud/tasks'
 import { studioName } from '../shared/board-files'
 import { RULES_FILE, studioDefinitionFiles } from '../shared/studio-files'
 import { configurationBlock, studioEntry, type ContextBlock } from './runtime-context'
-import { studioSetup } from './studio-def'
 import { studioConfigContext } from './studio-config'
 import { activeStudioPin, cloudFlows, cachedStudioSkillBlock, missingStudioVersion, readVersion, type HeldVersion, type StudioFiles } from './cloud-studios'
 
@@ -42,14 +41,12 @@ export function listedStudioVersion(studio: string | undefined): HeldVersion | u
 }
 
 export function studioContextBlocks(
-  held: HeldVersion, action: string, definition: { name: string; rules: string }, board: string, project: string | null,
+  held: HeldVersion, action: string, name: string, board: string, project: string | null,
 ): ContextBlock[] {
   const config = studioConfigContext(held.id, project, action, file => {
     try { return fs.readFileSync(path.join(board, file), 'utf8') } catch { return undefined }
   })
-  const setup = studioSetup(definition.rules)
-  return [studioEntry(held.id, definition.name, held.version, action),
+  return [studioEntry(held.id, name, held.version, action),
     ['skills', cachedStudioSkillBlock(held)],
-    ['setup', setup && '<studio-setup>\n' + setup + '\n</studio-setup>', 'Studio Setup cleared.'],
     configurationBlock(config)]
 }

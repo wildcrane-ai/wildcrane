@@ -19,3 +19,4 @@ the project and leave only decisions the user owns.
 - **The two halves**: write the card in the shape `$WILDCRANE_GUIDES_DIR/writing.md` sets out; when the change
   lands in the agent half, re-read the opening paragraph and `## Worth noting` so both hold.
 - **Other actions**: for another board action, read its guide under `$WILDCRANE_GUIDES_DIR`.
+- **Close**: run `akb task validate <task>` and fix every error.

@@ -60,8 +60,6 @@ export interface Flow {
   more?: string[]
   /** The options this flow takes, on top of the `--print` and `--follow` every one takes. */
   options?: FlowOption[]
-  /** Started only by another flow (`card approve` starts `archive`), never typed. */
-  internal?: boolean
 }
 
 const NOTE = 'anything the run should know, in your own words'
@@ -79,7 +77,7 @@ const CARRY_OPTIONS: FlowOption[] = [
   { internal: true, flags: '--new-session', description: 'start refining in a new session' },
   { internal: true, flags: '--session <id>', description: "the agent session to carry on, over the card's own" },
   { internal: true, flags: '--fork', description: 'with --session: start from a copy of it' },
-  { internal: true, flags: '--transcript <file>', description: 'the discussion the card came from, read when no session is carried on' },
+  { internal: true, flags: '--transcript <file>', description: 'read-only source discussion for task context' },
 ]
 
 export const FLOWS: Flow[] = [
@@ -115,13 +113,6 @@ export const FLOWS: Flow[] = [
     argumentNote: NOTE,
     gloss: "apply the user's answers to its open questions",
     options: CARRY_OPTIONS,
-  },
-  {
-    command: 'approve',
-    group: 'card',
-    action: 'approve',
-    argument: '<id>',
-    gloss: "approve the card's previews: start the previews waiting on them, or build and land it, or archive it",
   },
   {
     command: 'revise',
@@ -178,7 +169,6 @@ export const FLOWS: Flow[] = [
     gloss: 'propose the work that should follow some finished cards',
     options: [{ flags: '--cards <id...>', description: 'the archived cards to reflect on' }],
   },
-  { command: 'archive', group: 'card', action: 'archive', argument: '<id>', gloss: 'finish the card', internal: true },
 ]
 
 /** The word typed under the flow's noun. */

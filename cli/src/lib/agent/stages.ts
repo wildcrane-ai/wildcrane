@@ -41,7 +41,7 @@ const BOARD_STAGES: StageContract[] = [
   },
   {
     stage: 'plan',
-    flows: ['refine', 'resolve', 'approve', 'revise', 'archive', 'reject'],
+    flows: ['refine', 'resolve', 'revise', 'reject'],
     input: 'the card as it stands, the product description, and the saved task discussion',
     output: 'a card someone can build from without asking anything else',
     done: "nothing is left open on it but the calls that are the user's to make",

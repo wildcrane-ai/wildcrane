@@ -19,8 +19,7 @@ const route = '/v1/stem-separations'
 const fail = (message: string, code = 'bad_request', retryable?: boolean) =>
   new BoardError(message, { code, kind: code, retryable })
 const isAudioFile = (value: AudioFile | undefined) =>
-  !!value && ('task' in value ? /^task_[0-9a-z_]{1,64}$/.test(value.task) && isTaskAssetPath(value.path) && /^[0-9a-f]{64}$/.test(value.sha256)
-    : /^art_[0-9a-z_]{1,64}$/.test(value.artifact) && Number.isSafeInteger(value.version) && value.version > 0)
+  !!value && /^task_[0-9a-z_]{1,64}$/.test(value.task) && isTaskAssetPath(value.path) && /^[0-9a-f]{64}$/.test(value.sha256)
 
 async function poll(id: string): Promise<Extract<StemSeparationJob, { status: 'done' }>> {
   const deadline = Date.now() + 35 * 60_000
@@ -53,13 +52,11 @@ async function poll(id: string): Promise<Extract<StemSeparationJob, { status: 'd
 }
 
 async function download(audio: AudioFile, target: string): Promise<void> {
-  const url = 'task' in audio ? await (async () => {
-    const manifest = await audioCloudCall(() => readTaskAssetManifest(audio.task))
-    const query = new URLSearchParams({ path: audio.path, rev: String(manifest.revision), variant: 'original', sha256: audio.sha256 })
-    return taskAssetRoute(audio.task) + '/file?' + query
-  })() : `/v1/artifacts/${audio.artifact}/versions/${audio.version}/file`
+  const manifest = await audioCloudCall(() => readTaskAssetManifest(audio.task))
+  const query = new URLSearchParams({ path: audio.path, rev: String(manifest.revision), variant: 'original', sha256: audio.sha256 })
+  const url = taskAssetRoute(audio.task) + '/file?' + query
   const bytes = await audioCloudCall(() => call<Uint8Array>('GET', url, undefined, undefined, { maxDownloadBytes: STEM_MAX_BYTES }))
-  if ('sha256' in audio && createHash('sha256').update(bytes).digest('hex') !== audio.sha256) throw fail('The separated audio changed.', 'invalid_response')
+  if (createHash('sha256').update(bytes).digest('hex') !== audio.sha256) throw fail('The separated audio changed.', 'invalid_response')
   await writeFile(target, bytes)
 }
 

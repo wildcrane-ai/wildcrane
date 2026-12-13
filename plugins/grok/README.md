@@ -1,6 +1,6 @@
 # WildCrane for Grok Build
 
-Discuss goals, chat about existing task cards, and open local WildCrane settings from Grok Build.
+Discuss goals, work on existing tasks, and open local WildCrane settings from Grok Build.
 
 ## Install / 安装
 
@@ -21,12 +21,12 @@ needed. Open a new Grok session after installing.
 `--trust` 允许插件启动本机 MCP 服务，首次使用会下载 Runner。无需安装 Claude Code 或手填 MCP；安装后新开 Grok 会话。
 
 Use `discuss-goal` to shape new work with Grok. Review saved goals and select **Start** on the web.
-Use `card-chat` to ask about an existing task card or request changes to it.
+Use `task` to work on an existing task.
 Run `/wildcrane` to open settings and sign in.
 Existing WildCrane login, projects and billing apply; Grok credentials are never read or migrated.
 
 使用 `discuss-goal` 与 Grok 讨论新工作，并在网页审阅和启动已保存的目标。
-使用 `card-chat` 询问现有任务卡或请求修改。运行 `/wildcrane` 打开本机设置并登录。
+使用 `task` 处理已有任务。运行 `/wildcrane` 打开本机设置并登录。
 沿用 WildCrane 登录、项目和计费，不读取或迁移 Grok 凭据。
 
 ## Update and recover / 更新与恢复

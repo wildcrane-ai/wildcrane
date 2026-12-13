@@ -1,3 +1,4 @@
+import { closeSyncRepair } from '../../cli/src/lib/shared/sync-repair'
 import { requiresOriginalSession } from '../../cli/src/lib/agent/harnesses'
 import { usesProtocolFork } from '../../cli/src/lib/agent/harnesses/launch'
 import { stopConnection } from '../../cli/src/lib/agent/connection-process'
@@ -32,6 +33,11 @@ export interface Checkpoint {
   studioSnapshot?: import('../../cli/src/lib/agent/cloud-studios').StudioPin
   retryRound?: string
   syncRetries?: Partial<Record<SyncStep, { attempt: number; at: number; record?: RetryRecord }>>
+  boardSync?: {
+    rounds: number
+    active?: { dir: string; mark: Mark; process?: Checkpoint['process']; managedProcess?: boolean }
+    terminal?: string
+  }
   syncFailure?: { failure: ExecutionFailure; pause: RetryPause; safe: boolean }
   ending?: { outcome: 'done' | 'failed' | 'conflict' | 'stopped'; reason: string; report?: JobReport; unconfirmed?: boolean; refreshArchive?: boolean }
   reconcileRetry?: { attempt: number; at: number }
@@ -70,7 +76,6 @@ export interface Checkpoint {
   replyParts?: { cwd: string; parts: LocalReplyPart[] }
   replyImages?: { job: string; files: Record<string, { id?: string; status: 'saved' | 'not_saved' }> }
   pending: string[]
-  goalsVersion?: number
   completed?: { outcome: 'done' | 'failed'; reason?: string; report: JobReport }
 }
 
@@ -81,7 +86,9 @@ export const retryFileOf = (id: string) => path.join(checkpointDir(), `${encodeU
 const fileOf = (id: string) => path.join(checkpointDir(), `${encodeURIComponent(id)}.json`)
 
 function readCheckpointFile(file: string) {
-  const held = JSON.parse(fs.readFileSync(file, 'utf8')) as Checkpoint & { syncRetry?: { step: SyncStep; attempt: number; at: number } }
+  const held = JSON.parse(fs.readFileSync(file, 'utf8')) as Checkpoint & {
+    syncRetry?: { step: SyncStep; attempt: number; at: number }
+  }
   if (!held || !Array.isArray(held.pending) || !held.pending.every((id) => typeof id === 'string')) throw new Error('进度格式错误')
   return held
 }
@@ -161,15 +168,32 @@ export function checkpointEvent(checkpoint: Checkpoint, event: RunEvent): void {
 /** 恢复前确认所有带本轮标记的进程已结束。 */
 export async function stopReply(id: string, timeout: number): Promise<boolean> {
   const checkpoint = readCheckpoint(id)
-  if (checkpoint?.managedProcess) return stopConnection(checkpoint.process, timeout)
-  if (!checkpoint?.mark) return true
-  killMarked(checkpoint.mark, checkpoint.process)
+  if (!await stopCheckpointProcess(checkpoint?.boardSync?.active, timeout)) return false
+  return stopCheckpointProcess(checkpoint, timeout)
+}
+
+export async function stopCheckpointProcess(held: Pick<Checkpoint, 'mark' | 'process' | 'managedProcess'> | null | undefined, timeout: number) {
+  if (held?.managedProcess) return stopConnection(held.process, timeout)
+  if (!held?.mark) return true
+  killMarked(held.mark, held.process)
   const until = Date.now() + timeout
-  while (!processesStopped(checkpoint.mark, checkpoint.process)) {
+  while (!processesStopped(held.mark, held.process)) {
     if (Date.now() >= until) return false
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
   return true
+}
+
+export function finishSyncRepair(id: string, checkpoint: Checkpoint) {
+  const held = checkpoint.boardSync
+  if (!held?.active) return held?.terminal
+  const { dir } = held.active
+  const reason = closeSyncRepair(dir)
+  if (reason) held.terminal = reason
+  delete held.active
+  saveCheckpoint(id, checkpoint)
+  try { fs.rmSync(dir + '.closed', { recursive: true, force: true }) } catch { /* The reason is already in the checkpoint. */ }
+  return held.terminal
 }
 
 export function replayable(checkpoint: Checkpoint): boolean {
@@ -236,7 +260,19 @@ export function replyRecovery(
 /** Both the Runner and a detached worker sweep use the same handoff after checking ownership and process exit. */
 export async function recoverInterruptedJob(machine: string, job: Job, checkpoint: Checkpoint | null,
   stopped: boolean, valid: () => boolean, reason?: string) {
-  if (!valid() || job.flow && !stopped) return
+  if (!valid() || !stopped && (job.flow || checkpoint?.boardSync?.active || checkpoint?.boardSync?.terminal)) return
+  if (stopped && checkpoint?.boardSync) {
+    const terminal = finishSyncRepair(job.id, checkpoint)
+    if (terminal) {
+      const saved = checkpoint.ending?.report ?? checkpoint.completed?.report ?? checkpoint.boardContinuation?.report
+      const result = await api.finishJob(machine, job.id, 'failed', terminal, { ...saved, processesStopped: true })
+      if (!valid() || !result.ok) return
+      if (result.value.finished && checkpoint.completed?.outcome !== 'done' && !checkpoint.boardContinuation) clearCheckpoint(job.id)
+      return result.value
+    }
+    // Land retains its project lease until Cloud reclaims the ended worker.
+    if (job.flow?.phase === 'land' && checkpoint.boardSync.rounds) return
+  }
   const effectiveFailure = checkpoint ? (checkpoint.retry?.pending?.failure ?? checkpoint.failure) : undefined
   const codex = checkpoint && !usesBoardRun(job, checkpoint) && !checkpoint.boardContinuation && stopped
     && job.runtime === 'codex' && checkpoint.session && !isSessionMissingFailure(effectiveFailure)

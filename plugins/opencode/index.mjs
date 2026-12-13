@@ -67,7 +67,7 @@ function connection() {
 }
 
 function skills() {
-  return ['discuss-goal', 'card-chat', 'wildcrane'].map((name) => {
+  return ['discuss-goal', 'task', 'wildcrane'].map((name) => {
     const file = path.join(root, 'skills', name, 'SKILL.md')
     const source = fs.readFileSync(file, 'utf8')
     return {

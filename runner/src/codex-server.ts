@@ -17,8 +17,6 @@ import { runnerCwd } from './home'
 import { accountGeneration } from './settings-control'
 import { reconcileCodexLeases } from './codex-ownership'
 
-export { threadConfig } from './codex-config'
-
 export interface CodexRecord { path: string; token: string; pid: number; instance: string; protocol: number; generation: string }
 const entryOf = (name: string) => process.env.RUNNER_DIST ? path.join(process.env.RUNNER_DIST, name) : fileURLToPath(new URL(name, import.meta.url))
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))

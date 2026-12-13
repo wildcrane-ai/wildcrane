@@ -110,11 +110,11 @@ export function createKimiStreamRenderer(cwd: string, resumeId?: string): Stream
         const thought = str(row.reasoning_content)
         if (thought) events.progressSnapshot('reasoning', thought)
         const said = str(row.content).trim()
-        // The last thing the agent said is the run's result. The UI leads with it and folds
-        // the events away.
-        if (said) final = said
+        const calls = Array.isArray(row.tool_calls) ? row.tool_calls : []
+        if (calls.length) final = undefined
+        else if (said) final = said
         if (said) events.message(said)
-        for (const raw of Array.isArray(row.tool_calls) ? row.tool_calls : []) {
+        for (const raw of calls) {
           const call = obj(raw)
           const name = str(obj(call.function).name) || 'tool'
           const args = obj(callArgs(obj(call.function).arguments))

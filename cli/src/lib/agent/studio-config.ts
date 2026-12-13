@@ -41,11 +41,12 @@ function preferences(text: string): Preference[] {
 
 export function studioConfigContext(
   id: string, project: string | null, action: string, read: (file: string) => string | undefined,
+  workspaceRule?: string,
 ): string {
   const defaults = preferences(read(projectConfigFile)?.trim() ?? '')
   const studio = id ? preferences(studioConfigText(read(studioConfigFile(id)), read(legacyStudioRuleFile(id)))) : []
   const effective = new Map<string | Preference, string>()
-  for (const rule of [...defaults, ...studio]) {
+  for (const rule of [...defaults, ...preferences(workspaceRule ?? ''), ...studio]) {
     if (rule.projects && (!project || !rule.projects.includes(project))) continue
     if (rule.actions && !rule.actions.includes(action)) continue
     if (rule.key || rule.text) effective.set(rule.key ?? rule, rule.text)

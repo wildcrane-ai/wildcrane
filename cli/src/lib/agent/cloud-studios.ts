@@ -24,7 +24,7 @@ import { memoByFiles } from '../file-memo'
 import { machineHome } from '../machine/home'
 import { bundledCacheDirectory, materializeReadOnlyCache } from '../machine/read-only-cache'
 import { KANBAN } from '../paths'
-import type { SentContext } from './runtime-context'
+import { contextFingerprint, type SentContext } from './runtime-context'
 import { parseStudioFile, type StudioDef } from './studio-def'
 
 export type StudioFiles = Record<string, string>
@@ -136,17 +136,20 @@ export function saveStudioSession(task: string, session: string, pin: StudioPin)
   if (!fs.existsSync(file)) writeJson(file, pin)
 }
 
-function runtimeContextFile(task: string, runtime: string, session: string): string {
-  const key = createHash('sha256').update(JSON.stringify([runtime, session])).digest('hex')
-  return path.join(sessionDir(task), 'context', key + '.json')
+type RuntimeContextScope = string | { account: string; discussion: string }
+
+function runtimeContextFile(scope: RuntimeContextScope, runtime: string, session: string): string {
+  const dir = typeof scope === 'string' ? path.join(sessionDir(scope), 'context')
+    : path.join(machineHome(), 'discussion-context', contextFingerprint(JSON.stringify([scope.account, scope.discussion])))
+  return path.join(dir, contextFingerprint(JSON.stringify([runtime, session])) + '.json')
 }
 
-export function readRuntimeContext(task: string, runtime: string, session: string): SentContext | undefined {
-  return readJson<SentContext>(runtimeContextFile(task, runtime, session)) ?? undefined
+export function readRuntimeContext(scope: RuntimeContextScope, runtime: string, session: string): SentContext | undefined {
+  return readJson<SentContext>(runtimeContextFile(scope, runtime, session)) ?? undefined
 }
 
-export function saveRuntimeContext(task: string, runtime: string, session: string, sent: SentContext): void {
-  writeJson(runtimeContextFile(task, runtime, session), sent)
+export function saveRuntimeContext(scope: RuntimeContextScope, runtime: string, session: string, sent: SentContext): void {
+  writeJson(runtimeContextFile(scope, runtime, session), sent)
 }
 
 export function studioSkillBlock(skills: StudioSkill[], folder: string): string {
@@ -373,7 +376,8 @@ const downloadStudio: DownloadStudio = (route, size) => call('GET', route, undef
 export const readStudioMetadata = (id: string) => readStudio(studioRoute(id) + '?view=metadata')
 
 export async function loadPublishedStudio(route: string, read: ReadStudio, download: DownloadStudio, pin?: StudioPin): Promise<Answer<HeldVersion | null>> {
-  const metadata = await read(route + '?view=metadata' + (pin ? '&version=' + pin.version : ''))
+  const query = route.includes('?') ? '&' : '?'
+  const metadata = await read(route + query + 'view=metadata' + (pin ? '&version=' + pin.version : ''))
   if (!metadata.ok) return metadata
   if (!isRecord(metadata.value)) return invalid('Studio metadata')
   let row: StudioRead = metadata.value
@@ -397,8 +401,11 @@ export async function loadPublishedStudio(route: string, read: ReadStudio, downl
   return { ok: true, value }
 }
 
-export async function loadWorkspaceStudio(id: string): Promise<Answer<HeldVersion>> {
-  const read = await loadPublishedStudio(studioRoute(id), readStudio, downloadStudio)
+export async function loadWorkspaceStudio(id: string, workspace?: string, version?: number): Promise<Answer<HeldVersion>> {
+  const scope = workspace ? '?workspace=' + encodeURIComponent(workspace) : ''
+  const route = studioRoute(id) + scope
+  const read = await loadPublishedStudio(route, readStudio, (url, size) => downloadStudio(url + scope, size),
+    version === undefined ? undefined : { studio: id, version })
   if (!read.ok) return read
   return read.value?.id === id ? { ok: true, value: read.value } : invalid('a valid Studio version')
 }
@@ -482,7 +489,7 @@ export async function syncStudios(force = false): Promise<void> {
     } while (after)
     const kept: List['studios'] = []
     for (const w of listed) {
-      const read = await loadWorkspaceStudio(w.id)
+      const read = await loadWorkspaceStudio(w.id, workspace)
       if (!read.ok) return failed(read)
       kept.push({ id: read.value.id, version: read.value.version })
     }

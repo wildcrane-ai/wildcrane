@@ -47,7 +47,8 @@ const home = path.join(root, 'home'), dir = path.join(root, 'project'), configDi
 const bin = process.platform === 'win32' ? path.dirname(executable) : path.join(root, 'bin')
 for (const p of [home, dir, configDir, bin]) fs.mkdirSync(p, { recursive: true })
 if (process.platform !== 'win32') fs.symlinkSync(executable, path.join(bin, 'opencode'))
-const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(root, 'config'), XDG_DATA_HOME: path.join(root, 'data'),
+const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(AI4KANBAN_|KANBAN_|WILDCRANE_)/.test(key)))
+const env = { ...inherited, HOME: home, XDG_CONFIG_HOME: path.join(root, 'config'), XDG_DATA_HOME: path.join(root, 'data'),
   XDG_CACHE_HOME: path.join(root, 'cache'), XDG_STATE_HOME: path.join(root, 'state'), WILDCRANE_HOME: path.join(root, 'wildcrane'),
   WILDCRANE_RUNNER_DIR: fileURLToPath(new URL('../', import.meta.url)), OPENCODE_SERVER_PASSWORD: 'disposable-test',
   npm_config_registry: `http://127.0.0.1:${registry.address().port}`, npm_config_cache: path.join(root, 'npm'),
@@ -60,15 +61,15 @@ fs.writeFileSync(path.join(other, 'index.js'), 'export default {id:"other-plugin
 const configFile = path.join(configDir, 'opencode.jsonc')
 const before = { instructions: ['Keep this instruction'], permissions: { wildcrane_status: 'ask' }, plugins: [pathToFileURL(other).href] }
 fs.writeFileSync(configFile, '// Keep this comment\n' + JSON.stringify(before))
-const userFiles = [
-  ['personal', path.join(home, '.agents/skills/personal/SKILL.md')],
-  ['wildcrane-card-chat', path.join(dir, '.opencode/skills/wildcrane-card-chat/SKILL.md')],
-].map(([name, file]) => {
+const userFiles = new Map()
+const addUserSkill = (name, file) => {
+  const text = `---\nname: ${name}\ndescription: User skill\n---\nPreserve this user skill.\n`
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, `---\nname: ${name}\ndescription: User skill\n---\nPreserve this user skill.\n`)
-  return file
-})
-const contents = userFiles.map((f) => fs.readFileSync(f, 'utf8'))
+  fs.writeFileSync(file, text)
+  userFiles.set(file, text)
+}
+addUserSkill('personal', path.join(home, '.agents/skills/personal/SKILL.md'))
+addUserSkill('wildcrane-card-chat', path.join(dir, '.opencode/skills/wildcrane-card-chat/SKILL.md'))
 const read = () => JSON.parse(fs.readFileSync(configFile, 'utf8').replace('// Keep this comment\n', ''))
 const keep = () => {
   const text = fs.readFileSync(configFile, 'utf8')
@@ -77,7 +78,7 @@ const keep = () => {
   assert.deepEqual(config.instructions, before.instructions)
   assert.deepEqual(config.permissions, before.permissions)
   assert.equal(config.plugins[0], before.plugins[0])
-  userFiles.forEach((f, i) => assert.equal(fs.readFileSync(f, 'utf8'), contents[i]))
+  for (const [file, expected] of userFiles) assert.equal(fs.readFileSync(file, 'utf8'), expected)
 }
 const manage = async (...args) => {
   const result = await command(process.execPath, [manager, ...args], env, dir)
@@ -86,23 +87,16 @@ const manage = async (...args) => {
   return result
 }
 let child
-try {
-  console.log(`Host: ${await command(executable, ['--version'], env, dir)}; packages: ${old.version} → ${next.version}`)
-  await manage('install')
-  assert.match(await manage('update'), /up to date/)
-  latest = next.version
-  await manage('update')
-  assert.match(read().plugins[1], new RegExp(`/latest/${next.version}/`))
-  await manage('install', old.version)
-  assert.match(await manage('update'), /pinned/)
-  assert.match(read().plugins[1], new RegExp(`/pinned/${old.version}/`))
-  await manage('install', next.version)
-  await manage('install')
-  const beforeFailure = fs.readFileSync(configFile, 'utf8')
-  await assert.rejects(manage('install', '9.9.9'), /npm install failed/)
-  assert.equal(fs.readFileSync(configFile, 'utf8'), beforeFailure)
-  keep()
-  console.log('Download failure: npm cause reported; configured package retained')
+const stopHost = async () => {
+  if (child && child.exitCode === null && child.signalCode === null) {
+    const exit = new Promise((r) => child.on('exit', r))
+    child.kill('SIGTERM')
+    const timer = setTimeout(() => child.kill('SIGKILL'), 5000)
+    await exit
+    clearTimeout(timer)
+  }
+}
+const nativeSkills = async () => {
   const socket = net.createServer()
   await new Promise((r) => socket.listen(0, '127.0.0.1', r))
   const port = socket.address().port
@@ -125,24 +119,47 @@ try {
     await new Promise((r) => setTimeout(r, 500))
   }
   assert.ok(active, `Plugin activation failed: ${logs}`)
-  const skills = (await get('/api/skill')).data
+  return (await get('/api/skill')).data
+}
+try {
+  console.log(`Host: ${await command(executable, ['--version'], env, dir)}; packages: ${old.version} → ${next.version}`)
+  await manage('install')
+  assert.match(read().plugins[1], new RegExp(`/latest/${old.version}/`))
+  assert.match(await manage('update'), /up to date/)
+  latest = next.version
+  await manage('update')
+  assert.match(read().plugins[1], new RegExp(`/latest/${next.version}/`))
+  await manage('install', old.version)
+  assert.match(await manage('update'), /pinned/)
+  assert.match(read().plugins[1], new RegExp(`/pinned/${old.version}/`))
+  await manage('install', next.version)
+  await manage('install')
+  const beforeFailure = fs.readFileSync(configFile, 'utf8')
+  await assert.rejects(manage('install', '9.9.9'), /npm install failed/)
+  assert.equal(fs.readFileSync(configFile, 'utf8'), beforeFailure)
+  keep()
+  console.log('Download failure: npm cause reported; configured package retained')
+  const skills = await nativeSkills()
   for (const name of ['wildcrane', 'wildcrane-discuss-goal']) assert.ok(skills.some((s) => s.name === name), `Missing ${name}`)
+  const task = skills.filter((s) => s.name === 'wildcrane-task')
+  assert.equal(task.length, 1)
+  assert.match(task[0].content, /akb task context <task> --action <action>/)
   assert.ok(!skills.some((s) => s.name === 'wildcrane-tasks'), 'Legacy WildCrane skill still registered')
   const cardChat = skills.filter((s) => s.name === 'wildcrane-card-chat')
   assert.equal(cardChat.length, 1)
   assert.match(cardChat[0].content, /Preserve this user skill/)
+  await stopHost()
+  addUserSkill('wildcrane-task', path.join(dir, '.opencode/skills/wildcrane-task/SKILL.md'))
+  const overrides = await nativeSkills()
+  const userTask = overrides.filter((s) => s.name === 'wildcrane-task')
+  assert.equal(userTask.length, 1)
+  assert.match(userTask[0].content, /Preserve this user skill/)
   console.log('Native activation and project skill precedence: passed')
   await manage('remove')
   assert.deepEqual(read(), before)
   console.log('Configuration and user skills preserved at every step; no Cloud writes.')
 } finally {
-  if (child && child.exitCode === null) {
-    const exit = new Promise((r) => child.on('exit', r))
-    child.kill('SIGTERM')
-    const timer = setTimeout(() => child.kill('SIGKILL'), 5000)
-    await exit
-    clearTimeout(timer)
-  }
+  await stopHost()
   await command(executable, ['service', 'stop'], env, dir).catch(() => {})
   await new Promise((r) => registry.close(r))
   fs.rmSync(root, { recursive: true, force: true })

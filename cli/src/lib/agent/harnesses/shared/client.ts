@@ -74,6 +74,7 @@ export interface RunClient {
   /** Codex owns managed work; close only its connection process. */
   managedProcess?: boolean
   idleRecovery?: boolean
+  cancelOnAbort?: boolean
   /** Drive one turn to its end. Never rejects: every way this can go wrong is an ending
    *  worth showing in the log. */
   turn(io: ClientTurn): Promise<TurnEnd>

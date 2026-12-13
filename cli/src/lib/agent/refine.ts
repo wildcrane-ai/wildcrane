@@ -184,7 +184,6 @@ const FOLLOWS_CREATED = new Set<AgentAction>([
   'edit',
   'clarify',
   'resolve',
-  'approve',
 ])
 
 /** Cards this run left worth refining — its own claims and no one else's. `before` is the

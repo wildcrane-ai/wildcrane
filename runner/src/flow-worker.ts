@@ -12,7 +12,7 @@ import * as api from './api'
 import { hold } from './cache'
 import { runnerCwd, runnerHome } from './home'
 import { flowRunEvidence, stopFlowRuns } from './flow'
-import { clearCheckpoint, readCheckpoint, recoverInterruptedJob, recoveryBlocked, saveCheckpoint } from './recovery'
+import { clearCheckpoint, readCheckpoint, recoverInterruptedJob, recoveryBlocked, saveCheckpoint, stopCheckpointProcess } from './recovery'
 import { openTaskFolder } from './task-folder'
 import { defaultDeps, folderFor, runJob, type Deps } from './jobs'
 import { accountGeneration, executorRecord } from './settings-control'
@@ -249,7 +249,7 @@ export async function reclaimFlowWorkers(machine: string, given?: Deps, only?: s
             if (folder && 'refused' in folder) continue
             const ws = openTaskFolder(job, folder?.cwd ?? null)
             const flowDeps = { ...deps, machineId: machine, akb: deps.akb() }
-            let stopped = await stopFlowRuns(ws, job, flowDeps)
+            let stopped = await stopCheckpointProcess(checkpoint?.boardSync?.active, deps.stopMs) && await stopFlowRuns(ws, job, flowDeps)
             if (stopped && checkpoint?.started !== false && !checkpoint?.completed) {
               const evidence = await flowRunEvidence(ws, job, flowDeps, job.id, checkpoint?.flowRun)
               if (checkpoint) checkpoint.flowRun = evidence.run
@@ -349,15 +349,15 @@ export async function runFlowWorker(id: string, token: string, given?: Deps, ent
         return { ok: true, value: { renewed: false } }
       }
       return base.api.renewJob(...args)
-    } }, authorize: async (job) => {
+    } }, authorize: async (job, checkCloudFolder = true) => {
       if (!valid() || !canKeepFlow(job)) return false
       if (base.authorize) {
-        const allowed = await base.authorize(job)
+        const allowed = await base.authorize(job, checkCloudFolder)
         if (typeof allowed !== 'boolean') {
           if (!allowed.ok || !allowed.value) return allowed
         } else if (!allowed) return false
       }
-      if (!job.projectDir) return true
+      if (!checkCloudFolder || !job.projectDir) return true
       const folders = await api.listFolders(worker.machine)
       if (!valid()) return false
       return folders.ok ? folders.value.folders.some(f => f.project === job.project && f.path === job.projectDir) : folders

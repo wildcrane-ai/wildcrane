@@ -2,8 +2,8 @@
 
 Create new work with `akb task create`; read its `--help` for options.
 
-- **Previews**: follow "Preview selection" in `$WILDCRANE_GUIDES_DIR/board.md` for the new task's Studio. Include the chosen Previews in the request so refinement saves them (pass `--previews` only on direct requests that support it), and check `akb task review <id>` before reporting them as saved.
-- **Dependencies**: create prerequisite tasks first and pass their IDs with `--blocked-by` for any ordered or dependent task, grouped or standalone.
+- **Previews**: follow "Preview selection" in `$WILDCRANE_GUIDES_DIR/board.md` for the new task's Studio. Pass the selected IDs with `--previews` (use `""` for none) and use `--preview-definitions-file` for custom Previews. Check `akb task review <id>` before reporting them as saved.
+- **Dependencies**: create prerequisites first and pass their IDs with `--blocked-by` for grouped or standalone tasks. Prerequisites hold execution while refinement proceeds.
 - **Project context**: read relevant project files and `docs/kanban/memory/agents/planner/planning.md` before drafting.
 
 ## Group tasks
@@ -15,5 +15,6 @@ Use a group when several tasks deliver one larger outcome; otherwise keep them i
 - **Layout**: once their cards are prepared, place the root at `todo/<id>-<slug>/root.md`
   and the subtask files beside it; update their paths in `todo/README.md`.
 - **Tracking**: the root's `## Todo` lists its subtasks, one line each ending in `#<subid>`.
+- **Final delivery**: put consolidation or publication in a subtask and link its prerequisites with `blocked_by`.
 
 Follow `$WILDCRANE_GUIDES_DIR/writing.md` when editing a card.

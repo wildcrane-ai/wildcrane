@@ -27,21 +27,23 @@ import { DELIVERY_ID_ENV, DELIVERY_PHASE_ENV, REVIEW_FINGERPRINT_ENV, SAVED_PREV
 import { reviewFingerprint } from '../../cli/src/lib/agent/runtime-context'
 import { EXECUTION_RUNTIMES_ENV, GLOBAL_ID, GLOBAL_NAME, type ExecutionRuntimes } from '../../cli/src/lib/agent/runtimes'
 import { resumeSessionId, type ReconcileResult } from '../../cli/src/lib/agent/sessions'
+import { readStoreAt } from '../../cli/src/lib/agent/store'
+import { isBoardDir } from '../../cli/src/lib/board-cli'
 import type { DeliveryEnding, DeliveryStatus, RunRecord } from '../../cli/src/lib/agent/types'
 import { parseFrontmatter } from '../../cli/src/lib/frontmatter'
 import { asEvent, type RunEvent } from '../../cli/src/lib/agent/harnesses/shared/events'
 import { reviewOf as cardReviewOf } from '../../cli/src/lib/card-review'
 import type * as api from './api'
-import { type AgentJob, type Flow, type Job, type JobReport, type RuntimeReport } from './api'
+import { FLOW_VERBS, type AgentJob, type Flow, type Job, type JobReport, type RuntimeReport } from './api'
 import { answerOf, runAkb, type Akb, type Ran } from './akb'
 import { containsCommit, lockDeliveryProject, verifiedDeliveryWorkspace } from '../../cli/src/lib/agent/delivery-workspace'
 import { resolveForkStrategy, usesProtocolFork } from '../../cli/src/lib/agent/harnesses/launch'
 import { LABELS, providerKey, providerOf, secretKeys, settingKeys } from './runtimes'
 import { runtimeCredentialsFile, secretsOf } from './secrets'
-import { akbCardOf, cardAssetsDir, cardFile, findCard, pull, pullChanges, push, workspaceOf, type TaskFolder } from './task-folder'
+import { akbCardOf, cardAssetsDir, cardFile, findCard, pull, pullTaskChanges, push, workspaceOf, type TaskFolder } from './task-folder'
 import { implementationDiscussionFile, studioName } from '../../cli/src/lib/shared/board-files.ts'
 import { projectStateDir } from '../../cli/src/lib/machine/project'
-import { pendingConflicts } from '../../cli/src/lib/shared/board-conflicts'
+import { hasRunState } from '../../cli/src/lib/machine/run-state'
 import { agentReview, isFlatReviewPlan, isWaitingReview, reviewAllows, reviewAuthorization } from '../../cli/src/lib/shared/review-plan'
 import { stageSavedPreviews } from './saved-previews'
 import { layOut, type Laid } from './rejections'
@@ -81,6 +83,7 @@ export interface FlowIo {
   repairDelivery?: boolean
   resetSession?: boolean
   sync?: Sync
+  boardSync?: <T>(operation: () => Promise<api.Call<T>>, phase?: 'preparation' | 'writeback', saved?: JobReport) => Promise<api.Call<T>>
   retryFile?: string
   recover?: <T>(failure: ExecutionFailure, operation: () => Promise<api.Call<T>>) => Promise<api.Call<T>>
   waitForLogin?: () => Promise<boolean>
@@ -91,6 +94,9 @@ export interface FlowIo {
 const stopping = (io: FlowIo) => io.lost() || !!io.asked?.()
 const attemptSync = <T>(io: FlowIo, step: SyncStep, operation: () => Promise<api.Call<T>>) => io.sync ? io.sync(step, operation) : operation()
 
+const prepareBoard = <T>(io: FlowIo, operation: () => Promise<api.Call<T>>) =>
+  io.boardSync ? io.boardSync(operation) : attemptSync(io, 'prepare', operation)
+
 function refusedSync(job: Job, problem: Extract<api.Call<unknown>, { ok: false }>): string {
   if (problem.code === 'stopped') return ''
   console.error('runner: task sync refused', { job: job.id, code: problem.code, error: problem.error })
@@ -100,8 +106,7 @@ function refusedSync(job: Job, problem: Extract<api.Call<unknown>, { ok: false }
 
 export type FlowEnd = { ok: true; report: JobReport; reviewed?: Laid } | { ok: false; reason: string; stopped?: boolean; exhausted?: boolean; safeToRetry?: boolean; failure?: ExecutionFailure; report?: JobReport }
 
-type RequirementsEvidence = { requirementsRevision?: number; requirementsPending?: boolean }
-type Delivery = { id?: string; status?: DeliveryStatus; commit?: string; branch?: string; ending?: DeliveryEnding } & RequirementsEvidence
+type Delivery = { id?: string; status?: DeliveryStatus; commit?: string; branch?: string; ending?: DeliveryEnding }
 
 function commandFailure(ran: Ran): Extract<api.Call<never>, { ok: false }> {
   const error = answerOf<{ error?: { message?: string; kind?: string; code?: string; status?: number } }>(ran)?.error
@@ -134,7 +139,6 @@ interface Run extends BoardRunSpend {
   agentIdentity?: string
   action?: string
   deliveryPhase?: RunRecord['deliveryPhase']
-  requirementsRevision?: number
   status?: string
   endedAt?: number
   deliveryId?: string
@@ -196,7 +200,7 @@ async function boardRuns(akb: Akb, ws: TaskFolder, scope: string[]): Promise<Run
   if (parsed?.error?.kind === 'no-board'
       && !fs.existsSync(path.join(ws.board, 'config.md'))
       && !fs.existsSync(path.join(ws.board, 'todo'))
-      && !fs.existsSync(path.join(projectStateDir(ws.board), 'sessions.json'))) {
+      && !hasRunState(projectStateDir(ws.board))) {
     return []
   }
   return undefined
@@ -204,7 +208,7 @@ async function boardRuns(akb: Akb, ws: TaskFolder, scope: string[]): Promise<Run
 
 const jobOwns = (run: Run, job: string, machine: string) =>
   run.cloudExecution?.job === job && run.cloudExecution.machine === machine
-const onTask = (run: Run, card: number) =>
+const onTask = (run: Pick<Run, 'cardId' | 'cloudExecution'>, card: number) =>
   run.cardId === card && (run.cloudExecution?.card === undefined || run.cloudExecution.card === card)
 
 /** Legacy runs may have the right lease and the wrong card. Check and stop them by lease. */
@@ -221,25 +225,6 @@ export async function stopFlowRuns(ws: TaskFolder, job: Job, deps: FlowDeps): Pr
     await wait(250)
   } while (Date.now() < until)
   return false
-}
-
-/** The deliveries on card `id` whose worktree is still here. */
-function checkoutsOf(ws: TaskFolder, id: number): string[] {
-  const dir = path.join(ws.board, 'deliveries')
-  let names: string[]
-  try {
-    names = fs.readdirSync(dir).filter((n) => n.endsWith('.json'))
-  } catch {
-    return []
-  }
-  return names.flatMap((n) => {
-    try {
-      const held = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')) as { deliveryId?: string; cardId?: number; worktree?: string }
-      return held.cardId === id && held.deliveryId ? [held.deliveryId] : []
-    } catch {
-      return []
-    }
-  })
 }
 
 /** A resume refusal meaning there is no delivery to carry on, so the card is built afresh. */
@@ -325,7 +310,7 @@ function boardAkb(job: Job, ws: TaskFolder, deps: FlowDeps, io: FlowIo, task?: s
       },
       env: {
         ...env,
-        [DELIVERY_PHASE_ENV]: job.flow?.phase ?? (job.flow?.verb === 'resolve' && (job.sessionKind === 'implement' || job.flow.land_from) ? 'resolve' : undefined),
+        [DELIVERY_PHASE_ENV]: env?.[DELIVERY_PHASE_ENV] ?? job.flow?.phase ?? (job.flow?.verb === 'resolve' && (job.sessionKind === 'implement' || job.flow.land_from) ? 'resolve' : undefined),
         [DELIVERY_ID_ENV]: env?.[DELIVERY_ID_ENV] ?? job.flow?.delivery_id,
         [RETRY_FILE_ENV]: io.retryFile,
         [EXECUTION_RUNTIMES_ENV]: io.executionRuntimes,
@@ -370,11 +355,8 @@ async function setUp(job: Job, ws: TaskFolder, deps: FlowDeps, io: FlowIo): Prom
   removeLegacyKanbanSkill(ws.cwd)
   const hook = installCommitHook(ws.cwd, ws.board)
   if (hook.note) io.show(`${hook.note}\n`)
-  const pulled = await attemptSync(io, 'prepare', () => pull(ws, deps.machineId, () => stopping(io), job.flow?.phase === 'land' ? 'land' : ws.materialIssues ? 'implement' : undefined))
-  if (!pulled.ok) {
-    if (pulled.failure?.source === 'validation' || pulled.failure?.source === 'sync') io.diagnostic = pulled.failure.summary
-    else if (pulled.code !== 'board_content_conflict') return refusedSync(job, pulled)
-  }
+  const pulled = await prepareBoard(io, () => pull(ws, deps.machineId, () => stopping(io), job.flow?.phase === 'land' ? 'land' : ws.materialIssues ? 'implement' : undefined))
+  if (!pulled.ok) return refusedSync(job, pulled) || 'Task preparation stopped.'
   if (io.flowRun?.finished && job.flow?.phase !== 'land') return null
   const runtimes: ExecutionRuntimes = {
     default: {
@@ -540,16 +522,10 @@ async function reviewRejections(job: Job, ws: TaskFolder, deps: FlowDeps, io: Fl
   } finally { fs.rmSync(scratch, { recursive: true, force: true }) }
 }
 
-/** Before a task is planned: leave unconfirmed reviews available for their scheduled pass. */
+/** Learn locally before planning. The scheduled review synchronizes and acknowledges the batch. */
 async function learnRejections(job: Job, ws: TaskFolder, deps: FlowDeps, io: FlowIo, refreshReview: () => Promise<string | undefined>): Promise<Run[]> {
-  const { runs, failure, laid } = await reviewRejections(job, ws, deps, io, refreshReview)
+  const { runs, failure } = await reviewRejections(job, ws, deps, io, refreshReview)
   if (failure) console.error(`runner: rejections not learned: ${failure}`)
-  if (laid && !stopping(io)) {
-    const sent = await push(ws, { id: job.id, machineId: deps.machineId }, () => stopping(io))
-    if (stopping(io)) return runs
-    const marked = sent.ok ? await deps.api.markReviewed(laid.tasks) : sent
-    if (!marked.ok) console.error(`runner: rejections not learned: ${marked.error}`)
-  }
   return runs
 }
 
@@ -640,6 +616,7 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
   if (job.task !== ws.cloudTask || !ws.number || job.number !== undefined && job.number !== ws.number) {
     return fail('The task and its execution workspace do not match.')
   }
+  if (!FLOW_VERBS.includes(flow.verb)) return fail('This task action is no longer supported.')
   const akb = boardAkb(job, ws, deps, io, ws.task)
 
   if (flow.verb === 'discard') return discardBuilds()
@@ -686,7 +663,10 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
     if (!hasReview) return
     const current = await attemptSync(io, 'review', () => deps.api.readTask(ws.task))
     if (!current.ok) return refusedSync(job, current)
-    const review = dispatchedReview ?? current.value.review
+    const review = dispatchedReview ? {
+      ...dispatchedReview,
+      execution_authorized: current.value.review?.execution_authorized ?? dispatchedReview.execution_authorized,
+    } : current.value.review
     currentTask = current.value
     if (!review || ['stopped', 'done', 'cancelled'].includes(current.value.status ?? '')) {
       return 'This execution no longer has review authorization.'
@@ -713,11 +693,11 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
     const review = job.taskReview
     const task = currentTask
     const startsDelivery = ['run resume', 'task implement'].includes(args.slice(0, 2).join(' '))
-      || args.slice(0, 3).join(' ') === 'raw delivery resume'
+      || args.slice(0, 3).join(' ') === 'task __build resume'
     if (review && action === 'implement' && startsDelivery) {
       previewDirectory ??= fs.mkdtempSync(path.join(os.tmpdir(), 'wildcrane-previews-'))
       const inputs = task?.preview_inputs
-      const staged = await attemptSync(io, 'previews', () => stageSavedPreviews(previewDirectory!, ws, review, inputs, () => stopping(io)))
+      const staged = await prepareBoard(io, () => stageSavedPreviews(previewDirectory!, ws, review, inputs, () => stopping(io)))
       if (!staged.ok) return refuse(refusedSync(job, staged))
       const changed = await refreshReview(action)
       if (changed) return refuse(changed)
@@ -743,8 +723,7 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
     : undefined
   let newRequest: string | undefined
   const existedBeforeCreate = flow.verb !== 'create' || !!id
-  const cardOnly = flow.verb === 'create' && flow.card_only === true
-  const learned = flow.verb === 'create' && !id && !skipPlan && !cardOnly ? await learnRejections(job, ws, deps, io, refreshReview) : []
+  const learned = flow.verb === 'create' && !id && !skipPlan ? await learnRejections(job, ws, deps, io, refreshReview) : []
   if (io.lost()) return fail('')
   if (flow.verb === 'create' && !id && !flow.resume_execution) {
     // Cloud sends the title and the request with the job; the task is read only when it did not.
@@ -780,25 +759,18 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
   if (flow.verb === 'create' && id && !flow.resume_execution && !stopping(io)) {
     const card = id
     const claim = { id: job.id, machineId: deps.machineId }
-    const sent = await attemptSync(io, 'create-sync', async (): Promise<api.Call<'conflict' | undefined>> => {
-      const send = () => push(ws, claim, () => stopping(io))
-      let result = await send()
-      if (!result.ok && result.conflict && !pendingConflicts(ws.board).length) result = await send()
-      if (result.ok) return { ok: true, value: undefined }
-      if (result.conflict && pendingConflicts(ws.board).length) return { ok: true, value: 'conflict' }
-      return { ok: false, error: result.error, code: result.offline ? undefined : result.code ?? 'refused', failure: result.failure }
+    const sent = await prepareBoard(io, async () => {
+      const pushed = await push(ws, claim, () => stopping(io))
+      return pushed.ok ? { ok: true, value: undefined } : pushed
     })
     if (!sent.ok) return fail(refusedSync(job, sent))
-    if (sent.value === 'conflict') {
-      if (cardOnly) return fail('The task card conflicted while syncing.')
-      const ended = await onCard(card)
-      if (ended.ok && !stopping(io) && !pendingConflicts(ws.board).length) await push(ws, claim, () => stopping(io))
-      return ended
-    }
+    if (stopping(io)) return fail('')
+    const ended = await onCard(card)
+    // A saved claim may predate the migration that retired card-only creation.
+    return ended.ok && verb === 'refine' ? { ...ended, report: { ...ended.report, refined: true } } : ended
   }
   if (stopping(io)) return fail('')
   if (!id) return flow.resume_execution ? unverifiedResume() : fail('This task has no card on this computer.')
-  if (cardOnly) return { ok: true, report: { card: id } }
   return onCard(id)
 
   function unverifiedResume(diagnostic = cloudLanguage(job) === 'zh' ? '找不到原执行记录。' : 'The original execution record could not be found.'): FlowEnd {
@@ -810,7 +782,7 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
   async function reconcileDelivery(card: number, recover?: string): Promise<ReconcileResult> {
     let deliveryId: string | undefined
     const checked = await attemptSync(io, 'reconcile', async () => {
-      const ran = await akb(['delivery', 'reconcile', String(card), ...(recover ? ['--resume-delivery', recover] : [])])
+      const ran = await akb(['task', '__build', 'reconcile', String(card), ...(recover ? ['--recover', recover] : [])])
       if (stopping(io)) return syncStopped
       const parsed = answerOf<ReconcileResult & { error?: { message?: string } }>(ran)
       deliveryId = parsed && 'deliveryId' in parsed ? parsed.deliveryId : undefined
@@ -829,13 +801,16 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
     })
     const localArchive = () => isArchived(ws, card) && !asks(cardFile(ws))
       && isSuccessfulArchive(cardFile(ws))
-    const cloudArchive = async () => {
-      if (localArchive()) return true
-      const refresh = await pullChanges(ws, () => stopping(io))
-      return refresh.ok && localArchive()
+    const cloudArchive = async (phase: 'preparation' | 'writeback', saved?: JobReport): Promise<api.Call<boolean>> => {
+      if (localArchive()) return { ok: true, value: true }
+      const operation = () => pullTaskChanges(ws, () => stopping(io))
+      const refresh = io.boardSync ? await io.boardSync(operation, phase, saved) : await operation()
+      return refresh.ok ? { ok: true, value: localArchive() } : refresh
     }
     const reason = await refreshReview('implement')
-    const confirmed = currentTask?.status === 'done' && await cloudArchive()
+    const archived = currentTask?.status === 'done' ? await cloudArchive('preparation') : undefined
+    if (archived && !archived.ok) return fail(refusedSync(job, archived))
+    const confirmed = archived?.value
     if (stopping(io) || reason && !confirmed) return fail(reason ?? '')
 
     let resume = io.flowRun
@@ -864,6 +839,9 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
       let saved: Awaited<ReturnType<typeof reconcileDelivery>>
       try { saved = await reconcileDelivery(card) } finally { release() }
       if (saved.kind === 'unverified') return fail(saved.diagnostic)
+      if (deliveryId && (saved.kind !== 'completed' || saved.deliveryId !== deliveryId)) {
+        return fail('The confirmed archive could not be matched to this build.')
+      }
       const landing = saved.kind === 'completed' && saved.deliveryId === deliveryId && saved.commit && saved.branch
         ? { commit: saved.commit, branch: saved.branch } : undefined
       const owned = landSpent(runs)
@@ -882,7 +860,6 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
       if (stopping(io)) return fail('')
       if (flow.delivery_id && flow.delivery_id !== deliveryId) return fail('The saved implementation does not match this Land job.')
       if (observed.kind === 'unverified') return fail(observed.diagnostic)
-      if (observed.kind === 'resumable' && observed.requirementsPending) return fail('Implement the updated requirements before Land.')
       const hasArchive = localArchive()
       alreadyArchived = hasArchive && (deliveryId
         ? observed.kind === 'completed' || observed.kind === 'resumable'
@@ -891,6 +868,9 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
       const unverified = 'The saved implementation workspace or its run could not be verified.'
       if (!alreadyArchived) {
         if (observed.kind !== 'resumable' && observed.kind !== 'completed') return fail(unverified)
+        if (observed.kind === 'resumable' && !observed.implementationSessionId) {
+          return fail('Land requires a completed Implement session.')
+        }
         const saved = await verifiedImplementation(ws, job, deps, observed)
         if (typeof saved === 'string') return fail(saved)
         if (!recoverArchive && !savedWorkspace(observed, saved.run.cwd)) return fail(unverified)
@@ -912,10 +892,16 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
         if (!recoverArchive && !savedWorkspace(observed)) return fail('The saved implementation workspace could not be verified.')
         confirmArchive = true
       }
+      if (alreadyArchived && observed.kind === 'completed') confirmArchive = true
     } finally { release() }
     if (confirmArchive) {
-      const saved = await akb(['task', 'archive', String(card)], true, { [DELIVERY_ID_ENV]: deliveryId })
-      if (saved.code !== 0 || !await cloudArchive()) return fail(refusal(saved))
+      const operation = async (): Promise<api.Call<void>> => {
+        const saved = await akb(['task', 'archive', String(card)], true, { [DELIVERY_ID_ENV]: deliveryId })
+        if (saved.code !== 0) return commandFailure(saved)
+        return localArchive() ? { ok: true, value: undefined } : pullTaskChanges(ws, () => stopping(io))
+      }
+      const synced = io.boardSync ? await io.boardSync(operation, 'writeback', { card, deliveryId }) : await operation()
+      if (!synced.ok || !localArchive()) return fail(synced.ok ? 'The saved archive is unavailable.' : refusedSync(job, synced))
       alreadyArchived = true
     }
     if (alreadyArchived) return wroteArchive(await readRuns())
@@ -945,10 +931,12 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
       if (stopping(io)) return fail('')
       if (ran.reviewRefused) return fail(ran.reviewRefused)
       const runs = await readRuns()
-      if (await cloudArchive()) return wroteArchive(runs)
       const owned = landSpent(runs)
       const recent = runs.filter(r => onTask(r, card) && jobOwns(r, job.id, deps.machineId) && !r.parentId).at(-1)
       const report = { ...spentBy(owned, job), card, deliveryId, session: sessionOfRun(recent), reply: recent?.result }
+      const archived = await cloudArchive('writeback', report)
+      if (!archived.ok) return { ok: false, reason: refusedSync(job, archived), report }
+      if (archived.value) return wroteArchive(runs)
       if (ran.code !== 0 && await missingSession(ran, recent)) {
         const reason = requiresOriginalSession(recent?.harness) && recent?.failure?.summary || 'The original Implement session is unavailable.'
         return { ok: false, reason, failure: recent?.failure ?? makeFailure('runtime', reason, { code: 'session_not_found' }), report }
@@ -1027,8 +1015,8 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
         observed = await reconcileDelivery(card, expected)
         if (observed.kind === 'unverified') return unverifiedResume(observed.diagnostic)
         if (observed.kind === 'running') return unverifiedResume('The previous implementation is still running.')
-        if (observed.kind === 'none' || observed.deliveryId !== expected && observed.recoveredFrom !== expected) {
-          return unverifiedResume('The saved delivery or its replacement could not be verified.')
+        if (observed.kind === 'none' || observed.deliveryId !== expected) {
+          return unverifiedResume('The saved build could not be verified.')
         }
         if (observed.recoveredFrom) {
           const saved = await verifiedImplementation(ws, job, deps, observed, true)
@@ -1043,7 +1031,7 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
         return unverifiedResume('The saved implementation workspace could not be verified.')
       }
       if (observed.kind === 'completed') return recoveredImplementation(card, observed)
-      if (observed.kind === 'resumable' && verb === 'implement' && flow.session_from &&
+      if (observed.kind === 'resumable' && observed.implementationSessionId && verb === 'implement' && flow.session_from &&
           !flow.replan && !flow.session_reset && !job.fork && !asks(cardFile(ws))) {
         const implementation = await verifiedImplementation(ws, job, deps, observed)
         if (typeof implementation !== 'string' && implementation.run.sessionId === observed.sessionId &&
@@ -1054,9 +1042,16 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
     }
     const saved = io.flowRun ? { run: io.flowRun } : await slotRun(card)
     if ('ok' in saved) return saved
-    const refreshed = observed?.kind === 'resumable' && (observed.requirementsPending || observed.requirementsRevision !== undefined)
-    const original = recovered || refreshed && saved.run?.finished
-      ? undefined : saved.run
+    const original = recovered ? undefined : saved.run
+    if (!recovered && observed?.kind === 'resumable' && !observed.implementationSessionId &&
+        (original?.finished || original && observed.sessionId !== original.id || !original && observed.sessionId)) {
+      const savedImplement = await verifiedImplementation(ws, job, deps, observed, true)
+      if (typeof savedImplement === 'string' || !savedWorkspace(observed, savedImplement.run.cwd)) {
+        return unverifiedResume(typeof savedImplement === 'string' ? savedImplement : undefined)
+      }
+      if (job.resume && job.resume !== savedImplement.session) return unverifiedResume('The saved Implement session does not match this job.')
+      return workOn(card, observed, undefined, savedImplement)
+    }
     return workOn(card, observed, original, recovered)
   }
 
@@ -1102,7 +1097,7 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
         }
       }
       if (reconciled?.kind === 'unverified') {
-        io.show(`[recovery] delivery reconciliation unverified${reconciled.deliveryId ? ` (delivery ${reconciled.deliveryId})` : ''}: ${reconciled.diagnostic}\n`)
+        io.show(`[recovery] could not verify the saved build: ${reconciled.diagnostic}\n`)
         const runs = answerOf<{ runs?: Run[] }>(await akb(['run', 'list', '--card', String(card), '--all']))?.runs ?? []
         return {
           ok: false,
@@ -1110,6 +1105,9 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
           failure: makeFailure('sync', reconciled.diagnostic, { code: 'task_recovery_unverified' }),
           report: spentBy([...learned, ...runsSpent(runs, since, job, io, deps.machineId, card)], job),
         }
+      }
+      if (flow.delivery_id && reconciled && 'deliveryId' in reconciled && reconciled.deliveryId !== flow.delivery_id) {
+        return unverifiedResume('The saved build does not match this task execution.')
       }
       if (reconciled?.kind === 'completed') {
         const denied = await refreshReview('implement')
@@ -1219,9 +1217,8 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
     const isRejected = () => isArchived(ws, id) && parseFrontmatter(fs.readFileSync(cardFile(ws), 'utf8')).meta?.rejected === true
     let ran: Awaited<ReturnType<typeof launch>> | undefined
     let continuation: string[] | undefined
-    let expectedDelivery: string | undefined = job.sessionKind === 'implement' && reconciled?.kind === 'resumable'
-      ? reconciled.deliveryId : flow.delivery_id
-    const deliveryEnv = { [DELIVERY_ID_ENV]: expectedDelivery }
+    let expectedDelivery = flow.delivery_id ?? (reconciled?.kind === 'resumable' ? reconciled.deliveryId : undefined)
+    const deliveryEnv = () => ({ [DELIVERY_ID_ENV]: expectedDelivery })
     let effectiveVerb = verb
     if (io.flowRun && verb === 'refine' && flow.review_stages?.length && flow.review_revision !== undefined) {
       const recorded = await attemptSync(io, 'review', () => deps.api.readTask(ws.task))
@@ -1243,8 +1240,7 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
     const mismatchedReceipt = cloudLanguage(job) === 'en'
       ? 'The receipt belongs to a different delivery.' : '续跑返回了其他交付的结果，原交付保持未完成。'
     const resumeExistingDelivery = async () => {
-      const target = reconciled?.kind === 'resumable' ? reconciled.deliveryId : String(id)
-      const restored = await launch(['raw', 'delivery', 'resume', target, '--follow', '--events'], true, undefined, 'implement')
+      const restored = await launch(['task', '__build', 'resume', String(id), '--follow', '--events'], true, deliveryEnv(), 'implement')
       if (restored.reviewRefused) return fail(restored.reviewRefused)
       const resumed = answerOf<{ landed?: boolean; deliveryId?: string; sessionId?: string; delivery?: Delivery; error?: { message?: string; reason?: string; sessionId?: string; args?: { id?: string } } }>(restored)
       if (io.lost()) return fail('')
@@ -1261,6 +1257,7 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
         return undefined
       }
       const reason = restored.code === 0 ? undefined : resumed?.error?.reason
+      if (restored.code !== 0 && !reason) return fail(refusal(restored))
       // No delivery left to carry on: build afresh, and the builder picks up what is on disk.
       if (reason && reason !== 'deliveryActive' && !FRESH_BUILD.has(reason)) {
         return fail(RESUME_REFUSED[reason] ?? resumed?.error?.message ?? refusal(restored))
@@ -1303,9 +1300,9 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
         const done = await resumeExistingDelivery()
         if (done) return done
       } else if (!(verb === 'resolve' && flow.land_from)) {
-        const released = await akb(['delivery', 'release', String(id)])
+        const released = await akb(['task', '__build', 'release', String(id)], false, deliveryEnv())
         if (released.code !== 0) {
-          io.show(`[recovery] failed to release delivery lock${reconciled.deliveryId ? ` (delivery ${reconciled.deliveryId})` : ''}: ${refusal(released)}\n`)
+          io.show(`[recovery] could not release the build lock: ${refusal(released)}\n`)
           return {
             ok: false,
             reason: 'task_recovery_unverified',
@@ -1332,15 +1329,14 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
     const fresh = (fromTranscript = false) => {
       const carry = recovered && !fromTranscript ? ['--session', recovered.session] : carryArgs(effectiveVerb, fromTranscript)
       const env = {
-        ...deliveryEnv,
+        ...deliveryEnv(),
         ...sessionSpend(carry, recovered?.run.sessionCostUsd),
         [TASK_IMAGES_ENV]: imageFiles.length ? JSON.stringify(imageFiles) : undefined,
         [TASK_REQUEST_ENV]: newRequest ?? (effectiveVerb === 'refine' ? text || undefined : undefined),
       }
-      const command = effectiveVerb === 'approve' ? ['raw', 'card', 'approve'] : ['task', effectiveVerb]
-      return launch([...command, String(id), '--follow', '--events', ...carry, ...(note ? ['--', note] : [])], true, env, effectiveVerb)
+      return launch(['task', effectiveVerb, String(id), '--follow', '--events', ...carry, ...(note ? ['--', note] : [])], true, env, effectiveVerb)
     }
-    ran ??= await (continuation ? launch([...continuation, '--follow', '--events'], true, undefined, effectiveVerb) : fresh())
+    ran ??= await (continuation ? launch([...continuation, '--follow', '--events'], true, deliveryEnv(), effectiveVerb) : fresh())
     if (ran.reviewRefused) return fail(ran.reviewRefused)
     if (io.lost()) return fail('')
     type Ended = {
@@ -1486,20 +1482,13 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
       const saved = completed ?? deliveryId
       if (!saved || !recent || !runStopped(recent)) return fail('The implementation result or delivery workspace was not saved.')
       const report = { ...spent, reply: recent.result, ...(history.length ? { retries: history } : {}) }
-      const revision = delivery?.requirementsRevision ?? 0
-      const prior = reconciled?.kind === 'resumable' ? reconciled.requirementsRevision ?? 0 : 0
-      if (!implementationMatches(recent, delivery ?? {}) || revision < prior ||
-          reconciled?.kind === 'resumable' && reconciled.requirementsPending && revision === prior) {
-        return unverifiedResume('The saved implementation does not include the latest approved requirements.')
+      const observed = await reconcileDelivery(id)
+      if (observed.kind === 'unverified') return unverifiedResume(observed.diagnostic)
+      if ((observed.kind !== 'resumable' && observed.kind !== 'completed') || observed.deliveryId !== saved ||
+          observed.implementationSessionId !== recent.sessionId) {
+        return unverifiedResume('The delivery has no completion record for this Implement session.')
       }
-      if (delivery?.requirementsRevision !== undefined) {
-        return recoveredImplementation(id, { ...delivery, deliveryId: saved, sessionId: recent.sessionId }, report)
-      }
-      const session = sessionOfRun(recent)
-      if (!session && (logged || flow.resume || flow.session_from || flow.resume_execution || flow.sync_recovery_of)) {
-        return recoveredImplementation(id, { deliveryId: saved }, report)
-      }
-      return { ok: true, report: { ...report, card: id, landReady: { deliveryId: saved }, session } }
+      return recoveredImplementation(id, observed, report)
     }
     if (!job.sessionKind && !rejected && !completed && !asked && !waiting && (deliveryId || delivery)) {
       const reason = 'The run ended without a delivery receipt. Verify the saved work and finish the original delivery.'
@@ -1515,17 +1504,13 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
     return { ok: true, report: { ...(said ? { reply: said } : {}), ...(session ? { session } : {}), ...spent, ...(retries ? { retries } : {}), card: id, ...state, ...(review ? { review } : {}), ...landing } }
   }
 
-  /** A discarded build (#61): every delivery on the card still holding a checkout gives it up. */
   async function discardBuilds(): Promise<FlowEnd> {
-    const pulled = await attemptSync(io, 'prepare', () => pull(ws, deps.machineId, () => stopping(io)))
+    const pulled = await prepareBoard(io, () => pull(ws, deps.machineId, () => stopping(io)))
     if (!pulled.ok) return fail(refusedSync(job, pulled))
     const card = ws.number
     if (!card) return { ok: true, report: {} }
-    for (const delivery of checkoutsOf(ws, card)) {
-      const ran = await akb(['delivery', 'cancel', delivery], true)
-      if (ran.code !== 0) return fail(refusal(ran))
-    }
-    return { ok: true, report: { card } }
+    const ran = await akb(['task', '__build', 'discard', String(card)], true)
+    return ran.code === 0 ? { ok: true, report: { card } } : fail(refusal(ran))
   }
 
   function carryArgs(verb: string, fromTranscript: boolean): string[] {
@@ -1553,12 +1538,8 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
   }
 }
 
-type SavedImplementationDelivery = { deliveryId: string; sessionId?: string } & RequirementsEvidence
+type SavedImplementationDelivery = { deliveryId: string; sessionId?: string; implementationSessionId?: string }
 type VerifiedImplementation = { run: Run; session: string }
-
-function implementationMatches(run: Run, delivery: RequirementsEvidence): boolean {
-  return !delivery.requirementsPending && run.requirementsRevision === delivery.requirementsRevision
-}
 
 async function verifiedImplementation(ws: TaskFolder, job: Job, deps: FlowDeps, delivery: SavedImplementationDelivery, resume = false):
   Promise<VerifiedImplementation | string> {
@@ -1570,15 +1551,20 @@ async function verifiedImplementation(ws: TaskFolder, job: Job, deps: FlowDeps, 
   const implementations = runs.filter(run => onTask(run, card) && !run.parentId && run.action === 'implement' &&
     run.deliveryId === delivery.deliveryId && run.deliveryPhase !== 'land')
   const candidates = implementations.filter(run => !run.blocker && (resume || run.status === 'done' && !run.failure &&
-    implementationMatches(run, delivery)) &&
+    (delivery.implementationSessionId === undefined || run.sessionId === delivery.implementationSessionId)) &&
     (!run.cloudExecution || run.cloudExecution.machine === deps.machineId) &&
     (run.cloudExecution?.sessionKind ?? run.sessionKind ?? 'implement') === 'implement')
     .sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))
   if (!candidates.length) return unverified
-  const recorded = implementations.find(run => run.sessionId === delivery.sessionId)
+  const recorded = implementations.find(run => run.sessionId ===
+    (delivery.implementationSessionId ?? delivery.sessionId))
   if (recorded && !candidates.includes(recorded)) return unverified
   const sessions = new Set(candidates.map(run => sessionOfRun(run)).filter(Boolean))
-  const run = recorded ?? (sessions.size === 1 ? candidates.find(run => sessionOfRun(run)) : undefined)
+  const resumeSession = resume ? job.resume : undefined
+  const run = recorded ?? candidates.find(candidate => {
+    const session = sessionOfRun(candidate)
+    return !!session && (resumeSession ? session === resumeSession : sessions.size === 1)
+  })
   if (!run) return sessions.size ? unverified : 'The original Implement session is unavailable.'
   if (run.harness && run.harness !== job.runtime) {
     return resume ? 'The saved implementation runtime does not match this execution.' : 'The original Implement runtime does not match this Land job.'
@@ -1626,14 +1612,23 @@ export async function deliverySession(ws: TaskFolder, job: Job, deps: FlowDeps, 
   }).sort((a, b) => b.startedAt - a.startedAt)[0]
 }
 
-export async function taskSessionMatches(ws: TaskFolder, deps: FlowDeps, session: string): Promise<boolean> {
+export async function taskSessionMatches(ws: TaskFolder, deps: FlowDeps, session: string, readOnly = false): Promise<boolean> {
   const card = ws.number
   if (!card) return false
   // The conversation can originate outside the board. Reject a known foreign card,
   // while leaving an unrecorded discussion or reply session eligible for normal resume.
+  const foreign = (r: Pick<Run, 'cardId' | 'cloudExecution'>) =>
+    (r.cardId != null || r.cloudExecution?.card !== undefined) && !onTask(r, card)
+  if (readOnly) {
+    if (!isBoardDir(ws.board)) return false
+    try {
+      const { runs } = readStoreAt(projectStateDir(ws.board, ws.cwd))
+      return !runs.some(r => foreign(r) && resumeSessionId(r) === session)
+    } catch { return false }
+  }
   const ran = await runCommand(deps.akb, ws, ['list', '--conversation', session, '--all'])
   const runs = answerOf<{ runs?: Run[] }>(ran)?.runs
-  return !!runs && !runs.some(r => (r.cardId != null || r.cloudExecution?.card !== undefined) && !onTask(r, card))
+  return !!runs && !runs.some(foreign)
 }
 
 export async function confirmFlowStopped(ws: TaskFolder, job: Job, deps: FlowDeps): Promise<boolean> {

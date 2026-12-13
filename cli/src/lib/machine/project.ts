@@ -5,9 +5,9 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { BoardError } from '../io'
+import { readLegacyState, readRunRows } from './run-state'
 
 const RECORD = 'board.json'
-export const SESSIONS_FILE = 'sessions.json'
 export const SESSIONS_FOLDER = 'sessions'
 export const ASSETS_FOLDER = 'assets'
 export const SESSIONS_LOCK = 'sessions.lock'
@@ -107,28 +107,33 @@ export function hasLegacyProjectState(board: string, root = stateRootOf(board)):
 
 function hasRunningSession(dir: string): boolean {
   try {
-    const store = JSON.parse(fs.readFileSync(path.join(dir, SESSIONS_FILE), 'utf8'))
-    const runs = Array.isArray(store?.runs) ? store.runs : store?.live
-    return Array.isArray(runs) && runs.some(run => run?.status === 'running' && [run.pid, run.agentPid].some(isLivePid))
+    const legacyRuns = readLegacyState(dir)?.runs.values() ?? []
+    return [...readRunRows(dir).values(), ...legacyRuns].some(run => run?.status === 'running' && [run.pid, run.agentPid].some(isLivePid))
   } catch (error) {
     if (missing(error) || error instanceof SyntaxError) return false
     throw error
   }
 }
 
-function isLivePid(pid: number): boolean {
-  if (!Number.isSafeInteger(pid) || pid < 1) return false
+function isLivePid(pid: unknown): boolean {
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid < 1) return false
   try { process.kill(pid, 0); return true } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'EPERM'
   }
 }
 
 /** Existing Runner jobs hold the project directory until they finish syncing. */
-function hasRunnerJob(project: string): boolean {
+export function hasRunnerJob(project: string, acquiredBefore = Infinity): boolean {
   const home = process.env.WILDCRANE_HOME || path.join(os.homedir(), '.wildcrane')
   const prefix = `${createHash('sha256').update(project).digest('hex')}.`
   try {
-    return fs.readdirSync(path.join(home, 'holds')).some(name => name.startsWith(prefix) && isLivePid(Number(name.slice(prefix.length))))
+    const holds = path.join(home, 'holds')
+    return fs.readdirSync(holds).some(name => {
+      if (!name.startsWith(prefix) || !isLivePid(Number(name.slice(prefix.length)))) return false
+      if (acquiredBefore === Infinity) return true
+      const stat = fs.statSync(path.join(holds, name), { throwIfNoEntry: false })
+      return !!stat && stat.birthtimeMs <= acquiredBefore
+    })
   } catch (error) {
     if (missing(error)) return false
     throw error

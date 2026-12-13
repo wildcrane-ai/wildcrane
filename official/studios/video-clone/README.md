@@ -1,11 +1,31 @@
-Recreate a reference video as a full editable project and rendered MP4. Use live-action footage, talking heads, AI-generated media, or coded animation as the reference calls for.
+Recreate a software demo, launch film, or motion-led brand promo from a reference. Use your own product UI and brand assets, then download a finished MP4 and an editable HyperFrames project ZIP so you can change the text, timing, or audio and render it again.
 
-1. Start a Video clone task and attach one reference video, share a link, or ask the agent to find one. Use a task group for multiple references.
-2. Review the [breakdown and estimate](references/format.md) by playing each segment. Confirm the plan, subject and design direction, and any estimated generation costs before production.
-3. [Compare the full videos](references/video.md) and request edits in the task. Download the final MP4 from the task and fetch the published editable project with `akb template get <name> --to <folder>`.
+## WildCrane Launch Film
 
-Use reference material you have permission to share. Tell the studio what the video should be about, and share any copy, media or brand assets you want to use. If you leave the subject open, the studio picks a new one that fits the reference's style and mood. For product or brand videos, it creates a fictional brand in a different category. The recreation uses a distinct palette, typography and visual details.
+The 37.75-second, 1080p/60 fps film adapts the Inbox Zero Mail launch. It keeps the reference's continuous desktop take and turns the desktop-to-phone transition into a view of the same WildCrane task across desktop, tablet, and phone.
+
+[Watch the reference](https://x.com/elie2222/status/2110756359679426815) · [Watch the recreation in W-1764](https://app.wildcrane.ai/tasks/W-1764) · [Explore the editable project](https://wildcrane.ai/templates/videos/wildcrane-launch-film)
+
+### Example prompt
 
 ```text
-Recreate this 30-second product walkthrough for our brand. Use our presenter footage, rebuild the UI demo, and add editable captions. Deliver the complete project and an MP4.
+Please make a launch video for WildCrane using this one as a reference.
 ```
+
+## From reference to delivery
+
+### Task configuration
+
+Attach a reference you can share, provide a link, or ask the Studio to find one. Use a task group for multiple references. Confirm the reference, target product, and UI source. Share the frontend source or a running demo, plus any brand assets and copy.
+
+![The W-1784 trial configuration with the reference film, target product, source assets, and simulated confirmation](screenshots/task-configuration.webp)
+
+### Video comparison
+
+Approve the shot breakdown and three keyframe comparisons, then review the complete videos. Videos with aligned timelines play side by side in sync.
+
+![Video comparison at 0:26, with Inbox Zero Mail on a phone on the left and WildCrane across three devices on the right](screenshots/video-comparison.webp)
+
+Approve the finished film and download the editable project ZIP and final MP4 from the task.
+
+Choose a reference built around software and motion graphics. Supply any voiceover or live-action footage needed for individual shots.

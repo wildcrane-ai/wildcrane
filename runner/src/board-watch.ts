@@ -9,7 +9,7 @@ import { isBoardPath } from '../../cli/src/lib/shared/board-files.ts'
 import { busy, cacheRoot, markUnsent, unsent } from './cache'
 import { allowedProjects } from './folders'
 import { errno, logRunner } from './runner-log'
-import { keptBoard, pullChanges, pushBoard, readHead, type TaskFolder } from './task-folder'
+import { initialPullPending, keptBoard, pullChanges, pushBoard, readHead, type TaskFolder } from './task-folder'
 
 /** How often new folders, and writes that failed, are looked at again. */
 const LOOK_MS = 60_000
@@ -92,7 +92,7 @@ export function watchBoards(machineId: string, ms: number, lookMs = LOOK_MS, pul
     if (!held) return
     clearTimeout(held.timer)
     held.timer = undefined
-    if (held.sending) return
+    if (held.sending || initialPullPending(ws)) return
     held.sending = true
     const paths = [...held.paths]
     held.paths.clear()
@@ -160,7 +160,8 @@ export function watchBoards(machineId: string, ms: number, lookMs = LOOK_MS, pul
     for (const ws of keptFolders()) {
       const fresh = !watched.has(ws.cwd) && watch(ws)
       const jobOver = watched.get(ws.cwd)?.spaced && !busy(ws.cwd)
-      if (fresh || jobOver || (watched.has(ws.cwd) && unsent(ws.cwd))) void flush(ws)
+      if (initialPullPending(ws)) void pull(ws)
+      else if (fresh || jobOver || (watched.has(ws.cwd) && unsent(ws.cwd))) void flush(ws)
       if (afterJob.has(ws.cwd)) void pull(ws)
     }
   }

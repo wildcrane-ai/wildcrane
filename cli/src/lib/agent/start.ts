@@ -14,9 +14,8 @@ import { randomUUID } from 'node:crypto'
 
 import { spawnWatcher } from './launch'
 import { claimRunPictures, copyRunPictures, returnRunPictures } from './pictures'
-import { deliveryFor, pendingDeliveryRun } from './deliveries'
+import { completedImplementationSession, deliveryFor, pendingDeliveryRun } from './deliveries'
 import { readRuns } from './store'
-import { buildRun } from './prompts'
 import { NEEDS_CLOUD, NOT_DOWNLOADED, pinMissing, studiosReachable } from './cloud-studios'
 import { cardStudioId, noStudioMessage, studioFor } from './studios'
 import { carriedSession, closeRun, markSpawned, openResume, openRun, peekRun, preparePlanningCarry, type ResumeOptions } from './sessions'
@@ -36,10 +35,10 @@ export async function startRun(req: AgentRequest): Promise<{ run: RunRecord; spa
   const bound = req.carry?.resumeId && executionOf()?.sessionKind === 'implement'
   if (delivery && req.session !== 'new' && !bound && deliveryPhase() !== 'land') {
     const previous = pendingDeliveryRun(delivery, readRuns())
-    if (previous) return startResume(previous.sessionId, { deliveryId: delivery.deliveryId, notes: req.notes, exact: true })
+    if (previous) return startResume(previous.sessionId, { deliveryId: delivery.deliveryId, notes: req.notes, exact: true,
+      requireSession: previous.status === 'done' && !completedImplementationSession(delivery) })
   }
   const verifiedPlanning = await preparePlanningCarry(req)
-  // Approve moves the card on only once its run is cleared to start (#1790).
   return open(req, randomUUID(), verifiedPlanning)
 }
 
@@ -115,9 +114,7 @@ function open(
     throw error
   }
   const carried = planning?.carried
-  const { prompt, notes } = buildRun(carried ? { ...ask, session: carried.fork ? 'fork' : 'resume' } : ask, false)
-  if (planning) notes.unshift(planning.note)
-  const opened = openRun(ask, prompt, notes, sessionId, carried, true)
+  const opened = openRun(ask, undefined, planning ? [planning.note] : [], sessionId, carried, true)
   if ('error' in opened) {
     returnRunPictures(sessionId, req.box)
     return opened

@@ -27,8 +27,7 @@ export interface FoundBoard {
   root: string
   /** The board folder itself. */
   board: string
-  /** Whether `--board` or `AI4KANBAN_BOARD` named it, rather than the walk up finding it.
-   *  A named board is named again in every hint the run prints (#407). */
+  /** Whether `--board` explicitly selected it. */
   named?: boolean
 }
 
@@ -43,8 +42,9 @@ const boardFromEnv = (): string | null => {
  *  board: `resolveBoard` already worked it out, and letting `setBoardDir` guess it again
  *  would put `.akb/` a folder deep in a project that is not a git repository. */
 export function selectBoard(found: FoundBoard, dirNamed: boolean): void {
-  if (!found.named && found.board === path.join(found.root, 'docs', 'kanban')) setBoardRoot(found.root, dirNamed)
-  else setBoardDir(found.board, found.root)
+  const explicitDir = dirNamed && !boardFromEnv()
+  if (!found.named && found.board === path.join(found.root, 'docs', 'kanban')) setBoardRoot(found.root, explicitDir)
+  else setBoardDir(found.board, found.root, found.named || explicitDir)
 }
 
 export function useBoard(found: FoundBoard, dirNamed: boolean, readOnly = false): void {
@@ -108,7 +108,7 @@ export function resolveBoard(
         dir: folder,
       })
     }
-    return whole({ root: projectRootOf(folder), board: folder, named: true }, move)
+    return whole({ root: projectRootOf(folder), board: folder, named: !!board }, move)
   }
   if (dir !== null) {
     const root = path.resolve(cwd, dir)
@@ -133,6 +133,16 @@ export function resolveBoard(
       `${installHint}, or use --board to select an existing board.`,
     { kind: 'no-board', dir: path.resolve(cwd) },
   )
+}
+
+export function discoversBoard(board: string, cwd: string): boolean {
+  try {
+    const found = resolveBoard('context', { dir: null, cwd, installHint: BOARD_LINK_HINT })
+    return realPathOf(found.board) === realPathOf(board)
+  } catch (error) {
+    if (error instanceof BoardError) return false
+    throw error
+  }
 }
 
 // ---- refusals --------------------------------------------------------------

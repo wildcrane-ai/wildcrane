@@ -24,7 +24,6 @@ import resolveConflict from '../guide/resolve-conflict.md'
 import revise from '../guide/revise.md'
 import updateQuestions from '../guide/update-questions.md'
 import troubleshoot from '../guide/troubleshoot.md'
-import writeAgent from '../guide/write-agent.md'
 import writePrompt from '../guide/write-prompt.md'
 import writing from '../guide/writing.md'
 
@@ -66,7 +65,6 @@ const sources = {
   'review-rejections': { when: 'learn what the user does not want from their reasons for removing tasks', text: reviewRejections },
   'follow-up-decision': { when: 'decide whether a suggestion should proceed', text: followUpDecision },
   'reflect': { when: 'propose the work just-completed cards leave behind', text: reflect },
-  'write-agent': { when: 'create or change an agent, including one built from a skill — its AGENT.md, files, memory, and how to check it', text: writeAgent },
   'write-prompt': { when: "write or change any prompt's text — an agent, a skill, a guide, or a prompt in code", text: writePrompt },
 } satisfies Record<typeof GUIDE_TOPICS[number], Omit<Guide, 'name'>>
 

@@ -7,7 +7,8 @@ import path from 'node:path'
 import { BoardError } from '../io'
 import { tryLock } from '../lock'
 import { migrateProjectState, projectStateDir, stateRootOf } from '../machine/project'
-import { BOARD_FILE_LIMIT, isBoardPath, numberOfCard } from './board-files'
+import { BOARD_FILE_LIMIT, isBoardPath, numberOfCard, taskOfAssets } from './board-files'
+import { boardProtocolRefusal } from './board-sync-refusals'
 import { linkedProject } from '../cloud/tasks'
 import { normalizeCardFrontmatter, parseFrontmatter, STATUSES } from '../frontmatter'
 import { migrateHistoricalArchive } from './studio-migration'
@@ -78,6 +79,30 @@ function isSafePath(p: unknown): p is string {
     && !p.split('/').some(part => !part || part === '.' || part === '..')
 }
 function save(board: string, record: ConflictRecord): void { atomicJson(fileOf(board, record.id), record) }
+export function assetConflictRefusal(record: ConflictRecord): string | undefined {
+  const manifests = record.files.filter(f => f.conflicted && taskOfAssets(f.path))
+  if (manifests.length) {
+    return `Saved conflict ${record.id} includes a task asset manifest conflict (${manifests.map(f => f.path).join(', ')}). Preserve the record and check task attachment sync on the Runner.`
+  }
+}
+
+function contentConflict(record: ConflictRecord): ConflictRecord {
+  const files = record.files.filter(f => !taskOfAssets(f.path))
+  if (files.length === record.files.length || assetConflictRefusal(record)) return record
+  const remotePaths = new Set(files.map(f => f.remotePath))
+  const localPaths = new Set(files.map(f => f.path))
+  const { draft, receipt } = record
+  return {
+    ...record, files,
+    ...(draft && { draft: { ...draft,
+      files: draft.files.filter(f => localPaths.has(f.path)),
+      working: draft.working.filter((_, i) => localPaths.has(record.files[i]?.path ?? '')),
+      writes: draft.writes.filter(w => remotePaths.has(w.path)),
+    } }),
+    receipt: receipt && { ...receipt, files: receipt.files.filter(f => remotePaths.has(f.path)) },
+  }
+}
+
 function read(board: string, id: string): ConflictRecord {
   const file = fileOf(board, id)
   if (!fs.existsSync(file)) throw new BoardError('Unknown board conflict.', { kind: 'conflict-not-found', id })
@@ -96,9 +121,11 @@ function read(board: string, id: string): ConflictRecord {
     if (r.state !== 'open' && (!r.draft || !Array.isArray(r.draft.writes) || r.draft.writes.length !== r.files.length || !Array.isArray(r.draft.working) || r.draft.working.length !== r.files.length)) throw Error()
     if (r.state !== 'open' && (!r.draft!.writes.every(w => w && r.files.some(f => f.remotePath === w.path) && Number.isSafeInteger(w.base_seq) && w.base_seq >= 0 && (w.content === null || typeof w.content === 'string'))
       || new Set(r.draft!.writes.map(w => w.path)).size !== r.files.length || r.draft!.working.some(c => c !== null && typeof c !== 'string') || !Array.isArray(r.draft!.files) || typeof r.draft!.revision !== 'string')) throw Error()
-    if (r.receipt && (!Number.isSafeInteger(r.receipt.head_seq) || !Array.isArray(r.receipt.files) || !r.files.every(f => r.receipt!.files.some(v => v.path === f.remotePath && Number.isSafeInteger(v.seq) && v.seq >= 0)))) throw Error()
+    if (r.receipt && (!Number.isSafeInteger(r.receipt.head_seq) || !Array.isArray(r.receipt.files))) throw Error()
     if (r.state === 'resolved' && !r.receipt) throw Error()
-    return r
+    const projected = contentConflict(r)
+    if (projected.receipt && !projected.files.every(f => projected.receipt!.files.some(v => v.path === f.remotePath && Number.isSafeInteger(v.seq) && v.seq >= 0))) throw Error()
+    return projected
   } catch { throw new BoardError(`Cannot read board conflict ${id}. Preserve its record for recovery.`, { kind: 'cloud-refused', id }) }
 }
 export function conflictRecords(board: string): ConflictRecord[] {
@@ -111,24 +138,35 @@ export function conflictRecords(board: string): ConflictRecord[] {
 }
 export const pendingConflicts = (board: string) => conflictRecords(board).filter(r => r.state !== 'resolved')
 export const conflictList = (board: string) => pendingConflicts(board).map(({ id, state, files }) => ({ id, state, paths: files.filter(f => f.conflicted).map(f => f.path) }))
+const workingRevision = (record: ConflictRecord, working: (string | null)[]) =>
+  digest({ record, working: working.map(content => ({ content })) })
+
 export function conflictShow(board: string, id: string) {
   const record = read(board, id)
+  checkAssetConflict(record)
   const files = record.files.map(({ remotePath: _, automatic: _automatic, ...f }) => ({ ...f, working: { content: isBoardPath(f.path) ? boardTextAt(board, f.path) : null } }))
   return { id: record.id, state: record.state, files, receipt: record.receipt,
-    revision: digest({ record, working: files.map(f => f.working) }),
+    revision: workingRevision(record, files.map(f => f.working.content)),
     ...(record.draft ? { draft: { revision: record.draft.revision, record: fileOf(board, id), field: 'draft.files' } } : {}),
     ...(record.error ? { error: record.error } : {}),
   }
 }
-export function conflictPrompt(board: string, work = 'Continue the original work from its saved position; preserve completed work.'): string {
-  const records = conflictList(board)
-  return records.length ? ['Resolve these saved board content conflicts using `$WILDCRANE_GUIDES_DIR/resolve-conflict.md` before continuing.',
-    ...records.map(r => `${r.id}: ${r.paths.join(', ')}`), work].filter(Boolean).join('\n') : ''
+export function conflictPrompt(board: string, work?: string): string {
+  return conflictInstructions(pendingConflicts(board), work)
 }
-export function captureConflict(board: string, project: string, files: ConflictFile[]): ConflictRecord {
-  const pending = pendingConflicts(board)[0]
+export function conflictInstructions(records: ConflictRecord[], work = 'Continue the original work from its saved position; preserve completed work.'): string {
+  const blocked = records.map(assetConflictRefusal).filter(Boolean)
+  if (blocked.length) return blocked.join('\n')
+  return records.length ? ['Resolve these saved board content conflicts using `$WILDCRANE_GUIDES_DIR/resolve-conflict.md` before continuing.',
+    ...records.map(r => `${r.id}: ${r.files.filter(f => f.conflicted).map(f => f.path).join(', ')}`), work].filter(Boolean).join('\n') : ''
+}
+export function captureConflict(board: string, project: string, files: ConflictFile[], scoped = false): ConflictRecord | undefined {
+  const contentFiles = files.filter(file => !taskOfAssets(file.path))
+  if (!contentFiles.some(file => file.conflicted)) return
+  const paths = new Set(contentFiles.map(file => file.path))
+  const pending = pendingConflicts(board).find(record => !scoped || record.files.some(file => paths.has(file.path)))
   if (pending) return pending
-  const record: ConflictRecord = { id: `c_${crypto.randomUUID().replaceAll('-', '')}`, project, state: 'open', files, receipt: null }
+  const record: ConflictRecord = { id: `c_${crypto.randomUUID().replaceAll('-', '')}`, project, state: 'open', files: contentFiles, receipt: null }
   save(board, record)
   return record
 }
@@ -139,13 +177,23 @@ export async function withSyncLock<T>(board: string, work: () => Promise<T>, { m
   const until = Date.now() + 60_000
   let release: (() => void) | undefined
   while (!(release = tryLock(lock))) {
-    if (Date.now() >= until) throw new BoardError('Another process is synchronizing this board. Try again.', { kind: 'board-busy' })
+    if (Date.now() >= until) throw new BoardError(`Another process is synchronizing this board. Lock: ${lock}`, { kind: 'board-busy' })
     await new Promise(resolve => setTimeout(resolve, 25))
   }
   try { return await work() } finally { release() }
 }
 function refuse(record: ConflictRecord, message: string, kind = 'conflict'): never {
   throw new BoardError(message, { kind, id: record.id, read: `akb board conflict show ${record.id}` })
+}
+function checkAssetConflict(record: ConflictRecord): void {
+  const reason = assetConflictRefusal(record)
+  if (reason) throw new BoardError(reason, { kind: 'asset_manifest_conflict', id: record.id })
+}
+
+function refuseCloud(record: ConflictRecord, failure: { code?: string; error: string }, kind: string, prefix = ''): never {
+  const reason = boardProtocolRefusal(failure)
+  if (reason) throw new BoardError(reason, { kind: 'board-protocol-refused', id: record.id, code: failure.code })
+  refuse(record, prefix + failure.error, kind)
 }
 function resolutionOf(record: ConflictRecord, value: unknown): { path: string; content: string | null }[] {
   if (!value || typeof value !== 'object' || Object.keys(value).join() !== 'files' || !Array.isArray((value as { files?: unknown }).files)) refuse(record, 'Expected {"files":[{"path":"...","content":"..."}]} .', 'invalid-usage')
@@ -212,10 +260,12 @@ function confirmLocal(board: string, r: ConflictRecord): void {
   }
   atomicJson(file, base)
   r.state = 'resolved'
+  delete r.error
   save(board, r)
 }
 export async function resolveConflict(board: string, project: string, id: string, expect: string, value: unknown, transport: ConflictTransport): Promise<{ id: string; state: ConflictRecord['state']; receipt: Receipt | null }> {
   const verifyScope = (r: ConflictRecord) => {
+    checkAssetConflict(r)
     const current = linkedProject(stateRootOf(board))
     if (!current.ok || current.value !== project || r.project !== project) refuse(r, 'The current project binding does not match this conflict.', 'cloud-refused')
     const shared = sharedMemory(board)
@@ -246,7 +296,9 @@ export async function resolveConflict(board: string, project: string, id: string
     verifyScope(r)
     const files = resolutionOf(r, value)
     if (r.state === 'resolved') return { kind: 'done' as const, result: resolvedReceipt(r, files) }
-    if (r.state === 'unconfirmed' && (digest(files) !== digest(r.draft?.files) || expect !== r.draft?.revision && expect !== conflictShow(board, id).revision)) {
+    const working = r.files.map(f => boardTextAt(board, f.path))
+    const revision = workingRevision(r, working)
+    if (r.state === 'unconfirmed' && (digest(files) !== digest(r.draft?.files) || expect !== r.draft?.revision && expect !== revision)) {
       refuse(r, 'Confirm the saved submission before changing its resolution.', 'unconfirmed')
     }
     // A recorded receipt wins over an interrupted local writeback.
@@ -257,9 +309,7 @@ export async function resolveConflict(board: string, project: string, id: string
     if (r.state === 'unconfirmed') {
       return { kind: 'confirm' as const, version: digest(r), files }
     }
-    const shown = conflictShow(board, id)
-    const working = r.files.map(f => boardTextAt(board, f.path))
-    if (shown.revision !== expect) {
+    if (revision !== expect) {
       r.history ??= []; r.history.push({ files: r.files, draft: { revision: expect, files, working, writes: [] } }); save(board, r)
       refuse(r, 'The conflict or local files changed. Read it again before resolving.')
     }
@@ -296,10 +346,15 @@ export async function resolveConflict(board: string, project: string, id: string
       if (r.state !== 'unconfirmed' || digest(r) !== prepared.version) {
         refuse(r, 'The conflict changed while confirming the previous submission. Read it again.', 'unconfirmed')
       }
-      if (!remote.ok) refuse(r, `Cannot confirm the previous submission: ${remote.error}`, 'unconfirmed')
-      const matches = r.draft!.writes.every(w => (remote.value.files.find(f => f.path === w.path)?.content ?? null) === w.content)
+      if (!remote.ok) refuseCloud(r, remote, 'unconfirmed', 'Cannot confirm the previous submission: ')
+      const observed = new Map(remote.value.files.map(f => [f.path, f]))
+      const matches = r.files.every(f => {
+        const w = r.draft!.writes.find(w => w.path === f.remotePath)!
+        const version = observed.get(w.path) ?? { seq: 0, content: null }
+        return version.content === w.content && (version.seq > w.base_seq || version.seq === w.base_seq && w.content === f.remote.content)
+      })
       if (matches) {
-        r.receipt = { head_seq: remote.value.head_seq, files: r.draft!.writes.map(w => ({ path: w.path, seq: remote.value.files.find(f => f.path === w.path)?.seq ?? w.base_seq })) }
+        r.receipt = { head_seq: remote.value.head_seq, files: r.draft!.writes.map(w => ({ path: w.path, seq: observed.get(w.path)?.seq ?? 0 })) }
         save(board, r)
         confirmLocal(board, r)
         return { id, state: r.state, receipt: r.receipt }
@@ -321,7 +376,7 @@ export async function resolveConflict(board: string, project: string, id: string
     const r = read(board, id)
     verifyScope(r)
     if (digest(r) !== prepared.version) refuse(r, 'The conflict changed during validation. Read the conflict again.')
-    if (!remote.ok) refuse(r, remote.error, 'cloud-refused')
+    if (!remote.ok) refuseCloud(r, remote, 'cloud-refused')
     if (!versionsMatch) {
       updateFacts(board, r, versions!)
       refuse(r, 'Cloud versions changed. Read the saved conflict again.')
@@ -331,6 +386,7 @@ export async function resolveConflict(board: string, project: string, id: string
     }
     if (!stillHeld) refuse(r, 'The current execution no longer owns this work.', 'cloud-refused')
     r.state = 'unconfirmed'
+    delete r.error
     save(board, r)
     return digest(r)
   })
@@ -344,18 +400,22 @@ export async function resolveConflict(board: string, project: string, id: string
     const unchanged = digest(r) === unconfirmedVersion
     if (!sent.ok) {
       if (!unchanged) refuse(r, 'The conflict changed while submitting. Read it again.', 'unconfirmed')
-      r.error = sent.error
-      if (sent.files) { updateFacts(board, r, sent.files); refuse(r, sent.error) }
-      if (sent.code) { r.state = 'open'; save(board, r); refuse(r, sent.error, 'cloud-refused') }
-      save(board, r); refuse(r, sent.error, 'unconfirmed')
+      const protocol = boardProtocolRefusal(sent)
+      r.error = protocol ?? sent.error
+      if (!protocol && sent.files) { updateFacts(board, r, sent.files); refuse(r, sent.error) }
+      if (sent.code) r.state = 'open'
+      save(board, r)
+      refuseCloud(r, sent, sent.code ? 'cloud-refused' : 'unconfirmed')
     }
-    if (!prepared.writes.every(w => sent.value.files.some(f => f.path === w.path && Number.isSafeInteger(f.seq)))) {
+    const versions = new Map(Array.isArray(sent.value?.files) ? sent.value.files.filter(Boolean).map(f => [f.path, f.seq]) : [])
+    if (!Number.isSafeInteger(sent.value?.head_seq)
+      || !prepared.writes.every(w => Number.isSafeInteger(versions.get(w.path)) && versions.get(w.path)! >= 0)) {
       refuse(r, 'The commit receipt is incomplete.', 'unconfirmed')
     }
     if (!unchanged && !(r.state === 'unconfirmed' && !r.receipt && digest(r.draft?.writes) === digest(prepared.writes))) {
       refuse(r, 'The conflict changed while submitting. Read it again.', 'unconfirmed')
     }
-    r.receipt = sent.value
+    r.receipt = { head_seq: sent.value.head_seq, files: prepared.writes.map(w => ({ path: w.path, seq: versions.get(w.path)! })) }
     save(board, r)
     confirmLocal(board, r)
     return { id, state: r.state, receipt: r.receipt }

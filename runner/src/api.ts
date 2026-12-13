@@ -111,6 +111,8 @@ export interface AgentJob {
   tasks?: { id: string; number: number }[]
 }
 
+export const FLOW_VERBS = ['create', 'resolve', 'revise', 'implement', 'refine', 'discard'] as const
+
 export interface Flow {
   /** The prior claim of this same step, used to verify its local run and process exit. */
   session_from?: string
@@ -127,7 +129,7 @@ export interface Flow {
   historical_recovery?: boolean
   historical_conflict?: boolean
   feedback?: string
-  verb: 'create' | 'resolve' | 'revise' | 'approve' | 'implement' | 'refine' | 'discard'
+  verb: typeof FLOW_VERBS[number]
   /** The task's studio id, e.g. `wf_builtin_coding`. */
   studio: string
   /** The akb card id this Runner reported before. */
@@ -137,8 +139,6 @@ export interface Flow {
   /** Run again after a stop or a failure, carrying on the work kept here (#2128). */
   resume?: boolean
   replan?: boolean
-  /** On `create`: write and sync the card for the next task action. */
-  card_only?: boolean
   /** On `create`: start an already authorized implementation after writing the card. */
   skip_plan?: boolean
   /** A first step's card fields; `related` and `blocked_by` as task keys. */
@@ -153,9 +153,7 @@ export interface CardFields {
 
 interface JobDiscussion {
   id: string
-  version?: number
   workspace: string
-  goals: Goal[]
   catalog?: StudioCatalog
 }
 
@@ -252,11 +250,6 @@ export async function download(route: string, studioBytes?: number): Promise<Cal
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
-}
-
-export async function upload<T>(route: string, bytes: Uint8Array, type: string): Promise<Call<T>> {
-  const sent = await send('PUT', route, bytes, true, FILE_TIMEOUT_MS, type)
-  return sent.ok ? answerOf<T>(sent.value) : sent
 }
 
 export async function uploadReplyImage(machine: string, job: string, key: string, bytes: Uint8Array, mime: string) {
@@ -422,12 +415,11 @@ export interface JobReport {
   attemptCosts?: { resume?: string | null; session?: string; costUsd?: number }[]
   /** A flow job's akb card id on this Runner's board. */
   card?: number
+  refined?: true
   /** The card's first open question, `position` 1-based in its `questions:`. */
   review?: { question: string; options: string[]; position: number } | Record<string, never>
   /** How long a connection test took to answer. */
   ms?: number
-  goals?: Goal[]
-  goalsVersion?: number
   /** The commit a build landed as, on the branch checked out in the project (#2109). */
   landing?: { commit: string; branch: string }
   subagents?: Subagents
@@ -656,10 +648,6 @@ export const readArtifact = (artifact: string) => request<{ latest_version: numb
 export const readVersion = (artifact: string, version: number) =>
   request<{ content: unknown; file: { url: string } | null; asset?: import('../../preview-components/src/internal/asset-store').AssetInfo }>('GET', `/v1/artifacts/${q(artifact)}/versions/${version}`)
 
-export const createUpload = (artifact: string, contentType: string, size: number, sha256: string, derivation?: { id: string; lease: string }) =>
-  request<{ id: string; reused?: boolean; url?: string; parts?: { count: number; size: number; url: string } }>(
-    'POST', `/v1/artifacts/${q(artifact)}/uploads`, { content_type: contentType, size, sha256, derivation })
-
 export async function claimAssetDerivation(machine: string, profiles: string[], lease?: string): Promise<Call<DerivationClaim | null>> {
   const sent = await send('POST', '/v1/runner/asset-derivations/claim', { machine_id: machine, profiles, lease }, true, TIMEOUT_MS)
   if (!sent.ok) return sent
@@ -677,7 +665,7 @@ export async function finishAssetDerivation(id: string, body: unknown): Promise<
 
 export async function downloadAssetSource(url: string, file: string, signal?: AbortSignal) {
   const source = new URL(url)
-  if (!/^\/v1\/(artifacts\/art_[a-z0-9_]+\/versions\/\d+|tasks\/task_[a-z0-9_]+\/assets)\/file$/.test(source.pathname)) throw new Error('Invalid derivation source.')
+  if (!/^\/v1\/tasks\/task_[a-z0-9_]+\/assets\/file$/.test(source.pathname)) throw new Error('Invalid derivation source.')
   const sent = await send('GET', source.pathname + source.search, undefined, true, FILE_TIMEOUT_MS)
   if (!sent.ok || !sent.value.ok || !sent.value.body) throw new Error('Could not read the asset source.')
   const stream = Readable.fromWeb(sent.value.body as import('node:stream/web').ReadableStream)
@@ -687,8 +675,6 @@ export async function downloadAssetSource(url: string, file: string, signal?: Ab
 export const resolveLocalAsset = (machine: string, handle: string, ticket: string, origin: string) =>
   request<{ sha256: string; size: number; content_type: string; revision?: number }>('POST', '/v1/runner/asset-tickets/resolve',
     { machine_id: machine, handle, ticket, origin })
-
-export const completeUpload = (url: string) => request<unknown>('POST', url)
 
 // --- rejection review (#2067) -----------------------------------
 

@@ -11,6 +11,6 @@
 给刚接触 WildCrane 的读者写一篇文章，解释工作室、任务和 Preview。使用我附上的术语说明和配图。先给我看大纲，再交付 Markdown 和 HTML 正文。
 ```
 
-![使用所提供配图的 HTML 文章](screenshots/article.png)
+![使用所提供配图的 HTML 文章](screenshots/article.webp)
 
 > 给出产品数据或引用的出处，并说明是沿用现有配图还是制作新图。

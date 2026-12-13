@@ -205,7 +205,7 @@ interface AcpOptions {
 }
 
 export function createAcpClient(options: AcpOptions = {}): RunClient {
-  return { turn: io => oneTurn(io, options), structured: true }
+  return { turn: io => oneTurn(io, options), structured: true, cancelOnAbort: options.cancelOnAbort }
 }
 
 // Why a turn that didn't simply end stopped, in plain words. `end_turn` is the one that
@@ -466,8 +466,8 @@ async function oneTurn(io: ClientTurn, options: AcpOptions): Promise<TurnEnd> {
       promptPending = false
     }
     promptCompleted = true
-    const result = tail.end()
-    events.end()
+    tail.end()
+    const result = events.end()
     const stopReason = str(done.stopReason)
     saveCost(sessionId, costUsd)
     const cost = extensions?.spend
@@ -492,12 +492,12 @@ async function oneTurn(io: ClientTurn, options: AcpOptions): Promise<TurnEnd> {
     let failure = caught instanceof RpcError ? providerFailure(caught.data, error) : executionFailure(caught)
     const diagnosis = extensions?.diagnose?.(caught, failure)
     if (diagnosis) ({ error, failure } = diagnosis)
-    const result = tail.end()
+    tail.end()
+    const result = events.end()
     if (!live && (options.fallbackOnSetupFailure || failure.code === FORK_UNAVAILABLE)) {
       return { ok: false, result, error, canFallback: true, failure }
     }
     io.log(`[error] ${error}\n`)
-    events.end()
     events.error(error)
     emit()
     if (currentSession) saveCost(currentSession, costUsd)

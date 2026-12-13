@@ -114,6 +114,7 @@ function toolReady(u: Json, target: string | undefined): boolean {
 export function createEventCollector() {
   let queue: RunEvent[] = []
   let said = ''
+  let lastMessage: string | undefined
   let activity = 0
   const fresh = progressSnapshots()
   const polls = new Map<string, string>()
@@ -121,8 +122,14 @@ export function createEventCollector() {
   // Hold calls until their first update identifies the target.
   const held = new Map<string, Extract<RunEvent, { kind: 'tool_call' }>['data']>()
 
+  const message = (text: string) => {
+    text = text.trim()
+    if (!text) return
+    lastMessage = text
+    queue.push({ kind: 'message', data: { text } })
+  }
   const close = () => {
-    if (said.trim()) queue.push({ kind: 'message', data: { text: said.trim() } })
+    message(said)
     said = ''
   }
   const release = (id: string, update?: Json, target?: string) => {
@@ -158,6 +165,7 @@ export function createEventCollector() {
       close()
       switch (u.sessionUpdate) {
         case 'tool_call': {
+          lastMessage = undefined
           const id = str(u.toolCallId)
           if (isTodoCall(u)) {
             todoCalls.add(id)
@@ -203,7 +211,7 @@ export function createEventCollector() {
     /** A whole message, for a source that never sends one in pieces. */
     message(text: string): void {
       close()
-      if (text.trim()) queue.push({ kind: 'message', data: { text: text.trim() } })
+      message(text)
     },
     toolCall(toolCallId: string, title: string, kind: ToolKind, target?: string): void {
       close()
@@ -232,9 +240,10 @@ export function createEventCollector() {
       if (text.trim()) queue.push({ kind: 'error', data: { text: text.trim() } })
     },
     /** The turn is over: a half-held message is finished off. */
-    end(): void {
+    end(): string | undefined {
       close()
       for (const id of [...held.keys()]) release(id)
+      return lastMessage
     },
     /** What arrived since the last call. */
     events(): RunEvent[] {

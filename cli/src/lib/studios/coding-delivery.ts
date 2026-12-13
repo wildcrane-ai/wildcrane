@@ -142,7 +142,7 @@ export function cleanupCodingWorkspace(deliveryId: string, card: number): string
   if (!delivery || !isCodingStudio(delivery.studio?.id ?? land?.studioPin?.studio ?? land?.studio) || delivery.status !== 'finished' || !delivery.endedAt ||
       !delivery.worktree || delivery.worktree === PROJECT_CHECKOUT) return
   if (!/^[a-z0-9]{8}$/.test(deliveryId) || path.normalize(delivery.worktree) !== managedWorkspace(deliveryId)) {
-    return `Delivery ${deliveryId} has an unverified workspace path: ${delivery.worktree}.`
+    return `Task #${card} has an unverified workspace path: ${delivery.worktree}.`
   }
   const cwd = fs.realpathSync(REPO_ROOT)
   const work = path.join(cwd, managedWorkspace(deliveryId))

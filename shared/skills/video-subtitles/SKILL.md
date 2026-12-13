@@ -5,14 +5,16 @@ description: Build and render animated video subtitles locally with HyperFrames.
 
 # Animated Video Subtitles
 
+- **Find a template**: When choosing a catalog style, search with `akb template search --category subtitle` and add style terms as needed. Fetch the chosen preset with `akb template get <name> --to <dir>` into a fresh folder and read its `template.md`. Use local styling when no catalog preset fits. Ask before substituting a preset the user named.
+- **Apply a template**: Pass `--template <dir>` to the scaffold for both style review and export. Keep the package's local fonts and assets available to the renderer. See [template format](references/templates.md) for the motion hook.
 - **Scaffold**: Generate an editable composition with [scripts/init.mjs](scripts/init.mjs). It reads the video size, frame rate, duration, and audio presence with FFprobe.
 
   ```sh
   node <skill-dir>/scripts/init.mjs --video source.mp4 --cues cues.json --css style.css --out subtitles.hf.html
   ```
 
-- **Timing**: Supply UTF-8 WebVTT/SRT or JSON with a `segments` array. Each segment has `text`, `start_ms`, and `end_ms` in integer milliseconds on the source video clock. Optional `words` within a segment use the same fields, in reading order. A cue without usable word timing animates as a whole. For plain captions, use `video-subtitles-static`.
-- **Style**: Override `.subtitle-layer`, `.subtitle-clip`, and `.cue` in the optional CSS. Set `--subtitle-color`, `--subtitle-highlight`, `--subtitle-rise`, and `--subtitle-grow` there. Keep fonts local with relative `@font-face` URLs. Edit the generated GSAP timeline when the motion needs further changes.
+- **Timing**: Supply UTF-8 WebVTT/SRT or JSON with a `segments` array. Each segment has `text`, `start_ms`, and `end_ms` in integer milliseconds on the source video clock. Optional `words` use the same fields in reading order. Add `speaker` or `lang` if a template uses them. A cue without usable word timing animates as a whole. For plain captions, use `video-subtitles-static`.
+- **Style**: For a custom style, use `--css` and override `.subtitle-layer`, `.subtitle-clip`, and `.cue`. Set `--subtitle-color`, `--subtitle-highlight`, `--subtitle-rise`, and `--subtitle-grow` there. Keep fonts local with relative `@font-face` URLs. Edit the generated GSAP timeline when the motion needs further changes.
 - **Style review**: When an animated burn-in style is undecided, select the `subtitle-style` Preview if the Studio offers it. Generate three visibly different styles over the same 3–5 seconds with `--start` and `--duration`. Keep the video, CSS, and fonts in the task assets at the paths used by the compositions. Ask for a style choice before the final render.
 
   ```html

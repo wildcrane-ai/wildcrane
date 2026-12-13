@@ -12,7 +12,8 @@ import path from 'node:path'
 
 import { sweepVersions } from '../../cli/src/lib/agent/cloud-studios'
 import { readSession } from '../../cli/src/lib/cloud/session'
-import { SESSIONS_FILE, hasLegacyProjectState, projectStateDir } from '../../cli/src/lib/machine/project'
+import { hasLegacyProjectState, projectStateDir } from '../../cli/src/lib/machine/project'
+import { readDeliveryRows } from '../../cli/src/lib/machine/run-state'
 import * as api from './api'
 import { allowedProjects } from './folders'
 import { runnerHome } from './home'
@@ -80,11 +81,10 @@ export function hold(dir: string): () => void {
 /** A delivery akb still holds open on the folder's board: one stopped by the user, kept for a resume. */
 function paused(dir: string): boolean {
   try {
-    const file = path.join(projectStateDir(path.join(akbDir(dir), 'kanban')), SESSIONS_FILE)
-    const held = JSON.parse(fs.readFileSync(file, 'utf8')) as { deliveries?: { status?: string }[] }
-    return (held.deliveries ?? []).some((d) => d.status === 'active')
+    const state = projectStateDir(path.join(akbDir(dir), 'kanban'))
+    return [...readDeliveryRows(state).values()].some(d => d && !['finished', 'failed', 'cancelled'].includes(String(d.status)))
   } catch {
-    return false
+    return true
   }
 }
 

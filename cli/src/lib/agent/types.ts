@@ -23,6 +23,7 @@ export type AgentAction =
   | 'run'
   /** Retired (#1497): a rejection is filed on the spot. Stays so old runs read back. */
   | 'reject'
+  /** Historical AI archive runs. */
   | 'archive'
   | 'edit'
   /** Retired (#438). No flow starts one; it stays here so the propose runs already
@@ -34,8 +35,7 @@ export type AgentAction =
    *  can settle itself, and leave only the decisions that are the user's. */
   | 'clarify'
   | 'resolve'
-  /** Approve a card's current previews (#1790, #2154): the board moves it to its next
-   *  approval, and planning makes those previews. */
+  /** Historical Preview approval runs. */
   | 'approve'
   /** Retired (#1203) with the sessions they were: a planning pass now writes and closes the
    *  card itself, and nothing answers for the user. They stay
@@ -92,7 +92,7 @@ export interface AgentRequest {
    *  carries none — its delivery is opened as the run is written down — and its conflict run
    *  carries the delivery the build opened. */
   deliveryId?: string
-  notes?: string // implement, edit, clarify, resolve, archive, run
+  notes?: string // implement, edit, clarify, resolve, run
   /** review-memory: the archived Cloud tasks, each `<task>:<card number>` (#2065, #165). */
   tasks?: string[]
   reason?: string // reject
@@ -145,13 +145,18 @@ export interface AgentRequest {
 export type StartableAction = Exclude<AgentAction, RetiredAction>
 
 /** The actions no flow starts any more. */
-export type RetiredAction = 'propose' | 'writing' | 'gate' | 'decide' | 'review' | 'unstick' | 'run' | 'reject' | 'hook' | 'spec' | 'scheduled' | 'plan-release' | 'changelog' | 'triage' | 'triage-sort'
+export type RetiredAction = 'propose' | 'writing' | 'gate' | 'decide' | 'review' | 'unstick' | 'run' | 'reject' | 'hook' | 'spec' | 'scheduled' | 'plan-release' | 'changelog' | 'triage' | 'triage-sort' | 'approve' | 'archive'
 
-const RETIRED: ReadonlySet<AgentAction> = new Set<RetiredAction>(['propose', 'writing', 'gate', 'decide', 'review', 'unstick', 'run', 'reject', 'hook', 'spec', 'scheduled', 'plan-release', 'changelog', 'triage', 'triage-sort'])
+const RETIRED: ReadonlySet<AgentAction> = new Set<RetiredAction>([
+  'propose', 'writing', 'gate', 'decide', 'review', 'unstick', 'run', 'reject', 'hook', 'spec', 'scheduled',
+  'plan-release', 'changelog', 'triage', 'triage-sort', 'approve', 'archive',
+])
 
 /** Refuse retired actions while keeping their records readable. */
 export function retiredStudioRun(action: AgentAction): RunRefusal | undefined {
-  if (action === 'triage' || action === 'triage-sort') return refusal('runNotResumable', 'This agent flow has been retired.')
+  if (action === 'triage' || action === 'triage-sort' || action === 'approve' || action === 'archive') {
+    return refusal('runNotResumable', 'This agent flow has been retired.')
+  }
   if (action === 'spec') return refusal('agentNotListed', 'Prepare Preview outputs in the task session using STUDIO.md.')
   if (action === 'scheduled' || action === 'hook') return refusal('agentNotScheduled', 'Studio roles no longer run on their own.')
 }
@@ -326,7 +331,6 @@ export interface RunRecord {
   sessionId: string
   sessionKind?: import('../cloud/execution').FlowSessionKind
   deliveryPhase?: 'implement' | 'land'
-  requirementsRevision?: number
   cloudExecution?: import('../cloud/execution').CloudExecution
   studioPin?: import('./cloud-studios').StudioPin
   pendingWrites?: boolean
@@ -510,26 +514,6 @@ export interface DeliveryReview {
   }
 }
 
-// ---- what one round of answers concluded (#637) -----------------------------
-
-/** What applying the user's answers did to a delivery's requirements. */
-export type AnswerOutcome =
-  /** Nothing about what is to be built moved: an option already implemented was confirmed, a
-   *  decision already on the card was written down again, or the prose was tidied. */
-  | 'unchanged'
-  /** A requirement was added, dropped or changed. */
-  | 'changed'
-
-/** The effect of one round of applied answers on this delivery. */
-export interface AnswerVerdict {
-  outcome: AnswerOutcome
-  /** Why, in one short sentence, from the run that applied the answers. */
-  why: string
-  at: number
-  /** When implementation picked up the answer. */
-  actedAt?: number
-}
-
 // ---- landing a delivery on the target branch (#304) -------------------------
 
 export type LandingStatus = 'waiting' | 'landing' | 'landed' | 'conflict'
@@ -641,9 +625,9 @@ export interface DeliveryRecord {
   endedAt?: number
   /** Every run in this delivery, oldest first. */
   sessions: string[]
-  /** Approved requirements, refreshed when answers change them. */
+  /** Approved requirements captured for the agent prompt when Implement starts. */
   approved: string
-  requirementsRevision?: number
+  implementation?: { sessionId: string }
   /** The plan this build was started from (#481), as a path from the project root. Set only
    *  on a card-less build under the plan handoff, where `approved` is that file's text as it
    *  read when the run was written down. */
@@ -659,8 +643,6 @@ export interface DeliveryRecord {
   base?: string
   /** Why the delivery stopped, and what each review before #1203 concluded (#302). */
   review?: DeliveryReview
-  /** The recorded effect of each round of applied answers, oldest first. */
-  answers?: AnswerVerdict[]
   /** The card's stage the instant before the delivery's FIRST run overwrote it with
    *  `implementing`, so the end of the delivery puts back what was there — not the
    *  `implementing` its own second run would otherwise have found and saved. */
@@ -711,7 +693,6 @@ export type DeliveryCommitMode = 'auto' | 'manual' | 'files'
 
 /** Where a resumed delivery picks back up (#639) — the step it stopped at, never one it
  *  has already done. */
-export type DeliveryCarryOn = 'build'
 
 export interface RefineAsk {
   cardId: number

@@ -9,27 +9,26 @@ import { nextDeliveryRun } from '../lib/agent/progress'
 // run's id and exits — the run outlives it — so the same run can be followed, stopped or
 // continued from anywhere, by anyone, including a process that never saw it start.
 
-import { recordAnswer, requirementsPending } from '../lib/agent/answers'
 import {
   activeDelivery,
   deliveryAcceptsAnswers,
   endedDelivery,
   findDelivery,
   heldByDelivery,
-  namedDelivery,
+  taskBuild,
+  completedImplementationSession,
   openQuestions,
 } from '../lib/agent/deliveries'
 import { deliveryState } from '../lib/agent/pause'
 import { boardCommand } from '../lib/agent/command'
 import { insideRun, printFlow } from '../lib/agent/flow'
-import { deliveryPhase, SESSION_COST_ENV, TASK_REQUEST_ENV } from '../lib/agent/env'
+import { DELIVERY_ID_ENV, deliveryPhase, SESSION_COST_ENV, TASK_REQUEST_ENV } from '../lib/agent/env'
 import { taskChatsToReview } from '../lib/agent/memory-review'
 import { readLogTail, splitLog } from '../lib/agent/log'
-import { approvalRequest } from '../lib/agent/approve'
 import { refinementRequest, startRefinement } from '../lib/agent/refine'
 import {
   askForRefine,
-  cancelDelivery,
+  cancelTaskBuild,
   getRun,
   listRuns,
   peekRun,
@@ -42,12 +41,12 @@ import {
   stopRun,
   titleOf,
 } from '../lib/agent/sessions'
-import { cardStudio } from '../lib/agent/studios'
+import { cardStudioId } from '../lib/agent/studios'
+import { followUpAdmission } from '../lib/agent/cloud-studios'
 import { startResume, startRun, startSubRun } from '../lib/agent/start'
 import { cardCreation, eventsPathOf, noteRefineTried, readRuns, withStore } from '../lib/agent/store'
 import type {
   AgentRequest,
-  AnswerOutcome,
   CommandAction,
   CommandRequest,
   DeliveryEnding,
@@ -61,7 +60,7 @@ import { say, warn } from '../lib/io'
 import { pidAlive } from '../lib/lock'
 import { die, KANBAN, REPO_ROOT } from '../lib/paths'
 import { executionOf, WRONG_TASK } from '../lib/cloud/execution'
-import { runnerProject, workspaceTask } from '../lib/cloud/tasks'
+import { workspaceTask } from '../lib/cloud/tasks'
 import { findCard } from '../lib/view/read'
 import { creationRefusal } from '../lib/view/rules'
 import type { MoveResult } from '../lib/types'
@@ -93,12 +92,7 @@ export async function cmdStartRun(
     if (creating) die(creating, { kind: 'card-being-created', action })
   }
   const inside = insideRun()
-  if (inside && action === 'approve') die('only the user can approve a review stage — stop here and leave the card for them.', { kind: 'run-refused', action })
-  if (action === 'approve' && workspaceTask() === null && runnerProject(KANBAN)) {
-    die('Preview approval has been retired. Open the task to continue.', { kind: 'refused' })
-  }
-  if (action === 'approve') sayIfHeld(req, program)
-  const runnable = action === 'refine' ? refinementRequest(req) : action === 'approve' ? approvalRequest(req) : (req as AgentRequest)
+  const runnable = action === 'refine' ? refinementRequest(req) : (req as AgentRequest)
   if ('error' in runnable) die(runnable.error, { kind: 'run-refused', action })
   // Refine is the one flow a run hands work to rather than does itself: a revise makes the
   // change asked for and passes the card on. So it is written down here and started by this
@@ -123,7 +117,7 @@ export async function cmdStartRun(
         // an unwritable record never costs the flow
       }
     }
-    return printFlow(action === 'approve' ? { ...runnable, action } : runnable, program)
+    return printFlow(runnable, program)
   }
   // A run spends the user's quota, so a batch with nothing to read starts none (#185).
   if (action === 'review-memory' && !taskChatsToReview(req.tasks ?? []).length) {
@@ -144,7 +138,7 @@ export async function cmdStartRun(
   })
   const { run, spawned } = started
   if (!spawned) die(`couldn't start a process for run ${run.sessionId}`, { kind: 'spawn-failed' })
-  say(`${action} — run ${run.sessionId}${run.deliveryId ? ` in delivery ${run.deliveryId}` : ''}`)
+  say(`${action} — run ${run.sessionId}${run.cardId === null ? '' : ` for task #${run.cardId}`}`)
   say(`  follow it: ${boardCommand()} run log ${short(run.sessionId)} --follow`)
   say(`  stop it:   ${boardCommand()} run stop ${short(run.sessionId)}`)
   if (follow) return await followStarted(run.sessionId, opts.events === true)
@@ -164,7 +158,7 @@ function queueRefine(inside: string, req: CommandRequest): MoveResult {
   // delivery will still be in flight when it does.
   const held = activeDelivery(req.id as number)
   if (held) {
-    die(`delivery ${held.deliveryId} is in flight on #${req.id}, so it is not a card to hand over.`, {
+    die(`a build is active on task #${req.id}, so it is not a card to hand over.`, {
       kind: 'run-refused',
       action: 'refine',
     })
@@ -187,15 +181,8 @@ function queueRefine(inside: string, req: CommandRequest): MoveResult {
   return { action: 'refine', cardId: req.id, queued: queued === 'queued', pending: true }
 }
 
-// The actions a delivery holds its card against. Each one either rewrites the sections the
-// delivery is building from — revise, refine and resolve all do — or takes the card off the
-// board under it. What is NOT here is the delivery's own work: `implement` reaches the
-// per-card run rule instead, and a resume carries the delivery on rather than starting
-// against it.
-//
-// The hold is the board's, not one screen's: the card page turns the same five controls off
-// (kanban-ui/components/CardPage.tsx), and a run of the delivery itself passes both.
-const HELD_BY_DELIVERY = new Set<CommandAction>(['edit', 'refine', 'resolve', 'approve', 'archive'])
+// Card-editing flows subject to the active delivery hold.
+const HELD_BY_DELIVERY = new Set<CommandAction>(['edit', 'refine', 'resolve'])
 
 function sayIfHeld(req: CommandRequest, program: string): void {
   if (!HELD_BY_DELIVERY.has(req.action) || req.id === undefined) return
@@ -280,15 +267,9 @@ function readRequest(
     if (!cards.length || !cards.every((n) => Number.isInteger(n) && n > 0)) {
       die('name the archived cards to reflect on: --cards <id...>', { kind: 'run-refused', action })
     }
-    return { req: { action, cards: executionOf() ? cards : cards.filter(id => cardStudio(id)?.allowedFollowUps) }, follow, print }
+    return { req: { action, cards: executionOf() ? cards : cards.filter(id => followUpAdmission(cardStudioId(id))) }, follow, print }
   }
 
-  // A delivery verb is aimed at the delivery its command already looked up (#428) — never
-  // at a card id, because a build with no card has none. It carries both: the card where
-  // there is one, so every flow that names one still does, and the delivery always.
-
-
-  // Everything else works on one card.
   const id = args[0] as number
   const req: CommandRequest = { action, id, title: titleOf(id) }
   const dispatchedRequest = process.env[TASK_REQUEST_ENV]
@@ -320,7 +301,12 @@ export async function cmdResume(id: string | undefined, opts: { follow?: boolean
   if (!('sessionId' in previous)) die(previous.error, { kind: 'run-refused', ...('reason' in previous ? { reason: previous.reason } : {}) })
   const card = executionOf()?.card
   const completed = previous.deliveryId ? findDelivery(previous.deliveryId) : undefined
-  if (card !== undefined && (previous.cardId !== card || completed && completed.cardId !== card)) {
+  if (previous.cardId !== null && previous.deliveryId && !taskBuild(previous.cardId, previous.deliveryId)) {
+    die('A different build owns this task.', { kind: 'run-refused' })
+  }
+  const bound = process.env[DELIVERY_ID_ENV]
+  if (bound && bound !== previous.deliveryId ||
+      card !== undefined && (previous.cardId !== card || completed && completed.cardId !== card)) {
     die(WRONG_TASK, { kind: 'run-refused' })
   }
   if (completed?.status === 'finished') {
@@ -332,35 +318,37 @@ export async function cmdResume(id: string | undefined, opts: { follow?: boolean
         if (warning) warn(warning)
       } finally { release?.() }
     }
-    say(`delivery ${completed.deliveryId} is complete.`)
-    return { sessionId: previous.sessionId, resumedFrom: previous.resumedFrom, delivery: deliveryOutcome(completed.deliveryId) }
+    say(`Build${previous.cardId === null ? '' : ` for task #${previous.cardId}`} is complete.`)
+    return { sessionId: previous.sessionId, resumedFrom: previous.resumedFrom, cardId: previous.cardId, status: previous.status, delivery: deliveryOutcome(completed.deliveryId) }
   }
-  const opened = await startResume(previous.sessionId, { fresh: opts.fresh, requireSession: !opts.fresh, exact: true })
+  const build = previous.action === 'implement' && previous.deliveryPhase !== 'land' && completed?.status === 'failed'
+    ? completed.deliveryId : undefined
+  const opened = await startResume(previous.sessionId, { deliveryId: build, fresh: opts.fresh, requireSession: !opts.fresh, exact: true })
   if ('error' in opened) die(opened.error, { kind: 'run-refused', ...('reason' in opened ? { reason: opened.reason } : {}) })
   const { run } = opened
   if (!opened.spawned) die(`couldn't start a process for run ${run.sessionId}`, { kind: 'spawn-failed' })
-  const within = run.deliveryId ? ` in delivery ${run.deliveryId}` : ''
+  const within = run.cardId === null ? '' : ` for task #${run.cardId}`
   say(run.resumedFrom ? `continuing ${short(run.resumedFrom)} — run ${run.sessionId}${within}` : `trying again — run ${run.sessionId}${within}`)
   if (opts.follow === true) return await followStarted(run.sessionId, opts.events === true)
-  return { sessionId: run.sessionId, resumedFrom: run.resumedFrom }
+  return { sessionId: run.sessionId, resumedFrom: run.resumedFrom, cardId: run.cardId, status: run.status }
 }
 
-/** End a delivery and stop its run, preserving all disk results. */
-export async function cmdCancel(named: string): Promise<MoveResult> {
-  const res = await cancelDelivery(named)
-  if (!res.ok) die(res.error ?? 'that delivery could not be cancelled', { kind: 'run-refused' })
-  say(`delivery ${res.deliveryId} cancelled — files, branches and directories are preserved.`)
-  return { deliveryId: res.deliveryId }
+export async function cmdCancelBuild(card: number, discard = false): Promise<MoveResult> {
+  const res = await cancelTaskBuild(card, discard)
+  if (!res.ok) die(res.error ?? 'Could not end the build.', { kind: 'run-refused' })
+  const ended = res.ended === true
+  say(ended ? `Task #${card}: build ended. Files and branches preserved.` : `Task #${card}: no active build.`)
+  return { cardId: card, ended }
 }
 
 export async function cmdReconcileDelivery(cardId: number, recover?: string): Promise<MoveResult> {
   const result = await reconcileCardDelivery(cardId, recover)
   if (result.kind === 'unverified') {
-    say(`delivery${result.deliveryId ? ` ${result.deliveryId}` : ''}: unverified — ${result.diagnostic}`)
+    say(`Task #${cardId}: ${result.diagnostic}`)
   } else if (result.kind === 'none') {
-    say(`#${cardId}: no delivery to reconcile`)
+    say(`#${cardId}: no saved build`)
   } else {
-    say(`#${cardId}: ${result.kind}${result.deliveryId ? ` (${result.deliveryId})` : ''}`)
+    say(`#${cardId}: ${result.kind}`)
   }
   return result
 }
@@ -368,47 +356,34 @@ export async function cmdReconcileDelivery(cardId: number, recover?: string): Pr
 export async function cmdReleaseDelivery(cardId: number): Promise<MoveResult> {
   const res = await releaseCardDelivery(cardId)
   if (!res.ok) die(res.error, { kind: 'run-refused', ...(res.deliveryId ? { deliveryId: res.deliveryId } : {}) })
-  say(res.released ? `delivery ${res.deliveryId} lock released — files and branch preserved.` : `#${cardId}: no active delivery lock to release.`)
+  say(res.released ? `#${cardId}: build lock released. Files and branch preserved.` : `#${cardId}: no active delivery lock to release.`)
   return res
 }
 
 /** Resume the saved conversation or inspect existing results in a fresh run. */
-export async function cmdResumeDelivery(named: string, opts: { follow?: boolean; events?: boolean } = {}): Promise<MoveResult> {
-  const res = await resumeDelivery(named)
+export async function cmdResumeBuild(card: number, opts: { follow?: boolean; events?: boolean } = {}): Promise<MoveResult> {
+  const res = await resumeDelivery(card)
   if (!res.ok) die(res.error ?? 'that delivery could not be carried on', {
     kind: 'run-refused', reason: res.reason, args: res.args,
   })
-  if (res.landed) return { deliveryId: res.deliveryId, landed: true, delivery: deliveryOutcome(res.deliveryId!) }
   const deliveryId = res.deliveryId!
   const delivery = findDelivery(deliveryId)
+  const savedLand = !executionOf() && delivery && (res.landed || completedImplementationSession(delivery))
+    ? readRuns().reverse().find(run => run.cardId === card && run.deliveryId === deliveryId && run.deliveryPhase === 'land')
+    : undefined
+  if (savedLand) return cmdResume(savedLand.sessionId, opts)
+  if (res.landed) {
+    say(`Build for task #${card} is complete.`)
+    return { deliveryId, landed: true, cardId: card, delivery: deliveryOutcome(deliveryId, card) }
+  }
   if (!res.runId && !delivery) die('The named delivery is no longer active.', { kind: 'run-refused', reason: 'deliveryNone' })
-  const started = res.runId ? await startResume(res.runId, { deliveryId, exact: true })
+  const started = res.runId ? await startResume(res.runId, { deliveryId, exact: true, requireSession: true })
     : await startRun({ action: 'implement', id: delivery?.cardId ?? undefined, deliveryId, title: delivery?.title })
   if ('error' in started) die(started.error, { kind: 'run-refused', reason: started.reason, args: started.args })
   if (!started.spawned) die('Could not start the resumed delivery.', { kind: 'spawn-failed' })
+  say(`Continuing task #${card} — run ${started.run.sessionId}.`)
   if (opts.follow) return { deliveryId, ...await followStarted(started.run.sessionId, opts.events === true) }
-  return { deliveryId, sessionId: started.run.sessionId }
-}
-
-/** Record the effect of applied answers before closing the questions. */
-export async function cmdAnswered(
-  named: string,
-  opts: { changed?: string; unchanged?: string },
-): Promise<MoveResult> {
-  const outcome: AnswerOutcome | undefined = opts.changed ? 'changed' : opts.unchanged ? 'unchanged' : undefined
-  if (!outcome || (opts.changed && opts.unchanged)) {
-    die('say exactly one of --changed "<why>" or --unchanged "<why>".', { kind: 'run-refused' })
-  }
-  const delivery = namedDelivery(named)
-  if (!delivery) die(`no delivery here answers to "${named}"`, { kind: 'unknown-delivery' })
-  const res = recordAnswer(delivery.deliveryId, outcome, (opts.changed ?? opts.unchanged) as string)
-  if (!res.ok) die(res.error, { kind: 'run-refused' })
-  say(
-    outcome === 'unchanged'
-      ? `delivery ${delivery.deliveryId} carries on — the answers changed nothing it was approved to build.`
-      : `delivery ${delivery.deliveryId} will continue with updated requirements after the questions close.`,
-  )
-  return { deliveryId: delivery.deliveryId, answered: outcome }
+  return { deliveryId, sessionId: started.run.sessionId, cardId: card, status: started.run.status }
 }
 
 /** Stop a landing whose fit run could not make the combined result work (#2043). The
@@ -614,7 +589,7 @@ export async function followRun(sessionId: string, already = '', events = false)
   say(runLine(last))
   const deliveryId = first.deliveryId ?? last.deliveryId
   const delivery = deliveryId ? deliveryOutcome(deliveryId, scoped ? first.cardId : undefined) : undefined
-  if (delivery) say(`delivery ${delivery.id}: ${delivery.line}`)
+  if (delivery) say(`Build: ${delivery.line}`)
   const failed =
     last.status !== 'done'
       ? `run ${short(last.sessionId)} ended ${last.status}${last.error ? `: ${last.error}` : ''}`
@@ -623,6 +598,7 @@ export async function followRun(sessionId: string, already = '', events = false)
   const held = peekRun(last.sessionId)
   const agentSession = held ? resumeSessionId(held) : undefined
   return {
+    cardId: last.cardId,
     status: last.status,
     result: last.result,
     note: last.note,
@@ -736,14 +712,9 @@ async function moveDelivery(deliveryId: string): Promise<RunView | undefined> {
 function deliveryOutcome(
   deliveryId: string,
   card?: number | null,
-): { id: string; status: DeliveryStatus; stage?: string; line: string; commit?: string; branch?: string; ending?: DeliveryEnding;
-  requirementsRevision?: number; requirementsPending?: boolean } | undefined {
+): { id: string; status: DeliveryStatus; stage?: string; line: string; commit?: string; branch?: string; ending?: DeliveryEnding } | undefined {
   const delivery = findDelivery(deliveryId) ?? endedDelivery(deliveryId)
   if (!delivery || card !== undefined && delivery.cardId !== card) return undefined
-  const requirements = {
-    ...(delivery.requirementsRevision !== undefined ? { requirementsRevision: delivery.requirementsRevision } : {}),
-    ...(requirementsPending(delivery) ? { requirementsPending: true } : {}),
-  }
   if (delivery.status !== 'active') {
     const commit = delivery.status === 'finished' ? delivery.landing?.commit : undefined
     const line = commit ? `landed as ${commit.slice(0, 7)}` : delivery.status === 'finished' ? 'finished, nothing committed' : delivery.status
@@ -751,7 +722,6 @@ function deliveryOutcome(
       id: deliveryId,
       status: delivery.status,
       line,
-      ...requirements,
       ...(delivery.status === 'cancelled' ? {
         ending: { kind: delivery.steps.some((s) => s.step === 'discarded') ? 'discarded' : 'stopped' },
       } : {}),
@@ -765,7 +735,6 @@ function deliveryOutcome(
     status: delivery.status,
     stage: state.stage,
     line: state.line,
-    ...requirements,
     ...(reason ? { ending: { kind: 'blocked', reason } } : {}),
   }
 }
@@ -791,9 +760,9 @@ function runLine(r: RunView, indent = ''): string {
     sub ? what : what.padEnd(18),
     r.status === 'running' ? `running ${ago(Date.now() - r.startedAt)}` : r.status,
   ]
-  // Which delivery this run belongs to, when it belongs to one. Without it a delivery's
-  // three runs read as three unrelated attempts at the same card.
-  if (r.deliveryId && !sub) bits.push(`delivery ${r.deliveryId}`)
+
+  const result = r.deliveryId && !sub && r.status !== 'running' ? deliveryOutcome(r.deliveryId, r.cardId) : undefined
+  if (result?.status === 'finished') bits.push(result.line)
   if (r.durationMs !== undefined) bits.push(`in ${ago(r.durationMs)}`)
   if (r.model) bits.push(r.model)
   if (r.costUsd !== undefined) bits.push(`$${r.costUsd.toFixed(4)}`)

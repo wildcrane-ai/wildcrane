@@ -3,14 +3,14 @@ name: Studio builder
 names:
   zh: 搭建工作室
 description:
-  en: Design, update, and publish Studios and their dashboards after reviewing a draft.
-  zh: 先确认工作室和仪表盘的设计，再保存或发布。
+  en: Design, update, and publish Studios after reviewing a draft.
+  zh: 先确认工作室的设计，再保存或发布。
 entrypoints: [studio-authoring]
 needsArtifact: false
 buildPreviews: node skills/ui-mockup/scripts/check-mockup.mjs --studio check
 icon: studio-kit
 category: platform-tools
-featuredPreviews: [studio, sample, dashboard]
+featuredPreviews: [studio, sample]
 previews:
   market-research:
     icon: compare
@@ -36,14 +36,6 @@ previews:
     description:
       en: Review what the Studio produces from a representative request.
       zh: 审阅工作室处理典型请求的试跑结果。
-  dashboard:
-    icon: screen
-    title:
-      en: Dashboard
-      zh: 仪表盘设计
-    description:
-      en: Review internal Studio Dashboard layouts, interactions, and UI mockups.
-      zh: 审阅挂载在当前域名下的内部 Studio Dashboard 布局、交互及原型设计。
 ---
 
 A Studio is a workbench for one kind of work: a toolbox and optional Previews (drafts or
@@ -76,6 +68,7 @@ finished results a person reviews for details and quality). A task uses the Stud
   ```
   Select each Preview once with `--previews`. For dependent drafts, document when to use `--mode confirm` (see `$WILDCRANE_GUIDES_DIR/update-questions.md`).
 - **Example**: use `--previews copy`. If final copy needs a confirmed idea, save the idea in `copy` and confirm it first. Otherwise, draft the final copy directly.
+- **Follow-up**: omit `## Follow-up` by default. When finished tasks should propose follow-up work, follow [follow-up rules](references/follow-up.md).
 - **Icons**: follow [icon rules](references/icons.md) for the Studio and optional Preview icons.
 
 ### Previews
@@ -86,6 +79,7 @@ finished results a person reviews for details and quality). A task uses the Stud
 
 ### Tools and memory
 
+- **Hosted AI tools** — run `akb tool --help` when creating or updating a Studio. For tools that fit the work, read `akb tool <command> --help` and write when and how to call them, including prerequisites, in the Studio's work instructions.
 - **Tools**: use scripts for standalone operations. Bundle reusable instructions and their resources as [Agent Skills](https://agentskills.io/specification) under `skills/`.
 - **Imports**: copy the skill and its resources at a fixed revision, and record the source URL and revision in its metadata.
 - **Memory**: leave memory out by default. When confirmed rules or preferences improve future work, follow [memory rules](references/memory.md).
@@ -168,8 +162,6 @@ Run a trial when `sample` is selected.
 - **Studio definition changes**: Save the approved files to the requested destination or the
   appropriate subdirectory of the project's folder. Record the path. Follow the
   [publication procedure](shared/PUBLISH.md) and record the Studio ID, saved version and request ID.
-- **Dashboard changes**: Build and publish the approved Dashboard using the
-  [Dashboard delivery guide](references/dashboard.md). Record the returned URL.
 
 ## Previews
 
@@ -186,9 +178,3 @@ Run `akb studio preview <card> --folder <draft> --base <baseline>` (or `--base e
 ### sample
 
 Show the trial results from `trial/` using components suited to the output.
-
-### dashboard
-
-Design or revise the internal Studio Dashboard (hosted under our domain) using
-[ui-mockup](skills/ui-mockup/SKILL.md).
-Recommended display: Asset for one screen; Set for several screens or states.

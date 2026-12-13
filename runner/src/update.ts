@@ -92,6 +92,33 @@ async function verifySignature(
   return false
 }
 
+async function downloadTarball(url: string): Promise<Buffer> {
+  const controller = new AbortController()
+  const expire = () => controller.abort(new Error('tarball download timed out waiting for data'))
+  let timeout = setTimeout(expire, TIMEOUT_MS)
+  try {
+    const download = await fetch(url, { signal: controller.signal })
+    if (!download.ok) {
+      controller.abort()
+      throw new Error(`download answered ${download.status}`)
+    }
+    if (!download.body) return Buffer.alloc(0)
+    const chunks: Uint8Array[] = []
+    const reader = download.body.getReader()
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value.byteLength) continue
+      clearTimeout(timeout)
+      timeout = setTimeout(expire, TIMEOUT_MS)
+      chunks.push(value)
+    }
+    return Buffer.concat(chunks)
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
 export const install = (version: string, nodeVersion?: string) => installPackage(RUNNER, version, nodeVersion)
 
 /** Download, check and unpack one version. A version already unpacked is reused. */
@@ -115,9 +142,7 @@ export async function installPackage(pkg: Package, version: string, nodeVersion 
     if (!testRegistryOverride && !meta.dist.tarball.startsWith(`${OFFICIAL_REGISTRY}/`)) {
       return { ok: false, why: 'integrity', detail: 'tarball outside official registry' }
     }
-    const download = await fetch(meta.dist.tarball, { signal: AbortSignal.timeout(TIMEOUT_MS) })
-    if (!download.ok) return { ok: false, why: 'unreachable', detail: `download answered ${download.status}` }
-    tarball = Buffer.from(await download.arrayBuffer())
+    tarball = await downloadTarball(meta.dist.tarball)
   } catch (e) {
     return { ok: false, why: 'unreachable', detail: e instanceof Error ? e.message : String(e) }
   }

@@ -1,4 +1,3 @@
-import type { Goal } from '../../cli/src/lib/shared/goal'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -14,7 +13,7 @@ import { probeRunner, runnerSocketPath } from '../../cli/src/lib/machine/runner'
 import * as api from './api'
 import { kept } from './cache'
 import { launch, standaloneAkb } from './launcher'
-import { WEB_URL, taskUrl } from './urls'
+import { WEB_URL } from './urls'
 import { refusal } from './folders'
 import { machineId, runnerHome, useRunnerHome } from './home'
 import { linesFor } from './i18n'
@@ -96,30 +95,11 @@ const text = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSO
 const discussionUrl = (id: string) => `${WEB_URL()}/discussions/${encodeURIComponent(id)}`
 const boardUrl = (project: string) => `${WEB_URL()}/projects/${encodeURIComponent(project)}`
 
-/** 模型读取的目标。 */
-const goalOf = (i: Goal) => ({
-  id: i.id,
-  title: i.title,
-  outcome: i.outcome,
-  acceptance: i.acceptance,
-  studio: i.studio,
-  review_plan: i.review_plan ?? null,
-  preview_definitions: i.preview_definitions ?? [],
-  task: i.task ? { ...i.task, url: taskUrl(i.task.key || i.task.id) } : null,
-})
-
-async function studiosOf(workspace: string) {
-  const list = await api.listStudios(workspace)
-  if (!list.ok) return []
-  return list.value.data.map((w) => ({ id: w.id, name: w.name, names: w.names, description: w.description ?? '', when: w.when ?? '', previews: w.previews }))
-}
-
 async function draftOf(id: string) {
   const read = await api.readDiscussion(id)
   if (!read.ok) return failure(read)
   const d = read.value
-  const goals = linked(d.id, d.goals)
-  return { discussion: d.id, url: discussionUrl(d.id), project: d.project, version: d.version, goals, studios: await studiosOf(d.workspace) }
+  return { discussion: d.id, url: discussionUrl(d.id), project: d.project, version: d.version }
 }
 
 /** The Runner: started once signed in, closed with the host. */
@@ -292,10 +272,6 @@ export function noticeOf(lang: 'zh' | 'en', state: typeof runnerState, plugin: P
     : `Version ${plugin.latest} is available. Run \`${UPDATE_COMMANDS}\` in a terminal, then /reload-plugins.`
 }
 
-/** 已开始目标链接任务，其余链接讨论。 */
-const linked = (id: string, goals: Goal[]) =>
-  goals.map(goalOf).map(goal => ({ ...goal, url: goal.task?.url ?? discussionUrl(id) }))
-
 type DiscussionHost = 'dsh' | 'grok' | 'antigravity' | 'opencode'
 const discussionHost = (as: Host): as is DiscussionHost =>
   as === 'dsh' || as === 'grok' || as === 'antigravity' || as === 'opencode'
@@ -326,8 +302,8 @@ export function server(): Server {
   if (discussionHost(as)) {
     mcp.registerTool('wildcrane_draft_read', {
       description: as !== 'opencode'
-        ? "Read a WildCrane discussion: its goals, their version, the studios a goal can use, and its web page. Without `discussionId` it opens a new one in the project of `path`; pass the returned `discussion` on every later call in this chat."
-        : "Read this session's WildCrane discussion: its goals, their version, the studios a goal can use, and its web page. Opens one on first use, in the project of `path`.",
+        ? "Open or read a WildCrane discussion's id, project, web page, and `akb` path. Without `discussionId` it opens a new one in the project of `path`; pass the returned `discussion` on every later call in this chat."
+        : "Open or read this session's WildCrane discussion id, project, web page, and `akb` path. Opens one on first use, in the project of `path`.",
       inputSchema: {
         path: z.string().optional().describe('The current working directory. The component runs elsewhere and cannot see it.'),
         discussionId: z.string().optional().describe(as !== 'opencode' ? 'Leave out only on the first call in this chat.' : "Leave out for this session's discussion."),

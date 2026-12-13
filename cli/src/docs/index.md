@@ -16,4 +16,3 @@ In an agent session, read the offline Markdown files from the read-only cache at
 - [akb CLI](/docs/akb-cli) — inspect tasks, discover Studio commands and look up help from your terminal.
 - [Preview formats](/docs/previews) — choose a format or combine related outputs for review.
 - [Preview frames](/docs/preview-frames) — review websites across device sizes or build a custom HTML viewer.
-- [Studio Dashboard](/docs/dashboard) — publish a page for your Studio's deliverables or tools.

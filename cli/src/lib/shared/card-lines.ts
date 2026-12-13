@@ -27,12 +27,15 @@ export function scanCardLines(lines: string[], start = 0) {
 export const cardHeading = /^ {0,3}#{1,2}[ \t]+/
 export const todoHeading = /^## Todo[ \t]*$/
 
-export function maskPreviewLines(text: string, visible: string[]): void {
+export function maskPreviewLines(text: string, visible: string[]): Map<number, number> {
+  const ranges = new Map<number, number>()
   for (const p of extractPreviewBlocks(text)) {
     const start = sourcePosition(text, p.start).line
     const end = sourcePosition(text, p.end).line
     visible.fill('', start, end - 1)
+    ranges.set(start - 1, end)
   }
+  return ranges
 }
 
 export function todoLines(body: string): string[] {

@@ -9,14 +9,13 @@ import path from 'node:path'
 import { agentRecovery, isSessionMissingFailure, pauseLine, recoveryPrompt, RETRY_FILE_ENV, resumeBlocked, retryContinuePrompt } from './retry'
 import { workspaceTask } from '../cloud/tasks'
 import { activeStudioPin, missingStudioVersion, readStudioSession, readVersion } from './cloud-studios'
-import { requirementsPending } from './answers'
 import { executionHeld, executionOf, WRONG_TASK, type CloudExecution } from '../cloud/execution'
 
 import { boardCardIds, cardFile, locate, locateArchived } from '../cards'
 import { parseFrontmatter } from '../frontmatter'
 import { setCardStatusOn } from '../board/local'
 // pidAlive lives with the lock, which needs the same question answered about whoever holds it.
-import { pidAlive } from '../lock'
+import { pidAlive, withBoardLock } from '../lock'
 import { warn } from '../io'
 import { planFromText, planTitle, readPlan } from '../plans'
 import { reportBoardNumbers, reportRun } from '../machine/usage'
@@ -28,24 +27,23 @@ import {
   activeIn,
   activateDelivery,
   cardAudits,
-  carryOnFrom,
-  endDelivery,
   endedDelivery,
   findDelivery,
   joinDelivery,
-  namedDelivery,
   openQuestions,
   pendingDeliveryRun,
-  refreshRequirements,
+  completedImplementationSession,
+  IMPLEMENT_BEFORE_LAND,
+  taskBuild,
   resumableDelivery,
   resumeRecord,
   resumeRefusal,
   settleDelivery,
-  unknownDelivery,
   settleOrphanedDeliveries,
   syncAudit,
   writeAudit,
 } from './deliveries'
+import { readApprovedRequirements } from './approved-requirements'
 import { DELIVERY_FLOWS } from './flows'
 import { deliveryCwd, prepareDelivery, type DeliveryStart } from './commit-mode'
 import { PROJECT_CHECKOUT, verifiedDeliveryWorkspace, verifiedWorkspace } from './delivery-workspace'
@@ -68,7 +66,6 @@ import type {
   AgentAction,
   AgentRequest,
   AgentSession,
-  DeliveryCarryOn,
   DeliveryRecord,
   DirectBuild,
   RefineAsk,
@@ -82,8 +79,6 @@ import type {
 } from './types'
 
 export { logPathOf, readAction, readRuns, withRuns } from './store'
-
-const INDEX_ACTIONS = new Set<AgentAction>(['archive', 'reject'])
 
 const SINGLETON_ACTIONS = new Set<AgentAction>([
   'prune-memory',
@@ -151,6 +146,7 @@ export interface RunSpec {
   missingSessionRecovery?: { notes?: string }
   plan: RunPlan
   prompt: string
+  taskTurn?: { transcript?: string }
   /** What the board owes this run's log before the agent's own output — a spec agent's
    *  setting that had to fall back, and nothing else today. The watcher writes them out as
    *  it opens the log, so the reason is above the work it changed. */
@@ -283,7 +279,8 @@ async function releaseCard(delivery: DeliveryRecord): Promise<void> {
   // A build with no card held no stage, so there is none to put back (#428).
   if (delivery.cardId === null) return
   const card = cardNow(delivery.cardId)
-  if (card?.status !== 'implementing') return
+  const latest = taskBuild(delivery.cardId, delivery.deliveryId)
+  if (card?.status !== 'implementing' || !latest || latest.status === 'active') return
   await setCardStatus(delivery.cardId, delivery.priorStatus ?? 'todo')
 }
 
@@ -658,7 +655,7 @@ export async function getRun(id: string, bytes?: number): Promise<RunView | null
   if (!found) return null
   const failure = found.failure ?? found.retry?.pending?.failure
   const session = isSessionMissingFailure(failure) ? undefined : resumeSessionId(found)
-  const codex = canPickUp(found) ? await verifyCodexForRun(found, session, runs, failure) : undefined
+  const codex = canPickUp(found) && !retiredStudioRun(found.action) ? await verifyCodexForRun(found, session, runs, failure) : undefined
   const codexMap = codex ? new Map([[found.sessionId, codex]]) : undefined
   const view = toView(found, goneCards([found]), undefined, runs, codexMap)
   const raw = readLogTail(found.logPath, bytes) ?? ''
@@ -751,7 +748,7 @@ function approvedDirect(req: AgentRequest): DirectBuild | RunRefusal | undefined
 
 export function openRun(
   req: AgentRequest,
-  prompt: string,
+  prompt: string | undefined,
   notes: string[] = [],
   sessionId: string = randomUUID(),
   /** The session this planning run carries on or forks (#1304), in place of a fresh one. */
@@ -762,7 +759,7 @@ export function openRun(
 }
 
 function openRunLocked(
-  req: AgentRequest, prompt: string, notes: string[], sessionId: string, said: CarriedSession | undefined, studioAtLaunch: boolean,
+  req: AgentRequest, prompt: string | undefined, notes: string[], sessionId: string, said: CarriedSession | undefined, studioAtLaunch: boolean,
 ): { run: RunRecord; spec: RunSpec } | RunRefusal {
   const retired = retiredStudioRun(req.action)
   if (retired) return retired
@@ -788,7 +785,7 @@ function openRunLocked(
   const direct = req.action === 'implement' && cardId === null ? approvedDirect(req) : undefined
   if (direct && 'error' in direct) return direct
   const cardless = !!direct
-  const expectedDelivery = execution?.sessionKind === 'implement' && ['implement', 'resolve'].includes(req.action)
+  const expectedDelivery = req.action === 'implement' || req.action === 'resolve' && execution?.sessionKind === 'implement'
     ? process.env[DELIVERY_ID_ENV] : undefined
   const resolvingDelivery = req.action === 'resolve' ? expectedDelivery : undefined
   const joining = DELIVERY_FLOWS.has(req.action) || resolvingDelivery
@@ -801,7 +798,8 @@ function openRunLocked(
   if (req.deliveryId && DELIVERY_FLOWS.has(req.action) && joining?.status !== 'active') {
     return refusal('deliveryNone', 'The named delivery is no longer active.')
   }
-  if (expectedDelivery && joining?.deliveryId !== expectedDelivery) {
+  if (joining && (joining.cardId !== cardId || execution && joining.cloudExecution && joining.cloudExecution.machine !== execution.machine) ||
+      expectedDelivery && joining?.deliveryId !== expectedDelivery) {
     return refusal('deliveryNone', 'The named delivery is no longer active.')
   }
   // A sub-run works in its parent's folder, inside its parent's delivery and flow (#1421).
@@ -831,6 +829,7 @@ function openRunLocked(
     start = prepared.start
   }
   const cwd = parent?.cwd ?? (isLandRun && coding ? REPO_ROOT : deliveryCwd(start ?? joining ?? {}))
+  prompt ??= buildRun(req, cwd)
   const plan = said
     ? { ...said.plan(cwd, sessionId), note: null }
     : planRun(sessionId, cwd, agentForRun(req), req.runtime ? { pin: req.runtime } : {})
@@ -889,11 +888,13 @@ function openRunLocked(
     if (expected && heldDelivery?.deliveryId !== expected) {
       return refusal('deliveryNone', 'The named delivery is no longer active.')
     }
-    if (req.action === 'implement' && cardId !== null && activeIn(store, cardId)?.deliveryId !== joining?.deliveryId) {
+    if (req.action === 'implement' && cardId !== null &&
+        (activeIn(store, cardId)?.deliveryId !== joining?.deliveryId ||
+          joining && !taskBuild(cardId, joining.deliveryId, store))) {
       return refusal('runContinued', 'The delivery changed. Check its latest record before continuing.')
     }
-    if (req.action === 'implement' && heldDelivery) {
-      const refused = prepareImplementation(heldDelivery, record)
+    if (req.action === 'implement') {
+      const refused = prepareImplementation(heldDelivery, record, store.runs)
       if (refused) return refused
     }
     store.runs.push(record)
@@ -910,6 +911,7 @@ function openRunLocked(
     plan,
     prompt,
     studioAtLaunch,
+    ...(compactTaskPrompt(req) ? { taskTurn: { transcript: req.carry?.transcript } } : {}),
     ...(notes.length ? { notes } : {}),
     ...(said?.continues ? { again: { ...req, session: 'new', flowId: record.flowId } } : {}),
   }
@@ -921,14 +923,28 @@ function openRunLocked(
   return { run: record, spec }
 }
 
-function prepareImplementation(delivery: DeliveryRecord, run: RunRecord): RunRefusal | undefined {
+function prepareImplementation(delivery: DeliveryRecord | undefined, run: RunRecord, runs: RunRecord[]): RunRefusal | undefined {
   if (run.deliveryPhase === 'land') {
-    if (requirementsPending(delivery)) return refusal('runContinued', 'Implement the updated requirements before Land.')
+    const implementation = delivery && completedImplementationSession(delivery)
+    if (!implementation || !delivery || delivery.cardId !== run.cardId || run.cardId !== null && openQuestions(run.cardId)) {
+      return refusal('runContinued', IMPLEMENT_BEFORE_LAND)
+    }
+    const saved = runs.find(previous => previous.sessionId === implementation)
+    if (!saved || saved.deliveryId !== delivery.deliveryId || saved.cardId !== run.cardId ||
+        saved.status !== 'done' || saved.action !== 'implement' || saved.deliveryPhase === 'land' ||
+        saved.harness !== run.harness || !resumeSessionId(run) || resumeSessionId(saved) !== resumeSessionId(run) ||
+        !verifiedDeliveryWorkspace(REPO_ROOT, delivery, saved.cwd)) {
+      return refusal('runSessionMissing', 'The original Implement session could not be verified.')
+    }
     return
   }
-  const refused = refreshRequirements(delivery, run.startedAt)
-  if (refused) return refused
-  run.requirementsRevision = delivery.requirementsRevision
+  if (run.cardId !== null && !cardFile(run.cardId)) {
+    return refusal('deliveryCardGone', 'The task card could not be found.')
+  }
+  if (delivery) {
+    if (run.cardId !== null) delivery.approved = readApprovedRequirements(run.cardId)
+    delete delivery.implementation
+  }
 }
 
 /** A session a planning run carries on (#1304), resumed or — with `fork` — copied. */
@@ -939,7 +955,7 @@ interface CarriedSession {
 }
 
 /** The planning runs: each carries the card's planning session on (#1304). */
-const PLANNING = new Set<AgentAction>(['clarify', 'resolve', 'approve', 'edit'])
+const PLANNING = new Set<AgentAction>(['clarify', 'resolve', 'edit'])
 
 /** The session a card's planning carries on (#1304): its last finished or safely stopped
  *  planning run's, resumed. Only one its CLI would find from `cwd`; otherwise `none` says why
@@ -1141,6 +1157,12 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
   if (execution?.card !== undefined && (execution.card !== prev.cardId || delivery && delivery.cardId !== execution.card)) {
     return refusal('runContinued', WRONG_TASK)
   }
+  if (execution && prev.cloudExecution && execution.machine !== prev.cloudExecution.machine) {
+    return refusal('runContinued', 'The original run belongs to a different Runner.')
+  }
+  if (prev.cardId !== null && prev.deliveryId && !taskBuild(prev.cardId, prev.deliveryId)) {
+    return refusal('deliveryTakenOver', 'A different build owns this task.')
+  }
   if (execution?.sessionKind && prev.cloudExecution?.sessionKind && execution.sessionKind !== prev.cloudExecution.sessionKind) {
     return refusal('runContinued', 'This run belongs to a different task step.')
   }
@@ -1157,7 +1179,7 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
   const requireSession = !forced && !automatic && (isLand || !!build || options === true || opts?.requireSession === true)
   const manual = requireSession ? 'session' : forced ? 'fresh' : undefined
   const strictBuild = build ?? (forced && prev.action === 'implement' ? prev.deliveryId : undefined)
-  const expectedDelivery = execution?.sessionKind && process.env[DELIVERY_ID_ENV]
+  const expectedDelivery = process.env[DELIVERY_ID_ENV]
   if (expectedDelivery && (prev.deliveryId !== expectedDelivery || !delivery)) {
     return refusal('runContinued', 'The saved delivery workspace is unavailable.')
   }
@@ -1246,7 +1268,7 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
     if ('error' in started) return started
     ;({ plan, fresh } = started)
     fresh.again = again
-    const restart = restartPrompt({ ...(again ?? requestOf(prev)), runtime: plan.runtime, pictures: prev.pictures }, prev.deliveryId, false)
+    const restart = restartPrompt(again ?? requestOf(prev), prev.deliveryId, cwd)
     fresh.prompt = restart ?? [RESUME_PROMPT, fresh.prompt].join('\n\n')
     if (!lacksSession(prev) && !forced) fresh.retry = false
   }
@@ -1294,8 +1316,8 @@ async function planRetry(
     ...(runtime ? { pin: runtime } : {}),
     ...(shipsHarness(prev.harness) ? { harness: prev.harness } : {}),
   })
-  const { prompt, notes } = buildRun({ ...ask, title: titleOf(ask.id), runtime: plan.runtime, pictures: prev.pictures }, false)
-  return { plan, fresh: { prompt, notes: note ? [...notes, note] : notes, retry: true } }
+  const prompt = buildRun({ ...ask, title: titleOf(ask.id), runtime: plan.runtime, pictures: prev.pictures }, cwd)
+  return { plan, fresh: { prompt, notes: note ? [note] : [], retry: true } }
 }
 
 function retryRefusal(prev: RunRecord, pause: 'unsafe' | 'authorization'): RunRefusal {
@@ -1415,8 +1437,8 @@ async function resumeHeld(
     const locked = lockedBy(all, prev.action, prev.cardId, prev.discard)
     if (locked) return locked
     const current = resuming ?? store.deliveries.find((d) => d.deliveryId === prev.deliveryId && d.status === 'active')
-    if (current && record.action === 'implement') {
-      const refused = prepareImplementation(current, record)
+    if (record.action === 'implement') {
+      const refused = prepareImplementation(current, record, all)
       if (refused) return refused
     }
     all.push(record)
@@ -1452,10 +1474,14 @@ async function resumeHeld(
   // Antigravity and Grok forks can persist the session before the first task prompt.
   const pending = pendingZcode ?? pendingGrokFork ?? (prev.harness === 'antigravity' && !prev.submitted && !prev.result
     ? readSpec(prev.sessionId) : null)
-  const prompt = fresh?.prompt ?? pending?.prompt ?? ''
   const again = fresh?.again ?? pendingGrokFork?.again
+  const taskPrompt = compactTaskPrompt({ action: prev.action, id: prev.cardId ?? undefined })
+  const prompt = fresh?.prompt ?? (taskPrompt ? '' : pending?.prompt) ?? ''
   const studioAtLaunch = !!fresh || !pending?.prompt || pending.studioAtLaunch === true
-  const spec: RunSpec = { sessionId, plan, prompt, studioAtLaunch, missingSessionRecovery,
+  const taskTurn = taskPrompt && (fresh || pending)
+    ? { transcript: again?.carry?.transcript ?? (pending ?? readSpec(prev.sessionId))?.taskTurn?.transcript }
+    : undefined
+  const spec: RunSpec = { sessionId, plan, prompt, studioAtLaunch, missingSessionRecovery, taskTurn,
     ...(fresh?.notes.length ? { notes: fresh.notes } : {}), ...(again ? { again } : {}) }
   writeSpec(spec)
   dropSpec(prev.sessionId)
@@ -1565,8 +1591,8 @@ export async function closeRun(
     endedAt?: number
   },
 ): Promise<void> {
-  const closed = withRuns((runs) => {
-    const run = runs.find((r) => r.sessionId === sessionId)
+  const closed = withStore((store) => {
+    const run = store.runs.find((r) => r.sessionId === sessionId)
     if (!run || run.status !== 'running') return undefined
     run.status = res.status
     if (res.ok !== undefined) run.ok = res.ok
@@ -1584,6 +1610,13 @@ export async function closeRun(
     if (res.noteWhy?.length) run.noteWhy = res.noteWhy
     run.endedAt = res.endedAt ?? Date.now()
     run.pid = undefined
+    if (run.action === 'implement' && run.deliveryPhase !== 'land' && res.status === 'done' &&
+        res.ok === true && !res.failure && !run.blocker &&
+        (run.cardId === null || !openQuestions(run.cardId))) {
+      const build = store.deliveries.find(row => row.deliveryId === run.deliveryId && row.cardId === run.cardId &&
+        row.status === 'active' && row.sessions.includes(sessionId))
+      if (build) build.implementation = { sessionId }
+    }
     return { ...run }
   })
   if (!closed) return
@@ -1605,7 +1638,7 @@ export async function closeRun(
   recordProjectDescription(closed)
   if (closed.status === 'done' || closed.harness !== 'antigravity' && !closed.retry?.pending
     && !hasUnsentZcodePictures(closed) && !hasUnsentGrokForkPrompt(closed)) dropSpec(sessionId)
-  pruneLogs()
+  pruneLogs(new Set(readRuns().filter(runIsLive).map(run => run.sessionId)))
 }
 
 const unknownRun = (id: string): RunRefusal => refusal('runNotFound', `no run here answers to "${id}"`, { id })
@@ -1649,22 +1682,33 @@ export async function stopRun(id: string, execution: CloudExecution | null | und
   return { ok: true, sessionId: live.sessionId }
 }
 
-export async function cancelDelivery(id: string): Promise<{ ok: boolean; deliveryId?: string } & Partial<RunRefusal>> {
-  if (!id.trim()) return { ok: false, ...refusal('deliveryUnnamed', 'name the delivery to cancel', { action: 'cancel' }) }
-  const delivery = namedDelivery(id)
-  if (!delivery) return { ok: false, ...unknownDelivery(id) }
-  const card = executionOf()?.card
-  if (card !== undefined && card !== delivery.cardId) return { ok: false, ...refusal('deliveryTakenOver', WRONG_TASK) }
-  if (delivery.status === 'finished') return { ok: true, deliveryId: delivery.deliveryId }
-  withStore((store) => {
-    const row = store.deliveries.find((d) => d.deliveryId === delivery.deliveryId)
-    if (wasSuperseded(row ?? delivery)) {
-      const cancelled = row ?? delivery
-      cancelled.steps.push({ step: 'dropped', at: Date.now() })
-      writeAudit(cancelled, store.runs)
+export async function cancelTaskBuild(card: number, discard = false): Promise<{ ok: boolean; deliveryId?: string; ended?: boolean } & Partial<RunRefusal>> {
+  const execution = executionOf()
+  if (execution?.card !== undefined && execution.card !== card) return { ok: false, ...refusal('deliveryTakenOver', WRONG_TASK) }
+  const bound = process.env[DELIVERY_ID_ENV]
+  const delivery = taskBuild(card, bound)
+  if (bound && !delivery || delivery?.cloudExecution && execution && delivery.cloudExecution.machine !== execution.machine) {
+    return { ok: false, ...refusal('deliveryTakenOver', 'The saved build does not match this task execution.') }
+  }
+  if (!delivery || delivery.status === 'finished' || !discard && delivery.status === 'failed') return { ok: true }
+  if (execution && !await executionHeld(execution)) {
+    return { ok: false, ...refusal('runContinued', 'Could not confirm permission to end the build.') }
+  }
+  const ended = withBoardLock(() => withStore(store => {
+    const saved = taskBuild(card, delivery.deliveryId, store)
+    if (!saved || saved.status === 'finished' || !discard && saved.status === 'failed') return
+    const active = saved.status === 'active'
+    const at = Date.now()
+    if (wasSuperseded(saved) || discard && saved.status !== 'cancelled') {
+      saved.steps.push({ step: 'dropped', at })
     }
-  })
-  endDelivery(delivery.deliveryId, 'cancelled')
+    saved.status = 'cancelled'
+    saved.endedAt ??= at
+    if (!store.deliveries.includes(saved)) store.deliveries.push(saved)
+    writeAudit(saved, store.runs)
+    return { active }
+  }))
+  if (!ended) return { ok: true }
   // A delivery that has ended must not still be writing files.
   const live = readRuns().find((r) => r.status === 'running' && r.cardId === delivery.cardId &&
     r.deliveryId === delivery.deliveryId && r.action !== 'sub')
@@ -1683,7 +1727,7 @@ export async function cancelDelivery(id: string): Promise<{ ok: boolean; deliver
     }
   }
   syncAudit(delivery.deliveryId)
-  return { ok: true, deliveryId: delivery.deliveryId }
+  return { ok: true, deliveryId: delivery.deliveryId, ended: ended.active }
 }
 
 // A stopped run, waited out until it is really gone. Bounded: a harness that will not go is
@@ -1725,11 +1769,11 @@ async function runIsDown(sessionId: string): Promise<void> {
   }
 }
 
-type RequirementsEvidence = { requirementsRevision?: number; requirementsPending?: boolean }
+type ImplementationEvidence = { implementationSessionId?: string }
 
 export type ReconcileResult =
   | { kind: 'running'; deliveryId?: string; sessionId: string; action: AgentAction }
-  | ({ kind: 'completed'; deliveryId: string; sessionId?: string; commit?: string; branch?: string; recoveredFrom?: string } & RequirementsEvidence)
+  | ({ kind: 'completed'; deliveryId: string; sessionId?: string; commit?: string; branch?: string; recoveredFrom?: string } & ImplementationEvidence)
   | ({
       kind: 'resumable'
       deliveryId: string
@@ -1740,7 +1784,7 @@ export type ReconcileResult =
       branch?: string
       base?: string
       recoveredFrom?: string
-    } & RequirementsEvidence)
+    } & ImplementationEvidence)
   | { kind: 'none' }
   | { kind: 'unverified'; deliveryId?: string; diagnostic: string; retryable?: boolean }
 
@@ -1791,18 +1835,16 @@ function recoverSupersededDelivery(store: Store, deliveries: DeliveryRecord[], i
   const unverified = (diagnostic: string) => ({ kind: 'unverified' as const, deliveryId: id, diagnostic, retryable: false })
   if (!wasSuperseded(original)) return unverified('The saved delivery was cancelled or discarded.')
   if (original.endedAt === undefined || !locate(card)) return unverified('The cancelled delivery has no verifiable task card or end record.')
-  const successors = deliveries.filter(d => d.deliveryId !== id && d.startedAt >= original.endedAt!)
-  if (successors.length > 1 || deliveries.some(d => d.status === 'active' && !successors.includes(d))) {
-    return unverified('The delivery that took over this task could not be verified.')
+  if (deliveries.some(d => d.deliveryId !== id && (d.status === 'active' || d.startedAt >= original.endedAt!))) {
+    return unverified('A different build owns this task.')
   }
-  const delivery = successors[0] ?? original
-  if (delivery !== original && delivery.status === 'cancelled') return unverified('The replacement delivery was cancelled or discarded.')
+  const delivery = original
   const previous = store.runs.filter(r => r.deliveryId === delivery.deliveryId && r.action === 'implement' && r.deliveryPhase !== 'land')
     .sort((a, b) => a.startedAt - b.startedAt).at(-1)
   const foreign = (held?: CloudExecution) => held &&
     (held.card !== undefined && held.card !== card || !!execution && held.machine !== execution.machine)
   if (!previous || previous.cardId !== card || !delivery.sessions.includes(previous.sessionId) ||
-      foreign(original.cloudExecution) || foreign(delivery.cloudExecution) || foreign(previous.cloudExecution)) {
+      foreign(delivery.cloudExecution) || foreign(previous.cloudExecution)) {
     return unverified('The saved implementation run does not have verified ownership of this task.')
   }
   const processError = verifyDeliveryRunsStopped(store.runs, delivery.deliveryId, card)
@@ -1816,17 +1858,6 @@ function recoverSupersededDelivery(store: Store, deliveries: DeliveryRecord[], i
   if (!session || !evidence.ownershipOk || evidence.unconfirmedCleanup) {
     return unverified('The saved implementation session or its cleanup could not be verified.')
   }
-  if (delivery === original) {
-    if (openQuestions(card)) {
-      const lastChange = delivery.answers?.filter(a => a.outcome === 'changed').at(-1)
-      if (!lastChange) return unverified('The cancelled delivery has no saved requirement change.')
-      delete lastChange.actedAt
-    } else {
-      const refused = refreshRequirements(delivery, Date.now(), true)
-      if (refused) return unverified(refused.error)
-    }
-  }
-  if (delivery.status === 'finished' || delivery.status === 'active') return delivery
   const active = activateDelivery(store, delivery, Date.now(), execution)
   writeAudit(active, store.runs)
   return active
@@ -1855,15 +1886,13 @@ export async function reconcileCardDelivery(cardId: number, recover?: string): P
       const deliveries = [...merged.values()]
         .filter((d) => !(Number.isFinite(restoredAt) && restoredAt > d.startedAt))
         .sort((a, b) => a.startedAt - b.startedAt)
-      const latest =
-        deliveries.find((d) => d.status === 'active') ??
-        deliveries.filter((d) => d.status !== 'cancelled').pop()
+      const latest = deliveries.at(-1)
       const liveRun = store.runs.find(
         (r) =>
           r.status === 'running' &&
           r.action !== 'sub' &&
           !!r.deliveryId &&
-          (r.cardId === cardId || (latest && r.deliveryId === latest.deliveryId)),
+          r.cardId === cardId,
       )
       if (liveRun) {
         return {
@@ -1876,16 +1905,16 @@ export async function reconcileCardDelivery(cardId: number, recover?: string): P
       const recovered = recover ? recoverSupersededDelivery(store, deliveries, recover, cardId, execution) : undefined
       if (recovered && 'kind' in recovered) return recovered
       const activeOrLatest = recovered ?? latest
-      if (!activeOrLatest) return { kind: 'none' }
-      const pending = requirementsPending(activeOrLatest)
-      const requirements = {
-        ...(activeOrLatest.requirementsRevision !== undefined ? { requirementsRevision: activeOrLatest.requirementsRevision } : {}),
-        ...(pending ? { requirementsPending: true } : {}),
+      if (!activeOrLatest || activeOrLatest.status === 'cancelled') return { kind: 'none' }
+      if (execution && activeOrLatest.cloudExecution && activeOrLatest.cloudExecution.machine !== execution.machine) {
+        return { kind: 'unverified', diagnostic: 'The saved build does not match this task execution.', retryable: false }
+      }
+      const evidence = {
+        implementationSessionId: completedImplementationSession(activeOrLatest),
         ...(recovered ? { recoveredFrom: recover } : {}),
       }
-      const finished = !pending && (activeOrLatest.status === 'finished' ||
-        activeOrLatest.requirementsRevision === undefined && activeOrLatest.completions?.some(c => c.finished))
-      if (activeOrLatest.worktree === PROJECT_CHECKOUT && deliveryPhase() === 'land' && !inPlaceLanding(activeOrLatest)) {
+      const finished = activeOrLatest.status === 'finished' || activeOrLatest.completions?.some(c => c.finished)
+      if (activeOrLatest.worktree === PROJECT_CHECKOUT && deliveryPhase() === 'land' && evidence.implementationSessionId && !inPlaceLanding(activeOrLatest)) {
         return { kind: 'unverified', deliveryId: activeOrLatest.deliveryId, retryable: false,
           diagnostic: 'The saved implementation commit could not be verified on the target branch.' }
       }
@@ -1898,7 +1927,7 @@ export async function reconcileCardDelivery(cardId: number, recover?: string): P
           sessionId: lastSession,
           commit: activeOrLatest.landing?.commit ?? code?.commit,
           branch: activeOrLatest.targetBranch ?? code?.branch,
-          ...requirements,
+          ...evidence,
         }
       }
       const refused = resumeRefusal(activeOrLatest, store)
@@ -1938,7 +1967,7 @@ export async function reconcileCardDelivery(cardId: number, recover?: string): P
         worktree: activeOrLatest.worktree,
         branch: activeOrLatest.branch,
         base: activeOrLatest.base,
-        ...requirements,
+        ...evidence,
       }
     })
   } catch (error) {
@@ -1968,7 +1997,17 @@ export async function releaseCardDelivery(cardId: number): Promise<
     outcome = withStore((store) => {
       reap(store.runs, reaped, restore)
       const active = activeIn(store, cardId)
-      if (!active) return { ok: true, released: false }
+      const bound = process.env[DELIVERY_ID_ENV]
+      if (!active) {
+        const released = bound && taskBuild(cardId, bound, store)
+        if (!bound || released && released.steps.some(step => step.step === 'released')) {
+          return { ok: true, released: false }
+        }
+      }
+      if (!active || !taskBuild(cardId, bound ?? active.deliveryId, store) ||
+          execution && active.cloudExecution && active.cloudExecution.machine !== execution.machine) {
+        return { ok: false, error: 'The saved build does not match this task execution.' }
+      }
       const liveRun = store.runs.find(
         (r) => r.status === 'running' && r.action !== 'sub' && (r.cardId === cardId || r.deliveryId === active.deliveryId),
       )
@@ -2001,21 +2040,26 @@ export async function releaseCardDelivery(cardId: number): Promise<
 }
 
 export async function resumeDelivery(
-  id: string,
-): Promise<{ ok: boolean; deliveryId?: string; runId?: string; landed?: boolean; carryOn?: DeliveryCarryOn } & Partial<RunRefusal>> {
-  if (!id.trim()) return { ok: false, ...refusal('deliveryUnnamed', 'name the delivery to carry on', { action: 'resume' }) }
+  card: number,
+): Promise<{ ok: boolean; deliveryId?: string; runId?: string; landed?: boolean } & Partial<RunRefusal>> {
   const execution = executionOf()
-  if (execution && !await executionHeld(execution)) return { ok: false, ...refusal('runContinued', 'Could not confirm permission to resume this delivery. Try again later.') }
-  const put = resumeRecord(id, execution)
+  const bound = process.env[DELIVERY_ID_ENV]
+  const saved = taskBuild(card, bound)
+  if (execution?.card !== undefined && execution.card !== card ||
+      execution && saved?.cloudExecution && saved.cloudExecution.machine !== execution.machine || bound && !saved) {
+    return { ok: false, ...refusal('deliveryTakenOver', 'The saved build does not match this task execution.') }
+  }
+  if (!saved) return { ok: false, ...refusal('deliveryNotFound', `No saved build for task #${card}.`) }
+  if (execution && !await executionHeld(execution)) return { ok: false, ...refusal('runContinued', 'Could not confirm permission to resume this build. Try again later.') }
+  const put = resumeRecord(saved.deliveryId, execution)
   if (!put.ok) return put
   const delivery = put.delivery
   if (delivery.status === 'finished') return { ok: true, deliveryId: delivery.deliveryId, landed: true }
   if (put.runId) return { ok: true, deliveryId: delivery.deliveryId, runId: put.runId }
-  const carryOn = carryOnFrom(delivery.deliveryId)
   // The card is this delivery's again, and a delivery in flight rests at `implementing`.
   if (delivery.cardId !== null) await setCardStatus(delivery.cardId, 'implementing')
   syncAudit(delivery.deliveryId)
-  return { ok: true, deliveryId: delivery.deliveryId, carryOn }
+  return { ok: true, deliveryId: delivery.deliveryId }
 }
 
 // ---- the plan a watcher picks up -------------------------------------------
@@ -2046,7 +2090,7 @@ function dropSpec(sessionId: string): void {
 
 /** True when this action rewrites the board's shared files, and so may only run one at a
  *  time across every process on this board. */
-export const needsIndexLock = (action: AgentAction): boolean => INDEX_ACTIONS.has(action)
+export const needsIndexLock = (action: AgentAction): boolean => action === 'reject'
 
 // How long a queued run waits for its turn before giving up. The one ahead of it is
 // a real agent run, so this is measured in the length of one of those, not in the

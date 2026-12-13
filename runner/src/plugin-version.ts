@@ -64,10 +64,6 @@ export function pluginInfo(host: Host = 'claude-code'): PluginInfo {
   return { version, latest: newerOf(version, released?.value ?? null) }
 }
 
-export function forgetReleased(): void {
-  released = null
-}
-
 async function get(url: string): Promise<string> {
   const answer = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) })
   if (answer.status !== 200) throw new Error(`answered ${answer.status}`)

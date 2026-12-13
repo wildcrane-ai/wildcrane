@@ -47,6 +47,7 @@ export interface TaskReview {
   revision: number
   plan: ReviewPlan
   stages: ReviewStage[]
+  execution_authorized?: boolean
   approvals?: ReviewApproval[]
   preview_definitions?: PreviewDefinition[]
 }
@@ -66,10 +67,11 @@ function agentSnapshot(snapshot: ReviewStage['snapshot']): ReviewStage['snapshot
 }
 
 export function agentReview(review: AgentReview): AgentReview {
-  const { plan, stages, approvals, preview_definitions } = review
+  const { plan, stages, execution_authorized, approvals, preview_definitions } = review
   return {
     plan,
     stages: stages.map(({ id, status, snapshot, preview, previews, question }) => ({ id, status, snapshot: agentSnapshot(snapshot), preview, previews, question })),
+    execution_authorized,
     approvals: approvals?.map(approval => 'preview' in approval
       ? { stage: approval.stage, preview: approval.preview, question: approval.question }
       : { stage: approval.stage, starts: approval.starts }),
@@ -217,12 +219,13 @@ export function reviewDependencies(plan?: ReviewPlan): ReviewNode[] {
 type ReviewAuthorization =
   | { kind: 'plan' | 'unreviewed' | 'delivery' | 'changed' | 'waiting'
   }
-  | { kind: 'flat'; plan: FlatReviewPlan }
+  | { kind: 'flat' | 'flat-plan'; plan: FlatReviewPlan }
   | { kind: 'stages'; nodes: ReviewNode[] }
 
 export function reviewAuthorization(review: AgentReview, assigned?: readonly string[], dispatchRevision?: number): ReviewAuthorization {
   if (isFlatReviewPlan(review.plan)) {
-    return review.stages.some(stage => isWaitingReview(stage.status)) ? { kind: 'waiting' } : { kind: 'flat', plan: review.plan }
+    if (review.stages.some(stage => isWaitingReview(stage.status))) return { kind: 'waiting' }
+    return { kind: review.execution_authorized === false ? 'flat-plan' : 'flat', plan: review.plan }
   }
   const states = new Map(review.stages.map(stage => [stage.id, stage]))
   const nodes = (review.plan ?? []).filter(node => {
@@ -235,18 +238,18 @@ export function reviewAuthorization(review: AgentReview, assigned?: readonly str
   })
   if (assigned?.some(id => !nodes.some(node => node.id === id))) return { kind: 'changed' }
   if (review.plan === null) return { kind: 'plan' }
-  if (review.plan.length === 0) return { kind: 'unreviewed' }
+  if (review.plan.length === 0) return { kind: review.execution_authorized === false ? 'plan' : 'unreviewed' }
   if (nodes.length) return { kind: 'stages', nodes }
   if (review.plan.every(node => {
     const status = states.get(node.id)?.status
     return status === 'approved' || status === 'done'
-  })) return { kind: 'delivery' }
+  })) return { kind: review.execution_authorized === false ? 'plan' : 'delivery' }
   return { kind: 'waiting' }
 }
 
 export function reviewAllows(authorization: ReviewAuthorization, action: 'refine' | 'implement'): boolean {
   return action === 'refine'
-    ? authorization.kind === 'plan' || authorization.kind === 'stages' || authorization.kind === 'flat'
+    ? authorization.kind === 'plan' || authorization.kind === 'stages' || authorization.kind === 'flat' || authorization.kind === 'flat-plan'
     : authorization.kind === 'unreviewed' || authorization.kind === 'delivery' || authorization.kind === 'flat'
 }
 
@@ -262,9 +265,10 @@ function reviewInstruction(authorization: ReviewAuthorization, review: AgentRevi
       'Work only on these unlocked stages: ' + authorization.nodes.map(node => node.id).join(', '),
       ...authorization.nodes.map(node => `- ${node.id}: ${node.previews.length ? node.previews.join(', ') : 'no Preview'}`),
     ].join('\n')
+    case 'flat-plan':
     case 'flat': return [
       'Selected Previews: ' + (authorization.plan.previews.join(', ') || 'none'),
-      delivery
+      delivery && authorization.kind === 'flat'
         ? 'Complete the authorized work and follow Studio delivery checks.'
         : 'Prepare the selected Previews for review. Follow `$WILDCRANE_GUIDES_DIR/update-questions.md` for material decisions or when a later Preview depends on confirming an earlier one. Never ask just to confirm starting execution.',
       ...review.stages.filter(stage => stage.preview && (stage.status === 'approved' || stage.status === 'changes_requested'))

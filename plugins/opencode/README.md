@@ -8,7 +8,7 @@ Discuss goals, review them on the WildCrane website, and manage tasks from OpenC
 npx --yes wildcrane-opencode@latest install
 ```
 
-The installer downloads WildCrane before changing its entry in your global `opencode.json(c)`. Other plugins, comments, instructions, permissions and user skills are preserved. No MCP configuration or skill copying is needed. The plugin registers three native tools and three skills: `wildcrane-discuss-goal` for new work, `wildcrane-card-chat` for existing task cards, and `wildcrane` for settings. User skills with the same name take precedence.
+The installer downloads WildCrane before changing its entry in your global `opencode.json(c)`. Other plugins, comments, instructions, permissions and user skills are preserved. No MCP configuration or skill copying is needed. The plugin registers three native tools and the skills `wildcrane-discuss-goal` for new work, `wildcrane-task` for existing tasks, and `wildcrane` for settings. After upgrading, use `wildcrane-task` in place of `wildcrane-card-chat`. User skills with the same name take precedence.
 
 Ask to open WildCrane settings to sign in or add a project. Discussing work saves a goal for review; ask to create a task when you want an actual task. Goals remain on the website until you start them. The adapter sends only tool arguments and session identity, never the complete chat.
 

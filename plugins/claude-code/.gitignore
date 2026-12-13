@@ -1,5 +1,5 @@
 .claude-plugin/types/
 server/dist/
 skills/discuss-goal/
-skills/card-chat/
+skills/task/
 skills/wildcrane/

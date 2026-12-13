@@ -73,7 +73,7 @@ Releasing: [`docs/deploy.md`](../docs/deploy.md).
 
 ## 插件目标草稿
 
-dsh、Grok Build、Antigravity CLI 和 OpenCode 使用 `wildcrane_draft_read({ path?, discussionId? })` 读取讨论、目标和工作室，并获得讨论地址。用返回的 `akb` 配合 `WILDCRANE_DISCUSSION` 编辑目标。其他宿主由 `akb` 识别会话。用户在网页审阅和启动目标。
+dsh、Grok Build、Antigravity CLI 和 OpenCode 使用 `wildcrane_draft_read({ path?, discussionId? })` 获得讨论 ID 和 `akb` 路径。网页讨论由 Runner 设置 `WILDCRANE_DISCUSSION`。其他宿主由 `akb` 识别会话。目标修改直接保存到 Cloud，用户可在网页审阅和启动。
 
 `wildcrane_draft_read({ path?, discussionId? })` 和 `wildcrane_status({ path? })` 在入口可用时返回 `akb`。本机设置的 `POST /api/connections` 返回同一绝对路径，无法提供时返回 `null`。入口位于 WildCrane 主目录的 `bin/cli/akb`，Windows 为 `bin/cli/akb.cmd`。Runner 会话通过 `PATH` 使用启动时绑定的 CLI 版本。
 

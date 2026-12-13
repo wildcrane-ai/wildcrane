@@ -1,4 +1,4 @@
-// wildcrane-runner 0.6.152 — built by runner/scripts/build.mjs. Do not edit.
+// wildcrane-runner 0.6.163 — built by runner/scripts/build.mjs. Do not edit.
 import { createRequire as __ai4kanbanRequire } from 'node:module'
 const require = __ai4kanbanRequire(import.meta.url)
 var __create = Object.create;
@@ -26939,9 +26939,9 @@ var VERSION, AKB_VERSION, AKB_CONTRACT, EXIT_REFUSED, EXIT_OUTDATED, EXIT_UPDATE
 var init_protocol = __esm({
   "src/protocol.ts"() {
     "use strict";
-    VERSION = true ? "0.6.152" : "0.0.0";
-    AKB_VERSION = true ? "0.11.131" : "0.0.0";
-    AKB_CONTRACT = true ? 54 : 0;
+    VERSION = true ? "0.6.163" : "0.0.0";
+    AKB_VERSION = true ? "0.11.142" : "0.0.0";
+    AKB_CONTRACT = true ? 60 : 0;
     EXIT_REFUSED = 10;
     EXIT_OUTDATED = 11;
     EXIT_UPDATE = 12;
@@ -26991,6 +26991,32 @@ async function verifySignature(registryUrl, pkgName, version2, integrity, signat
   }
   return false;
 }
+async function downloadTarball(url2) {
+  const controller = new AbortController();
+  const expire = () => controller.abort(new Error("tarball download timed out waiting for data"));
+  let timeout = setTimeout(expire, TIMEOUT_MS);
+  try {
+    const download = await fetch(url2, { signal: controller.signal });
+    if (!download.ok) {
+      controller.abort();
+      throw new Error(`download answered ${download.status}`);
+    }
+    if (!download.body) return Buffer.alloc(0);
+    const chunks = [];
+    const reader = download.body.getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value.byteLength) continue;
+      clearTimeout(timeout);
+      timeout = setTimeout(expire, TIMEOUT_MS);
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 async function installPackage(pkg, version2, nodeVersion = process.versions.node) {
   const dir = pkg.dirOf(version2);
   if (fs4.existsSync(pkg.entryOf(dir))) return { ok: true, dir };
@@ -27009,9 +27035,7 @@ async function installPackage(pkg, version2, nodeVersion = process.versions.node
     if (!testRegistryOverride && !meta3.dist.tarball.startsWith(`${OFFICIAL_REGISTRY}/`)) {
       return { ok: false, why: "integrity", detail: "tarball outside official registry" };
     }
-    const download = await fetch(meta3.dist.tarball, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (!download.ok) return { ok: false, why: "unreachable", detail: `download answered ${download.status}` };
-    tarball = Buffer.from(await download.arrayBuffer());
+    tarball = await downloadTarball(meta3.dist.tarball);
   } catch (e) {
     return { ok: false, why: "unreachable", detail: e instanceof Error ? e.message : String(e) };
   }
@@ -34500,6 +34524,13 @@ var init_io = __esm({
   }
 });
 
+// ../cli/src/lib/machine/run-state.ts
+var init_run_state = __esm({
+  "../cli/src/lib/machine/run-state.ts"() {
+    "use strict";
+  }
+});
+
 // ../cli/src/lib/machine/project.ts
 import fs5 from "node:fs";
 import path4 from "node:path";
@@ -34570,12 +34601,12 @@ function stateLayout(board, root2) {
 function projectStateDir(board, root2 = stateRootOf(board)) {
   return stateLayout(board, root2).state;
 }
-var SESSIONS_FILE, SESSIONS_FOLDER, ASSETS_FOLDER, SESSIONS_LOCK, INDEX_LOCK, UI_CONFIG_FILE, missing, NESTED_STATE, InvalidBoardStatePath;
+var SESSIONS_FOLDER, ASSETS_FOLDER, SESSIONS_LOCK, INDEX_LOCK, UI_CONFIG_FILE, missing, NESTED_STATE, InvalidBoardStatePath;
 var init_project = __esm({
   "../cli/src/lib/machine/project.ts"() {
     "use strict";
     init_io();
-    SESSIONS_FILE = "sessions.json";
+    init_run_state();
     SESSIONS_FOLDER = "sessions";
     ASSETS_FOLDER = "assets";
     SESSIONS_LOCK = "sessions.lock";
@@ -34599,10 +34630,10 @@ function boardLockName(kanban, root2) {
   const name = from && !from.startsWith("..") ? from : path5.basename(kanban);
   return `${name.split(path5.sep).join("-")}.lock`;
 }
-function setBoard(kanban, root2, flag) {
+function setBoard(kanban, root2, args) {
   REPO_ROOT = path5.resolve(root2);
   KANBAN = path5.resolve(kanban);
-  BOARD_FLAG = flag;
+  BOARD_ARGS = args;
   TODO = path5.join(KANBAN, "todo");
   ARCHIVE = path5.join(KANBAN, ".archive");
   README = path5.join(TODO, "README.md");
@@ -34618,7 +34649,6 @@ function setBoard(kanban, root2, flag) {
   BOARD_STATE = machine;
   UI_CONFIG = path5.join(machine, UI_CONFIG_FILE);
   ASSETS = path5.join(machine, ASSETS_FOLDER);
-  SESSIONS = path5.join(machine, SESSIONS_FILE);
   SESSIONS_DIR = path5.join(machine, SESSIONS_FOLDER);
   SESSIONS_LOCK2 = path5.join(machine, SESSIONS_LOCK);
   INDEX_LOCK2 = path5.join(machine, INDEX_LOCK);
@@ -34633,9 +34663,9 @@ function setBoard(kanban, root2, flag) {
 }
 function setBoardRoot(root2, named = false) {
   const project = path5.resolve(root2);
-  return setBoard(path5.join(project, "docs", "kanban"), project, named ? ` --dir ${shellWord(project)}` : "");
+  return setBoard(path5.join(project, "docs", "kanban"), project, named ? ["--dir", project] : void 0);
 }
-var REPO_ROOT, KANBAN, TODO, ARCHIVE, README, CONFIG, KANBAN_GITIGNORE, AGENTS, ASSETS, BOARD_STATE, MEMORY, AGENT_MEMORY, PROJECT_MD, GOAL_SUGGESTIONS_MD, LOCK, UI_CONFIG, ENV_FILE, SESSIONS, SESSIONS_DIR, SESSIONS_LOCK2, INDEX_LOCK2, DELIVERIES, PLANS, PLANS_ARCHIVE, RULES, AKB_DIR, ROOT_GITIGNORE, shellWord, BOARD_FLAG;
+var REPO_ROOT, KANBAN, TODO, ARCHIVE, README, CONFIG, KANBAN_GITIGNORE, AGENTS, ASSETS, BOARD_STATE, MEMORY, AGENT_MEMORY, PROJECT_MD, GOAL_SUGGESTIONS_MD, LOCK, UI_CONFIG, ENV_FILE, SESSIONS_DIR, SESSIONS_LOCK2, INDEX_LOCK2, DELIVERIES, PLANS, PLANS_ARCHIVE, RULES, AKB_DIR, ROOT_GITIGNORE, shellWord, BOARD_ARGS;
 var init_paths = __esm({
   "../cli/src/lib/paths.ts"() {
     "use strict";
@@ -34658,7 +34688,6 @@ var init_paths = __esm({
     LOCK = "";
     UI_CONFIG = "";
     ENV_FILE = "";
-    SESSIONS = "";
     SESSIONS_DIR = "";
     SESSIONS_LOCK2 = "";
     INDEX_LOCK2 = "";
@@ -34669,7 +34698,6 @@ var init_paths = __esm({
     AKB_DIR = "";
     ROOT_GITIGNORE = "";
     shellWord = (value) => /^[\w./:@=-]+$/.test(value) ? value : `"${value.replace(/["`$\\]/g, "\\$&")}"`;
-    BOARD_FLAG = "";
     setBoardRoot(process.cwd());
   }
 });
@@ -41706,23 +41734,6 @@ var init_icon = __esm({
   }
 });
 
-// ../cli/src/lib/shared/dashboard-url.ts
-function isDashboardUrl(value) {
-  if (typeof value !== "string" || /[\s\\\u0000-\u001f\u007f]/.test(value)) return false;
-  const authority = /^https:\/\/([^/?#]+)/i.exec(value)?.[1];
-  if (!authority || authority.includes("@")) return false;
-  try {
-    return !!new URL(value).hostname;
-  } catch {
-    return false;
-  }
-}
-var init_dashboard_url = __esm({
-  "../cli/src/lib/shared/dashboard-url.ts"() {
-    "use strict";
-  }
-});
-
 // ../cli/src/lib/shared/preview-blocks.ts
 function sourcePosition(source2, offset) {
   const before = source2.slice(0, offset);
@@ -41844,19 +41855,25 @@ function studioSections(body) {
     const start = heading.index + heading[0].indexOf("#");
     const content = heading.index + heading[0].length;
     const name = /^##[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/.exec(body.slice(start, content))?.[1];
-    return { name, start, content, end: headings[index + 1]?.index ?? body.length };
+    return { name, lineStart: heading.index, start, content, end: headings[index + 1]?.index ?? body.length };
   });
 }
-function checkStudioSections(body, fail) {
+function sectionText(body, name) {
+  const section = studioSections(body).find((heading) => heading.name === name);
+  return section ? body.slice(section.content, section.end).trim() : "";
+}
+function checkStudioSections(body, requireSections, fail) {
   const sections = studioSections(body);
   const instructions = {
     Land: "Describe delivery, checks and what to record.",
-    Work: "Describe the workflow and tools."
+    Work: "Describe the workflow and tools.",
+    "Follow-up": "Describe which follow-ups qualify, or omit the section."
   };
-  for (const name of ["Land", "Work"]) {
+  const names = requireSections ? ["Land", "Work", "Follow-up"] : ["Follow-up"];
+  for (const name of names) {
     const matching = sections.filter((section) => section.name === name);
     const code = `studio-${name.toLowerCase()}`;
-    if (!matching.length) fail(0, name, `${code}-missing`, `Missing ## ${name} section`, `Add ## ${name} to the Studio body. ${instructions[name]}`);
+    if (!matching.length && name !== "Follow-up") fail(0, name, `${code}-missing`, `Missing ## ${name} section`, `Add ## ${name} to the Studio body. ${instructions[name]}`);
     for (const [index, section] of matching.entries()) {
       if (index) fail(section.start, name, `${code}-duplicate`, `Repeated ## ${name} section`, `Combine its contents under one ## ${name} heading.`);
       if (!body.slice(section.content, section.end).replace(comments, "").trim()) {
@@ -41903,10 +41920,6 @@ function parseStudioFile(id2, source2, from, { requirePreviewCopy = false, requi
     const node2 = document.getIn(parts, true);
     fail(metaOffset + (node2?.range?.[0] ?? 0), parts.join("."), "studio-schema", message, hint2);
   };
-  const dashboardUrl = raw.dashboardUrl;
-  if (dashboardUrl !== void 0 && !isDashboardUrl(dashboardUrl)) {
-    metadataProblem(["dashboardUrl"], "dashboardUrl must be an absolute HTTPS URL", "Use an HTTPS URL with a hostname and no embedded credentials.");
-  }
   const hasMap = description !== null && typeof description === "object" && !Array.isArray(description);
   if (requireDescription && raw.summaries !== void 0) {
     metadataProblem(["summaries"], "Unknown metadata field summaries", "Put translations under description.");
@@ -41963,9 +41976,9 @@ function parseStudioFile(id2, source2, from, { requirePreviewCopy = false, requi
       "Use a defined Preview ID."
     );
   }
-  if (requireSections) checkStudioSections(body, (offset, ...problem) => fail(bodyOffset + offset, ...problem));
+  checkStudioSections(body, requireSections, (offset, ...problem) => fail(bodyOffset + offset, ...problem));
   if (problems.length) return result();
-  const allowedFollowUps = raw.allowedFollowUps?.trim();
+  const allowedFollowUps = studioFollowUp(body);
   const descriptions = hasMap ? description : raw.summaries;
   const defaultText = hasMap ? Object.values(descriptions)[0] : description ?? "";
   return { def: {
@@ -41980,21 +41993,19 @@ function parseStudioFile(id2, source2, from, { requirePreviewCopy = false, requi
     ...category ? { category } : {},
     ...maturity ? { maturity } : {},
     ...featuredPreviews ? { featuredPreviews } : {},
-    ...typeof dashboardUrl === "string" ? { dashboardUrl } : {},
     ...raw.entrypoints ? { entrypoints: raw.entrypoints } : {},
     ...raw.icon ? { icon: raw.icon } : {},
     previews,
     rules: body.trim()
   } };
 }
-var import_ajv, import_yaml, STUDIO_CATEGORIES, STUDIO_MATURITIES, STUDIO_ID, titles, icon, STUDIO_SCHEMA, validate, comments, blank, descriptionHint;
+var import_ajv, import_yaml, STUDIO_CATEGORIES, STUDIO_MATURITIES, STUDIO_ID, titles, icon, STUDIO_SCHEMA, validate, comments, blank, descriptionHint, studioFollowUp;
 var init_studio_def = __esm({
   "../cli/src/lib/agent/studio-def.ts"() {
     "use strict";
     import_ajv = __toESM(require_ajv(), 1);
     import_yaml = __toESM(require_dist(), 1);
     init_icon();
-    init_dashboard_url();
     init_preview_blocks();
     init_studio_description();
     STUDIO_CATEGORIES = ["writing", "audio-video", "software-web", "games-interactive", "platform-tools"];
@@ -42022,11 +42033,9 @@ var init_studio_def = __esm({
         summaries: titles,
         category: { type: "string", enum: STUDIO_CATEGORIES },
         maturity: { type: "string", enum: STUDIO_MATURITIES },
-        dashboardUrl: { type: "string" },
         featuredPreviews: { type: "array", minItems: 1, maxItems: 3, uniqueItems: true, items: { type: "string", pattern: PREVIEW_ID.source } },
         entrypoints: { type: "array", minItems: 1, maxItems: 10, uniqueItems: true, items: { type: "string", pattern: PREVIEW_ID.source } },
         needsArtifact: { type: "boolean" },
-        allowedFollowUps: { type: "string" },
         icon,
         buildPreviews: { type: "string", pattern: "\\S" },
         previews: { type: "object", propertyNames: { pattern: PREVIEW_ID.source }, additionalProperties: {
@@ -42040,6 +42049,7 @@ var init_studio_def = __esm({
     comments = /<!--[^]*?(?:-->|$)/g;
     blank = (text2) => text2.replace(/[^\r\n]/g, " ");
     descriptionHint = "Add a description in the user\u2019s language, or provide translations keyed by language tag.";
+    studioFollowUp = (body) => sectionText(body, "Follow-up").replace(comments, "").trim();
   }
 });
 
@@ -42131,8 +42141,8 @@ var GUIDE_TOPICS, DOC_TOPICS;
 var init_guide_topics = __esm({
   "../cli/src/lib/shared/guide-topics.ts"() {
     "use strict";
-    GUIDE_TOPICS = ["board", "writing", "add-task", "follow-up", "discuss-goal", "troubleshoot", "card-chat", "task-ui-en", "task-ui-zh", "update-studio", "implement", "settle-background", "archive", "update-questions", "refine", "revise", "resolve-conflict", "resolve", "prune-memory", "review-memory", "describe-project", "review-rejections", "follow-up-decision", "reflect", "write-agent", "write-prompt"];
-    DOC_TOPICS = ["index", "studio-md", "akb-cli", "previews", "preview-frames", "dashboard"];
+    GUIDE_TOPICS = ["board", "writing", "add-task", "follow-up", "discuss-goal", "troubleshoot", "card-chat", "task-ui-en", "task-ui-zh", "update-studio", "implement", "settle-background", "archive", "update-questions", "refine", "revise", "resolve-conflict", "resolve", "prune-memory", "review-memory", "describe-project", "review-rejections", "follow-up-decision", "reflect", "write-prompt"];
+    DOC_TOPICS = ["index", "studio-md", "akb-cli", "previews", "preview-frames"];
   }
 });
 
@@ -42152,16 +42162,6 @@ function studioPackageCatalog(files) {
   } catch {
     return {};
   }
-}
-function studioSource(files) {
-  const source2 = files[STUDIO_FILE] ?? "";
-  const rule = studioPackageCatalog(files).allowedFollowUps;
-  if (typeof rule !== "string" || !rule.trim()) return source2;
-  const lines = rule.trim().split(/\r?\n/).map((line) => `  ${line}`).join("\n");
-  return source2.replace(/^---\r?\n/, () => `---
-allowedFollowUps: |2-
-${lines}
-`);
 }
 function studioDefinitionSource(files) {
   const source2 = studioSource(files);
@@ -42411,7 +42411,7 @@ function inspect(value, official, { allowLegacyPreviewCopy, allowLegacySections,
   }
   return { problems, def, files };
 }
-var import_yaml2, STUDIO_FILE, MCP_FILE, VERSION_FILE, PUBLICATION_FILE, STUDIO_CATALOG_FILE, catalogFields, KB, FILE_LIMITS, officialId, hashInput, landsOf, encoder, safeStudioPath, guides, docs, cacheReference, legacyFileRead, SKILL_NAME, skillFile, isStudioGuide, isAboutFile, studioScreenshotPrefix;
+var import_yaml2, STUDIO_FILE, MCP_FILE, VERSION_FILE, PUBLICATION_FILE, STUDIO_CATALOG_FILE, catalogFields, studioSource, KB, FILE_LIMITS, officialId, hashInput, landsOf, encoder, safeStudioPath, guides, docs, cacheReference, legacyFileRead, SKILL_NAME, skillFile, isStudioGuide, isAboutFile, studioScreenshotPrefix;
 var init_studio_files = __esm({
   "../cli/src/lib/shared/studio-files.ts"() {
     "use strict";
@@ -42427,7 +42427,8 @@ var init_studio_files = __esm({
     VERSION_FILE = "version.json";
     PUBLICATION_FILE = ".publication.json";
     STUDIO_CATALOG_FILE = "catalog.json";
-    catalogFields = ["category", "maturity", "featuredPreviews", "dashboardUrl"];
+    catalogFields = ["category", "maturity", "featuredPreviews"];
+    studioSource = (files) => files[STUDIO_FILE] ?? "";
     KB = 1024;
     FILE_LIMITS = { file: 2 * KB * KB, total: 10 * KB * KB, count: 500, path: 512 };
     officialId = (folder) => `wf_builtin_${folder.replace(/-/g, "_")}`;
@@ -42843,1003 +42844,6 @@ var init_read_only_cache = __esm({
   }
 });
 
-// ../cli/src/lib/agent/cloud-studios.ts
-import { createHash, randomUUID as randomUUID2 } from "node:crypto";
-import fs12 from "node:fs";
-import path13 from "node:path";
-function readJson(file3) {
-  try {
-    return JSON.parse(fs12.readFileSync(file3, "utf8"));
-  } catch {
-    return null;
-  }
-}
-function isStudioFiles(value) {
-  return isRecord(value) && hasText(value["STUDIO.md"]) && Object.entries(value).every(([file3, text2]) => typeof text2 === "string" && safeStudioPath(file3));
-}
-function executionSnapshot() {
-  try {
-    const value = JSON.parse(process.env[STUDIO_SNAPSHOT_ENV] ?? "null");
-    if (hasText(value?.studio) && isStudioVersion(value.version)) return value;
-  } catch {
-  }
-}
-function readInstalledFlows() {
-  const dev = devFolder();
-  if (dev) {
-    return packOfficial(dev, true).flatMap((w) => flowOf({ id: w.id, version: 1, name: w.name, names: w.names, files: w.files }) ?? []);
-  }
-  const project = boardProject();
-  if (!project || !readSession()) return [];
-  const list3 = readJson(listFile(project))?.studios ?? [];
-  return list3.flatMap((w) => {
-    const held2 = readVersion(w.id, w.version);
-    return held2 ? flowOf(held2) ?? [] : [];
-  });
-}
-function readFlows() {
-  const flows2 = readInstalledFlows();
-  if (devFolder()) return flows2;
-  const task = boardProject() && readSession() ? workspaceTask() : null;
-  const pin = task ? activeStudioPin(task) : null;
-  const pinned = pin && readVersion(pin.studio, pin.version);
-  const mine = pinned && flowOf(pinned);
-  if (!mine) return pin ? flows2.filter((flow) => flow.cloudId !== pin.studio) : flows2;
-  return [mine, ...flows2.filter((f) => f.cloudId !== mine.cloudId)];
-}
-var STUDIO_SNAPSHOT_ENV, DEV, root, safe, versionFile, listFile, pinFile, filesHash, readVersion, readPin, boardProject, devFolder, isStudioVersion, activeStudioPin, flowOf, sources, flows, installedStudioFlows;
-var init_cloud_studios = __esm({
-  "../cli/src/lib/agent/cloud-studios.ts"() {
-    "use strict";
-    init_lock();
-    init_studio_files();
-    init_studio_package();
-    init_board_files();
-    init_pack();
-    init_tasks();
-    init_response();
-    init_config();
-    init_session();
-    init_file_memo();
-    init_home2();
-    init_read_only_cache();
-    init_paths();
-    init_studio_def();
-    STUDIO_SNAPSHOT_ENV = "AI4KANBAN_STUDIO_SNAPSHOT";
-    DEV = "AI4KANBAN_STUDIOS";
-    root = () => path13.join(machineHome(), "studios");
-    safe = (name) => name.replace(/[^\w.@-]/g, "_");
-    versionFile = (id2, version2) => path13.join(root(), "versions", `${safe(id2)}@${version2}.json`);
-    listFile = (project) => path13.join(root(), "lists", `${safe(project)}.json`);
-    pinFile = (task) => path13.join(root(), "tasks", `${safe(task)}.json`);
-    filesHash = (files) => createHash("sha256").update(hashInput(files)).digest("hex");
-    readVersion = (id2, version2) => {
-      const held2 = readJson(versionFile(id2, version2));
-      return held2?.id === id2 && held2.version === version2 && isStudioFiles(held2.files) && (!held2.filesSha256 || filesHash(held2.files) === held2.filesSha256) ? held2 : null;
-    };
-    readPin = (task) => readJson(pinFile(task));
-    boardProject = () => KANBAN ? runnerProject(KANBAN) : null;
-    devFolder = () => process.env[DEV]?.trim() || "";
-    isStudioVersion = (value) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-    activeStudioPin = (task) => (task === workspaceTask() ? executionSnapshot() : void 0) ?? readPin(task);
-    flowOf = (held2) => {
-      const id2 = studioName(held2.id);
-      const source2 = studioDefinitionSource(held2.files);
-      const read2 = parseStudioFile(id2, source2, `the \`${id2}\` studio`);
-      if ("problem" in read2) return null;
-      return { def: read2.def, cloudId: held2.id, version: held2.version, builtIn: held2.id.startsWith("wf_builtin_"), files: held2.files };
-    };
-    sources = () => {
-      if (devFolder()) return [devFolder()];
-      const project = boardProject();
-      const task = workspaceTask();
-      const pin = task && activeStudioPin(task);
-      return [
-        sessionFile(),
-        ...project ? [listFile(project)] : [],
-        ...task ? [pinFile(task)] : [],
-        ...pin ? [versionFile(pin.studio, pin.version)] : []
-      ];
-    };
-    flows = memoByFiles(sources, readFlows);
-    installedStudioFlows = memoByFiles(sources, readInstalledFlows);
-  }
-});
-
-// ../cli/src/lib/agents/bundled.ts
-var init_bundled = __esm({
-  "../cli/src/lib/agents/bundled.ts"() {
-    "use strict";
-    init_cloud_studios();
-  }
-});
-
-// ../cli/src/lib/agents/yaml.ts
-var init_yaml2 = __esm({
-  "../cli/src/lib/agents/yaml.ts"() {
-    "use strict";
-    init_yaml();
-  }
-});
-
-// ../cli/src/lib/agents/parse.ts
-var init_parse = __esm({
-  "../cli/src/lib/agents/parse.ts"() {
-    "use strict";
-    init_icon();
-    init_yaml2();
-  }
-});
-
-// ../cli/src/lib/agents/shared-memory.ts
-var init_shared_memory = __esm({
-  "../cli/src/lib/agents/shared-memory.ts"() {
-    "use strict";
-    init_bundled();
-    init_parse();
-  }
-});
-
-// ../cli/src/lib/shared/coding-previews.ts
-var init_coding_previews = __esm({
-  "../cli/src/lib/shared/coding-previews.ts"() {
-    "use strict";
-  }
-});
-
-// ../cli/src/lib/shared/studio-migration.ts
-var init_studio_migration = __esm({
-  "../cli/src/lib/shared/studio-migration.ts"() {
-    "use strict";
-    init_frontmatter();
-    init_preview_blocks();
-    init_coding_previews();
-  }
-});
-
-// ../cli/src/lib/shared/board-conflicts.ts
-var import_yaml7;
-var init_board_conflicts = __esm({
-  "../cli/src/lib/shared/board-conflicts.ts"() {
-    "use strict";
-    import_yaml7 = __toESM(require_dist(), 1);
-    init_shared_memory();
-    init_io();
-    init_lock();
-    init_project();
-    init_board_files();
-    init_tasks();
-    init_frontmatter();
-    init_studio_migration();
-  }
-});
-
-// ../cli/src/lib/shared/chat-content.ts
-var CHAT_BODY_BYTES, CHAT_TEXT_BYTES;
-var init_chat_content = __esm({
-  "../cli/src/lib/shared/chat-content.ts"() {
-    "use strict";
-    CHAT_BODY_BYTES = 64 * 1024;
-    CHAT_TEXT_BYTES = 1024 * 1024;
-  }
-});
-
-// ../preview-components/src/internal/task-assets.ts
-var init_task_assets = __esm({
-  "../preview-components/src/internal/task-assets.ts"() {
-    "use strict";
-  }
-});
-
-// ../cli/src/lib/shared/dsh-endpoint.ts
-function dshEndpointBaseUrl(value) {
-  if (!/^https?:\/\//i.test(value.trim())) return null;
-  try {
-    const url2 = new URL(value.trim());
-    if (url2.username || url2.password || url2.search || url2.hash) return null;
-    const basePath = url2.pathname.replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
-    return url2.origin + basePath;
-  } catch {
-    return null;
-  }
-}
-function dshEndpointKey(baseUrl, stored) {
-  if (!stored) return void 0;
-  try {
-    const pair = JSON.parse(stored);
-    if (Array.isArray(pair) && pair[0] === baseUrl && typeof pair[1] === "string") return pair[1].trim() || void 0;
-  } catch {
-    return void 0;
-  }
-}
-var DSH_ENDPOINT_KEY;
-var init_dsh_endpoint = __esm({
-  "../cli/src/lib/shared/dsh-endpoint.ts"() {
-    "use strict";
-    DSH_ENDPOINT_KEY = "endpointApiKey";
-  }
-});
-
-// ../cli/src/prompts/recover-turn.md
-var recover_turn_default;
-var init_recover_turn = __esm({
-  "../cli/src/prompts/recover-turn.md"() {
-    recover_turn_default = "Continue the interrupted turn in this session. Check the current state and the results of previous operations first. Preserve completed work and user decisions. Do not repeat an operation whose result has already taken effect.\n";
-  }
-});
-
-// ../cli/src/lib/agent/retry.ts
-function clipSummary(text2) {
-  const clean = text2.replace(/\s+/g, " ").trim();
-  return clean.length > MAX_SUMMARY_CHARS ? `${clean.slice(0, MAX_SUMMARY_CHARS - 1)}\u2026` : clean;
-}
-function clipDetail(text2) {
-  if (!text2) return void 0;
-  const trimmed = text2.trim();
-  if (!trimmed) return void 0;
-  return trimmed.length > MAX_DETAIL_CHARS ? `${trimmed.slice(0, MAX_DETAIL_CHARS - 1)}\u2026` : trimmed;
-}
-function makeFailure(source2, rawSummary, options) {
-  const summary2 = clipSummary(rawSummary) || "Execution failed.";
-  const rawDetail = options?.detail?.trim() || (rawSummary.trim().length > summary2.length || rawSummary.includes("\n") ? rawSummary.trim() : void 0);
-  const detail = clipDetail(rawDetail);
-  return {
-    ...options?.code ? { code: options.code } : {},
-    source: source2,
-    summary: summary2,
-    ...detail && detail !== summary2 ? { detail } : {},
-    ...typeof options?.retryAfterMs === "number" && Number.isFinite(options.retryAfterMs) && options.retryAfterMs >= 0 ? { retryAfterMs: options.retryAfterMs } : {}
-  };
-}
-function isSessionMissingText(text2) {
-  return !!text2 && SESSION_MISSING_RE.test(text2);
-}
-function isSessionMissingFailure(failure2) {
-  if (!failure2) return false;
-  if (failure2.code === "session_not_found" || failure2.code === "session_mismatch" || failure2.code === "codex_fork_source_missing") return true;
-  return isSessionMissingText(failure2.summary) || isSessionMissingText(failure2.detail);
-}
-function normalizeSource(raw) {
-  if (SOURCES.has(raw)) return raw;
-  if (raw === "provider" || raw === "harness") return "runtime";
-  if (raw === "invariant") return "runner";
-  return "runtime";
-}
-function readFailure(raw) {
-  if (!raw || typeof raw !== "object") return;
-  const r = raw;
-  const rawSummary = typeof r.summary === "string" && r.summary.trim() ? r.summary : typeof r.reason === "string" && r.reason.trim() ? r.reason : "";
-  if (!rawSummary) return;
-  const code = typeof r.code === "string" && r.code.trim() ? r.code.trim() : void 0;
-  const detail = typeof r.detail === "string" ? clipDetail(r.detail) : void 0;
-  const retryAfterMs2 = typeof r.retryAfterMs === "number" && Number.isFinite(r.retryAfterMs) && r.retryAfterMs >= 0 ? r.retryAfterMs : void 0;
-  return {
-    ...code ? { code } : {},
-    source: normalizeSource(r.source),
-    summary: clipSummary(rawSummary),
-    ...detail && detail !== clipSummary(rawSummary) ? { detail } : {},
-    ...retryAfterMs2 !== void 0 ? { retryAfterMs: retryAfterMs2 } : {}
-  };
-}
-var MAX_SUMMARY_CHARS, MAX_DETAIL_CHARS, SOURCES, SESSION_MISSING_RE, recoveryPrompt;
-var init_retry = __esm({
-  "../cli/src/lib/agent/retry.ts"() {
-    "use strict";
-    init_lock();
-    init_recover_turn();
-    MAX_SUMMARY_CHARS = 300;
-    MAX_DETAIL_CHARS = 4e3;
-    SOURCES = /* @__PURE__ */ new Set(["runtime", "runner", "sync", "validation"]);
-    SESSION_MISSING_RE = /no rollout found for thread id|invalid paginated history lineage|missing source rollout|no conversation found with session id|session[_\s-]*not[_\s-]*found|session[_\s-]*mismatch|(?:session|thread|conversation)\s+\S+\s+not\s+found|unknown\s+(?:session|thread)|did not resume the requested conversation|did not return the requested session/i;
-    recoveryPrompt = recover_turn_default.trim();
-  }
-});
-
-// ../cli/src/lib/agent/harnesses/shared/background.ts
-function createBackgroundTasks() {
-  const tasks = /* @__PURE__ */ new Map();
-  return {
-    update(id2, status2, result = "") {
-      if (!id2) return false;
-      const previous = tasks.get(id2);
-      if (previous?.status === status2 && previous.result === result) return false;
-      tasks.set(id2, { status: status2, result });
-      return true;
-    },
-    results: () => [...tasks].map(([id2, task]) => ({ id: id2, ...task })),
-    running: () => [...tasks].filter(([, t2]) => t2.status === "running").map(([id2]) => id2),
-    count: () => [...tasks.values()].filter((t2) => t2.status === "running").length,
-    failure: () => [...tasks].filter(([, t2]) => t2.status === "failed").map(([id2, t2]) => t2.result || `Background task ${id2} failed.`).join("\n") || void 0
-  };
-}
-function streamFinished(stream) {
-  if (stream.background?.()) return false;
-  const turns = stream.turns?.();
-  return turns ? !!turns.length && !turns.at(-1).background : stream.result() !== void 0;
-}
-var init_background = __esm({
-  "../cli/src/lib/agent/harnesses/shared/background.ts"() {
-    "use strict";
-  }
-});
-
-// ../cli/src/lib/agent/harnesses/shared/json.ts
-function obj(value) {
-  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
-}
-function str(value) {
-  return typeof value === "string" ? value : "";
-}
-function num(value) {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
-}
-function hint(raw) {
-  const line = raw.split("\n")[0].trim();
-  if (!line) return "";
-  return `(${line.length > 96 ? `${line.slice(0, 93)}\u2026` : line})`;
-}
-function argHint(input2, keys) {
-  const args = obj(input2);
-  for (const key of keys) {
-    const value = str(args[key]);
-    if (value.trim()) return hint(value);
-  }
-  return "";
-}
-var init_json = __esm({
-  "../cli/src/lib/agent/harnesses/shared/json.ts"() {
-    "use strict";
-  }
-});
-
-// ../cli/src/lib/agent/harnesses/shared/failures.ts
-function executionFailure(error62) {
-  if (error62 instanceof ExecutionError) return error62.failure;
-  const code = str(obj(error62).code);
-  const raw = error62 instanceof Error ? error62.message : String(error62);
-  const resolvedCode = isSessionMissingText(raw) ? "session_not_found" : NETWORK.has(code) ? "connection_lost" : code === "ENOENT" ? "executable_missing" : "execution_failed";
-  return makeFailure("runner", raw, { code: resolvedCode, detail: raw });
-}
-function retryAfterMs(value, now = Date.now()) {
-  if (typeof value !== "string") return;
-  const header = value.trim();
-  if (/^\d+$/.test(header)) return Math.min(Number(header) * 1e3, Number.MAX_SAFE_INTEGER);
-  if (!/^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(header)) return;
-  const date5 = Date.parse(header);
-  if (Number.isFinite(date5)) return Math.max(0, date5 - now);
-}
-function providerFailure(error62, reason, detail) {
-  const info = obj(error62);
-  const status2 = typeof info.status === "number" ? info.status : void 0;
-  const headers = obj(info.headers);
-  const wait = retryAfterMs(headers["retry-after"] ?? headers["Retry-After"]);
-  const rawCode = info.code ?? info.type;
-  const fullDetail = detail || reason;
-  if (rawCode === "session_not_found" || isSessionMissingText(reason) || isSessionMissingText(fullDetail)) {
-    return makeFailure("runtime", reason, { code: "session_not_found", detail: fullDetail });
-  }
-  if (status2 === 401 || status2 === 403 || ["authentication_error", "permission_error", "invalid_request_error"].includes(str(rawCode))) {
-    return makeFailure("runtime", reason, { code: "provider_refused", detail: fullDetail });
-  }
-  if (status2 === 429 || rawCode === "rate_limit_error") {
-    return makeFailure("runtime", reason, { code: "rate_limited", detail: fullDetail, retryAfterMs: wait });
-  }
-  if (TEMPORARY_HTTP.has(status2 ?? 0) || rawCode === "overloaded_error") {
-    return makeFailure("runtime", reason, { code: "service_overloaded", detail: fullDetail, retryAfterMs: wait });
-  }
-  if (NETWORK.has(str(rawCode))) {
-    return makeFailure("runtime", reason, { code: "connection_lost", detail: fullDetail, retryAfterMs: wait });
-  }
-  return makeFailure("runtime", reason, { code: "provider_failed", detail: fullDetail, retryAfterMs: wait });
-}
-var ExecutionError, NETWORK, TEMPORARY_HTTP;
-var init_failures = __esm({
-  "../cli/src/lib/agent/harnesses/shared/failures.ts"() {
-    "use strict";
-    init_retry();
-    init_json();
-    ExecutionError = class extends Error {
-      constructor(failure2) {
-        super(failure2.summary);
-        this.failure = failure2;
-      }
-      failure;
-    };
-    NETWORK = /* @__PURE__ */ new Set(["ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT", "ENETUNREACH", "EAI_AGAIN", "UND_ERR_SOCKET"]);
-    TEMPORARY_HTTP = /* @__PURE__ */ new Set([502, 503, 504, 529]);
-  }
-});
-
-// ../cli/src/lib/agent/harnesses/transport.ts
-import { StringDecoder } from "node:string_decoder";
-function protocolTransport(argv, client) {
-  return {
-    argv,
-    structured: !!client.structured,
-    managedProcess: client.managedProcess,
-    idleRecovery: client.idleRecovery,
-    promptInput: "protocol",
-    background: client.background,
-    activeCommand: client.activeCommand,
-    async run(input2) {
-      const { child } = input2;
-      if (!child.stdout || !child.stdin) throw new Error("The agent connection has no input or output pipe.");
-      return client.turn({
-        ...input2,
-        stdout: child.stdout,
-        stdin: child.stdin,
-        log: (text2) => input2.onLog?.(text2),
-        gotResumeId: (id2, restarted) => input2.onSession?.(id2, restarted),
-        gotModel: (model) => input2.onModel?.(model),
-        gotContext: input2.onContext,
-        event: input2.onEvent,
-        activity: input2.onActivity
-      });
-    }
-  };
-}
-function streamTransport(argv, renderer, encodePrompt) {
-  return {
-    argv,
-    structured: !!renderer.events,
-    promptInput: encodePrompt ? "stdin" : "argument",
-    encodePrompt,
-    background: renderer.background,
-    run(input2) {
-      const { child, signal } = input2;
-      renderer.setRequiredImages?.([...input2.imageFiles ?? []]);
-      const stdout = new StringDecoder();
-      const stderr = new StringDecoder();
-      let activity = 0;
-      let turns = 0;
-      const reading = () => ({
-        ok: false,
-        sessionId: renderer.resumeId?.(),
-        model: renderer.model?.(),
-        context: renderer.context?.(),
-        result: renderer.result(),
-        replyParts: renderer.replyParts?.(),
-        costUsd: renderer.costUsd?.(),
-        costIncomplete: renderer.costIncomplete?.(),
-        usage: renderer.usage?.(),
-        backgroundActive: !!renderer.background?.()
-      });
-      const publish = (log) => {
-        const version2 = renderer.activity?.() ?? 0;
-        if (version2 !== activity) {
-          activity = version2;
-          input2.onActivity?.();
-        }
-        const session = renderer.resumeId?.();
-        if (session) input2.onSession?.(session);
-        const model = renderer.model?.();
-        if (model) input2.onModel?.(model);
-        const context = renderer.context?.();
-        if (context) input2.onContext?.(context);
-        if (log) input2.onLog?.(log);
-        for (const event2 of renderer.events?.() ?? []) input2.onEvent?.(event2);
-        if (input2.onSnapshot) input2.onSnapshot(reading());
-      };
-      return new Promise((resolve2) => {
-        const finish = (code, spawned) => {
-          child.stdout?.off("data", fromOutput);
-          child.stderr?.off("data", fromError);
-          child.off("close", finish);
-          child.off("error", onError);
-          signal?.removeEventListener("abort", abort);
-          const tail = stdout.end();
-          if (tail) publish(renderer.push(tail));
-          const errorTail = stderr.end();
-          if (errorTail) fromErrorText(errorTail);
-          publish(renderer.flush());
-          const result = reading();
-          const backgroundActive = !!result.backgroundActive && !input2.completed?.();
-          const failure2 = spawned ? executionFailure(spawned) : renderer.executionFailure?.() ?? (backgroundActive ? makeFailure("runtime", "The agent exited with unfinished background tasks.", { code: "background_unfinished" }) : void 0);
-          const error62 = failure2?.summary ?? renderer.failure?.() ?? (code === 0 ? void 0 : `Agent exited with code ${code}.`);
-          resolve2({ ...result, ok: code === 0 && !error62, code, error: error62, failure: failure2, backgroundActive });
-        };
-        const fromOutput = (chunk) => {
-          publish(renderer.push(stdout.write(chunk)));
-          if (renderer.terminalFailure?.()) input2.onTerminalFailure?.();
-          const count2 = renderer.turns?.().length ?? 0;
-          if (count2 !== turns && input2.completed?.()) return finish(0);
-          turns = count2;
-          if (encodePrompt && streamFinished(renderer) && !child.stdin?.writableEnded) child.stdin?.end();
-        };
-        const fromErrorText = (text2) => {
-          renderer.stderr?.(text2);
-        };
-        const fromError = (chunk) => fromErrorText(stderr.write(chunk));
-        const onError = (error62) => finish(null, error62);
-        const abort = () => finish(null);
-        child.stdout?.on("data", fromOutput);
-        child.stderr?.on("data", fromError);
-        child.once("close", finish);
-        child.once("error", onError);
-        signal?.addEventListener("abort", abort, { once: true });
-        if (signal?.aborted) return abort();
-        child.stdin?.on("error", () => {
-        });
-        if (encodePrompt) child.stdin?.write(encodePrompt(input2.prompt));
-        else child.stdin?.end();
-      });
-    }
-  };
-}
-var init_transport = __esm({
-  "../cli/src/lib/agent/harnesses/transport.ts"() {
-    "use strict";
-    init_retry();
-    init_background();
-    init_failures();
-  }
-});
-
-// ../cli/src/lib/agent/argv.ts
-function splitCommand(command) {
-  const argv = [];
-  let word = "";
-  let started = false;
-  let quote = "";
-  for (const ch of command) {
-    if (quote) {
-      if (ch === quote) quote = "";
-      else word += ch;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      started = true;
-      continue;
-    }
-    if (/\s/.test(ch)) {
-      if (started) argv.push(word);
-      word = "";
-      started = false;
-      continue;
-    }
-    word += ch;
-    started = true;
-  }
-  if (started) argv.push(word);
-  return argv;
-}
-var init_argv = __esm({
-  "../cli/src/lib/agent/argv.ts"() {
-    "use strict";
-  }
-});
-
-// ../cli/src/lib/agent/installed.ts
-function commandBinary(command) {
-  return splitCommand(command)[0] ?? "";
-}
-var WINDOWS;
-var init_installed = __esm({
-  "../cli/src/lib/agent/installed.ts"() {
-    "use strict";
-    init_argv();
-    WINDOWS = process.platform === "win32";
-  }
-});
-
-// ../cli/src/lib/agent/spawnable.ts
-import fs13 from "node:fs";
-import path14 from "node:path";
-import { spawn } from "node:child_process";
-function spawnPrepared(command, args, options, prepare) {
-  const preparedArgs = prepare ? [...args] : args;
-  const givenEnv = options.env ?? process.env;
-  const env2 = prepare ? { ...givenEnv } : givenEnv;
-  const clean = prepare?.(preparedArgs, env2, path14.resolve(String(options.cwd ?? process.cwd())), command);
-  try {
-    const start = spawnable(command, preparedArgs, { ...options, env: env2 });
-    const child = spawn(start.command, start.args, start.options);
-    if (clean) child.once("close", clean);
-    return child;
-  } catch (error62) {
-    clean?.();
-    throw error62;
-  }
-}
-function cmdArg(arg) {
-  const quoted = `"${arg.replace(/\r?\n|\r/g, " ").replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1")}"`;
-  return quoted.replace(META, "^$1").replace(META, "^$1");
-}
-function cmdLine(file3, args) {
-  return `"${[file3.replace(META, "^$1"), ...args.map(cmdArg)].join(" ")}"`;
-}
-function shimTarget(text2, file3) {
-  const dir = path14.win32.dirname(file3);
-  const found = /"%(?:~dp0|dp0%)\\?([^"%]+)"\s+%\*/i.exec(text2);
-  if (!found || !/\\node\.exe"/i.test(text2)) return null;
-  const script = path14.win32.resolve(dir, found[1].replace(/\//g, "\\"));
-  const local = path14.win32.join(dir, "node.exe");
-  const nodePath = /SET "NODE_PATH=([^"]*)"/i.exec(text2)?.[1];
-  return { script, node: fs13.existsSync(local) ? local : "node", env: nodePath ? { NODE_PATH: nodePath } : {} };
-}
-function onWindowsPath(name, env2) {
-  const exts = (env2.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
-  const key = Object.keys(env2).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
-  for (const dir of (env2[key] ?? "").split(";").filter(Boolean)) {
-    for (const ext of exts) {
-      const file3 = path14.win32.join(dir, `${name}${ext.toLowerCase()}`);
-      if (fs13.existsSync(file3)) return file3;
-    }
-  }
-  return void 0;
-}
-function spawnable(command, args, options = {}, platform = process.platform) {
-  if (platform !== "win32") return { command, args, options };
-  const env2 = options.env ?? process.env;
-  const file3 = path14.extname(command) || /[\\/]/.test(command) ? command : onWindowsPath(command, env2) ?? command;
-  const ext = path14.extname(file3).toLowerCase();
-  const hidden = { ...options, windowsHide: true, shell: false };
-  if (ext !== ".cmd" && ext !== ".bat") return { command: file3, args, options: hidden };
-  let text2 = "";
-  try {
-    text2 = fs13.readFileSync(file3, "utf8");
-  } catch {
-  }
-  const shim = shimTarget(text2, file3);
-  if (shim) {
-    return { command: shim.node, args: [shim.script, ...args], options: { ...hidden, env: { ...env2, ...shim.env } } };
-  }
-  return {
-    command: env2.ComSpec || process.env.ComSpec || "cmd.exe",
-    args: ["/d", "/s", "/c", cmdLine(file3, args)],
-    options: { ...hidden, windowsVerbatimArguments: true }
-  };
-}
-var META;
-var init_spawnable = __esm({
-  "../cli/src/lib/agent/spawnable.ts"() {
-    "use strict";
-    META = /([()\][%!^"`<>&|;, *?])/g;
-  }
-});
-
-// ../cli/src/lib/agent/locate.ts
-import { spawn as spawn2, spawnSync as spawnSync2 } from "node:child_process";
-import fs14 from "node:fs";
-import os6 from "node:os";
-import path15 from "node:path";
-function versionIn(output3) {
-  const plain = output3.replace(/\x1b\[[0-9;]*m/g, "");
-  return /(?<![\w.-])v?(\d+(?:\.\d+)+(?:-[0-9A-Za-z.-]+)?)/.exec(plain)?.[1] ?? null;
-}
-function compareVersions(a, b) {
-  const [numberA = "", ...restA] = a.split("-");
-  const [numberB = "", ...restB] = b.split("-");
-  const [x, y] = [numberA.split(".").map(Number), numberB.split(".").map(Number)];
-  for (let i = 0; i < Math.max(x.length, y.length); i++) {
-    const step = (x[i] ?? 0) - (y[i] ?? 0);
-    if (step) return step;
-  }
-  const [tagA, tagB] = [restA.join("-"), restB.join("-")];
-  if (tagA === tagB) return 0;
-  if (/^\d+$/.test(tagA) && /^\d+$/.test(tagB)) return Number(tagA) - Number(tagB);
-  const [stageA, stageB] = [RELEASE_STAGE.exec(tagA), RELEASE_STAGE.exec(tagB)];
-  if (!tagA && stageB) return 1;
-  if (stageA && !tagB) return -1;
-  if (stageA && stageB && stageA[1].toLowerCase() === stageB[1].toLowerCase()) {
-    return Number(stageA[2] || 0) - Number(stageB[2] || 0);
-  }
-  return null;
-}
-function newest(copies) {
-  let best = copies[0] ?? null;
-  for (const copy2 of copies) {
-    if (!copy2.version) return null;
-    for (const other of copies) {
-      if (!other.version || compareVersions(copy2.version, other.version) === null) return null;
-    }
-    if (compareVersions(copy2.version, best.version) > 0) best = copy2;
-  }
-  return best;
-}
-function pick(copies) {
-  const live = copies.filter((copy2) => copy2.starts);
-  if (!live.length) return copies.find((copy2) => copy2.entry) ?? copies[0] ?? null;
-  const entry = live.find((copy2) => copy2.entry);
-  const best = newest(live);
-  if (best) return entry && compareVersions(entry.version, best.version) === 0 ? entry : best;
-  return entry ?? newest(live.filter((copy2) => copy2.version)) ?? live[0];
-}
-function folders(parent) {
-  try {
-    return fs14.readdirSync(parent, { withFileTypes: true }).filter((one) => one.isDirectory()).map((one) => one.name);
-  } catch {
-    return [];
-  }
-}
-function byVersion(names) {
-  const numbers = (name) => /(\d+(?:\.\d+)+)/.exec(name)?.[1]?.split(".").map(Number) ?? [];
-  return [...names].sort((a, b) => {
-    const [x, y] = [numbers(a), numbers(b)];
-    for (let i = 0; i < Math.max(x.length, y.length); i++) {
-      const step = (y[i] ?? -1) - (x[i] ?? -1);
-      if (step) return step;
-    }
-    return a < b ? -1 : a > b ? 1 : 0;
-  });
-}
-function latestIn(parent, tail = "") {
-  let names;
-  try {
-    names = fs14.readdirSync(parent);
-  } catch {
-    return [];
-  }
-  return byVersion(names.filter((name) => !name.startsWith("."))).slice(0, 2).map((name) => path15.join(parent, name, tail));
-}
-function commonDirs() {
-  const home3 = os6.homedir();
-  const under = (...parts) => path15.join(home3, ...parts);
-  const nodes = (root2, tail = []) => root2 ? folders(root2).map((version2) => path15.join(root2, version2, ...tail)) : [];
-  if (WINDOWS2) {
-    const [app, local, data, programs] = [env("APPDATA"), env("LOCALAPPDATA"), env("ProgramData"), env("ProgramFiles")];
-    return [
-      under(".local", "bin"),
-      under(".bun", "bin"),
-      under("scoop", "shims"),
-      ...app ? [path15.join(app, "npm")] : [],
-      ...local ? [path15.join(local, "pnpm"), path15.join(local, "Volta", "bin"), path15.join(local, "Microsoft", "WinGet", "Links")] : [],
-      ...data ? [path15.join(data, "chocolatey", "bin")] : [],
-      ...programs ? [path15.join(programs, "nodejs")] : [],
-      ...nodes(env("NVM_HOME")),
-      ...app ? nodes(path15.join(app, "fnm", "node-versions"), ["installation"]) : []
-    ];
-  }
-  const support = process.platform === "darwin" ? under("Library", "Application Support") : under(".local", "share");
-  return [
-    under(".local", "bin"),
-    under("bin"),
-    "/usr/local/bin",
-    "/usr/bin",
-    // Not on macOS, where a stat under /home waits on the automounter.
-    process.platform === "darwin" ? "/opt/homebrew/bin" : "/home/linuxbrew/.linuxbrew/bin",
-    under(".npm-global", "bin"),
-    under(".yarn", "bin"),
-    under(".bun", "bin"),
-    ...env("PNPM_HOME") ? [env("PNPM_HOME")] : [],
-    under("Library", "pnpm"),
-    under(".local", "share", "pnpm"),
-    path15.join(env("VOLTA_HOME") || under(".volta"), "bin"),
-    ...nodes(path15.join(env("NVM_DIR") || under(".nvm"), "versions", "node"), ["bin"]),
-    ...nodes(path15.join(env("FNM_DIR") || path15.join(support, "fnm"), "node-versions"), ["installation", "bin"]),
-    ...nodes(path15.join(env("ASDF_DATA_DIR") || under(".asdf"), "installs", "nodejs"), ["bin"]),
-    ...nodes(under(".local", "share", "mise", "installs", "node"), ["bin"]),
-    ...nodes(under(".nodenv", "versions"), ["bin"]),
-    ...nodes("/usr/local/n/versions/node", ["bin"])
-  ];
-}
-function onPath(binary) {
-  const names = WINDOWS2 ? (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean).map((ext) => `${binary}${ext.toLowerCase()}`) : [binary];
-  return (process.env.PATH ?? "").split(path15.delimiter).filter(Boolean).flatMap((dir) => names.map((name) => path15.join(dir, name)));
-}
-function copyFiles(harness) {
-  const pinned = harness.pinned?.();
-  if (pinned && isFile(pinned)) return [{ file: pinned, entry: false }];
-  const binary = commandBinary(harness.command);
-  const exe = (file3) => WINDOWS2 && !path15.extname(file3) ? [`${file3}.exe`, `${file3}.cmd`] : [file3];
-  const path_ = onPath(binary).filter(isFile);
-  const elsewhere = process.env.AI4KANBAN_PATH_ONLY ? [] : [...harness.installs?.() ?? [], ...commonDirs().map((dir) => path15.join(dir, binary))];
-  const others = elsewhere.flatMap(exe).filter(isFile);
-  const seen = /* @__PURE__ */ new Set();
-  return [...path_, ...others].flatMap((file3, i) => {
-    const real = fs14.realpathSync.native(file3);
-    if (seen.has(real)) return [];
-    seen.add(real);
-    return [{ file: file3, entry: i === 0 && path_.length > 0 }];
-  });
-}
-function kept() {
-  if (answers) return answers;
-  try {
-    answers = JSON.parse(fs14.readFileSync(answersFile(), "utf8"));
-  } catch {
-    answers = {};
-  }
-  return answers;
-}
-function keep(file3, answer) {
-  kept()[file3] = answer;
-  try {
-    fs14.mkdirSync(machineHome(), { recursive: true });
-    const staged = `${answersFile()}.${process.pid}`;
-    fs14.writeFileSync(staged, JSON.stringify(answers));
-    fs14.renameSync(staged, answersFile());
-  } catch {
-  }
-}
-function keyOf(file3) {
-  const real = fs14.realpathSync.native(file3);
-  const stat = fs14.statSync(real);
-  return `${real}|${stat.size}|${stat.mtimeMs}`;
-}
-function known(file3, maxAge) {
-  const answer = kept()[file3];
-  return answer && answer.key === keyOf(file3) && Date.now() - answer.at < maxAge ? answer : void 0;
-}
-function judge(code, status2, stdout, stderr) {
-  if (code && ["ENOENT", "EACCES", "EPERM", "ENOEXEC", "EINVAL"].includes(code)) return { starts: false, version: null };
-  if ((status2 === 126 || status2 === 127) && !stdout.trim()) return { starts: false, version: null };
-  return { starts: true, version: status2 === 0 ? versionIn(stdout) ?? versionIn(stderr) : null };
-}
-function copyEnv(file3, given = process.env) {
-  if (!path15.isAbsolute(file3)) return given;
-  return { ...given, PATH: [path15.dirname(file3), given.PATH].filter(Boolean).join(path15.delimiter) };
-}
-function probe(file3) {
-  const key = keyOf(file3);
-  const start = spawnable(file3, ["--version"], { ...probeOptions(file3), stdio: ["ignore", "pipe", "pipe"], timeout: PROBE_MS });
-  const run2 = spawnSync2(start.command, start.args, { ...start.options, encoding: "utf8" });
-  const code = run2.error?.code;
-  const answer = { key, at: Date.now(), ...judge(code, run2.status, run2.stdout ?? "", run2.stderr ?? "") };
-  keep(file3, answer);
-  return answer;
-}
-function locate(harness, maxAge = KEEP_MS) {
-  const files = copyFiles(harness);
-  const copies = files.map(({ file: file3, entry }) => {
-    const { starts, version: version2 } = known(file3, KEEP_MS) ?? probe(file3);
-    return { file: file3, entry, starts, version: version2 };
-  });
-  for (; ; ) {
-    const best = pick(copies);
-    if (!best?.starts || known(best.file, maxAge)) return best;
-    const { starts, version: version2 } = probe(best.file);
-    Object.assign(best, { starts, version: version2 });
-    if (starts) return pick(copies);
-  }
-}
-function chooseCopy(harness, maxAge = KEEP_MS) {
-  const files = copyFiles(harness);
-  return files.length === 1 ? { ...files[0], starts: true, version: null } : locate(harness, maxAge);
-}
-function brokenEntryNote(copy2, binary, harness) {
-  if (copy2.entry || !copy2.starts) return void 0;
-  const entry = copyFiles(harness).find((one) => one.entry);
-  if (!entry || known(entry.file, KEEP_MS)?.starts !== false) return void 0;
-  const app = /([^/\\]+)\.app[/\\]/.exec(copy2.file)?.[1];
-  return `The ${binary} on your PATH can't start, so this run uses ${app ? `the one inside ${app}` : copy2.file}.`;
-}
-var WINDOWS2, PROBE_MS, KEEP_MS, SPAWN_MS, RELEASE_STAGE, env, isFile, isCopy, answers, answersFile, probeOptions, spawnName;
-var init_locate = __esm({
-  "../cli/src/lib/agent/locate.ts"() {
-    "use strict";
-    init_home2();
-    init_installed();
-    init_spawnable();
-    WINDOWS2 = process.platform === "win32";
-    PROBE_MS = 3e3;
-    KEEP_MS = 60 * 6e4;
-    SPAWN_MS = 5 * 6e4;
-    RELEASE_STAGE = /^(alpha|beta|canary|dev|next|nightly|pre|preview|rc)[.-]?(\d*)$/i;
-    env = (name) => process.env[name]?.trim() ?? "";
-    isFile = (file3) => {
-      try {
-        return fs14.statSync(file3).isFile();
-      } catch {
-        return false;
-      }
-    };
-    isCopy = (harness, file3) => copyFiles(harness).some((one) => one.file === file3);
-    answersFile = () => path15.join(machineHome(), "agent-copies.json");
-    probeOptions = (file3) => ({ cwd: os6.tmpdir(), env: copyEnv(file3), windowsHide: true, shell: false });
-    spawnName = (copy2, binary) => copy2 && (!copy2.entry || /\.(cmd|bat)$/i.test(copy2.file)) ? copy2.file : binary;
-  }
-});
-
-// ../cli/src/lib/agent/harnesses/names.ts
-var HARNESS_NAMES;
-var init_names = __esm({
-  "../cli/src/lib/agent/harnesses/names.ts"() {
-    "use strict";
-    HARNESS_NAMES = [
-      "claude-code",
-      "codex",
-      "opencode",
-      "kimi",
-      "dsh",
-      "zcode",
-      "grok",
-      "antigravity"
-    ];
-  }
-});
-
-// ../cli/src/lib/agent/harnesses/models.ts
-import { spawn as spawn3 } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-function versionAtLeast(output3, minimum) {
-  const match = /(?:^|\s)v?(\d+)\.(\d+)\.(\d+)(?=\s|$)/.exec(output3.trim());
-  if (!match) return false;
-  const version2 = match.slice(1).map(Number);
-  const firstDifference = minimum.findIndex((part, index) => version2[index] !== part);
-  return firstDifference === -1 || version2[firstDifference] > minimum[firstDifference];
-}
-function home(...parts) {
-  return join(homedir(), ...parts);
-}
-function obj2(value) {
-  return value && typeof value === "object" ? value : {};
-}
-function arr(value) {
-  return Array.isArray(value) ? value : [];
-}
-function str2(value) {
-  return typeof value === "string" ? value : "";
-}
-function num2(value) {
-  return typeof value === "number" ? value : Number.MAX_SAFE_INTEGER;
-}
-function uniqueIds(list3) {
-  return [...new Set(list3.map((id2) => id2.trim()).filter(Boolean))];
-}
-function modelsIn(file3, pick3, salt = "") {
-  let stamp2;
-  try {
-    const stat = statSync(file3);
-    stamp2 = `${stat.mtimeMs}:${stat.size}:${salt}`;
-  } catch {
-    return cached.get(file3)?.found ?? [];
-  }
-  const hit = cached.get(file3);
-  if (hit?.stamp === stamp2) return hit.found;
-  let found = [];
-  try {
-    found = uniqueIds(pick3(JSON.parse(readFileSync(file3, "utf8"))));
-  } catch {
-    found = [];
-  }
-  if (found.length) cached.set(file3, { stamp: stamp2, found });
-  return found.length ? found : hit?.found ?? [];
-}
-function output(command, args, signal, options = {}) {
-  return new Promise((resolve2) => {
-    let out = "";
-    let child;
-    try {
-      const start = spawnable(command, args, { ...options, stdio: ["ignore", "pipe", "ignore"], env: copyEnv(command, options.env) });
-      child = spawn3(start.command, start.args, start.options);
-    } catch {
-      return resolve2("");
-    }
-    let finished = false;
-    const done = (value) => {
-      if (finished) return;
-      finished = true;
-      signal.removeEventListener("abort", aborted2);
-      child.kill();
-      resolve2(value);
-    };
-    const aborted2 = () => done("");
-    signal.addEventListener("abort", aborted2, { once: true });
-    if (signal.aborted) return done("");
-    child.stdout?.on("data", (d) => out += d);
-    child.on("error", () => done(""));
-    child.on("close", (code) => done(code === 0 ? out : ""));
-  });
-}
-var modelChoices, upstreamDefault, reasoningSetting, reasoningChoices, cached;
-var init_models = __esm({
-  "../cli/src/lib/agent/harnesses/models.ts"() {
-    "use strict";
-    init_locate();
-    init_spawnable();
-    init_names();
-    modelChoices = (ids) => ids.map((id2) => ({ id: id2, name: id2 }));
-    upstreamDefault = { value: "", label: "Upstream default" };
-    reasoningSetting = { key: "reasoning", kind: "select", label: "Reasoning effort", choices: [upstreamDefault] };
-    reasoningChoices = (values) => [...new Set(values.filter((value) => typeof value === "string" && !!value.trim()))].map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1) }));
-    cached = /* @__PURE__ */ new Map();
-  }
-});
-
 // ../cli/node_modules/zod/v4/core/util.js
 var util_exports = {};
 __export(util_exports, {
@@ -43858,7 +42862,7 @@ __export(util_exports, {
   attachSchema: () => attachSchema,
   base64ToUint8Array: () => base64ToUint8Array,
   base64urlToUint8Array: () => base64urlToUint8Array,
-  cached: () => cached2,
+  cached: () => cached,
   captureStackTrace: () => captureStackTrace,
   cleanEnum: () => cleanEnum,
   cleanRegex: () => cleanRegex,
@@ -43901,7 +42905,7 @@ __export(util_exports, {
   own: () => own,
   parsedType: () => parsedType,
   partial: () => partial,
-  pick: () => pick2,
+  pick: () => pick,
   prefixIssues: () => prefixIssues,
   primitiveTypes: () => primitiveTypes,
   promiseAllObject: () => promiseAllObject,
@@ -43949,7 +42953,7 @@ function jsonStringifyReplacer(_, value) {
     return value.toString();
   return value;
 }
-function cached2(getter) {
+function cached(getter) {
   return new Cached(getter);
 }
 function nullish(input2) {
@@ -44201,7 +43205,7 @@ function optionalKeys(shape) {
     return shape[k]._zod.optin !== void 0 && shape[k]._zod.optout === "optional";
   });
 }
-function pick2(schema, mask) {
+function pick(schema, mask) {
   const currDef = schema._zod.def;
   const checks = currDef.checks;
   const hasChecks = checks && checks.length > 0;
@@ -44605,7 +43609,7 @@ var init_util = __esm({
     EVALUATING = /* @__PURE__ */ Symbol("evaluating");
     captureStackTrace = "captureStackTrace" in Error ? Error.captureStackTrace : (..._args) => {
     };
-    allowsEval = /* @__PURE__ */ cached2(() => {
+    allowsEval = /* @__PURE__ */ cached(() => {
       if (globalConfig.jitless) {
         return false;
       }
@@ -45066,7 +44070,7 @@ function validateFallback(schema, value, _ctx) {
   return result.issues.length === 0;
 }
 var _parse, parse2, _parseAsync, parseAsync, _safeParse, safeParse, _safeParseAsync, safeParseAsync, COMPILE_INVALID, COMPILE_FALLBACK, validate2, validateAsync, _encode, encode, _decode, decode, _encodeAsync, encodeAsync, _decodeAsync, decodeAsync, _safeEncode, safeEncode, _safeDecode, safeDecode, _safeEncodeAsync, safeEncodeAsync, _safeDecodeAsync, safeDecodeAsync;
-var init_parse2 = __esm({
+var init_parse = __esm({
   "../cli/node_modules/zod/v4/core/parse.js"() {
     init_core();
     init_errors();
@@ -46600,7 +45604,7 @@ var init_schemas = __esm({
     init_checks();
     init_core();
     init_doc();
-    init_parse2();
+    init_parse();
     init_regexes();
     init_util();
     init_versions();
@@ -47258,7 +46262,7 @@ var init_schemas = __esm({
         get.raw = sh;
         Object.defineProperty(def, "shape", { get });
       }
-      const _normalized = cached2(() => normalizeDef(def));
+      const _normalized = cached(() => normalizeDef(def));
       defineLazyInternal(inst, "propValues", (zod) => {
         const shape = zod.def.shape;
         const propValues = {};
@@ -47325,7 +46329,7 @@ var init_schemas = __esm({
     $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) => {
       $ZodObject.init(inst, def);
       const superParse = inst._zod.parse;
-      const _normalized = cached2(() => normalizeDef(def));
+      const _normalized = cached(() => normalizeDef(def));
       const memo2 = globalConfig.memoizer;
       const generateFastpass = (shape) => {
         const normalized = _normalized.value;
@@ -47555,7 +46559,7 @@ var init_schemas = __esm({
           throw new Error(`Invalid discriminated union option at index "${i}"`);
         }
       });
-      const disc = cached2(() => discriminatorMap(def));
+      const disc = cached(() => discriminatorMap(def));
       inst._zod.parse = (payload, ctx) => {
         const input2 = payload.value;
         if (!isObject(input2)) {
@@ -61110,7 +60114,7 @@ __export(core_exports2, {
 var init_core2 = __esm({
   "../cli/node_modules/zod/v4/core/index.js"() {
     init_core();
-    init_parse2();
+    init_parse();
     init_errors();
     init_schemas();
     init_memoizer();
@@ -61227,7 +60231,7 @@ var init_errors2 = __esm({
 
 // ../cli/node_modules/zod/v4/classic/parse.js
 var parse3, parseAsync2, safeParse2, safeParseAsync2, encode2, decode2, encodeAsync2, decodeAsync2, safeEncode2, safeDecode2, safeEncodeAsync2, safeDecodeAsync2;
-var init_parse3 = __esm({
+var init_parse2 = __esm({
   "../cli/node_modules/zod/v4/classic/parse.js"() {
     init_core2();
     init_errors2();
@@ -61929,7 +60933,7 @@ var init_schemas2 = __esm({
     init_to_json_schema();
     init_en();
     init_checks2();
-    init_parse3();
+    init_parse2();
     ZodType = /* @__PURE__ */ $constructor("ZodType", (inst, def) => {
       _ensureDefaultLocale();
       $ZodType.init(inst, def);
@@ -63912,7 +62916,7 @@ function input(schema) {
     catch: (s, rewritten) => rewritten ? s._zod.def.innerType : s
   });
 }
-function output2(schema) {
+function output(schema) {
   return visit(schema, {
     pipe: (s) => outSide(s._zod.def),
     // A prefault value is fed through the schema, which makes it input-side, so a rewritten inner type leaves it stranded.
@@ -64154,7 +63158,7 @@ __export(external_exports, {
   number: () => number2,
   object: () => object,
   optional: () => optional,
-  output: () => output2,
+  output: () => output,
   overwrite: () => _overwrite,
   parse: () => parse3,
   parseAsync: () => parseAsync2,
@@ -64226,7 +63230,7 @@ var init_external = __esm({
     init_schemas2();
     init_checks2();
     init_errors2();
-    init_parse3();
+    init_parse2();
     init_compat();
     init_core2();
     init_json_schema_processors();
@@ -64331,6 +63335,1013 @@ var init_runtime_context = __esm({
   "../cli/src/lib/agent/runtime-context.ts"() {
     "use strict";
     init_review_plan();
+  }
+});
+
+// ../cli/src/lib/agent/cloud-studios.ts
+import { createHash, randomUUID as randomUUID2 } from "node:crypto";
+import fs12 from "node:fs";
+import path13 from "node:path";
+function readJson(file3) {
+  try {
+    return JSON.parse(fs12.readFileSync(file3, "utf8"));
+  } catch {
+    return null;
+  }
+}
+function isStudioFiles(value) {
+  return isRecord(value) && hasText(value["STUDIO.md"]) && Object.entries(value).every(([file3, text2]) => typeof text2 === "string" && safeStudioPath(file3));
+}
+function executionSnapshot() {
+  try {
+    const value = JSON.parse(process.env[STUDIO_SNAPSHOT_ENV] ?? "null");
+    if (hasText(value?.studio) && isStudioVersion(value.version)) return value;
+  } catch {
+  }
+}
+function readInstalledFlows() {
+  const dev = devFolder();
+  if (dev) {
+    return packOfficial(dev, true).flatMap((w) => flowOf({ id: w.id, version: 1, name: w.name, names: w.names, files: w.files }) ?? []);
+  }
+  const project = boardProject();
+  if (!project || !readSession()) return [];
+  const list3 = readJson(listFile(project))?.studios ?? [];
+  return list3.flatMap((w) => {
+    const held2 = readVersion(w.id, w.version);
+    return held2 ? flowOf(held2) ?? [] : [];
+  });
+}
+function readFlows() {
+  const flows2 = readInstalledFlows();
+  if (devFolder()) return flows2;
+  const task = boardProject() && readSession() ? workspaceTask() : null;
+  const pin = task ? activeStudioPin(task) : null;
+  const pinned = pin && readVersion(pin.studio, pin.version);
+  const mine = pinned && flowOf(pinned);
+  if (!mine) return pin ? flows2.filter((flow) => flow.cloudId !== pin.studio) : flows2;
+  return [mine, ...flows2.filter((f) => f.cloudId !== mine.cloudId)];
+}
+var STUDIO_SNAPSHOT_ENV, DEV, root, safe, versionFile, listFile, pinFile, filesHash, readVersion, readPin, boardProject, devFolder, isStudioVersion, activeStudioPin, flowOf, sources, flows, installedStudioFlows;
+var init_cloud_studios = __esm({
+  "../cli/src/lib/agent/cloud-studios.ts"() {
+    "use strict";
+    init_lock();
+    init_studio_files();
+    init_studio_package();
+    init_board_files();
+    init_pack();
+    init_tasks();
+    init_response();
+    init_config();
+    init_session();
+    init_file_memo();
+    init_home2();
+    init_read_only_cache();
+    init_paths();
+    init_runtime_context();
+    init_studio_def();
+    STUDIO_SNAPSHOT_ENV = "AI4KANBAN_STUDIO_SNAPSHOT";
+    DEV = "AI4KANBAN_STUDIOS";
+    root = () => path13.join(machineHome(), "studios");
+    safe = (name) => name.replace(/[^\w.@-]/g, "_");
+    versionFile = (id2, version2) => path13.join(root(), "versions", `${safe(id2)}@${version2}.json`);
+    listFile = (project) => path13.join(root(), "lists", `${safe(project)}.json`);
+    pinFile = (task) => path13.join(root(), "tasks", `${safe(task)}.json`);
+    filesHash = (files) => createHash("sha256").update(hashInput(files)).digest("hex");
+    readVersion = (id2, version2) => {
+      const held2 = readJson(versionFile(id2, version2));
+      return held2?.id === id2 && held2.version === version2 && isStudioFiles(held2.files) && (!held2.filesSha256 || filesHash(held2.files) === held2.filesSha256) ? held2 : null;
+    };
+    readPin = (task) => readJson(pinFile(task));
+    boardProject = () => KANBAN ? runnerProject(KANBAN) : null;
+    devFolder = () => process.env[DEV]?.trim() || "";
+    isStudioVersion = (value) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+    activeStudioPin = (task) => (task === workspaceTask() ? executionSnapshot() : void 0) ?? readPin(task);
+    flowOf = (held2) => {
+      const id2 = studioName(held2.id);
+      const source2 = studioDefinitionSource(held2.files);
+      const read2 = parseStudioFile(id2, source2, `the \`${id2}\` studio`);
+      if ("problem" in read2) return null;
+      return { def: read2.def, cloudId: held2.id, version: held2.version, builtIn: held2.id.startsWith("wf_builtin_"), files: held2.files };
+    };
+    sources = () => {
+      if (devFolder()) return [devFolder()];
+      const project = boardProject();
+      const task = workspaceTask();
+      const pin = task && activeStudioPin(task);
+      return [
+        sessionFile(),
+        ...project ? [listFile(project)] : [],
+        ...task ? [pinFile(task)] : [],
+        ...pin ? [versionFile(pin.studio, pin.version)] : []
+      ];
+    };
+    flows = memoByFiles(sources, readFlows);
+    installedStudioFlows = memoByFiles(sources, readInstalledFlows);
+  }
+});
+
+// ../cli/src/lib/agents/bundled.ts
+var init_bundled = __esm({
+  "../cli/src/lib/agents/bundled.ts"() {
+    "use strict";
+    init_cloud_studios();
+  }
+});
+
+// ../cli/src/lib/agents/yaml.ts
+var init_yaml2 = __esm({
+  "../cli/src/lib/agents/yaml.ts"() {
+    "use strict";
+    init_yaml();
+  }
+});
+
+// ../cli/src/lib/agents/parse.ts
+var init_parse3 = __esm({
+  "../cli/src/lib/agents/parse.ts"() {
+    "use strict";
+    init_icon();
+    init_yaml2();
+  }
+});
+
+// ../cli/src/lib/agents/shared-memory.ts
+var init_shared_memory = __esm({
+  "../cli/src/lib/agents/shared-memory.ts"() {
+    "use strict";
+    init_bundled();
+    init_parse3();
+  }
+});
+
+// ../cli/src/lib/shared/board-sync-refusals.ts
+var init_board_sync_refusals = __esm({
+  "../cli/src/lib/shared/board-sync-refusals.ts"() {
+    "use strict";
+  }
+});
+
+// ../cli/src/lib/shared/coding-previews.ts
+var init_coding_previews = __esm({
+  "../cli/src/lib/shared/coding-previews.ts"() {
+    "use strict";
+  }
+});
+
+// ../cli/src/lib/shared/studio-migration.ts
+var init_studio_migration = __esm({
+  "../cli/src/lib/shared/studio-migration.ts"() {
+    "use strict";
+    init_frontmatter();
+    init_preview_blocks();
+    init_coding_previews();
+  }
+});
+
+// ../cli/src/lib/shared/board-conflicts.ts
+var import_yaml7;
+var init_board_conflicts = __esm({
+  "../cli/src/lib/shared/board-conflicts.ts"() {
+    "use strict";
+    import_yaml7 = __toESM(require_dist(), 1);
+    init_shared_memory();
+    init_io();
+    init_lock();
+    init_project();
+    init_board_files();
+    init_board_sync_refusals();
+    init_tasks();
+    init_frontmatter();
+    init_studio_migration();
+  }
+});
+
+// ../cli/src/lib/shared/chat-content.ts
+var CHAT_BODY_BYTES, CHAT_TEXT_BYTES;
+var init_chat_content = __esm({
+  "../cli/src/lib/shared/chat-content.ts"() {
+    "use strict";
+    CHAT_BODY_BYTES = 64 * 1024;
+    CHAT_TEXT_BYTES = 1024 * 1024;
+  }
+});
+
+// ../preview-components/src/internal/task-assets.ts
+var init_task_assets = __esm({
+  "../preview-components/src/internal/task-assets.ts"() {
+    "use strict";
+  }
+});
+
+// ../cli/src/lib/shared/dsh-endpoint.ts
+function dshEndpointBaseUrl(value) {
+  if (!/^https?:\/\//i.test(value.trim())) return null;
+  try {
+    const url2 = new URL(value.trim());
+    if (url2.username || url2.password || url2.search || url2.hash) return null;
+    const basePath = url2.pathname.replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
+    return url2.origin + basePath;
+  } catch {
+    return null;
+  }
+}
+function dshEndpointKey(baseUrl, stored) {
+  if (!stored) return void 0;
+  try {
+    const pair = JSON.parse(stored);
+    if (Array.isArray(pair) && pair[0] === baseUrl && typeof pair[1] === "string") return pair[1].trim() || void 0;
+  } catch {
+    return void 0;
+  }
+}
+var DSH_ENDPOINT_KEY;
+var init_dsh_endpoint = __esm({
+  "../cli/src/lib/shared/dsh-endpoint.ts"() {
+    "use strict";
+    DSH_ENDPOINT_KEY = "endpointApiKey";
+  }
+});
+
+// ../cli/src/prompts/recover-turn.md
+var recover_turn_default;
+var init_recover_turn = __esm({
+  "../cli/src/prompts/recover-turn.md"() {
+    recover_turn_default = "Continue the interrupted turn in this session. Check the current state and the results of previous operations first. Preserve completed work and user decisions. Do not repeat an operation whose result has already taken effect.\n";
+  }
+});
+
+// ../cli/src/lib/agent/retry.ts
+function clipSummary(text2) {
+  const clean = text2.replace(/\s+/g, " ").trim();
+  return clean.length > MAX_SUMMARY_CHARS ? `${clean.slice(0, MAX_SUMMARY_CHARS - 1)}\u2026` : clean;
+}
+function clipDetail(text2) {
+  if (!text2) return void 0;
+  const trimmed = text2.trim();
+  if (!trimmed) return void 0;
+  return trimmed.length > MAX_DETAIL_CHARS ? `${trimmed.slice(0, MAX_DETAIL_CHARS - 1)}\u2026` : trimmed;
+}
+function makeFailure(source2, rawSummary, options) {
+  const summary2 = clipSummary(rawSummary) || "Execution failed.";
+  const rawDetail = options?.detail?.trim() || (rawSummary.trim().length > summary2.length || rawSummary.includes("\n") ? rawSummary.trim() : void 0);
+  const detail = clipDetail(rawDetail);
+  return {
+    ...options?.code ? { code: options.code } : {},
+    source: source2,
+    summary: summary2,
+    ...detail && detail !== summary2 ? { detail } : {},
+    ...typeof options?.retryAfterMs === "number" && Number.isFinite(options.retryAfterMs) && options.retryAfterMs >= 0 ? { retryAfterMs: options.retryAfterMs } : {}
+  };
+}
+function isSessionMissingText(text2) {
+  return !!text2 && SESSION_MISSING_RE.test(text2);
+}
+function isSessionMissingFailure(failure2) {
+  if (!failure2) return false;
+  if (failure2.code === "session_not_found" || failure2.code === "session_mismatch" || failure2.code === "codex_fork_source_missing") return true;
+  return isSessionMissingText(failure2.summary) || isSessionMissingText(failure2.detail);
+}
+function normalizeSource(raw) {
+  if (SOURCES.has(raw)) return raw;
+  if (raw === "provider" || raw === "harness") return "runtime";
+  if (raw === "invariant") return "runner";
+  return "runtime";
+}
+function readFailure(raw) {
+  if (!raw || typeof raw !== "object") return;
+  const r = raw;
+  const rawSummary = typeof r.summary === "string" && r.summary.trim() ? r.summary : typeof r.reason === "string" && r.reason.trim() ? r.reason : "";
+  if (!rawSummary) return;
+  const code = typeof r.code === "string" && r.code.trim() ? r.code.trim() : void 0;
+  const detail = typeof r.detail === "string" ? clipDetail(r.detail) : void 0;
+  const retryAfterMs2 = typeof r.retryAfterMs === "number" && Number.isFinite(r.retryAfterMs) && r.retryAfterMs >= 0 ? r.retryAfterMs : void 0;
+  return {
+    ...code ? { code } : {},
+    source: normalizeSource(r.source),
+    summary: clipSummary(rawSummary),
+    ...detail && detail !== clipSummary(rawSummary) ? { detail } : {},
+    ...retryAfterMs2 !== void 0 ? { retryAfterMs: retryAfterMs2 } : {}
+  };
+}
+var MAX_SUMMARY_CHARS, MAX_DETAIL_CHARS, SOURCES, SESSION_MISSING_RE, recoveryPrompt;
+var init_retry = __esm({
+  "../cli/src/lib/agent/retry.ts"() {
+    "use strict";
+    init_lock();
+    init_recover_turn();
+    MAX_SUMMARY_CHARS = 300;
+    MAX_DETAIL_CHARS = 4e3;
+    SOURCES = /* @__PURE__ */ new Set(["runtime", "runner", "sync", "validation"]);
+    SESSION_MISSING_RE = /no rollout found for thread id|invalid paginated history lineage|missing source rollout|no conversation found with session id|session[_\s-]*not[_\s-]*found|session[_\s-]*mismatch|(?:session|thread|conversation)\s+\S+\s+not\s+found|unknown\s+(?:session|thread)|did not resume the requested conversation|did not return the requested session/i;
+    recoveryPrompt = recover_turn_default.trim();
+  }
+});
+
+// ../cli/src/lib/agent/harnesses/shared/background.ts
+function createBackgroundTasks() {
+  const tasks = /* @__PURE__ */ new Map();
+  return {
+    update(id2, status2, result = "") {
+      if (!id2) return false;
+      const previous = tasks.get(id2);
+      if (previous?.status === status2 && previous.result === result) return false;
+      tasks.set(id2, { status: status2, result });
+      return true;
+    },
+    results: () => [...tasks].map(([id2, task]) => ({ id: id2, ...task })),
+    running: () => [...tasks].filter(([, t2]) => t2.status === "running").map(([id2]) => id2),
+    count: () => [...tasks.values()].filter((t2) => t2.status === "running").length,
+    failure: () => [...tasks].filter(([, t2]) => t2.status === "failed").map(([id2, t2]) => t2.result || `Background task ${id2} failed.`).join("\n") || void 0
+  };
+}
+function streamFinished(stream) {
+  if (stream.background?.()) return false;
+  const turns = stream.turns?.();
+  return turns ? !!turns.length && !turns.at(-1).background : stream.result() !== void 0;
+}
+var init_background = __esm({
+  "../cli/src/lib/agent/harnesses/shared/background.ts"() {
+    "use strict";
+  }
+});
+
+// ../cli/src/lib/agent/harnesses/shared/json.ts
+function obj(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+function str(value) {
+  return typeof value === "string" ? value : "";
+}
+function num(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+function hint(raw) {
+  const line = raw.split("\n")[0].trim();
+  if (!line) return "";
+  return `(${line.length > 96 ? `${line.slice(0, 93)}\u2026` : line})`;
+}
+function argHint(input2, keys) {
+  const args = obj(input2);
+  for (const key of keys) {
+    const value = str(args[key]);
+    if (value.trim()) return hint(value);
+  }
+  return "";
+}
+var init_json = __esm({
+  "../cli/src/lib/agent/harnesses/shared/json.ts"() {
+    "use strict";
+  }
+});
+
+// ../cli/src/lib/agent/harnesses/shared/failures.ts
+function executionFailure(error62) {
+  if (error62 instanceof ExecutionError) return error62.failure;
+  const code = str(obj(error62).code);
+  const raw = error62 instanceof Error ? error62.message : String(error62);
+  const resolvedCode = isSessionMissingText(raw) ? "session_not_found" : NETWORK.has(code) ? "connection_lost" : code === "ENOENT" ? "executable_missing" : "execution_failed";
+  return makeFailure("runner", raw, { code: resolvedCode, detail: raw });
+}
+function retryAfterMs(value, now = Date.now()) {
+  if (typeof value !== "string") return;
+  const header = value.trim();
+  if (/^\d+$/.test(header)) return Math.min(Number(header) * 1e3, Number.MAX_SAFE_INTEGER);
+  if (!/^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(header)) return;
+  const date5 = Date.parse(header);
+  if (Number.isFinite(date5)) return Math.max(0, date5 - now);
+}
+function providerFailure(error62, reason, detail) {
+  const info = obj(error62);
+  const status2 = typeof info.status === "number" ? info.status : void 0;
+  const headers = obj(info.headers);
+  const wait = retryAfterMs(headers["retry-after"] ?? headers["Retry-After"]);
+  const rawCode = info.code ?? info.type;
+  const fullDetail = detail || reason;
+  if (rawCode === "session_not_found" || isSessionMissingText(reason) || isSessionMissingText(fullDetail)) {
+    return makeFailure("runtime", reason, { code: "session_not_found", detail: fullDetail });
+  }
+  if (status2 === 401 || status2 === 403 || ["authentication_error", "permission_error", "invalid_request_error"].includes(str(rawCode))) {
+    return makeFailure("runtime", reason, { code: "provider_refused", detail: fullDetail });
+  }
+  if (status2 === 429 || rawCode === "rate_limit_error") {
+    return makeFailure("runtime", reason, { code: "rate_limited", detail: fullDetail, retryAfterMs: wait });
+  }
+  if (TEMPORARY_HTTP.has(status2 ?? 0) || rawCode === "overloaded_error") {
+    return makeFailure("runtime", reason, { code: "service_overloaded", detail: fullDetail, retryAfterMs: wait });
+  }
+  if (NETWORK.has(str(rawCode))) {
+    return makeFailure("runtime", reason, { code: "connection_lost", detail: fullDetail, retryAfterMs: wait });
+  }
+  return makeFailure("runtime", reason, { code: "provider_failed", detail: fullDetail, retryAfterMs: wait });
+}
+var ExecutionError, NETWORK, TEMPORARY_HTTP;
+var init_failures = __esm({
+  "../cli/src/lib/agent/harnesses/shared/failures.ts"() {
+    "use strict";
+    init_retry();
+    init_json();
+    ExecutionError = class extends Error {
+      constructor(failure2) {
+        super(failure2.summary);
+        this.failure = failure2;
+      }
+      failure;
+    };
+    NETWORK = /* @__PURE__ */ new Set(["ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT", "ENETUNREACH", "EAI_AGAIN", "UND_ERR_SOCKET"]);
+    TEMPORARY_HTTP = /* @__PURE__ */ new Set([502, 503, 504, 529]);
+  }
+});
+
+// ../cli/src/lib/agent/harnesses/transport.ts
+import { StringDecoder } from "node:string_decoder";
+function protocolTransport(argv, client) {
+  return {
+    argv,
+    structured: !!client.structured,
+    managedProcess: client.managedProcess,
+    idleRecovery: client.idleRecovery,
+    cancelOnAbort: client.cancelOnAbort,
+    promptInput: "protocol",
+    background: client.background,
+    activeCommand: client.activeCommand,
+    async run(input2) {
+      const { child } = input2;
+      if (!child.stdout || !child.stdin) throw new Error("The agent connection has no input or output pipe.");
+      return client.turn({
+        ...input2,
+        stdout: child.stdout,
+        stdin: child.stdin,
+        log: (text2) => input2.onLog?.(text2),
+        gotResumeId: (id2, restarted) => input2.onSession?.(id2, restarted),
+        gotModel: (model) => input2.onModel?.(model),
+        gotContext: input2.onContext,
+        event: input2.onEvent,
+        activity: input2.onActivity
+      });
+    }
+  };
+}
+function streamTransport(argv, renderer, encodePrompt) {
+  return {
+    argv,
+    structured: !!renderer.events,
+    promptInput: encodePrompt ? "stdin" : "argument",
+    encodePrompt,
+    background: renderer.background,
+    run(input2) {
+      const { child, signal } = input2;
+      renderer.setRequiredImages?.([...input2.imageFiles ?? []]);
+      const stdout = new StringDecoder();
+      const stderr = new StringDecoder();
+      let activity = 0;
+      let turns = 0;
+      const reading = () => ({
+        ok: false,
+        sessionId: renderer.resumeId?.(),
+        model: renderer.model?.(),
+        context: renderer.context?.(),
+        result: renderer.result(),
+        replyParts: renderer.replyParts?.(),
+        costUsd: renderer.costUsd?.(),
+        costIncomplete: renderer.costIncomplete?.(),
+        usage: renderer.usage?.(),
+        backgroundActive: !!renderer.background?.()
+      });
+      const publish = (log) => {
+        const version2 = renderer.activity?.() ?? 0;
+        if (version2 !== activity) {
+          activity = version2;
+          input2.onActivity?.();
+        }
+        const session = renderer.resumeId?.();
+        if (session) input2.onSession?.(session);
+        const model = renderer.model?.();
+        if (model) input2.onModel?.(model);
+        const context = renderer.context?.();
+        if (context) input2.onContext?.(context);
+        if (log) input2.onLog?.(log);
+        for (const event2 of renderer.events?.() ?? []) input2.onEvent?.(event2);
+        if (input2.onSnapshot) input2.onSnapshot(reading());
+      };
+      return new Promise((resolve2) => {
+        const finish = (code, spawned) => {
+          child.stdout?.off("data", fromOutput);
+          child.stderr?.off("data", fromError);
+          child.off("close", finish);
+          child.off("error", onError);
+          signal?.removeEventListener("abort", abort);
+          const tail = stdout.end();
+          if (tail) publish(renderer.push(tail));
+          const errorTail = stderr.end();
+          if (errorTail) fromErrorText(errorTail);
+          publish(renderer.flush());
+          const result = reading();
+          const backgroundActive = !!result.backgroundActive && !input2.completed?.();
+          const failure2 = spawned ? executionFailure(spawned) : renderer.executionFailure?.() ?? (backgroundActive ? makeFailure("runtime", "The agent exited with unfinished background tasks.", { code: "background_unfinished" }) : void 0);
+          const error62 = failure2?.summary ?? renderer.failure?.() ?? (code === 0 ? void 0 : `Agent exited with code ${code}.`);
+          resolve2({ ...result, ok: code === 0 && !error62, code, error: error62, failure: failure2, backgroundActive });
+        };
+        const fromOutput = (chunk) => {
+          publish(renderer.push(stdout.write(chunk)));
+          if (renderer.terminalFailure?.()) input2.onTerminalFailure?.();
+          const count2 = renderer.turns?.().length ?? 0;
+          if (count2 !== turns && input2.completed?.()) return finish(0);
+          turns = count2;
+          if (encodePrompt && streamFinished(renderer) && !child.stdin?.writableEnded) child.stdin?.end();
+        };
+        const fromErrorText = (text2) => {
+          renderer.stderr?.(text2);
+        };
+        const fromError = (chunk) => fromErrorText(stderr.write(chunk));
+        const onError = (error62) => finish(null, error62);
+        const abort = () => finish(null);
+        child.stdout?.on("data", fromOutput);
+        child.stderr?.on("data", fromError);
+        child.once("close", finish);
+        child.once("error", onError);
+        signal?.addEventListener("abort", abort, { once: true });
+        if (signal?.aborted) return abort();
+        child.stdin?.on("error", () => {
+        });
+        if (encodePrompt) child.stdin?.write(encodePrompt(input2.prompt));
+        else child.stdin?.end();
+      });
+    }
+  };
+}
+var init_transport = __esm({
+  "../cli/src/lib/agent/harnesses/transport.ts"() {
+    "use strict";
+    init_retry();
+    init_background();
+    init_failures();
+  }
+});
+
+// ../cli/src/lib/agent/argv.ts
+function splitCommand(command) {
+  const argv = [];
+  let word = "";
+  let started = false;
+  let quote = "";
+  for (const ch of command) {
+    if (quote) {
+      if (ch === quote) quote = "";
+      else word += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      started = true;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (started) argv.push(word);
+      word = "";
+      started = false;
+      continue;
+    }
+    word += ch;
+    started = true;
+  }
+  if (started) argv.push(word);
+  return argv;
+}
+var init_argv = __esm({
+  "../cli/src/lib/agent/argv.ts"() {
+    "use strict";
+  }
+});
+
+// ../cli/src/lib/agent/installed.ts
+function commandBinary(command) {
+  return splitCommand(command)[0] ?? "";
+}
+var WINDOWS;
+var init_installed = __esm({
+  "../cli/src/lib/agent/installed.ts"() {
+    "use strict";
+    init_argv();
+    WINDOWS = process.platform === "win32";
+  }
+});
+
+// ../cli/src/lib/agent/spawnable.ts
+import fs13 from "node:fs";
+import path14 from "node:path";
+import { spawn } from "node:child_process";
+function spawnPrepared(command, args, options, prepare) {
+  const preparedArgs = prepare ? [...args] : args;
+  const givenEnv = options.env ?? process.env;
+  const env2 = prepare ? { ...givenEnv } : givenEnv;
+  const clean = prepare?.(preparedArgs, env2, path14.resolve(String(options.cwd ?? process.cwd())), command);
+  try {
+    const start = spawnable(command, preparedArgs, { ...options, env: env2 });
+    const child = spawn(start.command, start.args, start.options);
+    if (clean) child.once("close", clean);
+    return child;
+  } catch (error62) {
+    clean?.();
+    throw error62;
+  }
+}
+function cmdArg(arg) {
+  const quoted = `"${arg.replace(/\r?\n|\r/g, " ").replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1")}"`;
+  return quoted.replace(META, "^$1").replace(META, "^$1");
+}
+function cmdLine(file3, args) {
+  return `"${[file3.replace(META, "^$1"), ...args.map(cmdArg)].join(" ")}"`;
+}
+function shimTarget(text2, file3) {
+  const dir = path14.win32.dirname(file3);
+  const found = /"%(?:~dp0|dp0%)\\?([^"%]+)"\s+%\*/i.exec(text2);
+  if (!found || !/\\node\.exe"/i.test(text2)) return null;
+  const script = path14.win32.resolve(dir, found[1].replace(/\//g, "\\"));
+  const local = path14.win32.join(dir, "node.exe");
+  const nodePath = /SET "NODE_PATH=([^"]*)"/i.exec(text2)?.[1];
+  return { script, node: fs13.existsSync(local) ? local : "node", env: nodePath ? { NODE_PATH: nodePath } : {} };
+}
+function onWindowsPath(name, env2) {
+  const exts = (env2.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
+  const key = Object.keys(env2).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  for (const dir of (env2[key] ?? "").split(";").filter(Boolean)) {
+    for (const ext of exts) {
+      const file3 = path14.win32.join(dir, `${name}${ext.toLowerCase()}`);
+      if (fs13.existsSync(file3)) return file3;
+    }
+  }
+  return void 0;
+}
+function spawnable(command, args, options = {}, platform = process.platform) {
+  if (platform !== "win32") return { command, args, options };
+  const env2 = options.env ?? process.env;
+  const file3 = path14.extname(command) || /[\\/]/.test(command) ? command : onWindowsPath(command, env2) ?? command;
+  const ext = path14.extname(file3).toLowerCase();
+  const hidden = { ...options, windowsHide: true, shell: false };
+  if (ext !== ".cmd" && ext !== ".bat") return { command: file3, args, options: hidden };
+  let text2 = "";
+  try {
+    text2 = fs13.readFileSync(file3, "utf8");
+  } catch {
+  }
+  const shim = shimTarget(text2, file3);
+  if (shim) {
+    return { command: shim.node, args: [shim.script, ...args], options: { ...hidden, env: { ...env2, ...shim.env } } };
+  }
+  return {
+    command: env2.ComSpec || process.env.ComSpec || "cmd.exe",
+    args: ["/d", "/s", "/c", cmdLine(file3, args)],
+    options: { ...hidden, windowsVerbatimArguments: true }
+  };
+}
+var META;
+var init_spawnable = __esm({
+  "../cli/src/lib/agent/spawnable.ts"() {
+    "use strict";
+    META = /([()\][%!^"`<>&|;, *?])/g;
+  }
+});
+
+// ../cli/src/lib/agent/locate.ts
+import { spawn as spawn2, spawnSync as spawnSync2 } from "node:child_process";
+import fs14 from "node:fs";
+import os6 from "node:os";
+import path15 from "node:path";
+function versionIn(output3) {
+  const plain = output3.replace(/\x1b\[[0-9;]*m/g, "");
+  return /(?<![\w.-])v?(\d+(?:\.\d+)+(?:-[0-9A-Za-z.-]+)?)/.exec(plain)?.[1] ?? null;
+}
+function compareVersions(a, b) {
+  const [numberA = "", ...restA] = a.split("-");
+  const [numberB = "", ...restB] = b.split("-");
+  const [x, y] = [numberA.split(".").map(Number), numberB.split(".").map(Number)];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const step = (x[i] ?? 0) - (y[i] ?? 0);
+    if (step) return step;
+  }
+  const [tagA, tagB] = [restA.join("-"), restB.join("-")];
+  if (tagA === tagB) return 0;
+  if (/^\d+$/.test(tagA) && /^\d+$/.test(tagB)) return Number(tagA) - Number(tagB);
+  const [stageA, stageB] = [RELEASE_STAGE.exec(tagA), RELEASE_STAGE.exec(tagB)];
+  if (!tagA && stageB) return 1;
+  if (stageA && !tagB) return -1;
+  if (stageA && stageB && stageA[1].toLowerCase() === stageB[1].toLowerCase()) {
+    return Number(stageA[2] || 0) - Number(stageB[2] || 0);
+  }
+  return null;
+}
+function newest(copies) {
+  let best = copies[0] ?? null;
+  for (const copy2 of copies) {
+    if (!copy2.version) return null;
+    for (const other of copies) {
+      if (!other.version || compareVersions(copy2.version, other.version) === null) return null;
+    }
+    if (compareVersions(copy2.version, best.version) > 0) best = copy2;
+  }
+  return best;
+}
+function pick2(copies) {
+  const live = copies.filter((copy2) => copy2.starts);
+  if (!live.length) return copies.find((copy2) => copy2.entry) ?? copies[0] ?? null;
+  const entry = live.find((copy2) => copy2.entry);
+  const best = newest(live);
+  if (best) return entry && compareVersions(entry.version, best.version) === 0 ? entry : best;
+  return entry ?? newest(live.filter((copy2) => copy2.version)) ?? live[0];
+}
+function folders(parent) {
+  try {
+    return fs14.readdirSync(parent, { withFileTypes: true }).filter((one) => one.isDirectory()).map((one) => one.name);
+  } catch {
+    return [];
+  }
+}
+function byVersion(names) {
+  const numbers = (name) => /(\d+(?:\.\d+)+)/.exec(name)?.[1]?.split(".").map(Number) ?? [];
+  return [...names].sort((a, b) => {
+    const [x, y] = [numbers(a), numbers(b)];
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+      const step = (y[i] ?? -1) - (x[i] ?? -1);
+      if (step) return step;
+    }
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+}
+function latestIn(parent, tail = "") {
+  let names;
+  try {
+    names = fs14.readdirSync(parent);
+  } catch {
+    return [];
+  }
+  return byVersion(names.filter((name) => !name.startsWith("."))).slice(0, 2).map((name) => path15.join(parent, name, tail));
+}
+function commonDirs() {
+  const home3 = os6.homedir();
+  const under = (...parts) => path15.join(home3, ...parts);
+  const nodes = (root2, tail = []) => root2 ? folders(root2).map((version2) => path15.join(root2, version2, ...tail)) : [];
+  if (WINDOWS2) {
+    const [app, local, data, programs] = [env("APPDATA"), env("LOCALAPPDATA"), env("ProgramData"), env("ProgramFiles")];
+    return [
+      under(".local", "bin"),
+      under(".bun", "bin"),
+      under("scoop", "shims"),
+      ...app ? [path15.join(app, "npm")] : [],
+      ...local ? [path15.join(local, "pnpm"), path15.join(local, "Volta", "bin"), path15.join(local, "Microsoft", "WinGet", "Links")] : [],
+      ...data ? [path15.join(data, "chocolatey", "bin")] : [],
+      ...programs ? [path15.join(programs, "nodejs")] : [],
+      ...nodes(env("NVM_HOME")),
+      ...app ? nodes(path15.join(app, "fnm", "node-versions"), ["installation"]) : []
+    ];
+  }
+  const support = process.platform === "darwin" ? under("Library", "Application Support") : under(".local", "share");
+  return [
+    under(".local", "bin"),
+    under("bin"),
+    "/usr/local/bin",
+    "/usr/bin",
+    // Not on macOS, where a stat under /home waits on the automounter.
+    process.platform === "darwin" ? "/opt/homebrew/bin" : "/home/linuxbrew/.linuxbrew/bin",
+    under(".npm-global", "bin"),
+    under(".yarn", "bin"),
+    under(".bun", "bin"),
+    ...env("PNPM_HOME") ? [env("PNPM_HOME")] : [],
+    under("Library", "pnpm"),
+    under(".local", "share", "pnpm"),
+    path15.join(env("VOLTA_HOME") || under(".volta"), "bin"),
+    ...nodes(path15.join(env("NVM_DIR") || under(".nvm"), "versions", "node"), ["bin"]),
+    ...nodes(path15.join(env("FNM_DIR") || path15.join(support, "fnm"), "node-versions"), ["installation", "bin"]),
+    ...nodes(path15.join(env("ASDF_DATA_DIR") || under(".asdf"), "installs", "nodejs"), ["bin"]),
+    ...nodes(under(".local", "share", "mise", "installs", "node"), ["bin"]),
+    ...nodes(under(".nodenv", "versions"), ["bin"]),
+    ...nodes("/usr/local/n/versions/node", ["bin"])
+  ];
+}
+function onPath(binary) {
+  const names = WINDOWS2 ? (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean).map((ext) => `${binary}${ext.toLowerCase()}`) : [binary];
+  return (process.env.PATH ?? "").split(path15.delimiter).filter(Boolean).flatMap((dir) => names.map((name) => path15.join(dir, name)));
+}
+function copyFiles(harness) {
+  const pinned = harness.pinned?.();
+  if (pinned && isFile(pinned)) return [{ file: pinned, entry: false }];
+  const binary = commandBinary(harness.command);
+  const exe = (file3) => WINDOWS2 && !path15.extname(file3) ? [`${file3}.exe`, `${file3}.cmd`] : [file3];
+  const path_ = onPath(binary).filter(isFile);
+  const elsewhere = process.env.AI4KANBAN_PATH_ONLY ? [] : [...harness.installs?.() ?? [], ...commonDirs().map((dir) => path15.join(dir, binary))];
+  const others = elsewhere.flatMap(exe).filter(isFile);
+  const seen = /* @__PURE__ */ new Set();
+  return [...path_, ...others].flatMap((file3, i) => {
+    const real = fs14.realpathSync.native(file3);
+    if (seen.has(real)) return [];
+    seen.add(real);
+    return [{ file: file3, entry: i === 0 && path_.length > 0 }];
+  });
+}
+function kept() {
+  if (answers) return answers;
+  try {
+    answers = JSON.parse(fs14.readFileSync(answersFile(), "utf8"));
+  } catch {
+    answers = {};
+  }
+  return answers;
+}
+function keep(file3, answer) {
+  kept()[file3] = answer;
+  try {
+    fs14.mkdirSync(machineHome(), { recursive: true });
+    const staged = `${answersFile()}.${process.pid}`;
+    fs14.writeFileSync(staged, JSON.stringify(answers));
+    fs14.renameSync(staged, answersFile());
+  } catch {
+  }
+}
+function keyOf(file3) {
+  const real = fs14.realpathSync.native(file3);
+  const stat = fs14.statSync(real);
+  return `${real}|${stat.size}|${stat.mtimeMs}`;
+}
+function known(file3, maxAge) {
+  const answer = kept()[file3];
+  return answer && answer.key === keyOf(file3) && Date.now() - answer.at < maxAge ? answer : void 0;
+}
+function judge(code, status2, stdout, stderr) {
+  if (code && ["ENOENT", "EACCES", "EPERM", "ENOEXEC", "EINVAL"].includes(code)) return { starts: false, version: null };
+  if ((status2 === 126 || status2 === 127) && !stdout.trim()) return { starts: false, version: null };
+  return { starts: true, version: status2 === 0 ? versionIn(stdout) ?? versionIn(stderr) : null };
+}
+function copyEnv(file3, given = process.env) {
+  if (!path15.isAbsolute(file3)) return given;
+  return { ...given, PATH: [path15.dirname(file3), given.PATH].filter(Boolean).join(path15.delimiter) };
+}
+function probe(file3) {
+  const key = keyOf(file3);
+  const start = spawnable(file3, ["--version"], { ...probeOptions(file3), stdio: ["ignore", "pipe", "pipe"], timeout: PROBE_MS });
+  const run2 = spawnSync2(start.command, start.args, { ...start.options, encoding: "utf8" });
+  const code = run2.error?.code;
+  const answer = { key, at: Date.now(), ...judge(code, run2.status, run2.stdout ?? "", run2.stderr ?? "") };
+  keep(file3, answer);
+  return answer;
+}
+function locate(harness, maxAge = KEEP_MS) {
+  const files = copyFiles(harness);
+  const copies = files.map(({ file: file3, entry }) => {
+    const { starts, version: version2 } = known(file3, KEEP_MS) ?? probe(file3);
+    return { file: file3, entry, starts, version: version2 };
+  });
+  for (; ; ) {
+    const best = pick2(copies);
+    if (!best?.starts || known(best.file, maxAge)) return best;
+    const { starts, version: version2 } = probe(best.file);
+    Object.assign(best, { starts, version: version2 });
+    if (starts) return pick2(copies);
+  }
+}
+function chooseCopy(harness, maxAge = KEEP_MS) {
+  const files = copyFiles(harness);
+  return files.length === 1 ? { ...files[0], starts: true, version: null } : locate(harness, maxAge);
+}
+function brokenEntryNote(copy2, binary, harness) {
+  if (copy2.entry || !copy2.starts) return void 0;
+  const entry = copyFiles(harness).find((one) => one.entry);
+  if (!entry || known(entry.file, KEEP_MS)?.starts !== false) return void 0;
+  const app = /([^/\\]+)\.app[/\\]/.exec(copy2.file)?.[1];
+  return `The ${binary} on your PATH can't start, so this run uses ${app ? `the one inside ${app}` : copy2.file}.`;
+}
+var WINDOWS2, PROBE_MS, KEEP_MS, SPAWN_MS, RELEASE_STAGE, env, isFile, isCopy, answers, answersFile, probeOptions, spawnName;
+var init_locate = __esm({
+  "../cli/src/lib/agent/locate.ts"() {
+    "use strict";
+    init_home2();
+    init_installed();
+    init_spawnable();
+    WINDOWS2 = process.platform === "win32";
+    PROBE_MS = 3e3;
+    KEEP_MS = 60 * 6e4;
+    SPAWN_MS = 5 * 6e4;
+    RELEASE_STAGE = /^(alpha|beta|canary|dev|next|nightly|pre|preview|rc)[.-]?(\d*)$/i;
+    env = (name) => process.env[name]?.trim() ?? "";
+    isFile = (file3) => {
+      try {
+        return fs14.statSync(file3).isFile();
+      } catch {
+        return false;
+      }
+    };
+    isCopy = (harness, file3) => copyFiles(harness).some((one) => one.file === file3);
+    answersFile = () => path15.join(machineHome(), "agent-copies.json");
+    probeOptions = (file3) => ({ cwd: os6.tmpdir(), env: copyEnv(file3), windowsHide: true, shell: false });
+    spawnName = (copy2, binary) => copy2 && (!copy2.entry || /\.(cmd|bat)$/i.test(copy2.file)) ? copy2.file : binary;
+  }
+});
+
+// ../cli/src/lib/agent/harnesses/names.ts
+var HARNESS_NAMES;
+var init_names = __esm({
+  "../cli/src/lib/agent/harnesses/names.ts"() {
+    "use strict";
+    HARNESS_NAMES = [
+      "claude-code",
+      "codex",
+      "opencode",
+      "kimi",
+      "dsh",
+      "zcode",
+      "grok",
+      "antigravity"
+    ];
+  }
+});
+
+// ../cli/src/lib/agent/harnesses/models.ts
+import { spawn as spawn3 } from "node:child_process";
+import { readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+function versionAtLeast(output3, minimum) {
+  const match = /(?:^|\s)v?(\d+)\.(\d+)\.(\d+)(?=\s|$)/.exec(output3.trim());
+  if (!match) return false;
+  const version2 = match.slice(1).map(Number);
+  const firstDifference = minimum.findIndex((part, index) => version2[index] !== part);
+  return firstDifference === -1 || version2[firstDifference] > minimum[firstDifference];
+}
+function home(...parts) {
+  return join(homedir(), ...parts);
+}
+function obj2(value) {
+  return value && typeof value === "object" ? value : {};
+}
+function arr(value) {
+  return Array.isArray(value) ? value : [];
+}
+function str2(value) {
+  return typeof value === "string" ? value : "";
+}
+function num2(value) {
+  return typeof value === "number" ? value : Number.MAX_SAFE_INTEGER;
+}
+function uniqueIds(list3) {
+  return [...new Set(list3.map((id2) => id2.trim()).filter(Boolean))];
+}
+function modelsIn(file3, pick3, salt = "") {
+  let stamp2;
+  try {
+    const stat = statSync(file3);
+    stamp2 = `${stat.mtimeMs}:${stat.size}:${salt}`;
+  } catch {
+    return cached2.get(file3)?.found ?? [];
+  }
+  const hit = cached2.get(file3);
+  if (hit?.stamp === stamp2) return hit.found;
+  let found = [];
+  try {
+    found = uniqueIds(pick3(JSON.parse(readFileSync(file3, "utf8"))));
+  } catch {
+    found = [];
+  }
+  if (found.length) cached2.set(file3, { stamp: stamp2, found });
+  return found.length ? found : hit?.found ?? [];
+}
+function output2(command, args, signal, options = {}) {
+  return new Promise((resolve2) => {
+    let out = "";
+    let child;
+    try {
+      const start = spawnable(command, args, { ...options, stdio: ["ignore", "pipe", "ignore"], env: copyEnv(command, options.env) });
+      child = spawn3(start.command, start.args, start.options);
+    } catch {
+      return resolve2("");
+    }
+    let finished = false;
+    const done = (value) => {
+      if (finished) return;
+      finished = true;
+      signal.removeEventListener("abort", aborted2);
+      child.kill();
+      resolve2(value);
+    };
+    const aborted2 = () => done("");
+    signal.addEventListener("abort", aborted2, { once: true });
+    if (signal.aborted) return done("");
+    child.stdout?.on("data", (d) => out += d);
+    child.on("error", () => done(""));
+    child.on("close", (code) => done(code === 0 ? out : ""));
+  });
+}
+var modelChoices, upstreamDefault, reasoningSetting, reasoningChoices, cached2;
+var init_models = __esm({
+  "../cli/src/lib/agent/harnesses/models.ts"() {
+    "use strict";
+    init_locate();
+    init_spawnable();
+    init_names();
+    modelChoices = (ids) => ids.map((id2) => ({ id: id2, name: id2 }));
+    upstreamDefault = { value: "", label: "Upstream default" };
+    reasoningSetting = { key: "reasoning", kind: "select", label: "Reasoning effort", choices: [upstreamDefault] };
+    reasoningChoices = (values) => [...new Set(values.filter((value) => typeof value === "string" && !!value.trim()))].map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1) }));
+    cached2 = /* @__PURE__ */ new Map();
   }
 });
 
@@ -64607,8 +64618,8 @@ function withSystemLanguage(harness, argv, env2, language2) {
   if (!text2) return { argv, env: env2 };
   const added = argv.length ? harness.systemPrompt?.(text2, argv, env2) : void 0;
   if (!added?.args?.length && !Object.keys(added?.env ?? {}).length) {
-    const note = language2 === "zh" ? "\u8BED\u8A00\u89C4\u5219\u672A\u80FD\u66F4\u65B0\uFF1A\u8FDE\u63A5\u5668\u3001\u5DF2\u6709\u4F1A\u8BDD\u6216\u81EA\u8BBE\u7CFB\u7EDF\u63D0\u793A\u8BCD\u4E0D\u652F\u6301\u6CE8\u5165\u3002\u8BF7\u81EA\u884C\u53E6\u5F00\u652F\u6301\u7684\u4F1A\u8BDD\u4EE5\u91C7\u7528\u65B0\u89C4\u5219\u3002" : "Language rules could not be updated: the connector, existing session, or custom system prompt prevents injection. Open a supported new session to apply them.";
-    return { argv, env: env2, note };
+    const note2 = language2 === "zh" ? "\u8BED\u8A00\u89C4\u5219\u672A\u80FD\u66F4\u65B0\uFF1A\u8FDE\u63A5\u5668\u3001\u5DF2\u6709\u4F1A\u8BDD\u6216\u81EA\u8BBE\u7CFB\u7EDF\u63D0\u793A\u8BCD\u4E0D\u652F\u6301\u6CE8\u5165\u3002\u8BF7\u81EA\u884C\u53E6\u5F00\u652F\u6301\u7684\u4F1A\u8BDD\u4EE5\u91C7\u7528\u65B0\u89C4\u5219\u3002" : "Language rules could not be updated: the connector, existing session, or custom system prompt prevents injection. Open a supported new session to apply them.";
+    return { argv, env: env2, note: note2 };
   }
   const at = /^node(?:\.exe)?$/.test(path18.basename(argv[0])) && argv[1] && !argv[1].startsWith("-") ? 2 : 1;
   return { argv: [...argv.slice(0, at), ...added?.args ?? [], ...argv.slice(at)], env: { ...env2, ...added?.env } };
@@ -64673,13 +64684,20 @@ function toolReady(u, target) {
 function createEventCollector() {
   let queue = [];
   let said = "";
+  let lastMessage;
   let activity = 0;
   const fresh = progressSnapshots();
   const polls = /* @__PURE__ */ new Map();
   const todoCalls = /* @__PURE__ */ new Set();
   const held2 = /* @__PURE__ */ new Map();
+  const message = (text2) => {
+    text2 = text2.trim();
+    if (!text2) return;
+    lastMessage = text2;
+    queue.push({ kind: "message", data: { text: text2 } });
+  };
   const close = () => {
-    if (said.trim()) queue.push({ kind: "message", data: { text: said.trim() } });
+    message(said);
     said = "";
   };
   const release = (id2, update, target) => {
@@ -64718,6 +64736,7 @@ function createEventCollector() {
       close();
       switch (u.sessionUpdate) {
         case "tool_call": {
+          lastMessage = void 0;
           const id2 = str(u.toolCallId);
           if (isTodoCall(u)) {
             todoCalls.add(id2);
@@ -64762,7 +64781,7 @@ function createEventCollector() {
     /** A whole message, for a source that never sends one in pieces. */
     message(text2) {
       close();
-      if (text2.trim()) queue.push({ kind: "message", data: { text: text2.trim() } });
+      message(text2);
     },
     toolCall(toolCallId, title, kind, target) {
       close();
@@ -64794,6 +64813,7 @@ function createEventCollector() {
     end() {
       close();
       for (const id2 of [...held2.keys()]) release(id2);
+      return lastMessage;
     },
     /** What arrived since the last call. */
     events() {
@@ -64847,8 +64867,8 @@ function startableBinary(binary, harness, pinned = false) {
   if (pinned || !binary || binary !== own2 && !isCopy(harness, binary)) return { binary };
   const copy2 = chooseCopy(harness, SPAWN_MS);
   if (!copy2) return { binary };
-  const note = brokenEntryNote(copy2, own2, harness);
-  return { binary: spawnName(copy2, own2), ...note ? { note } : {} };
+  const note2 = brokenEntryNote(copy2, own2, harness);
+  return { binary: spawnName(copy2, own2), ...note2 ? { note: note2 } : {} };
 }
 function installedCommand(harness) {
   const [binary, ...flags] = splitCommand(harness.command);
@@ -64987,8 +65007,8 @@ var init_package = __esm({
   "../cli/package.json"() {
     package_default = {
       name: "wildcrane",
-      version: "0.11.131",
-      akbContract: 54,
+      version: "0.11.142",
+      akbContract: 60,
       canonicalCommands: true,
       description: "WildCrane's `akb` command \u2014 scaffold the Markdown board under docs/kanban/, put an agent on a card, and carry the flows the agent works by.",
       keywords: [
@@ -65193,13 +65213,16 @@ var init_rpc = __esm({
 });
 
 // ../cli/src/lib/agent/harnesses/shared/tail.ts
-function createTail(log) {
+function createTail(log, message) {
   let mode = "none";
   let said = "";
   let final;
   const close = () => {
     if (mode === "none") return;
-    if (mode === "text" && said.trim()) final = said.trim();
+    if (mode === "text" && said.trim()) {
+      final = said.trim();
+      message?.(final);
+    }
     said = "";
     mode = "none";
     log("\n\n");
@@ -65348,7 +65371,7 @@ function distinctForkId(value, source2, method) {
   throw new ExecutionError(makeFailure("runtime", `${method} did not return a distinct session ID.`, { code: "acp_fork_invalid" }));
 }
 function createAcpClient(options = {}) {
-  return { turn: (io) => oneTurn(io, options), structured: true };
+  return { turn: (io) => oneTurn(io, options), structured: true, cancelOnAbort: options.cancelOnAbort };
 }
 async function oneTurn(io, options) {
   const tail = createTail(io.log);
@@ -65600,8 +65623,8 @@ async function oneTurn(io, options) {
       promptPending = false;
     }
     promptCompleted = true;
-    const result = tail.end();
-    events.end();
+    tail.end();
+    const result = events.end();
     const stopReason = str(done.stopReason);
     saveCost(sessionId, costUsd);
     const cost = extensions?.spend ? extensions.spend(done, model, costForTurn(), costUsd !== void 0, log) : { usage: acpUsage(done.usage), costUsd: costForTurn() };
@@ -65622,13 +65645,13 @@ async function oneTurn(io, options) {
     let failure2 = caught instanceof RpcError ? providerFailure(caught.data, error62) : executionFailure(caught);
     const diagnosis = extensions?.diagnose?.(caught, failure2);
     if (diagnosis) ({ error: error62, failure: failure2 } = diagnosis);
-    const result = tail.end();
+    tail.end();
+    const result = events.end();
     if (!live && (options.fallbackOnSetupFailure || failure2.code === FORK_UNAVAILABLE)) {
       return { ok: false, result, error: error62, canFallback: true, failure: failure2 };
     }
     io.log(`[error] ${error62}
 `);
-    events.end();
     events.error(error62);
     emit();
     if (currentSession) saveCost(currentSession, costUsd);
@@ -65843,6 +65866,7 @@ var init_prices = __esm({
   "../cli/src/lib/agent/harnesses/shared/prices.ts"() {
     "use strict";
     OPENAI = {
+      "gpt-6.3-astra": { input: 8, cachedInput: 0.4, output: 40 },
       "gpt-6.2-astra": { input: 8, cachedInput: 0.4, output: 40 },
       "gpt-6.2-sol": { input: 2, cachedInput: 0.1, output: 10 },
       "gpt-6.1-sol": { input: 2, cachedInput: 0.1, output: 10 },
@@ -66329,7 +66353,7 @@ var init_antigravity = __esm({
       }],
       discoverModels({ allowProbe, signal, binary }) {
         if (!allowProbe) return { models: [] };
-        return output(binary ?? installedCommand(ANTIGRAVITY).argv[0], ["models"], signal).then((text2) => ({ models: antigravityModels(text2) }));
+        return output2(binary ?? installedCommand(ANTIGRAVITY).argv[0], ["models"], signal).then((text2) => ({ models: antigravityModels(text2) }));
       },
       env: () => ({ ...process.env }),
       systemPrompt,
@@ -67996,7 +68020,7 @@ async function run(io, options, count2, commandCheck) {
     count2(0);
     io.stdout.off("close", closed);
     io.stdin.off("error", inputFailed);
-    if (settlement && cleanup.status === "confirmed") note("Codex cleanup ended before background results were verified.");
+    if (settlement && cleanup.status === "confirmed") note2("Codex cleanup ended before background results were verified.");
     if (classified?.code === "codex_ownership_unconfirmed") {
       cleanup = { ...cleanup, status: "unconfirmed", detail: classified.detail ?? classified.summary };
     }
@@ -68017,16 +68041,16 @@ async function run(io, options, count2, commandCheck) {
   };
   const closed = () => {
     const reason = "Codex connection closed before all work and results finished.";
-    if (hostCleanup !== "confirmed" && work.work().some((w) => ["running", "unknown"].includes(w.status))) note("Connection lost; managed cleanup is unconfirmed.");
+    if (hostCleanup !== "confirmed" && work.work().some((w) => ["running", "unknown"].includes(w.status))) note2("Connection lost; managed cleanup is unconfirmed.");
     end(reason, makeFailure("runtime", reason, { code: "connection_lost", detail: reason }));
   };
   const inputFailed = (e) => {
-    if (hostCleanup !== "confirmed" && work.work().some((w) => ["running", "unknown"].includes(w.status))) note("Connection input failed; managed cleanup is unconfirmed.");
+    if (hostCleanup !== "confirmed" && work.work().some((w) => ["running", "unknown"].includes(w.status))) note2("Connection input failed; managed cleanup is unconfirmed.");
     end(e.message, executionFailure(e));
   };
   io.stdout.once("close", closed);
   io.stdin.once("error", inputFailed);
-  const note = (detail) => {
+  const note2 = (detail) => {
     cleanup = { ...cleanup, status: "unconfirmed", detail };
     io.log(`[Codex cleanup] ${detail}
 `);
@@ -68035,8 +68059,8 @@ async function run(io, options, count2, commandCheck) {
   const cancelled = () => {
     work.freeze();
     for (const [id2, entry] of work.entries) if (!itemTerminal(entry)) work.background.add(id2);
-    if (submitted && !started) note("Execution stopped before turn startup was confirmed.");
-    else if (work.work().some((w) => !itemTerminal(w))) note(STOPPED_CLEANUP_DETAIL);
+    if (submitted && !started) note2("Execution stopped before turn startup was confirmed.");
+    else if (work.work().some((w) => !itemTerminal(w))) note2(STOPPED_CLEANUP_DETAIL);
     end("Codex execution stopped.");
   };
   io.signal?.addEventListener("abort", cancelled, { once: true });
@@ -68057,7 +68081,7 @@ async function run(io, options, count2, commandCheck) {
       if (uncertain || unknownWork()) throw Error("Codex has operations with unconfirmed results.");
       cleanup.idleStop = { threadId, turnId: ownedTurn };
     } catch (error62) {
-      if (!ended) note(error62 instanceof Error ? error62.message : String(error62));
+      if (!ended) note2(error62 instanceof Error ? error62.message : String(error62));
     }
     const reason = io.idleSignal?.reason;
     const failure2 = reason?.code === "idle_timeout" ? reason : idleFailure(DEFAULT_IDLE_TIMEOUT_MS);
@@ -68179,11 +68203,11 @@ async function run(io, options, count2, commandCheck) {
       } catch (e) {
         cleanup.kept = [];
         const detail = e instanceof Error ? e.message : String(e);
-        note([cleanup.detail, detail].filter(Boolean).join(" "));
+        note2([cleanup.detail, detail].filter(Boolean).join(" "));
       }
     } else if (kept2.length) {
       cleanup.kept = [];
-      note("This connection cannot retain services after its exclusive backend closes.");
+      note2("This connection cannot retain services after its exclusive backend closes.");
     }
     end();
   };
@@ -68199,7 +68223,7 @@ async function run(io, options, count2, commandCheck) {
       const current2 = work.entries.get(entry.id);
       if (!current2 || current2.processId !== entry.processId) throw Error("Codex background ownership changed during termination.");
       current2.disposition = "unconfirmed";
-      note(`${failure2}: ${e instanceof Error ? e.message : String(e)}`);
+      note2(`${failure2}: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       expired = true;
     }
@@ -68219,7 +68243,7 @@ async function run(io, options, count2, commandCheck) {
     if (settleTimer) return;
     settleTimer = setTimeout(() => {
       if (ended) return;
-      note("Codex cleanup exceeded 60 seconds; operations remain unconfirmed.");
+      note2("Codex cleanup exceeded 60 seconds; operations remain unconfirmed.");
       if (currentTurn2) void rpc.call("turn/interrupt", { threadId, turnId: currentTurn2 }).catch(() => {
       });
       end();
@@ -68275,7 +68299,7 @@ async function run(io, options, count2, commandCheck) {
       count2(0);
       await finishManaged(Date.now() + CODEX_SETTLE_MS.verify);
     } catch (e) {
-      note(e instanceof Error ? e.message : String(e));
+      note2(e instanceof Error ? e.message : String(e));
       end(cleanup.detail);
     } finally {
       checking = false;
@@ -68295,7 +68319,7 @@ async function run(io, options, count2, commandCheck) {
       if (p.status === "confirmed") hostCleanup = "confirmed";
       else if (p.status === "unconfirmed") {
         hostCleanup = "unconfirmed";
-        note(str(p.diagnostic) || "Codex cleanup is unconfirmed.");
+        note2(str(p.diagnostic) || "Codex cleanup is unconfirmed.");
       }
       return;
     }
@@ -70034,8 +70058,8 @@ function kimiProvider(raw, model) {
 }
 async function kimiModels(binary, signal, options) {
   const [version2, list3] = await Promise.all([
-    output(binary, ["--version"], signal, options),
-    output(binary, ["provider", "list", "--json"], signal, options)
+    output2(binary, ["--version"], signal, options),
+    output2(binary, ["provider", "list", "--json"], signal, options)
   ]);
   const { models, providers } = obj2(JSON.parse(list3 || "{}"));
   const supportsEffort = versionAtLeast(version2, [2, 5, 2]);
@@ -70301,9 +70325,11 @@ function createKimiStreamRenderer(cwd, resumeId) {
         const thought = str(row.reasoning_content);
         if (thought) events.progressSnapshot("reasoning", thought);
         const said = str(row.content).trim();
-        if (said) final = said;
+        const calls = Array.isArray(row.tool_calls) ? row.tool_calls : [];
+        if (calls.length) final = void 0;
+        else if (said) final = said;
         if (said) events.message(said);
-        for (const raw of Array.isArray(row.tool_calls) ? row.tool_calls : []) {
+        for (const raw of calls) {
           const call2 = obj(raw);
           const name = str(obj(call2.function).name) || "tool";
           const args = obj(callArgs(obj(call2.function).arguments));
@@ -70621,7 +70647,7 @@ ${text2}
 // ../cli/src/lib/agent/harnesses/opencode.ts
 import { join as join6 } from "node:path";
 async function openCodeModels(binary, signal) {
-  const [version2, verbose] = await Promise.all([output(binary, ["--version"], signal), output(binary, ["models", "--verbose"], signal)]);
+  const [version2, verbose] = await Promise.all([output2(binary, ["--version"], signal), output2(binary, ["models", "--verbose"], signal)]);
   const supportsEffort = versionAtLeast(version2, [1, 18, 30]);
   const chunks = verbose.split(/^([^\s/]+\/\S+)\s*$/m);
   const models = [];
@@ -70637,7 +70663,7 @@ async function openCodeModels(binary, signal) {
     models.push({ id: id2, name: str2(name) || id2, ...reasoning.length ? { reasoning } : {} });
   }
   if (models.length) return { models };
-  const plain = await output(binary, ["models"], signal);
+  const plain = await output2(binary, ["models"], signal);
   return { models: modelChoices(plain.split(/\r?\n/).map((line) => line.trim()).filter((line) => /^\S+\/\S+$/.test(line))) };
 }
 var openFork2, OPENCODE;
@@ -70803,6 +70829,12 @@ function createParts(tail, activity) {
   const written = /* @__PURE__ */ new Map();
   const tools = /* @__PURE__ */ new Set();
   const named = /* @__PURE__ */ new Map();
+  let textPart = "";
+  const textTo = (partId, text2) => {
+    if (partId && textPart && textPart !== partId) tail.end();
+    textPart = partId;
+    tail.text(text2);
+  };
   const say = (partId, kind, text2) => {
     const before = written.get(partId) ?? "";
     const fresh = text2.startsWith(before) ? text2.slice(before.length) : text2;
@@ -70810,7 +70842,7 @@ function createParts(tail, activity) {
     written.set(partId, text2);
     activity();
     if (kind === "reasoning" || kind === "thought") tail.thought(fresh);
-    else tail.text(fresh);
+    else textTo(partId, fresh);
   };
   return {
     /** A whole part, as `part.started` or `part.upserted` sends it. */
@@ -70822,7 +70854,7 @@ function createParts(tail, activity) {
         if (partId) say(partId, type, str(part.text));
         else if (str(part.text)) {
           activity();
-          tail.text(str(part.text));
+          textTo("", str(part.text));
         }
         return;
       }
@@ -70849,7 +70881,7 @@ function createParts(tail, activity) {
       written.set(partId, (written.get(partId) ?? "") + delta);
       activity();
       if (field === "reasoning") tail.thought(delta);
-      else tail.text(delta);
+      else textTo(partId, delta);
     },
     /** A piece of the turn, as `model.streaming` sends it. */
     streaming(payload) {
@@ -70879,7 +70911,7 @@ function createParts(tail, activity) {
   };
 }
 function createZcodeClient(options = {}) {
-  return { turn: (io) => oneTurn2(io, options) };
+  return { structured: true, turn: (io) => oneTurn2(io, options) };
 }
 function createSession(rpc, cwd, persistence) {
   const workspacePath = path29.resolve(cwd);
@@ -71003,7 +71035,7 @@ async function configureModel(rpc, sessionId, opened, options, io) {
   }
   const thoughtLevel = options.reasoning;
   if (!thoughtLevel || io.signal?.aborted) return model;
-  const warn2 = () => io.log(`[board] ZCode reasoning level ${JSON.stringify(thoughtLevel)} did not take effect on ${model || "this session"}; using the session's native setting.
+  const warn2 = () => note(io, `[board] ZCode reasoning level ${JSON.stringify(thoughtLevel)} did not take effect on ${model || "this session"}; using the session's native setting.
 `);
   if (!reasoningChoices2(available(settings, "thoughtLevel")).some((choice) => choice.value === thoughtLevel)) {
     warn2();
@@ -71018,31 +71050,43 @@ async function configureModel(rpc, sessionId, opened, options, io) {
   }
   return model;
 }
+function note(io, text2) {
+  io.log(text2);
+  io.event?.({ kind: "log", data: { text: text2 } });
+}
 function stopped(io, why) {
   io.log(`[error] ${why}
 `);
+  io.event?.({ kind: "error", data: { text: why } });
   if (MISSING_KEY.test(why)) {
-    io.log("[board] paste a Z.AI or BigModel Coding Plan key into ZCode's key box in Configuration.\n");
+    note(io, "[board] paste a Z.AI or BigModel Coding Plan key into ZCode's key box in Configuration.\n");
   }
 }
 function rejectsAttachments(error62) {
   return error62 instanceof RpcError && error62.code === -32602 && /^(?:Invalid params(?: — \(root\))?: )?(?:Unrecognized|Unknown|Unexpected|Unsupported) (?:key(?:\(s\))?(?: in object)?|field|property|parameter):? ["']?attachments["']?\.?(?:$|: \[)/i.test(error62.message);
 }
 async function oneTurn2(io, options) {
-  const tail = createTail(io.log);
+  let toolAfterMessage = false;
+  const tail = createTail(io.log, (text2) => {
+    toolAfterMessage = false;
+    io.event?.({ kind: "message", data: { text: text2 } });
+  });
   const parts = createParts(tail, () => io.activity?.());
   const activityEvents = createEventCollector();
   const activeCalls = /* @__PURE__ */ new Set();
   let live = false;
   let sessionId = "";
-  let ended;
-  const finished = new Promise((resolve2) => {
-    ended = resolve2;
+  let resolve2;
+  const finished = new Promise((done) => {
+    resolve2 = done;
   });
+  const ended = (end) => {
+    live = false;
+    resolve2(end);
+  };
   const cancelled = () => {
     const response = tail.end();
-    if (response) io.event?.({ kind: "message", data: { text: response } });
-    ended?.({ ok: false, error: "Execution stopped.", response });
+    ended({ ok: false, error: "Execution stopped.", response });
   };
   io.signal?.addEventListener("abort", cancelled, { once: true });
   const rpc = connect(
@@ -71057,10 +71101,12 @@ async function oneTurn2(io, options) {
             const part = obj(payload.part);
             const state = obj(part.state);
             const type = str(envelope.type);
+            event(envelope, parts, ended);
             const id2 = str(payload.toolCallId) || str(part.callId) || str(part.partId);
             const name = str(payload.toolName) || str(part.tool) || str(state.title);
             if (id2 && name && !activeCalls.has(id2)) {
               activeCalls.add(id2);
+              toolAfterMessage = true;
               if (/^(?:Task|Agent|delegate_task|spawn_agent)$/i.test(name)) activityEvents.subagent(id2, name);
               else activityEvents.toolCall(id2, name, /^(?:bash|shell|execute|run_command|terminal)$/i.test(name) ? "execute" : "other");
             }
@@ -71081,7 +71127,6 @@ async function oneTurn2(io, options) {
               });
             }
             for (const e of activityEvents.events()) io.event?.(e);
-            event(envelope, parts, ended);
           }
         }
         return;
@@ -71156,7 +71201,8 @@ async function oneTurn2(io, options) {
     });
     if (accepted.accepted === false) throw new Error("the agent would not take the prompt");
     const done = await finished;
-    const result = tail.end() || done.response || void 0;
+    const lastMessage = tail.end();
+    const result = done.response?.trim() || (toolAfterMessage ? void 0 : lastMessage);
     const usage = done.usage ?? ownUsage(await tokensOf(rpc, sessionId), before);
     const context = await contextOf(rpc, sessionId);
     if (!done.ok) {
@@ -71597,6 +71643,7 @@ var init_cache = __esm({
     init_cloud_studios();
     init_session();
     init_project();
+    init_run_state();
     init_api2();
     init_folders();
     init_home();
@@ -71757,7 +71804,15 @@ function logRunner(component, event2, fields2 = {}) {
     code: fields2.code === void 0 ? void 0 : allowed(CODES, fields2.code) ?? "unknown_error",
     status: integer2(fields2.status, 100, 599),
     exitCode: integer2(fields2.exitCode, 0, 255),
-    signal: allowed(SIGNALS, fields2.signal)
+    signal: allowed(SIGNALS, fields2.signal),
+    ...component === "task" && event2 === "stopping" ? {
+      reason: allowed(STOP_REASONS, fields2.reason),
+      channel: fields2.reason === "cloud_stop" ? allowed(STOP_CHANNELS, fields2.channel) : void 0
+    } : {},
+    ...component === "task" && event2 === "finish" ? {
+      outcome: allowed(OUTCOMES, fields2.outcome),
+      acknowledged: typeof fields2.acknowledged === "boolean" ? fields2.acknowledged : void 0
+    } : {}
   });
 }
 function registrationFailure() {
@@ -71785,7 +71840,7 @@ function registrationFailure() {
   } catch {
   }
 }
-var MAX_BYTES, OUTPUT_CHARS, ARCHIVES, DAY_MS, MAINTENANCE_MS, ARCHIVE_NAME, NO_FOLLOW, waitWord, EVENTS, SOURCES2, STAGES, CODES, SIGNALS, VERSION2, UUID2, JOB_ID, allowed, matches, integer2, errno, utcDay, lastWarning, maintenance;
+var MAX_BYTES, OUTPUT_CHARS, ARCHIVES, DAY_MS, MAINTENANCE_MS, ARCHIVE_NAME, NO_FOLLOW, waitWord, EVENTS, SOURCES2, STAGES, CODES, SIGNALS, STOP_REASONS, STOP_CHANNELS, OUTCOMES, VERSION2, UUID2, JOB_ID, allowed, matches, integer2, errno, utcDay, lastWarning, maintenance;
 var init_runner_log = __esm({
   "src/runner-log.ts"() {
     "use strict";
@@ -71803,7 +71858,7 @@ var init_runner_log = __esm({
       launcher: ["starting", "startup_failed", "connected", "exited", "update_ready", "update_failed", "update_deferred", "rollback"],
       runner: ["starting", "startup_failed", "connected", "reconnecting", "connection_refused", "exited"],
       worker: ["starting", "exited"],
-      task: ["exited"],
+      task: ["exited", "stopping", "finish"],
       board: ["failed"],
       preview: ["failed", "optional_asset_missing"]
     };
@@ -71874,6 +71929,9 @@ var init_runner_log = __esm({
       "EROFS"
     ]);
     SIGNALS = /* @__PURE__ */ new Set(["SIGINT", "SIGTERM", "SIGHUP", "SIGKILL", "SIGABRT", "SIGQUIT", "SIGSEGV"]);
+    STOP_REASONS = /* @__PURE__ */ new Set(["cloud_stop", "lease_lost", "idle_timeout"]);
+    STOP_CHANNELS = /* @__PURE__ */ new Set(["ws", "renew"]);
+    OUTCOMES = /* @__PURE__ */ new Set(["done", "failed", "conflict", "stopped"]);
     VERSION2 = /^\d{1,9}\.\d{1,9}\.\d{1,9}(?:-(?:alpha|beta|rc|test)(?:\.\d{1,9}){0,3})?$/;
     UUID2 = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
     JOB_ID = /^[a-z0-9_-]{1,128}$/i;
@@ -71886,11 +71944,31 @@ var init_runner_log = __esm({
   }
 });
 
+// ../cli/src/lib/agent/connection-process.ts
+var init_connection_process = __esm({
+  "../cli/src/lib/agent/connection-process.ts"() {
+    "use strict";
+    init_lock();
+  }
+});
+
+// ../cli/src/lib/shared/sync-repair.ts
+var init_sync_repair = __esm({
+  "../cli/src/lib/shared/sync-repair.ts"() {
+    "use strict";
+    init_connection_process();
+    init_io();
+    init_lock();
+    init_project();
+    init_board_conflicts();
+  }
+});
+
 // ../cli/src/docs/index.md
 var docs_default;
 var init_docs = __esm({
   "../cli/src/docs/index.md"() {
-    docs_default = "# WildCrane Documentation\n\nSet up WildCrane, write a Studio for your work, and review what your local agent produces.\n\n## Get started\n\n1. **Connect your agent.** Install the WildCrane plugin for your agent from the [setup instructions](https://github.com/wildcrane-ai/wildcrane#install). Use its settings to sign in and add a local project.\n2. **Choose a Studio.** In the [Web Console](https://app.wildcrane.ai/), open your project and select a Studio that fits the work. You can start with an installed Studio or [write your own](/docs/studio-md).\n3. **Review a real output.** Describe the result you want, start the task, then open its Preview. Ask for changes in chat or approve what you see when it is ready.\n\n## Explore the docs\n\nIn an agent session, read the offline Markdown files from the read-only cache at `$WILDCRANE_DOCS_DIR/index.md`. For Preview Components, start at `$WILDCRANE_DOCS_DIR/components/index.md`. In a terminal, run `akb help` to find commands.\n\n- [Write a Studio](/docs/studio-md) \u2014 define the work and the outputs you want to review in `STUDIO.md`.\n- [akb CLI](/docs/akb-cli) \u2014 inspect tasks, discover Studio commands and look up help from your terminal.\n- [Preview formats](/docs/previews) \u2014 choose a format or combine related outputs for review.\n- [Preview frames](/docs/preview-frames) \u2014 review websites across device sizes or build a custom HTML viewer.\n- [Studio Dashboard](/docs/dashboard) \u2014 publish a page for your Studio's deliverables or tools.\n";
+    docs_default = "# WildCrane Documentation\n\nSet up WildCrane, write a Studio for your work, and review what your local agent produces.\n\n## Get started\n\n1. **Connect your agent.** Install the WildCrane plugin for your agent from the [setup instructions](https://github.com/wildcrane-ai/wildcrane#install). Use its settings to sign in and add a local project.\n2. **Choose a Studio.** In the [Web Console](https://app.wildcrane.ai/), open your project and select a Studio that fits the work. You can start with an installed Studio or [write your own](/docs/studio-md).\n3. **Review a real output.** Describe the result you want, start the task, then open its Preview. Ask for changes in chat or approve what you see when it is ready.\n\n## Explore the docs\n\nIn an agent session, read the offline Markdown files from the read-only cache at `$WILDCRANE_DOCS_DIR/index.md`. For Preview Components, start at `$WILDCRANE_DOCS_DIR/components/index.md`. In a terminal, run `akb help` to find commands.\n\n- [Write a Studio](/docs/studio-md) \u2014 define the work and the outputs you want to review in `STUDIO.md`.\n- [akb CLI](/docs/akb-cli) \u2014 inspect tasks, discover Studio commands and look up help from your terminal.\n- [Preview formats](/docs/previews) \u2014 choose a format or combine related outputs for review.\n- [Preview frames](/docs/preview-frames) \u2014 review websites across device sizes or build a custom HTML viewer.\n";
   }
 });
 
@@ -71922,15 +72000,7 @@ var init_previews = __esm({
 var preview_frames_default;
 var init_preview_frames = __esm({
   "../cli/src/docs/preview-frames.md"() {
-    preview_frames_default = '# Preview frames\n\nUse a Preview Frame to review a website at desktop and phone sizes or to give a custom HTML viewer controls in the review toolbar.\n\nThe offline copy is `$WILDCRANE_DOCS_DIR/preview-frames.md`.\n\n## How a Preview fits together\n\n| Layer | What it does |\n| --- | --- |\n| Output | The web page, rendered TSX, email, slide, or other file you want to review. Download always returns the original file. |\n| Preview Frame | Sets up the viewing area, reports height, and declares toolbar controls through the Preview Frame SDK. Choose a built-in frame or build an HTML viewer that uses the SDK. |\n| Preview component | `Asset`, `Set`, `Compare`, or `Storyboard` handles layout, toolbar, shared state, and fullscreen. |\n\n## Use a built-in frame\n\nRead `$WILDCRANE_DOCS_DIR/components/index.md` to see the current list of built-in frames, supported formats, and components.\n\n- `responsive` \u2014 fixed viewports for MacBook (1470 \xD7 956, default), landscape iPad (1180 \xD7 820), unfolded foldable (890 \xD7 626), and portrait iPhone (402 \xD7 874). Longer pages scroll inside the device. MacBook has no bezel, iPad and foldable have a slim rounded bezel, and iPhone has phone chrome and safe areas. On MacBook, isolated content with large surrounding margins auto-fits up to 1:1 with a toolbar toggle back to the full viewport.\n- `responsive-full` \u2014 expands to the full content height in the card at the same four widths without device chrome, including after layout changes, with the same MacBook auto-fit behavior.\n- `motion` \u2014 plays HyperFrames in 16:9 (1920 \xD7 1080) or 9:16 (1080 \xD7 1920). The stage starts in landscape, muted and looping, and the host provides a playback bar.\n\n```markdown\n<Asset src="asset:home.tsx" label="Home page" frame="responsive" />\n\n<Compare a="asset:hero/design.html" b="asset:hero/reference.html" label="Hero section" frame="responsive-full" />\n\n<Storyboard src="asset:storyboard.json" label="Page sequence" frame="responsive" />\n\n<Asset src="asset:scene.html" label="Scene" frame="motion" />\n\n<Compare a="asset:original.mp4" b="asset:scene.htm" label="Original and scene" frame="motion" />\n```\n\nHover or focus a device icon to see the viewport dimensions, or the width in full-height mode. The selected device carries across previews on the same task, including Set items, Compare sides, Storyboard pages, and fullscreen. Screenshots keep their original layout. Add `frame` on individual Assets inside a Set. Automated render checks use MacBook and iPhone, or the declared size for a fixed canvas.\n\nIn fullscreen, the preview starts fitted to the selected device and longer pages scroll inside it. Pinch or double-tap to zoom, drag to pan, and use Reset to return to the fitted view. Use View landscape to rotate the preview on a phone.\n\nResponsive frames accept `.html`, `.htm`, or `.tsx`. Omit `frame` and canvas size for standalone components or fluid HTML/TSX so they render 1:1 at the container width and auto-fit height (explicit `window.wildcranePreview.resize()` overrides auto-measured height). Also omit `frame` with `bundle=` or a fixed preview canvas (`previewCanvas` / `wildcrane-preview-canvas`). A Storyboard\'s `size` still applies to unframed pages and images.\n\nUse `motion` on an Asset or Compare containing HyperFrames `.html` or `.htm` with a `data-composition-id` root. A Compare may pair the composition with a video, a second composition, or ordinary HTML. The aspect options affect only the compositions. Read `context.sharedState["motion-aspect-ratio"]` and subscribe with `onContext` to adapt a composition\'s layout live. Fixed compositions fit inside the selected viewport. Use `setControls` for optional settings such as a theme.\n\nKeep nested motion projects in their own folders. WildCrane validates and compiles compositions mounted with `data-composition-src` and syncs the project folder beside the entry HTML so scripts can load local media. Hidden files and directories are skipped. Downloads use the original HTML.\n\nTo migrate an older `.hf.html` preview, add `frame="motion"` to its Asset or Compare. Resync existing motion previews to generate their compiled HTML. Unframed HTML uses the regular web preview.\n\n## Build a custom frame\n\n1. Write an HTML viewer and reference it from an `<Asset>` without `frame`, keeping the HTML and its relative media or scripts in the task Asset folder. For a reusable Studio frame, bundle the viewer in the Studio and instruct task agents to copy it into the task Asset folder alongside task data, or generate per-item viewers with `buildPreviews` in `STUDIO.md` (`$WILDCRANE_DOCS_DIR/studio-md.md`) during `akb task validate <id>`.\n2. Use `window.wildcranePreview` (injected before preview scripts run). Call `resize(height)` with the rendered height in CSS pixels whenever content height changes. For fixed canvases and fullscreen, the host manages sizing.\n3. Call `setControls(controls)` to register toolbar controls, `onControl((id, value) => ...)` to handle changes, and read `context` / `onContext(listener)` for host updates. Both subscriptions return an unsubscribe function.\n\n```html\n<main id="preview"><p style="color: #2463a1">Preview output</p></main>\n<script>\n  const sdk = window.wildcranePreview;\n  const content = document.querySelector(\'#preview\');\n  if (sdk) {\n    const id = \'view\';\n    const options = [{ value: \'color\', label: \'Color\' }, { value: \'gray\', label: \'Grayscale\' }];\n    let value = \'color\';\n    function show(next) {\n      if (!options.some(option => option.value === next)) return;\n      value = next;\n      content.style.filter = value === \'gray\' ? \'grayscale(1)\' : \'\';\n      sdk.setControls([{ type: \'segmented\', id, label: \'View\', options, value, shared: true }]);\n    }\n    sdk.onControl((key, next) => { if (key === id) show(next); });\n    sdk.onContext(({ sharedState }) => {\n      if (sharedState[id] !== undefined && sharedState[id] !== value) show(sharedState[id]);\n    });\n    show(sdk.context.sharedState[id] ?? value);\n    const resize = () => sdk.resize(Math.ceil(content.getBoundingClientRect().height));\n    new ResizeObserver(resize).observe(content);\n    resize();\n  }\n</script>\n```\n\n`context` provides `locale` (`en` or `zh`), `mode` (`card`, `set`, `compare`, `storyboard`, or `fullscreen`), and `sharedState`. Controls support `segmented` (2\u20135 options), single-select `dropdown` (1\u201320 options), and `button` (`pressed`, `disabled`). Register up to 6 controls with unique IDs (`^[A-Za-z0-9_-]{1,64}$`), labels up to 80 chars, and option values up to 128 chars. Set `shared: true` on selectors to preserve choices across Set items and Storyboard pages or sync matching selectors in Compare. Supported icons: `desktop`, `mobile`, `tablet`, `laptop`, `tablet-landscape`, `foldable`, `code`, `eye`, `layers`, `grid`, `landscape`, `portrait`, `sun`, `moon`, `play`, `pause`, `refresh`, `sliders`, `zoom-in`, `zoom-out`.\n\n### Playback\n\nA custom viewer can share the host\'s playback bar and Compare timeline:\n\n```ts\ntype PreviewPlayback = {\n  duration: number;\n  time: number;\n  paused: boolean;\n  ready?: boolean;\n  loop?: boolean;\n  rate?: number;\n  muted?: boolean;\n  hasAudio?: boolean;\n};\n\ntype PreviewPlaybackAction =\n  | { type: "play" }\n  | { type: "pause" }\n  | { type: "seek"; time: number }\n  | { type: "rate"; rate: number }\n  | { type: "muted"; muted: boolean };\n\ninterface PreviewFrameApi {\n  setPlayback(state: PreviewPlayback | null): void;\n  onPlayback(listener: (action: PreviewPlaybackAction) => void): () => void;\n}\n```\n\nRegister the initial state and report updates as the timeline plays or responds to a command. Report finite seconds for `time` and `duration`, and use `ready: false` while loading. Call `setPlayback(null)` to unregister. `onPlayback` returns an unsubscribe function. Handle seek and rate changes without starting a paused timeline. At the end, report the duration as the final time and set `paused: true` so the host can restart the shared loop. A viewer that provides audio should report both `muted` and `hasAudio` and support the `muted` action.\n\nKeep scripts, styles, and data local to the preview; isolated previews block network connections. Read `$WILDCRANE_DOCS_DIR/components/Asset.md` or `$WILDCRANE_DOCS_DIR/previews.md` for component and format usage.\n';
-  }
-});
-
-// ../cli/src/docs/dashboard.md
-var dashboard_default;
-var init_dashboard = __esm({
-  "../cli/src/docs/dashboard.md"() {
-    dashboard_default = "# Studio Dashboard\n\nGive a Studio its own page for browsing deliverables or using an interactive tool. WildCrane hosts the static files and adds a Dashboard shortcut to the Studio.\n\n## Prepare the page\n\nBuild a folder with `index.html` at its root. Keep styles, scripts and images inside the folder, and reference them with relative paths. Serve it over local HTTP and try it on desktop and phone before publishing.\n\nReview the layout and behavior of a new design before building from it. Use the approved design when one is available.\n\n## Publish and open\n\nFind the Studio ID with `akb studio list`, then publish the built folder. Replace `<studio>` with that ID and `./dist` with your output folder.\n\n```sh\nakb studio list\nakb studio dashboard publish <studio> ./dist --access private\n```\n\nThe command returns the Dashboard URL. Open it from the Studio or the Dashboards shortcut in the [Web Console](https://app.wildcrane.ai/). Publish the rebuilt folder again to update the same Dashboard.\n\n## Choose who can open it\n\n> [!WARNING]\n> New Dashboards are private by default. Authorized workspace members can open a private Dashboard through WildCrane. Set `--access public` only when the page and every included file can be shared with anyone who has the URL. You can also change visibility in the Studio settings.\n";
+    preview_frames_default = '# Preview frames\n\nUse a Preview Frame to review a website at desktop and phone sizes or to give a custom HTML viewer controls in the review toolbar.\n\nThe offline copy is `$WILDCRANE_DOCS_DIR/preview-frames.md`.\n\n## How a Preview fits together\n\n| Layer | What it does |\n| --- | --- |\n| Output | The web page, rendered TSX, email, slide, or other file you want to review. Download always returns the original file. |\n| Preview Frame | Sets up the viewing area, reports height, and declares toolbar controls through the Preview Frame SDK. Choose a built-in frame or build an HTML viewer that uses the SDK. |\n| Preview component | `Asset`, `Set`, `Compare`, or `Storyboard` handles layout, toolbar, shared state, and fullscreen. |\n\n## Use a built-in frame\n\nRead `$WILDCRANE_DOCS_DIR/components/index.md` to see the current list of built-in frames, supported formats, and components.\n\n- `responsive` \u2014 fixed viewports for MacBook (1470 \xD7 956, default), landscape iPad (1180 \xD7 820), unfolded foldable (890 \xD7 626), and portrait iPhone (402 \xD7 874). Longer pages scroll inside the device. MacBook has no bezel, iPad and foldable have a slim rounded bezel, and iPhone has phone chrome and safe areas. On MacBook, isolated content with large surrounding margins auto-fits in the card up to 1:1.\n- `responsive-full` \u2014 expands to the full content height in the card at the same four widths without device chrome, including after layout changes, with the same MacBook auto-fit behavior.\n- `motion` \u2014 plays HyperFrames in 16:9 (1920 \xD7 1080) or 9:16 (1080 \xD7 1920). The stage starts in landscape, muted and looping, and the host provides a playback bar.\n\n```markdown\n<Asset src="asset:home.tsx" label="Home page" frame="responsive" />\n\n<Compare a="asset:hero/design.html" b="asset:hero/reference.html" label="Hero section" frame="responsive-full" />\n\n<Storyboard src="asset:storyboard.json" label="Page sequence" frame="responsive" />\n\n<Asset src="asset:scene.html" label="Scene" frame="motion" />\n\n<Compare a="asset:original.mp4" b="asset:scene.htm" label="Original and scene" frame="motion" shots="asset:shots.yaml" />\n```\n\nHover or focus a device icon to see the viewport dimensions, or the width in full-height mode. The selected device carries across previews on the same task, including Set items, Compare sides, Storyboard pages, and fullscreen. Screenshots keep their original layout. Add `frame` on individual Assets inside a Set. Automated render checks use MacBook and iPhone, or the declared size for a fixed canvas.\n\nIn fullscreen, the preview starts fitted to the selected device and longer pages scroll inside it. MacBook shows the full viewport width. Pinch or double-tap to zoom, drag to pan, and use Reset to return to the fitted view. Use View landscape to rotate the preview on a phone.\n\nResponsive frames accept `.html`, `.htm`, or `.tsx`. Omit `frame` and canvas size for standalone components or fluid HTML/TSX so they render 1:1 at the container width and auto-fit height (explicit `window.wildcranePreview.resize()` overrides auto-measured height). Also omit `frame` with `bundle=` or a fixed preview canvas (`previewCanvas` / `wildcrane-preview-canvas`). A Storyboard\'s `size` still applies to unframed pages and images.\n\nUse `motion` on an Asset or Compare containing HyperFrames `.html` or `.htm` with a `data-composition-id` root. A Compare may pair the composition with a video, a second composition, or ordinary HTML. The aspect options affect only the compositions. Read `context.sharedState["motion-aspect-ratio"]` and subscribe with `onContext` to adapt a composition\'s layout live. Fixed compositions fit inside the selected viewport. Use `setControls` for optional settings such as a theme.\n\nKeep nested motion projects in their own folders. WildCrane validates and compiles compositions mounted with `data-composition-src` and syncs the project folder beside the entry HTML so scripts can load local media. Hidden files and directories are skipped. Downloads use the original HTML.\n\nTimed audio and video tracks play at the shared timeline\'s speed. Add `data-has-audio="true"` on a timed video to declare its sound before playback. Keep visual-only tracks marked `muted`. Resync existing motion previews to enable the sound controls.\n\nTo migrate an older `.hf.html` preview, add `frame="motion"` to its Asset or Compare. Resync existing motion previews to generate their compiled HTML. Unframed HTML uses the regular web preview.\n\n## Build a custom frame\n\n1. Write an HTML viewer and reference it from an `<Asset>` without `frame`, keeping the HTML and its relative media or scripts in the task Asset folder. For a reusable Studio frame, bundle the viewer in the Studio and instruct task agents to copy it into the task Asset folder alongside task data, or generate per-item viewers with `buildPreviews` in `STUDIO.md` (`$WILDCRANE_DOCS_DIR/studio-md.md`) during `akb task validate <id>`.\n2. Use `window.wildcranePreview` (injected before preview scripts run). Call `resize(height)` with the rendered height in CSS pixels whenever content height changes. For fixed canvases and fullscreen, the host manages sizing.\n3. Call `setControls(controls)` to register toolbar controls, `onControl((id, value) => ...)` to handle changes, and read `context` / `onContext(listener)` for host updates. Both subscriptions return an unsubscribe function.\n\n```html\n<main id="preview"><p style="color: #2463a1">Preview output</p></main>\n<script>\n  const sdk = window.wildcranePreview;\n  const content = document.querySelector(\'#preview\');\n  if (sdk) {\n    const id = \'view\';\n    const options = [{ value: \'color\', label: \'Color\' }, { value: \'gray\', label: \'Grayscale\' }];\n    let value = \'color\';\n    function show(next) {\n      if (!options.some(option => option.value === next)) return;\n      value = next;\n      content.style.filter = value === \'gray\' ? \'grayscale(1)\' : \'\';\n      sdk.setControls([{ type: \'segmented\', id, label: \'View\', options, value, shared: true }]);\n    }\n    sdk.onControl((key, next) => { if (key === id) show(next); });\n    sdk.onContext(({ sharedState }) => {\n      if (sharedState[id] !== undefined && sharedState[id] !== value) show(sharedState[id]);\n    });\n    show(sdk.context.sharedState[id] ?? value);\n    const resize = () => sdk.resize(Math.ceil(content.getBoundingClientRect().height));\n    new ResizeObserver(resize).observe(content);\n    resize();\n  }\n</script>\n```\n\n`context` provides `locale` (`en` or `zh`), `mode` (`card`, `set`, `compare`, `storyboard`, or `fullscreen`), and `sharedState`. Controls support `segmented` (2\u20135 options), single-select `dropdown` (1\u201320 options), and `button` (`pressed`, `disabled`). Register up to 6 controls with unique IDs (`^[A-Za-z0-9_-]{1,64}$`), labels up to 80 chars, and option values up to 128 chars. Set `shared: true` on selectors to preserve choices across Set items and Storyboard pages or sync matching selectors in Compare. Supported icons: `desktop`, `mobile`, `tablet`, `laptop`, `tablet-landscape`, `foldable`, `code`, `eye`, `layers`, `grid`, `landscape`, `portrait`, `sun`, `moon`, `play`, `pause`, `refresh`, `sliders`, `zoom-in`, `zoom-out`.\n\n### Playback\n\nA custom viewer can share the host\'s playback bar and Compare timeline:\n\n```ts\ntype PreviewPlayback = {\n  duration: number;\n  time: number;\n  paused: boolean;\n  ready?: boolean;\n  loop?: boolean;\n  rate?: number;\n  muted?: boolean;\n  hasAudio?: boolean;\n};\n\ntype PreviewPlaybackAction =\n  | { type: "play" }\n  | { type: "pause" }\n  | { type: "seek"; time: number }\n  | { type: "rate"; rate: number }\n  | { type: "muted"; muted: boolean };\n\ninterface PreviewFrameApi {\n  setPlayback(state: PreviewPlayback | null): void;\n  onPlayback(listener: (action: PreviewPlaybackAction) => void): () => void;\n}\n```\n\nRegister the initial state and report updates as the timeline plays or responds to a command. Report finite seconds for `time` and `duration`, and use `ready: false` while loading. Call `setPlayback(null)` to unregister. `onPlayback` returns an unsubscribe function. Handle seek and rate changes without starting a paused timeline. At the end, report the duration as the final time and set `paused: true` so the host can restart the shared loop. A viewer that provides audio should report both `muted` and `hasAudio` and support the `muted` action.\n\nKeep scripts, styles, and data local to the preview; isolated previews block network connections. Read `$WILDCRANE_DOCS_DIR/components/Asset.md` or `$WILDCRANE_DOCS_DIR/previews.md` for component and format usage.\n';
   }
 });
 
@@ -72031,7 +72101,7 @@ var init_asset_formats = __esm({
 var Asset_default;
 var init_Asset = __esm({
   "../cli/src/components/Asset.md"() {
-    Asset_default = '# Asset\n\n`<Asset src="asset:home.en.html" label="Home" />`\n\n- Keep `label` short, without angle brackets or the enclosing quote.\n- Use `variants=\'{"English":"asset:home.en.html","\u4E2D\u6587":"asset:home.zh.html"}\'` for versions of the same item (include `src` as the default). Show alternatives as separate Assets.\n- Read `$WILDCRANE_DOCS_DIR/components/index.md` for supported formats and built-in `frame` options. Originals are downloadable from the Asset menu.\n\n### HTML & TSX\n\n- **Built-in frames**: use `frame="responsive"` for multi-device or full-page screens, or `frame="responsive-full"` for full content height. Both offer MacBook, landscape iPad, unfolded foldable, and portrait iPhone (`$WILDCRANE_DOCS_DIR/preview-frames.md`).\n- **Fluid & standalone components**: omit `frame` and canvas size to render 1:1 at the container width with automatic height fitting \u2014 preferred for standalone components and partial UI that do not need device viewports. Use `bundle="asset:site/"` without `src` (pass `src` only for a non-`index.html` entry) for directories with relative dynamic imports or other runtime assets. Follow `$WILDCRANE_DOCS_DIR/preview-frames.md` for custom `window.wildcranePreview` height reporting and toolbar controls.\n- **Fixed canvas**: omit `frame` and declare `<meta name="wildcrane-preview-canvas" content="<width>x<height>">` in `<head>` or `export const previewCanvas = { width, height }` in TSX only for fixed-size designs that scale proportionally.\n\n### Images\n\n- Set `alt` to the image\'s intended alternative text.\n\n### Video, audio & HyperFrames\n\n- Add `loop` for muted, control-free looping of a video.\n- Use `<Asset src="asset:scene.html" label="Scene" frame="motion" />` for a HyperFrames composition. Each language variant must be a HyperFrames `.html` or `.htm` file. The preview supplies GSAP and starts a muted loop in 16:9. Switch to 9:16 in the header. Use the bar below the stage to play, pause, replay, seek, or change speed.\n- Add `captions="asset:clip.vtt"` (UTF-8 SRT or WebVTT) on audio or video; with `variants`, pass a JSON map keyed by exact variant label.\n- Add `shots="asset:shots.yaml"` on video for virtual slices (`.yaml`, `.yml`, or `.json`). With `variants`, use one shared list or a JSON map keyed by exact variant label. Each shot has `start` and `end` in seconds (`0 \u2264 start < end \u2264 duration`), plus optional `name`, Markdown `notes`, and `id`. Keep shots in order without overlaps. Click a shot or press \u2190 / \u2192 in the player to jump to its start. Playback pauses at the shot\'s end until you replay it or choose another shot. Turn on **Play full video** to play through the cuts and gaps. Shots can be used with captions and overlays.\n- Add `overlay="asset:overlay.html"` (or a JSON variant map) on video for timed layers at the video\'s original dimensions using relative paths (no scripts). Set `data-overlay-start` and `data-overlay-end` in seconds (start inclusive, end exclusive):\n\n```html\n<div data-overlay-start="1.25" data-overlay-end="3.5">New chapter</div>\n<audio src="audio/line-01.mp3" data-overlay-start="1.25" data-overlay-end="3.5"\n       data-overlay-volume="0.8" data-overlay-offset="0.15"></audio>\n```\n\nAudio clips require a task file and both times (`data-overlay-volume` 0\u20131 and `data-overlay-offset` in seconds are optional) and mix into preview playback.\n';
+    Asset_default = '# Asset\n\n`<Asset src="asset:home.en.html" label="Home" />`\n\n- Keep `label` short, without angle brackets or the enclosing quote.\n- Use `variants=\'{"English":"asset:home.en.html","\u4E2D\u6587":"asset:home.zh.html"}\'` for versions of the same item (include `src` as the default). Show alternatives as separate Assets.\n- Read `$WILDCRANE_DOCS_DIR/components/index.md` for supported formats and built-in `frame` options. Originals are downloadable from the Asset menu.\n\n### HTML & TSX\n\n- **Built-in frames**: use `frame="responsive"` for multi-device or full-page screens, or `frame="responsive-full"` for full content height. Both offer MacBook, landscape iPad, unfolded foldable, and portrait iPhone (`$WILDCRANE_DOCS_DIR/preview-frames.md`).\n- **Fluid & standalone components**: omit `frame` and canvas size to render 1:1 at the container width with automatic height fitting \u2014 preferred for standalone components and partial UI that do not need device viewports. Use `bundle="asset:site/"` without `src` (pass `src` only for a non-`index.html` entry) for directories with relative dynamic imports or other runtime assets. Follow `$WILDCRANE_DOCS_DIR/preview-frames.md` for custom `window.wildcranePreview` height reporting and toolbar controls.\n- **Fixed canvas**: omit `frame` and declare `<meta name="wildcrane-preview-canvas" content="<width>x<height>">` in `<head>` or `export const previewCanvas = { width, height }` in TSX only for fixed-size designs that scale proportionally.\n\n### Images\n\n- Set `alt` to the image\'s intended alternative text.\n\n### Video, audio & HyperFrames\n\n- Add `loop` for muted, control-free looping of a video.\n- Use `<Asset src="asset:scene.html" label="Scene" frame="motion" shots="asset:shots.yaml" />` for a HyperFrames composition with optional shots. Each language variant must be a HyperFrames `.html` or `.htm` file. The preview supplies GSAP and starts a muted loop in 16:9. Switch to 9:16 in the header. Use the bar to play, pause, seek, change speed, or unmute a composition with sound.\n- Add `captions="asset:clip.vtt"` (UTF-8 SRT or WebVTT) on audio or video; with `variants`, pass a JSON map keyed by exact variant label.\n- Add `shots="asset:shots.yaml"` on video or motion to mark segments (`.yaml`, `.yml`, or `.json`). With `variants`, use one shared list or a JSON map keyed by exact variant label. Each shot has `start` and `end` in seconds (`0 \u2264 start < end \u2264 duration`), plus optional `name`, Markdown `notes`, and `id`. Keep shots in order without overlaps. Click a marker to jump to its shot. Motion plays through the cuts and shows the current shot\'s numbered title and notes below the bar. For video, use \u2190 / \u2192 to change shots or turn on **Play full video** to keep playing through shot boundaries. Video shots can be used with captions and overlays.\n- Add `overlay="asset:overlay.html"` (or a JSON variant map) on video for timed layers at the video\'s original dimensions using relative paths (no scripts). Set `data-overlay-start` and `data-overlay-end` in seconds (start inclusive, end exclusive):\n\n```html\n<div data-overlay-start="1.25" data-overlay-end="3.5">New chapter</div>\n<audio src="audio/line-01.mp3" data-overlay-start="1.25" data-overlay-end="3.5"\n       data-overlay-volume="0.8" data-overlay-offset="0.15"></audio>\n```\n\nAudio clips require a task file and both times (`data-overlay-volume` 0\u20131 and `data-overlay-offset` in seconds are optional) and mix into preview playback.\n';
   }
 });
 
@@ -72039,7 +72109,7 @@ var init_Asset = __esm({
 var Compare_default;
 var init_Compare = __esm({
   "../cli/src/components/Compare.md"() {
-    Compare_default = '# Compare\n\n`<Compare a="asset:sections/hero/design.html" b="asset:sections/hero/reference.html" label="Hero" a-label="Current design" b-label="Reference" />`\n\n- Reference the two source files directly. Optional `label`, `a-label`, and `b-label` override default titles.\n- Nested Compare previews are unsupported. Other files use their Asset viewers.\n\n### HTML & TSX\n\n- Sizing, `frame`, and SDK rules follow `$WILDCRANE_DOCS_DIR/components/Asset.md` and `$WILDCRANE_DOCS_DIR/preview-frames.md`.\n- Matching `shared: true` controls (including a `frame` applied to two web sides) move to the shared Compare header and sync both sides. With one web side and one screenshot, `frame` applies only to the web side.\n\n### Images\n\n- Two images share a synchronized viewer.\n\n### Video & Storyboard\n\n- Two playable sources share one playback bar. Use `frame="motion"` to play one or two HyperFrames compositions, optionally beside a video or an HTML viewer that implements the playback SDK. Either side can hold the composition. Omit `shots` with `motion`. The aspect selector resizes only the HyperFrames sides.\n- The video supplies the clock when present. For two SDK viewers, A supplies the clock. A shorter side holds its last frame until the shared loop restarts. Audible sides have a sound toggle in their own header.\n- When A is a video and B is a video or shot storyboard, `shots="asset:shots.yaml"` accepts a YAML or JSON list of `{ "id": "S1", "start": 0, "end": 2.25, "name": "..." }` with unique IDs and contiguous times in seconds starting at `0`. A\'s storyboard JSON also works.\n- When B is a storyboard, its shot IDs match A\'s timeline (`$WILDCRANE_DOCS_DIR/components/Storyboard.md`).\n';
+    Compare_default = '# Compare\n\n`<Compare a="asset:sections/hero/design.html" b="asset:sections/hero/reference.html" label="Hero" a-label="Current design" b-label="Reference" />`\n\n- Reference the two source files directly. Optional `label`, `a-label`, and `b-label` override default titles.\n- Nested Compare previews are unsupported. Other files use their Asset viewers.\n\n### HTML & TSX\n\n- Sizing, `frame`, and SDK rules follow `$WILDCRANE_DOCS_DIR/components/Asset.md` and `$WILDCRANE_DOCS_DIR/preview-frames.md`.\n- Matching `shared: true` controls (including a `frame` applied to two web sides) move to the shared Compare header and sync both sides. With one web side and one screenshot, `frame` applies only to the web side.\n\n### Images\n\n- Two images share a synchronized viewer.\n\n### Video & Storyboard\n\n- Two playable sources share one playback bar. Use `frame="motion"` to play one or two HyperFrames compositions, optionally beside a video or an HTML viewer that implements the playback SDK. Either side can hold the composition. The aspect selector resizes the HyperFrames sides. Select a side\'s speaker to hear it.\n- The video supplies the clock when present. For two SDK viewers, A supplies the clock. A shorter side holds its last frame until the shared loop restarts. Audible sides have a sound toggle in their own header.\n- With `frame="motion"`, or when A is a video and B is a video or shot storyboard, `shots="asset:shots.yaml"` accepts a YAML or JSON list of `{ "id": "S1", "start": 0, "end": 2.25, "name": "..." }` with unique IDs. Motion allows gaps and numbers shot titles in playback order. Video and storyboard comparisons use contiguous times starting at `0`. For motion or two videos, optional Markdown `notes` appear below the shared playback bar.\n- When B is a storyboard, A\'s storyboard JSON also works as the timeline. B\'s shot IDs match A\'s timeline (`$WILDCRANE_DOCS_DIR/components/Storyboard.md`).\n';
   }
 });
 
@@ -72182,7 +72252,6 @@ var init_docs2 = __esm({
     init_akb_cli();
     init_previews();
     init_preview_frames();
-    init_dashboard();
     init_components();
     init_read_only_cache();
     init_version();
@@ -72191,8 +72260,7 @@ var init_docs2 = __esm({
       "studio-md": studio_md_default,
       "akb-cli": akb_cli_default,
       previews: previews_default,
-      "preview-frames": preview_frames_default,
-      dashboard: dashboard_default
+      "preview-frames": preview_frames_default
     };
     sources2 = [
       ...Object.entries(documents).map(([topic, text2]) => [`${topic}.md`, text2]),
@@ -72206,7 +72274,7 @@ var init_docs2 = __esm({
 var add_task_default;
 var init_add_task = __esm({
   "../cli/src/guide/add-task.md"() {
-    add_task_default = "# Add tasks\n\nCreate new work with `akb task create`; read its `--help` for options.\n\n- **Previews**: follow \"Preview selection\" in `$WILDCRANE_GUIDES_DIR/board.md` for the new task's Studio. Include the chosen Previews in the request so refinement saves them (pass `--previews` only on direct requests that support it), and check `akb task review <id>` before reporting them as saved.\n- **Dependencies**: create prerequisite tasks first and pass their IDs with `--blocked-by` for any ordered or dependent task, grouped or standalone.\n- **Project context**: read relevant project files and `docs/kanban/memory/agents/planner/planning.md` before drafting.\n\n## Group tasks\n\nUse a group when several tasks deliver one larger outcome; otherwise keep them independent.\n\n- **Creation**: create the root first, then its subtasks.\n- **Relationships**: link group members with `related`.\n- **Layout**: once their cards are prepared, place the root at `todo/<id>-<slug>/root.md`\n  and the subtask files beside it; update their paths in `todo/README.md`.\n- **Tracking**: the root's `## Todo` lists its subtasks, one line each ending in `#<subid>`.\n\nFollow `$WILDCRANE_GUIDES_DIR/writing.md` when editing a card.\n";
+    add_task_default = '# Add tasks\n\nCreate new work with `akb task create`; read its `--help` for options.\n\n- **Previews**: follow "Preview selection" in `$WILDCRANE_GUIDES_DIR/board.md` for the new task\'s Studio. Pass the selected IDs with `--previews` (use `""` for none) and use `--preview-definitions-file` for custom Previews. Check `akb task review <id>` before reporting them as saved.\n- **Dependencies**: create prerequisites first and pass their IDs with `--blocked-by` for grouped or standalone tasks. Prerequisites hold execution while refinement proceeds.\n- **Project context**: read relevant project files and `docs/kanban/memory/agents/planner/planning.md` before drafting.\n\n## Group tasks\n\nUse a group when several tasks deliver one larger outcome; otherwise keep them independent.\n\n- **Creation**: create the root first, then its subtasks.\n- **Relationships**: link group members with `related`.\n- **Layout**: once their cards are prepared, place the root at `todo/<id>-<slug>/root.md`\n  and the subtask files beside it; update their paths in `todo/README.md`.\n- **Tracking**: the root\'s `## Todo` lists its subtasks, one line each ending in `#<subid>`.\n- **Final delivery**: put consolidation or publication in a subtask and link its prerequisites with `blocked_by`.\n\nFollow `$WILDCRANE_GUIDES_DIR/writing.md` when editing a card.\n';
   }
 });
 
@@ -72214,7 +72282,7 @@ var init_add_task = __esm({
 var archive_default;
 var init_archive = __esm({
   "../cli/src/guide/archive.md"() {
-    archive_default = "# Finish a task\n\nFinish and check off the delivery\u2019s `## Todo` items before archiving. If a required item cannot be completed, leave it unchecked, record an open question using `$WILDCRANE_GUIDES_DIR/update-questions.md`, and pause the delivery.\n\nRecord the delivered outcome and verification on the task, then run `akb task archive <task>`. Once it prints `Archive: archived`, follow any remaining Studio Land instructions. On a linked board, it sends the local card and changed assets to Cloud and confirms completion before Runner mirrors the archive to disk. On an unlinked local board, it moves the card on disk.\n\nIf Cloud refuses the archive, follow the reported recovery steps and retry the same command. This also works for cards already moved into a local archive. Use `akb task remove <task> [reason...]` to remove a task.\n";
+    archive_default = "# Finish a task\n\nDuring Land, verify the saved work and follow the Studio's Land instructions from the project root.\nUse the computer holding the task's authorized workspace.\n\nFinish and check off the task\u2019s `## Todo` items before archiving. If a required item cannot be completed, leave it unchecked, record an open question using `$WILDCRANE_GUIDES_DIR/update-questions.md`, and pause the task.\n\nRecord the delivered outcome and verification on the task, then run `akb task archive <task>`. Once it prints `Archive: archived`, follow any remaining Studio Land instructions. On a linked board, it sends the local card and changed assets to Cloud and confirms completion before Runner mirrors the archive to disk. On an unlinked local board, it moves the card on disk.\n\nIf Cloud refuses the archive, follow the reported recovery steps and retry the same command. This also works for cards already moved into a local archive. Use `akb task remove <task> [reason...]` to remove a task.\n";
   }
 });
 
@@ -72222,7 +72290,7 @@ var init_archive = __esm({
 var board_default;
 var init_board = __esm({
   "../cli/src/guide/board.md"() {
-    board_default = "# How this board works\n\nThese rules apply to every card studio. Read them once; each studio's guide covers\nthe remaining details.\n\n## Layout\n\n```\ndocs/kanban/\n\u251C\u2500\u2500 todo/           open tasks\n\u2502   \u251C\u2500\u2500 README.md   the index \u2014 read it first\n\u2502   \u2514\u2500\u2500 <id>-<slug>.md\n\u2502                   one card per file; a group keeps its cards in one folder\n\u251C\u2500\u2500 rules/          `config.md` \u2014 project defaults; `studios/<studio>/config.md` \u2014 Studio configuration\n\u2502                   `<agent>.md` \u2014 project background-task instructions, set with\n\u2502                   `akb studio instructions`\n\u2514\u2500\u2500 memory/agents/planner/planning.md \u2014 planning decisions, rejections and redesign lessons\n```\n\n## Task ID\n\nEvery task's id is the number at the front of its filename (`04-plan-cap-enforcement.md` \u2192\nid 4): its Cloud task's number (`WC-4`). Only Cloud assigns one.\n\n## Never hand-write a card's frontmatter\n\nEdit the card body directly. Use `akb task update` for card fields,\n`akb task update-questions` for questions, and `akb task review` for the review plan.\n\nFind commands with `akb help`, then read the matching subcommand's `--help`.\n\n## Content conflicts\n\nFor synchronization conflicts, follow `$WILDCRANE_GUIDES_DIR/resolve-conflict.md`.\n\n## Inside a board run\n\nA board run carries `KANBAN_RUN` in its environment. Never unset or bypass it (for example\n`env -u KANBAN_RUN`): when a command only prints a flow, follow the printed flow.\n\n## Task actions\n\nOpen cards use `todo` before implementation and `implementing` during implementation.\nA saved task without selected Previews goes to Waiting Review. A task with selected Previews\ncan start its first refinement. In Waiting Review, answer open questions in task chat and\nexecute when blockers and active work have cleared.\n\n## Group task\n\nA group lives in `todo/<id>-<slug>/`: `root.md` tracks the whole job and each subtask is its\nown card beside it; `$WILDCRANE_GUIDES_DIR/add-task.md` says how to build one. The root's `## Todo` lists the\nsubtasks, one line each ending in `#<subid>`: archiving a subtask ticks its line, rejecting\none strikes it through, and resolving the last line archives the root in the same run, with\nany open question or unticked todo of its own. A board a Runner keeps leaves that close to\nCloud, which waits for the root to be queued with no step on it. A root listing no subtasks is\nonly closed by hand.\n\n## Task context\n\nUse the supplied card, Review, Studio instructions, shared rules and configuration. Re-read the card\non disk before editing. For missing context, use `akb task context <id> --action <action>`.\nUse the supplied `Project`, `Asset folder`, and custom Preview definitions. Use `akb task show <id>`\nonly for missing task details.\nRead applicable Studio Preview definitions, files under `$WILDCRANE_DOCS_DIR/components`, and memory as needed.\nWrite results in matching Preview blocks and preserve unrelated work. Match scoped preferences to\nthe current action and `Project`.\n\nSave task assets in the `Asset folder` and reference them by their path within it, for example\n`asset:home.html`.\n\nReread configuration before Land and after a Setup answer. Studio preferences override project\ndefaults for the same key. Ask through `$WILDCRANE_GUIDES_DIR/update-questions.md` when a required Setup choice\nfirst matters. Pause the dependent action and use declared defaults for optional choices.\nCheck required credentials on the executing Runner without printing secrets. Use a read-only\ncheck when available. If missing or invalid, ask the user to configure them locally or follow\nthe Studio's fallback. Keep credentials out of cards, configuration, synced files and logs. Do not write memory in task runs.\n\n## Preview selection\n\n- **Read the Studio first**: before choosing Previews, read its instructions, relevant linked files, and configuration. For another Studio, use the cached folder shown by `akb studio list` and read the matching board configuration.\n- **Built-in Previews first**: match deliverables that need review to the Studio's built-in Previews; never replace a built-in Preview with a custom one or mix a built-in Preview's deliverable into a custom Preview.\n- **Custom Previews as fallback**: define a custom Preview only when built-in Previews cannot cover a deliverable that needs review, and leave general task plans in the card or goal body unless the Studio defines a Preview for them.\n";
+    board_default = "# How this board works\n\nThese rules apply to every card studio. Read them once; each studio's guide covers\nthe remaining details.\n\n## Layout\n\n```\ndocs/kanban/\n\u251C\u2500\u2500 todo/           open tasks\n\u2502   \u251C\u2500\u2500 README.md   the index \u2014 read it first\n\u2502   \u2514\u2500\u2500 <id>-<slug>.md\n\u2502                   one card per file; a group keeps its cards in one folder\n\u251C\u2500\u2500 rules/          `config.md` \u2014 project defaults; `studios/<studio>/config.md` \u2014 Studio configuration\n\u2502                   `<agent>.md` \u2014 project background-task instructions, set with\n\u2502                   `akb studio instructions`\n\u2514\u2500\u2500 memory/agents/planner/planning.md \u2014 planning decisions, rejections and redesign lessons\n```\n\n## Task ID\n\nEvery task's id is the number at the front of its filename (`04-plan-cap-enforcement.md` \u2192\nid 4): its Cloud task's number (`WC-4`). Only Cloud assigns one.\n\n## Never hand-write a card's frontmatter\n\nEdit the card body directly. Use `akb task update` for card fields,\n`akb task update-questions` for questions, and `akb task review` for the review plan.\n\nFind commands with `akb help`, then read the matching subcommand's `--help`.\n\n## Content conflicts\n\nFor synchronization conflicts, follow `$WILDCRANE_GUIDES_DIR/resolve-conflict.md`.\n\n## Inside a board run\n\nA board run carries `KANBAN_RUN` in its environment. Never unset or bypass it (for example\n`env -u KANBAN_RUN`): when a command only prints a flow, follow the printed flow.\n\n## Task actions\n\nOpen cards use `todo` before implementation and `implementing` during implementation.\nTask requests start refinement on creation. Tasks authorized to execute with no selected\nPreviews and no unfinished prerequisites start implementation immediately. In Waiting Review,\nanswer open questions in task chat and execute when prerequisites and active work have cleared.\n\n## Group task\n\nA group lives in `todo/<id>-<slug>/`: `root.md` tracks the whole job and each subtask is its\nown card beside it; `$WILDCRANE_GUIDES_DIR/add-task.md` says how to build one. The root's `## Todo` lists the\nsubtasks, one line each ending in `#<subid>`. Archiving a subtask ticks its line and rejecting\none strikes it through.\n\n## Task context\n\nUse the supplied card, Review, Studio instructions, shared rules and configuration. Re-read the card\non disk before editing. For missing context, use `akb task context <id> --action <action>`.\nUse the supplied `Project`, `Asset folder`, and custom Preview definitions. Use `akb task show <id>`\nonly for missing task details.\nRead applicable Studio Preview definitions, files under `$WILDCRANE_DOCS_DIR/components`, and memory as needed.\nWrite results in matching Preview blocks and preserve unrelated work. Match scoped preferences to\nthe current action and `Project`.\n\nSave task assets in the `Asset folder` and reference them by their path within it, for example\n`asset:home.html`.\n\nReread configuration before Land and after a Setup answer. Studio preferences override project\ndefaults for the same key. Ask through `$WILDCRANE_GUIDES_DIR/update-questions.md` when a required Setup choice\nfirst matters. Pause the dependent action and use declared defaults for optional choices.\nCheck required credentials on the executing Runner without printing secrets. Use a read-only\ncheck when available. If missing or invalid, ask the user to configure them locally or follow\nthe Studio's fallback. Keep credentials out of cards, configuration, synced files and logs. Do not write memory in task runs.\n\n## Preview selection\n\n- **Read the Studio first**: before choosing Previews, follow the target Studio's instructions, relevant linked files, and configuration; read them if they are not already in context.\n- **Built-in Previews first**: match deliverables that need review to the Studio's built-in Previews; never replace a built-in Preview with a custom one or mix a built-in Preview's deliverable into a custom Preview.\n- **Custom Previews as fallback**: define a custom Preview only when built-in Previews cannot cover a deliverable that needs review, and leave general task plans in the card or goal body unless the Studio defines a Preview for them.\n";
   }
 });
 
@@ -72230,7 +72298,7 @@ var init_board = __esm({
 var card_chat_default;
 var init_card_chat = __esm({
   "../cli/src/guide/card-chat.md"() {
-    card_chat_default = "# Answer a card's conversation\n\n- **Task and review**: use the provided task context and card. Re-read the card on disk before editing. Use `akb task show <id>` only for missing task details and `akb task review <id>` for missing review snapshots. Finish the reply to let the Runner sync and submit Preview changes.\n- **Studio and Previews**: use the provided Studio guidance, Preview catalog, custom Preview definitions, and configuration. Read linked files under `$WILDCRANE_STUDIO_DIR`, component docs under `$WILDCRANE_DOCS_DIR/components`, and board memory as needed.\n- **Button labels**: quote current labels from the conversation verbatim. Otherwise, read `$WILDCRANE_GUIDES_DIR/task-ui-en.md` or `$WILDCRANE_GUIDES_DIR/task-ui-zh.md` and describe the action if its label is uncertain.\n\n- **Change requirements or drafts**: when the user changes the scope, expected behavior, or draft, use `akb task revise <id> \"<change>\" --print`.\n- **Record an answer**: when the user answers an open question on the card, use `akb task resolve <id> --print`.\n- **Manage open questions**: when a decision needs the user's input, follow `$WILDCRANE_GUIDES_DIR/update-questions.md` and use `akb task update-questions <task>` to edit the question list.\n- **Change card fields**: when the user changes dependencies, use `akb task update <id>`.\n- **Previews**: write blocks only for selected Previews, following `$WILDCRANE_GUIDES_DIR/writing.md` and the Studio\u2019s rules. When the user requests or the Studio requires another Preview, add it first with `akb task review <id> --add-previews <ids>` (and `--preview-definitions-file <path>` for custom Previews). Use `--previews <ids>` (`\"\"` for none) to replace the selection. Follow `$WILDCRANE_GUIDES_DIR/update-questions.md` for confirmation when a later Preview depends on it. Preserve unrelated work.\n  Save files in the `Asset folder` from the task context and reference them as `asset:<file>`.\n- **Create a separate task**: when the user asks for a new task, follow `$WILDCRANE_GUIDES_DIR/add-task.md` to choose its Studio and Previews.\n- **Split this card**: when the user asks to break this card's outcome into subtasks, follow the group procedure in `$WILDCRANE_GUIDES_DIR/add-task.md`.\n- **Change a studio**: follow `$WILDCRANE_GUIDES_DIR/update-studio.md` for shared Studio instructions; a correction to this card's draft alone stays on this card.\n- **Check card edits**: after writing a card, run `akb task validate <id>` and fix what it reports.\n- **Other commands**: read `akb help` once, then the matching command's `--help`.\n\nReply in plain, natural language. Do not write memory, including through any flow this conversation starts.\n";
+    card_chat_default = '# Answer a card\'s conversation\n\n- **Task context**: follow "Task context" in `$WILDCRANE_GUIDES_DIR/board.md`. Re-read the card before editing. Use `akb task show <id>` or `akb task review <id>` only for missing details.\n- **Button labels**: quote labels from the conversation or check `$WILDCRANE_GUIDES_DIR/task-ui-en.md` or `$WILDCRANE_GUIDES_DIR/task-ui-zh.md`. Describe the action if unsure.\n- **Answers and confirmations**: when the user answers or confirms an open question, follow `akb task resolve <id> --print` to close it and complete the work it unlocks in this turn, including any dependent Previews.\n- **Open questions**: follow `$WILDCRANE_GUIDES_DIR/update-questions.md` for decisions and Preview prerequisites. Edit questions with `akb task update-questions <id>`.\n- **Card changes**: use `akb task revise <id> "<change>" --print` for changes to scope, behavior, or drafts, and `akb task update <id>` for dependencies.\n- **Previews**: prepare only selected Previews under the Studio rules and `$WILDCRANE_GUIDES_DIR/writing.md`. Select additional requested or required Previews with `akb task review <id> --add-previews <ids>` before preparing them. Use `--preview-definitions-file <path>` for custom Previews and `--previews <ids>` to replace the selection (`""` for none).\n- **Create or split tasks**: follow `$WILDCRANE_GUIDES_DIR/add-task.md` for the Studio, Previews, and group procedure.\n- **Studio changes**: follow `$WILDCRANE_GUIDES_DIR/update-studio.md` for shared instructions. Apply corrections to this card\'s draft here.\n- **Check edits**: run `akb task validate <id>` and fix reported errors before replying.\n- **Other commands**: use `akb help` and the relevant command\'s `--help`.\n\nFinish with a plain reply so Runner can sync the card and submit Previews. Do not deliver the result or archive the task in this conversation. Do not write memory in this conversation or any flow it starts.\n';
   }
 });
 
@@ -72270,7 +72338,7 @@ var init_describe_project = __esm({
 var discuss_goal_default;
 var init_discuss_goal = __esm({
   "../cli/src/guide/discuss-goal.md"() {
-    discuss_goal_default = '# Discuss a goal\n\nResearch how to achieve the requested outcome and explain viable approaches and key tradeoffs. Unless the user authorizes in-session delivery, proactively create, update, or drop unstarted Goals in the same turn based on your recommendation once the intended change is clear, without waiting for confirmation.\n\n- **Investigations**: finish checks and diagnosis here; save a change only when findings establish it. Report unverified work plainly.\n- **Goals**: save independent deliverables separately. Update or drop existing unstarted Goals rather than duplicating or leaving obsolete ones.\n- **Ordered or direct tasks**: handle requests to create tasks directly or in dependency order entirely through `$WILDCRANE_GUIDES_DIR/add-task.md`.\n- **Studio**: choose the fitting installed Studio, preferring the user\'s choice. Read `STUDIO.md` and linked files from its folder in `akb studio list` and honor its rules\' scope.\n- **Select Previews**: follow "Preview selection" in `$WILDCRANE_GUIDES_DIR/board.md`, defining a custom Preview with `--preview-definitions-file` when needed.\n- **Previews**: pass selected Preview IDs with `--previews` (`""` when no Preview is needed). Omit `--previews` only to keep a saved Goal\'s Previews on update or when Previews are still undecided.\n- **Decisions**: ask only about choices the user must make, and recommend an option.\n- **Save**: apply Goal changes with `akb goal` (`new`, `save`, `drop`) and report the chosen approach and what was created, updated, or dropped in the same reply; if the command fails, say the change was not saved.\n- **Start**: unstarted Goals can be revised or dropped anytime; leave starting a Goal to the user unless they ask to start it.\n- **In-session delivery**: if the user explicitly authorizes it, follow the selected Studio\'s applicable Implement and Land instructions to deliver in this session, including required reviews and verification.\n- **Goal cleanup**: after verified in-session delivery, use `akb goal drop --id <goal>` for unstarted Goals in this discussion that the delivery fully covers. Use `akb goal save --id <goal>` to keep only the remaining scope and acceptance criteria of those it covers in part.\n- **Communication**: use plain words, omitting internal paths, commands, and tools.\n\n## Goal format\n\nStay within the scope the user requested or confirmed. A Goal has a one-line `--title` and a Markdown body with the outcome and `## Done when` criteria; omit unchanged fields on `akb goal save`. Pass the body below as one literal `--body` argument with its line breaks, or use `--body-file` for an existing file:\n\n```markdown\n<The requested outcome in at most 150 words.>\n\n## Done when\n\n- <A verifiable condition for the requested outcome.>\n```\n\n\n## Custom Preview definitions\n\nPass a JSON array with `--preview-definitions-file`. Use a stable ID, English and Chinese titles, and concise requirements. Omit the file to keep definitions, or pass `[]` to clear them.\n\n```json\n[{\n  "id": "accessibility-report",\n  "title": {"en": "Accessibility report", "zh": "\u65E0\u969C\u788D\u68C0\u67E5\u62A5\u544A"},\n  "instructions": "Check keyboard navigation, visible focus and contrast. Include steps to reproduce issues."\n}]\n```\n';
+    discuss_goal_default = '# Discuss a goal\n\nResearch how to achieve the requested outcome and explain viable approaches and key tradeoffs. Unless the user authorizes in-session delivery, proactively create, update, or drop unstarted Goals in the same turn based on your recommendation once the intended change is clear, without waiting for confirmation.\n\n- **Investigations**: finish checks and diagnosis here; save a change only when findings establish it. Report unverified work plainly.\n- **Goals**: save independent deliverables separately. Use `akb goal list` for current IDs and `akb goal show <id>` to recover details. Update or drop existing unstarted Goals rather than duplicating or leaving obsolete ones.\n- **Ordered or direct tasks**: handle requests to create tasks directly or in dependency order entirely through `$WILDCRANE_GUIDES_DIR/add-task.md`.\n- **Studio**: prefer the user\'s choice or choose from the supplied installed Studios.\n- **Select Previews**: before choosing Previews, read the selected Studio\'s planning context once with `akb goal context --studio <id>` and follow its Preview selection rules. Define a custom Preview with `--preview-definitions-file` when needed.\n- **Previews**: pass selected Preview IDs with `--previews` (`""` when no Preview is needed). Omit `--previews` only to keep a saved Goal\'s Previews on update or when Previews are still undecided.\n- **Decisions**: ask only about choices the user must make, and recommend an option.\n- **Save**: apply Goal changes with `akb goal new|save|drop`. After a version conflict, reread the Goal before editing again. Report confirmed changes and any failures in the same reply.\n- **Start**: call `akb goal start --id <id>` only when the user asks to start the Goal. It starts immediately.\n- **In-session delivery**: if the user explicitly authorizes it, follow the selected Studio\'s applicable Implement and Land instructions to deliver in this session, including required reviews and verification.\n- **Goal cleanup**: after verified in-session delivery, use `akb goal drop --id <goal>` for unstarted Goals in this discussion that the delivery fully covers. Use `akb goal save --id <goal>` to keep only the remaining scope and acceptance criteria of those it covers in part.\n- **Communication**: use plain words, omitting internal paths, commands, and tools.\n\n## Goal format\n\nStay within the scope the user requested or confirmed. A Goal has a one-line `--title` and a Markdown body with the outcome and `## Done when` criteria; omit unchanged fields on `akb goal save`. Pass the body below as one literal `--body` argument with its line breaks, or use `--body-file` for an existing file:\n\n```markdown\n<The requested outcome in at most 150 words.>\n\n## Done when\n\n- <A verifiable condition for the requested outcome.>\n```\n\n\n## Custom Preview definitions\n\nPass a JSON array with `--preview-definitions-file`. Use a stable ID, English and Chinese titles, and concise requirements. Omit the file to keep definitions, or pass `[]` to clear them.\n\n```json\n[{\n  "id": "accessibility-report",\n  "title": {"en": "Accessibility report", "zh": "\u65E0\u969C\u788D\u68C0\u67E5\u62A5\u544A"},\n  "instructions": "Check keyboard navigation, visible focus and contrast. Include steps to reproduce issues."\n}]\n```\n';
   }
 });
 
@@ -72278,7 +72346,7 @@ var init_discuss_goal = __esm({
 var follow_up_default;
 var init_follow_up = __esm({
   "../cli/src/guide/follow-up.md"() {
-    follow_up_default = '# Handle follow-up work\n\nConsider only follow-ups surfaced by this work. Apply `$WILDCRANE_GUIDES_DIR/follow-up-decision.md` with this card as the source, complete the judgment in this run, and submit nothing for `skip`.\n\n- **Current task**: finish work required by this card; propose independent work separately, then resume this task.\n- **Existing card**: when another open card only needs updating, run `akb task revise <id> "<the change and why>"` instead.\n- **Worth doing**: write the title and body in the **Goal format** of `$WILDCRANE_GUIDES_DIR/discuss-goal.md`, using the source card\'s `studio:` and stating the evidence. Put the title on the first line of the request, followed by the body.\n\n```text\nakb task create --source "#<card-number>" --slug <short-english-slug> "<title and request>"\n```\n\nThe task uses the source Studio, starts refinement, and waits for the user to execute or remove it.\n';
+    follow_up_default = '# Handle follow-up work\n\nConsider only follow-ups surfaced by this work. Apply `$WILDCRANE_GUIDES_DIR/follow-up-decision.md` with this card as the source, complete the judgment in this run, and submit nothing for `skip`.\n\n- **Current task**: finish work required by this card; propose independent work separately, then resume this task.\n- **Existing card**: when another open card only needs updating, run `akb task revise <id> "<the change and why>"` instead.\n- **Worth doing**: write the title and body in the **Goal format** of `$WILDCRANE_GUIDES_DIR/discuss-goal.md`, using the source card\'s `studio:` and stating the evidence. Put the title on the first line of the request, followed by the body.\n\n```text\nakb task create --source "#<card-number>" --slug <short-english-slug> "<title and request>"\n```\n\nThe task inherits the source project and Studio, starts refinement immediately, and waits for the\nuser to execute or remove it. Pass `--previews` to save the initial selection and\n`--preview-definitions-file` for custom Previews.\n';
   }
 });
 
@@ -72286,7 +72354,7 @@ var init_follow_up = __esm({
 var implement_default;
 var init_implement = __esm({
   "../cli/src/guide/implement.md"() {
-    implement_default = "# Implement the approved requirements\n\nBuild the approved requirements without reopening settled decisions or unrelated questions.\nFollow the current Studio's Work instructions.\n\nUse the supplied task and delivery context. Before editing, re-read the card on disk and check\nthe approved requirements and inputs. For missing Cloud task details, use `akb task show <task>`.\nRead the saved chat or use `akb task chat <task>`. Apply relevant clarifications within the approved scope.\nOn resume, verify saved progress and reread inputs whose versions changed or whose context is missing.\nWhen answers update the approved requirements, verify existing work against them and continue\nin the same delivery workspace.\nFollow `$WILDCRANE_GUIDES_DIR/writing.md` when updating a Preview.\n\nDo not push, publish, or deploy unless the approved requirements explicitly call for the action.\n\n- **Verification**: run required and minimal representative checks, reuse valid results, distinguish defects from environment or tool limits, stop retries that add no evidence, and finish when acceptance is proven.\n- **Authorization**: carry approval for necessary in-scope operations across tools and stages without asking again.\n- **Blockers**: resolve routine problems and continue independent work. If a required item cannot be completed in its delivery stage or a decision exceeds the approved scope, record an open question with attempts, impact, and recommendation using `$WILDCRANE_GUIDES_DIR/update-questions.md` and pause the affected work.\n- **Defer**: follow `$WILDCRANE_GUIDES_DIR/follow-up.md` for unrelated work and keep it from blocking delivery.\n- **Decisions**: record material, reversible build decisions under `## Worth noting after implementation`.\n";
+    implement_default = "# Implement the approved requirements\n\nBuild the approved requirements without reopening settled decisions or unrelated questions.\nFollow the current Studio's Work instructions.\n\nFor a task, build and verify in the task's saved, authorized workspace. Use the normal task\nexecution flow if the workspace is unavailable. Before editing, re-read the card on disk and check\nthe approved requirements and inputs. For missing Cloud task details, use `akb task show <task>`.\nRead the saved chat or use `akb task chat <task>`. Apply relevant clarifications within the approved scope.\nOn resume, verify saved progress and reread inputs whose versions changed or whose context is missing.\nWhen answers update the approved requirements, verify existing work against them and continue\nin the same workspace.\nCheck off completed Todo items and follow `$WILDCRANE_GUIDES_DIR/writing.md` when updating a Preview.\n\nDo not push, publish, or deploy unless the approved requirements explicitly call for the action.\n\n- **Verification**: run required and minimal representative checks, reuse valid results, distinguish defects from environment or tool limits, stop retries that add no evidence, and finish when acceptance is proven.\n- **Authorization**: carry approval for necessary in-scope operations across tools and stages without asking again.\n- **Blockers**: resolve routine problems and continue independent work. If a required item cannot be completed in the current stage or a decision exceeds the approved scope, record an open question with attempts, impact, and recommendation using `$WILDCRANE_GUIDES_DIR/update-questions.md` and pause the affected work.\n- **Defer**: follow `$WILDCRANE_GUIDES_DIR/follow-up.md` for unrelated work and keep it from blocking the task.\n- **Decisions**: record material, reversible build decisions under `## Worth noting after implementation`.\n";
   }
 });
 
@@ -72318,7 +72386,7 @@ var init_review_rejections = __esm({
 var refine_default;
 var init_refine = __esm({
   "../cli/src/guide/refine.md"() {
-    refine_default = '# Refine a card\n\nRefine only what is needed to make the requested outcome buildable. Skip further refinement when it is ready to build.\n\n- **Unchecked cards**: check unrefined agent-proposed cards (still on the creation scaffold) against the project, rejecting obsolete or completed work with `akb task remove <id> "<evidence>"` and stopping.\n- **Other obsolete or completed cards**: ask whether to discard, run no previews, and stop.\n- **Groups**: preserve subtask coverage and progress, fill gaps without duplication, and leave the parent open while subtasks remain.\n- **Verification**: plan representative checks for the outcome, project rules and material risks, confirm prerequisites, and keep optional coverage optional.\n- **Review**: use the supplied Review and read `akb task review <id>` if details are missing. If undecided, evaluate needed Previews against the Studio\'s rules and \u201CPreview selection\u201D in `$WILDCRANE_GUIDES_DIR/board.md`, then save `--previews <ids>` (`""` when none is needed).\n- **Previews**: follow the Studio\'s Preview rules (including agent-proposed tasks) and prepare every selected `<Preview id="...">` block directly for review. When a later Preview depends on confirming an earlier one, follow `$WILDCRANE_GUIDES_DIR/update-questions.md` and wait for the answer before preparing the dependent Preview.\n- **Delivery**: the Studio\'s delivery flow handles separate implementation and its checks.\n- **References**: rewrite mentions of cards no longer on the board.\n- **Decisions**: check relevant decisions in `docs/kanban/memory/agents/planner/planning.md` and use project evidence and conventions; ask before changing scope and only as `$WILDCRANE_GUIDES_DIR/update-questions.md` allows.\n- **Card**: save the refined card and selected Previews, follow the Studio rules and `$WILDCRANE_GUIDES_DIR/writing.md`, and fix every error from `akb task validate <id>`.\n\nFollow the printed closing steps. Wait only for required approvals; completion still requires Studio delivery checks.\n';
+    refine_default = '# Refine a card\n\nRefine the requirements and prepare all selected Previews. Skip further refinement when both are ready for review.\n\n- **Check viability**: check agent-proposed cards on the creation scaffold against the project. For obsolete or completed cards, stop before preparing Previews. Remove unchecked proposals with `akb task remove <id> "<evidence>"` and ask whether to discard other cards.\n- **Groups**: preserve subtask coverage and progress, fill gaps without duplication, and leave the parent open while subtasks remain.\n- **Review**: use the supplied Review or read `akb task review <id>` for missing details. If undecided, follow the Studio and "Preview selection" in `$WILDCRANE_GUIDES_DIR/board.md` and save `--previews <ids>` (`""` for none).\n- **Previews**: follow the Studio\'s rules and prepare every selected `<Preview id="...">` for review, including finished outputs such as videos and articles. Use `$WILDCRANE_GUIDES_DIR/update-questions.md` for required prerequisite confirmations and prepare each dependent Preview in the turn that confirms its prerequisite.\n- **Delivery**: follow the Studio\'s delivery flow for approved implementation, checks, and landing. Reserve project code changes for Coding delivery.\n- **Decisions**: check relevant decisions in `docs/kanban/memory/agents/planner/planning.md` and follow project evidence and conventions. Ask before changing scope, following `$WILDCRANE_GUIDES_DIR/update-questions.md`.\n- **Verification**: confirm prerequisites and plan representative checks for the outcome, project rules, and material risks. Keep optional checks optional.\n- **Card**: rewrite references to cards no longer on the board. Save the card and Previews under `$WILDCRANE_GUIDES_DIR/writing.md`. Before finishing, run `akb task validate <task>` and fix every error.\n';
   }
 });
 
@@ -72334,7 +72402,7 @@ var init_reflect = __esm({
 var follow_up_decision_default;
 var init_follow_up_decision = __esm({
   "../cli/src/guide/follow-up-decision.md"() {
-    follow_up_decision_default = "# Decide whether to propose follow-up work\n\nUse these rules for follow-ups and reflection. Read the relevant project files and decisions before deciding.\n\n- **Admission**: read `allowedFollowUps` in the source Studio's current published `STUDIO.md`; skip absent or blank rules and work outside them. Retain the source Studio.\n- **Evidence**: verify the requested outcome against current behavior or deliverables; cite evidence and skip resolved work.\n- **Agent-proposed bugs**: require evidence of a plausible trigger in real use and an impact worth fixing. Skip minor or self-resolving issues that require combining rare failure windows with extreme edge conditions.\n- **Prior decisions**: check `docs/kanban/memory/agents/planner/planning.md` before proposing work. Skip rejected ideas and calls reversed there, in agent redesign notes, or in the source card's `Overruled by the user`.\n- **Coverage**: use `akb task list` for the source project and open relevant tasks only. Compare scope and acceptance criteria with open and queued tasks and this batch; skip fully covered outcomes and name what covers them. Partial overlap or a similar title is insufficient.\n- **Scope**: use an existing workflow when it meets the need; otherwise retain only the smallest change supported by evidence, without optional interactions or artifacts.\n- **User decisions**: leave unresolved product direction, pricing, external commitments, and material trade-offs for the user; ordinary implementation choices belong to the agent.\n- **Result**: choose `skip` for work ruled out above, insufficient evidence, or unresolved user decisions; propose work when the full scope is supported and no user decision remains. State the evidence for proposals and submit nothing for `skip`.\n";
+    follow_up_decision_default = "# Decide whether to propose follow-up work\n\nUse these rules for follow-ups and reflection. Read the relevant project files and decisions before deciding.\n\n- **Admission**: use the `Follow-up admission rules` supplied in the source `<card>` block when present. Otherwise run `akb studio list`, open the current folder it lists for the source card's `studio:`, and read `## Follow-up` in `STUDIO.md`. Skip failed lookups, absent or blank rules, and work outside them. Retain the source Studio.\n- **Evidence**: verify the requested outcome against current behavior or deliverables; cite evidence and skip resolved work.\n- **Agent-proposed bugs**: require evidence of a plausible trigger in real use and an impact worth fixing. Skip minor or self-resolving issues that require combining rare failure windows with extreme edge conditions.\n- **Prior decisions**: check `docs/kanban/memory/agents/planner/planning.md` before proposing work. Skip rejected ideas and calls reversed there, in agent redesign notes, or in the source card's `Overruled by the user`.\n- **Coverage**: use `akb task list` for the source project and open relevant tasks only. Compare scope and acceptance criteria with open and queued tasks and this batch; skip fully covered outcomes and name what covers them. Partial overlap or a similar title is insufficient.\n- **Scope**: use an existing workflow when it meets the need; otherwise retain only the smallest change supported by evidence, without optional interactions or artifacts.\n- **User decisions**: leave unresolved product direction, pricing, external commitments, and material trade-offs for the user; ordinary implementation choices belong to the agent.\n- **Result**: choose `skip` for work ruled out above, insufficient evidence, or unresolved user decisions; propose work when the full scope is supported and no user decision remains. State the evidence for proposals and submit nothing for `skip`.\n";
   }
 });
 
@@ -72342,7 +72410,7 @@ var init_follow_up_decision = __esm({
 var resolve_default;
 var init_resolve = __esm({
   "../cli/src/guide/resolve.md"() {
-    resolve_default = '# Resolve questions\n\nApply the answers the user supplied to existing open questions. Leave every unanswered\nquestion unchanged. While applying answers, do not research, choose for the user, raise\nanother question, or change the implementation.\n\n## Apply each answer\n\n1. Match each supplied answer to its open question. Leave unanswered questions unchanged.\n   If a submitted answer needs clarification, use `--update` on that question to ask for\n   the missing detail and return it to the user\'s pending questions.\n2. Follow `$WILDCRANE_GUIDES_DIR/writing.md`. Merge the answer into the existing decision, keep only the\n   selected choice, remove obsolete or contradictory text, preserve completed work, and add\n   newly required work as unchecked todos. When the answer changes an agent\'s section, read\n   that agent\'s rules first, as "Preview ownership" there says.\n\nWhen an answer accepts a step the user was asked to review and asks for no changes, tick that\nstep\'s review todo; an answer asking for changes leaves it unticked.\n\nWhen an answer chooses to discard the card, first run `akb delivery cancel <delivery>` if a\ndelivery is in flight, then `akb task remove <id> "<why>" --discard`, and stop. Skip every\nremaining step of this guide.\n\nWhen an answer sends an agent\'s (`agent:`) section back for rework that the user must confirm\nagain, keep or `--update` the question instead of dropping it. Once no question is left for\nthat agent, request each matching agent listed below it whose section is missing or says it\nis waiting.\n\nWhen an answer selects one of several options in a Preview block, remove the rejected\noptions and their spec-tmp files.\n\n## Record requirement changes for an active delivery\n\nCompare the applied answers with the delivery\'s approved requirements from\n`akb task implement <id> --print`. Record one conclusion per round before closing the questions.\n\n```text\nakb delivery answered <delivery> --unchanged "<why>"\nakb delivery answered <delivery> --changed "<why>"\n```\n\n- **Unchanged**: the answers confirm existing requirements or clarify wording.\n- **Changed**: the answers add, remove, or change a requirement, including accepting work\n  that differs from the approved requirements. The same delivery resumes with the updated\n  requirements and its saved work.\n\n## Curate the human half\n\nPut each answer `$WILDCRANE_GUIDES_DIR/writing.md` places in `Worth noting` in that section; put other\nnecessary lasting decisions below the boundary.\n\nRe-read the whole human half against the same rule. Remove or move down entries that\nfail it, repeat scope, or overlap another entry. Merge entries governed by one decision. One to\nthree independent items is normal; every additional item needs distinct user-facing stakes.\n\n## Close the answered questions\n\nSave the body and any delivery conclusion first. Drop only the questions whose answers\nare fully applied. Runner synchronizes the updated body and question list together.\n\n```text\nakb task update-questions <task> --drop <n[,n...]>\n```\n\n## Refine\n\nIf any question remains open, stop and leave the card waiting. When a delivery is in flight,\ncontinue through implementation after the questions close.\n\nOnce no question is left and no delivery is building the card, refine it in this session by\n`$WILDCRANE_GUIDES_DIR/refine.md`, which decides readiness:\n\n- **Partial**: when the card was refined before, revisit only what the answers changed.\n- **Full**: when the answers reshape the card or it is still on the creation scaffold.\n';
+    resolve_default = '# Resolve questions\n\n- **Apply answers**: match supplied answers to open questions. Finish recording those answers before doing research, raising new questions, or changing implementation. For an answer that needs clarification, use `--update` to return the question to the user. Update the card under `$WILDCRANE_GUIDES_DIR/writing.md` and add newly required todos.\n- **Discard**: if the user chooses to remove the task, end any active local build with `akb task cancel-build <task>`, then run `akb task remove <task> "<why>" --discard` and stop.\n- **Close**: save the card. Use `akb task update-questions <task> --drop <n[,n...]>` to drop only questions whose answers you fully applied. Run `akb task validate <task>` and fix every error.\n- **Continue**: if questions remain open, leave the card waiting. Otherwise continue the task in its saved workspace or follow `$WILDCRANE_GUIDES_DIR/refine.md` in this turn to prepare the remaining selected Previews. Revisit only affected planning unless the card is still on the creation scaffold.\n';
   }
 });
 
@@ -72350,7 +72418,7 @@ var init_resolve = __esm({
 var resolve_conflict_default;
 var init_resolve_conflict = __esm({
   "../cli/src/guide/resolve-conflict.md"() {
-    resolve_conflict_default = "# Resolve board content conflicts\n\n- **Read**: use `akb board conflict list`, then `akb board conflict show <id>` to read the saved three-way versions, current local work and affected batch; follow the files' ownership rules.\n- **Decide**: reconcile the intended meaning using the task and relevant decisions; use `$WILDCRANE_GUIDES_DIR/update-questions.md` only for a material choice the evidence cannot settle.\n- **Submit**: write a temporary JSON resolution with one `path` and final `content` for each conflicting file, using `null` for deletion, then run `akb board conflict resolve <id> --expect <revision> --file <path>` with the revision just read.\n- **Changed facts**: if the command reports changed versions, read the conflict again and reconsider the result; do not refresh away local work or blindly repeat the old resolution.\n- **Continue**: after confirmed synchronization, continue from the saved position and preserve completed work.\n- **Blocked**: when you cannot resolve a conflict or confirm its submission, preserve the content, draft, ID, reason and next check; report the obstacle without claiming success, and honor a user stop.\n";
+    resolve_conflict_default = "# Resolve board content conflicts\n\n- **Read**: use `akb board conflict list`, then `akb board conflict show <id>` to read the saved three-way versions, current local work and affected content batch. Follow the files' ownership rules. The Runner syncs task asset manifests separately.\n- **Decide**: reconcile the intended meaning using the task and relevant decisions; use `$WILDCRANE_GUIDES_DIR/update-questions.md` only for a material choice the evidence cannot settle.\n- **Submit**: write a temporary JSON resolution with one `path` and final `content` for each conflicting file, using `null` for deletion, then run `akb board conflict resolve <id> --expect <revision> --file <path>` with the revision just read.\n- **Changed facts**: if the command reports changed versions, read the conflict again and reconsider the result; do not refresh away local work or blindly repeat the old resolution.\n- **Continue**: after confirmed synchronization, continue from the saved position and preserve completed work.\n- **Blocked**: follow upgrade or retired-path instructions before retrying. If resolution or confirmation stays blocked, preserve the content, draft, ID, reason and next check; report the obstacle and honor a user stop.\n";
   }
 });
 
@@ -72358,7 +72426,7 @@ var init_resolve_conflict = __esm({
 var revise_default;
 var init_revise = __esm({
   "../cli/src/guide/revise.md"() {
-    revise_default = "# Revise\n\nMake the requested change and fix what it contradicts in the card. Apply answers supported by\nthe project and leave only decisions the user owns.\n\n- **Saved work**: re-read the card on disk and check the current outputs before editing.\n- **Dependencies**: when the card comes to need another card's output, add that id to its\n  `blocked_by` as `$WILDCRANE_GUIDES_DIR/add-task.md` says.\n- **Changed outcome**: if the request materially changes what the task delivers, write the\n  revision, then plan the card as `$WILDCRANE_GUIDES_DIR/refine.md` says. Ordinary scope\n  and wording changes need no replanning.\n- **Previews**: revise the requested outputs in place using the Studio\u2019s Preview instructions. Save newly requested IDs in `previews`; keep unrelated content, files and IDs unchanged.\n- **Superseded decisions**: An entry under `## Decided by the agent`, or a line under the\n  human half's `## Worth noting`, that the revision makes invalid is a call the user\n  overruled \u2014 keep it. Move the line, as it stands, under a `### Overruled by the user`\n  heading at the end of `## Decided by the agent`, adding the heading if the card has none.\n  The subsection stays last inside that section. Delete an overruled line once the card\n  leaves the builder no room to repeat that call.\n- **The two halves**: write the card in the shape `$WILDCRANE_GUIDES_DIR/writing.md` sets out; when the change\n  lands in the agent half, re-read the opening paragraph and `## Worth noting` so both hold.\n- **Other actions**: for another board action, read its guide under `$WILDCRANE_GUIDES_DIR`.\n";
+    revise_default = "# Revise\n\nMake the requested change and fix what it contradicts in the card. Apply answers supported by\nthe project and leave only decisions the user owns.\n\n- **Saved work**: re-read the card on disk and check the current outputs before editing.\n- **Dependencies**: when the card comes to need another card's output, add that id to its\n  `blocked_by` as `$WILDCRANE_GUIDES_DIR/add-task.md` says.\n- **Changed outcome**: if the request materially changes what the task delivers, write the\n  revision, then plan the card as `$WILDCRANE_GUIDES_DIR/refine.md` says. Ordinary scope\n  and wording changes need no replanning.\n- **Previews**: revise the requested outputs in place using the Studio\u2019s Preview instructions. Save newly requested IDs in `previews`; keep unrelated content, files and IDs unchanged.\n- **Superseded decisions**: An entry under `## Decided by the agent`, or a line under the\n  human half's `## Worth noting`, that the revision makes invalid is a call the user\n  overruled \u2014 keep it. Move the line, as it stands, under a `### Overruled by the user`\n  heading at the end of `## Decided by the agent`, adding the heading if the card has none.\n  The subsection stays last inside that section. Delete an overruled line once the card\n  leaves the builder no room to repeat that call.\n- **The two halves**: write the card in the shape `$WILDCRANE_GUIDES_DIR/writing.md` sets out; when the change\n  lands in the agent half, re-read the opening paragraph and `## Worth noting` so both hold.\n- **Other actions**: for another board action, read its guide under `$WILDCRANE_GUIDES_DIR`.\n- **Close**: run `akb task validate <task>` and fix every error.\n";
   }
 });
 
@@ -72375,14 +72443,6 @@ var troubleshoot_default;
 var init_troubleshoot = __esm({
   "../cli/src/guide/troubleshoot.md"() {
     troubleshoot_default = "# Troubleshoot software failures\n\nTrace the causal chain from the observed failure, distinguishing its trigger from any system gap that lets it persist or spread.\nUse code, logs, or reproduction evidence to test candidate causes; when evidence is insufficient, state what remains uncertain and the next check that would distinguish them.\nFor example, if an external API outage leaves a job stuck retrying forever, check whether fault handling is missing or ineffective rather than assuming the outage alone explains the failure or that one mechanism is always the answer.\nIdentify the system behavior that needs to change and how reproducing the trigger would verify recovery or bounded failure, keeping investigation and any actual changes within the current session's operating boundaries.\n";
-  }
-});
-
-// ../cli/src/guide/write-agent.md
-var write_agent_default;
-var init_write_agent = __esm({
-  "../cli/src/guide/write-agent.md"() {
-    write_agent_default = "# Studio instructions\n\nDefine Studio work in `STUDIO.md`. Declare optional Preview metadata in YAML and write output guidance in Markdown.\nRead `$WILDCRANE_GUIDES_DIR/update-studio.md` to create or revise a Studio. Studio outputs have no `AGENT.md`\nor separate role configuration. Validate the complete folder with `akb studio validate <folder>`.\n";
   }
 });
 
@@ -72431,7 +72491,6 @@ var init_guide = __esm({
     init_revise();
     init_update_questions();
     init_troubleshoot();
-    init_write_agent();
     init_write_prompt();
     init_writing();
     init_paths();
@@ -72463,7 +72522,6 @@ var init_guide = __esm({
       "review-rejections": { when: "learn what the user does not want from their reasons for removing tasks", text: review_rejections_default },
       "follow-up-decision": { when: "decide whether a suggestion should proceed", text: follow_up_decision_default },
       "reflect": { when: "propose the work just-completed cards leave behind", text: reflect_default },
-      "write-agent": { when: "create or change an agent, including one built from a skill \u2014 its AGENT.md, files, memory, and how to check it", text: write_agent_default },
       "write-prompt": { when: "write or change any prompt's text \u2014 an agent, a skill, a guide, or a prompt in code", text: write_prompt_default }
     };
     GUIDES = GUIDE_TOPICS.map((name) => ({ name, ...sources3[name] }));
@@ -72552,6 +72610,7 @@ var akbHome, BUNDLED_SHIM, HERE, bundledAkb, KEEP;
 var init_akb = __esm({
   "src/akb.ts"() {
     "use strict";
+    init_sync_repair();
     init_cache_context();
     init_cloud_studios();
     init_env();

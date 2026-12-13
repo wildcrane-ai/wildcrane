@@ -63,12 +63,29 @@ export async function runAction(
 type Answer = Record<string, unknown> | void
 
 /** Turn a command's result or refusal into an exit code without ending the process. */
+// Skip shared location options so removed commands still get a migration diagnostic.
+function commandWords(argv: string[]): string[] {
+  const words: string[] = []
+  for (let i = 0; i < argv.length && words.length < 2; i++) {
+    const arg = argv[i]!
+    if (arg === '--') break
+    if (arg === '--board' || arg === '--dir') i++
+    else if (arg.startsWith('-')) break
+    else words.push(arg)
+  }
+  return words
+}
+
 export async function runProgram(program: Command, argv: string[], name: string, runnerReceipt = false): Promise<number> {
   try {
     // Commander handles help and version before validating options.
     const separator = argv.indexOf('--')
     if (argv.slice(0, separator < 0 ? argv.length : separator).some(arg => arg === '--json' || arg.startsWith('--json='))) {
       throw new BoardError("unknown option '--json'", { kind: 'unknownOption' })
+    }
+    const [noun, verb] = commandWords(argv)
+    if (noun === 'delivery') {
+      throw new BoardError(movedTo(noun, name, verb), { kind: 'unknownCommand' })
     }
     await program.parseAsync(argv, { from: 'user' })
     return 0

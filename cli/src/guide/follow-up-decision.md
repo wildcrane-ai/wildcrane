@@ -2,7 +2,7 @@
 
 Use these rules for follow-ups and reflection. Read the relevant project files and decisions before deciding.
 
-- **Admission**: read `allowedFollowUps` in the source Studio's current published `STUDIO.md`; skip absent or blank rules and work outside them. Retain the source Studio.
+- **Admission**: use the `Follow-up admission rules` supplied in the source `<card>` block when present. Otherwise run `akb studio list`, open the current folder it lists for the source card's `studio:`, and read `## Follow-up` in `STUDIO.md`. Skip failed lookups, absent or blank rules, and work outside them. Retain the source Studio.
 - **Evidence**: verify the requested outcome against current behavior or deliverables; cite evidence and skip resolved work.
 - **Agent-proposed bugs**: require evidence of a plausible trigger in real use and an impact worth fixing. Skip minor or self-resolving issues that require combining rare failure windows with extreme edge conditions.
 - **Prior decisions**: check `docs/kanban/memory/agents/planner/planning.md` before proposing work. Skip rejected ideas and calls reversed there, in agent redesign notes, or in the source card's `Overruled by the user`.

@@ -1,9 +1,10 @@
+import { numberOfCard } from '../shared/board-files'
+import { activeDelivery, completedImplementationSession, IMPLEMENT_BEFORE_LAND, taskBuild } from './deliveries'
 import { cacheEnv, cachePaths, cachePathsText, type CachePaths } from './cache-context'
-import { requirementsPending } from './answers'
 import recoverManual from '../../prompts/recover-manual.md'
 import { reviewBoundary } from '../shared/review-plan'
 import { inPlaceLanding, recordDeliveryArchive, recordImplementationCommit } from './delivery-archive'
-import { DELIVERY_PHASE_ENV, deliveryPhase, SAVED_PREVIEW_FILE_ENV, taskReviewContext } from './env'
+import { DELIVERY_ID_ENV, DELIVERY_PHASE_ENV, deliveryPhase, taskReviewContext } from './env'
 import { connectionIdentity, connectionStopped, endConnection } from './connection-process'
 import { verifyCodexStopState } from './harnesses/codex/verify'
 import { deliveryFor, findDelivery, openQuestions } from './deliveries'
@@ -16,11 +17,10 @@ import { studioForRun } from './runner'
 import { runnerProject, workspaceTask } from '../cloud/tasks'
 import { missingStudioVersion, readRuntimeContext, readVersion, saveRuntimeContext, saveStudioSession, STUDIO_SNAPSHOT_ENV, type HeldVersion } from './cloud-studios'
 import { listedStudioVersion, studioContextBlocks } from './studio-shared'
-import { applyPromptBlocks, configurationBlock, contextAction, contextFingerprint, contextUpdate, reviewBlock, type ContextBlock } from './runtime-context'
-import { buildTaskContext, taskAction, taskDeliveryContext } from './context'
-import { taskChatFile } from './task-chats'
+import { applyPromptBlocks, configurationBlock, contextFingerprint, contextUpdate, reviewBlock, type ContextBlock } from './runtime-context'
+import { buildTaskContext, readTaskSnapshot, taskAction } from './context'
+import { promptCommand } from './command'
 import { parseStudioFile, studioLand, studioWork } from './studio-def'
-import { boardCommand } from './command'
 import { studioFor } from './studios'
 // The process that watches one run.
 //
@@ -39,13 +39,13 @@ import type { Readable, Writable } from 'node:stream'
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { conflictPrompt } from '../shared/board-conflicts'
+import { conflictInstructions, pendingConflicts, conflictPrompt } from '../shared/board-conflicts'
 
-import { ASSETS, BOARD_STATE, KANBAN, REPO_ROOT, SESSIONS_DIR } from '../paths'
+import { BOARD_STATE, KANBAN, REPO_ROOT, SESSIONS_DIR } from '../paths'
 import { eventsPathOf, readRuns, withStore } from './store'
 import { lastSessionTotal, reportsSessionTotal } from './own-cost'
 import { cleanupDiscardedCards } from '../../commands/remove'
-import { cardFileOf, discardedCardsPrompt, studioRulesBlock } from './prompts'
+import { buildRun, discardedCardsPrompt, resumePrompt, studioRulesBlock } from './prompts'
 import { contextLimit, refreshCatalog } from './catalog'
 import { runEnv } from './flow'
 import { spawnPrepared } from './spawnable'
@@ -54,13 +54,12 @@ import { refineRunsAfter } from './follow'
 import { queueCompleted } from './propose'
 import { costLine, durationLine, modelLine, RESULT_MARKER, usageLine } from './log'
 import { harnessByName, requiresOriginalSession } from './harnesses'
-import { buildRun, restartPrompt, resumePrompt } from './prompts'
 import { openPlan } from './resolve'
 import { executeHarnessTurn, promptInput, type HarnessPlan } from './harnesses/launch'
 import type { HarnessTurnResult } from './harnesses/transport'
 import { createIdleWatchdog, idleFailure } from './idle'
 import { idleStopConfirmed } from './harnesses/shared/cleanup'
-import { agentRecovery, backoffMs, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, pauseLine, planRetry, retryBudget, RETRY_FILE_ENV, retryContinuePrompt, retryLine, retryRecord, resumeBlocked, recoveryPrompt, syncRepairPrompt, waitForRetry, type ExecutionFailure, type RetryPause, type RetryRecord, type RetryRuntime, type SessionAction } from './retry'
+import { agentRecovery, backoffMs, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, pauseLine, planRetry, retryBudget, RETRY_FILE_ENV, retryContinuePrompt, retryLine, retryRecord, resumeBlocked, recoveryPrompt, waitForRetry, type ExecutionFailure, type RetryPause, type RetryRecord, type RetryRuntime, type SessionAction } from './retry'
 import { runtimeById } from './runtimes'
 import { executionFailure } from './harnesses/shared/failures'
 import { isPollingTool, turnSubmitted, type RunEvent } from './harnesses/shared/events'
@@ -91,7 +90,7 @@ import {
   type CardClaim,
 } from './sessions'
 import { startResume, startRun } from './start'
-import type { AgentRequest, ContextWindow, RunReason, RunRecord, RunStatus } from './types'
+import { retiredStudioRun, type AgentRequest, type ContextWindow, type RunReason, type RunRecord, type RunStatus } from './types'
 
 // How long a run gets to end on its own after a stop asks it to, before it is killed
 // outright.
@@ -130,19 +129,26 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
     return 1
   }
 
+  const retired = retiredStudioRun(run.action)
+  if (retired) {
+    await closeRun(sessionId, { status: 'interrupted', code: null, error: retired.error })
+    return 1
+  }
 
   const taskFlow = taskAction(run.action, run.cardId)
   const delivery = run.deliveryId ? findDelivery(run.deliveryId) : undefined
   let studio: HeldVersion | undefined
   try {
     const pin = run.studioPin
-    if (pin) {
-      const held = readVersion(pin.studio, pin.version)
-      if (!held) throw new Error(missingStudioVersion(pin))
-      process.env[STUDIO_SNAPSHOT_ENV] = JSON.stringify(pin)
-      studio = held
-    } else if (!taskFlow || !delivery?.studio) {
-      studio = listedStudioVersion(studioForRun({ action: run.action, id: run.cardId ?? undefined, studio: run.studio }))
+    if (pin) process.env[STUDIO_SNAPSHOT_ENV] = JSON.stringify(pin)
+    if (!taskFlow) {
+      if (pin) {
+        const held = readVersion(pin.studio, pin.version)
+        if (!held) throw new Error(missingStudioVersion(pin))
+        studio = held
+      } else {
+        studio = listedStudioVersion(studioForRun({ action: run.action, id: run.cardId ?? undefined, studio: run.studio }))
+      }
     }
   } catch (error) {
     await closeRun(sessionId, { status: 'error', code: null, error: error instanceof Error ? error.message : String(error) })
@@ -156,7 +162,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
   const stoppingProject = (): boolean => stopping() || !!peekRun(sessionId)?.stopping
 
   const land = run.action === 'implement' && deliveryPhase() === 'land'
-  const coding = isCodingStudio(delivery?.studio?.id ?? studio?.id ?? run.studio)
+  const coding = isCodingStudio(delivery?.studio?.id ?? run.studioPin?.studio ?? studio?.id ?? run.studio)
   const codingLand = coding && land
   const localImplement = coding && run.deliveryPhase === 'implement' && !run.cloudExecution && !workspaceTask() && run.cardId !== null
   const inPlace = run.action === 'implement' && delivery?.worktree === PROJECT_CHECKOUT
@@ -177,6 +183,11 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
         (!delivery || !verifiedDeliveryWorkspace(REPO_ROOT, delivery, codingLand ? undefined : run.cwd) ||
           codingLand && (run.cwd !== REPO_ROOT || spec.plan.cwd !== REPO_ROOT))) {
       throw new Error('The saved delivery workspace is unavailable.')
+    }
+    if (land && (!delivery || !completedImplementationSession(delivery) ||
+        run.cardId !== null && (openQuestions(run.cardId) || !taskBuild(run.cardId, delivery.deliveryId) ||
+          activeDelivery(run.cardId)?.deliveryId !== delivery.deliveryId))) {
+      throw new Error(IMPLEMENT_BEFORE_LAND)
     }
     if (inPlace && land && !inPlaceLanding(delivery)) {
       throw new Error('The saved implementation commit could not be verified on the target branch.')
@@ -304,85 +315,35 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
     return 1
   }
   if (active.startNote) log.write(`[board] ${active.startNote}\n`)
+  const workDir = active.cwd ?? REPO_ROOT
   // Resume the recorded action, not another phase of the same delivery. A resume that could
   // only open a new session (#1321) brings the whole ask instead.
   const basePrompt = record.resumedFrom ? spec.prompt || resumePrompt(record.deliveryId, record.action, record.cardId ?? undefined) : spec.prompt
-  const studioRequest = {
-    action: record.action,
-    id: record.cardId ?? undefined,
-    deliveryId: record.deliveryId,
-    studio: record.studio,
-  }
   const task = workspaceTask()
   const scope = task ?? 'board-' + contextFingerprint(KANBAN)
   const fromSession = record.continues?.resumeId ?? (carriesSession(record) ? active.resumeId : undefined)
   const previous = fromSession && !(taskFlow && record.continues?.fork)
     ? readRuntimeContext(scope, record.harness, fromSession) : undefined
-  const action = land ? 'land' : contextAction(record.action)
-  const parsed = !taskFlow && studio && parseStudioFile(studioName(studio.id), studio.files['STUDIO.md'] ?? '', 'STUDIO.md')
-  const command = boardCommand()
   const project = runnerProject(KANBAN)
-  const studioBlocks = !taskFlow && studio ? studioContextBlocks(studio, action, parsed && 'def' in parsed ? parsed.def : { name: studio.name, rules: '' },
-    KANBAN, project) : []
-  const work = run.action === 'implement' && deliveryPhase() === 'implement'
-  const studioRules = parsed && 'def' in parsed ? parsed.def.rules : delivery?.studio?.rules ?? ''
-  const workRules = work && studioWork(studioRules)
-  const launchStudio = !taskFlow && !land && (!work || !studioRules) && (spec.studioAtLaunch || record.resumedFrom)
-    ? studioRulesBlock(studioRequest, !studio) : ''
-  const manualRecovery = requiresOriginalSession(record.harness) && record.resumedFrom ? recoverManual.trim() : ''
-  const reviewContext = taskReviewContext()
-  const savedPreviews = (record.action === 'implement' || resolving) ? process.env[SAVED_PREVIEW_FILE_ENV] : undefined
-  const review = reviewContext?.review
-  const studioPreviews = !taskFlow && review?.preview_definitions?.length
-    ? (deliveryFor(studioRequest)?.studio ?? studioFor(studioForRun(studioRequest)))?.previews
-    : undefined
-  const reviewOptions = { phase: resolving || deliveryPhase() === 'resolve' ? 'implement' : action }
-  const boundary = !taskFlow && review && reviewBoundary(savedPreviews ? { ...review, stages: review.stages.map(stage => ({ ...stage, snapshot: null })) }
-    : review, reviewContext.assigned, studioPreviews, reviewOptions)
-  const savedPrompt = savedPreviews
-    ? `Use the task inputs and pinned files listed in \`${savedPreviews}\`.`
-    : ''
-  const landRules = land && studioLand(studioRules)
   const savedWorkspaceDir = deliveryCwd(delivery ?? {})
-  const implementWorkspace = work && delivery?.worktree
-    ? `Saved workspace: ${savedWorkspaceDir}.`
-    : ''
-  const landingContext = land ? [
-    `Project folder: ${REPO_ROOT}. Saved workspace: ${savedWorkspaceDir}.`,
-    landRules && `## Land\n\n${landRules}\n\nRead linked Studio files under $WILDCRANE_STUDIO_DIR.`,
-  ].filter(Boolean).join('\n\n') : ''
+  const manualRecovery = requiresOriginalSession(record.harness) && record.resumedFrom ? recoverManual.trim() : ''
   const retryDiag = record.retry
     ? record.failure
       ? retryContinuePrompt(record.failure, record.retry.attempt, record.retry.of)
       : [`Previous execution failed: ${record.retry.reason}`, recoveryPrompt].join('\n\n')
     : ''
   let paths: CachePaths
-  const legacyBlocks = (prior: typeof previous): ContextBlock[] => [
-    ['cache-paths', cachePathsText(paths, KANBAN, BOARD_STATE)],
-    ['delivery-studio', (work || land) && studio ? 'Studio: ' + studio.name + '.' : ''],
-    ...studioBlocks.filter(([key]) => key === 'studio' && !work && !land || !land && key === 'skills'),
-    reviewBlock(boundary || '', reviewContext?.fingerprint, prior),
-    studioBlocks.find(([key]) => key === 'config') ?? configurationBlock(''),
-    ['inline-studio', launchStudio],
-    ['work', workRules ? `## Work\n\n${workRules}\n\nRead linked Studio files under $WILDCRANE_STUDIO_DIR.` : ''],
-    ['implement-workspace', implementWorkspace], ['land', landingContext], ['approved-inputs', savedPrompt],
-  ]
   let taskContext: ReturnType<typeof buildTaskContext> | undefined
   try {
     if (taskFlow) {
-      const card = cardFileOf(studioRequest.id, land || taskFlow === 'archive')
-      const history = task && /^task_[\w-]+$/.test(task) ? taskChatFile(task) : undefined
-      taskContext = buildTaskContext({
-        ref: String(record.cardId), action: taskFlow, board: KANBAN, project,
-        assetFolder: path.join(ASSETS, String(record.cardId)),
-        card: card || null, body: card ? fs.readFileSync(card, 'utf8') : '',
-        studio, frozenStudio: delivery?.studio, phase: deliveryPhase(), reviewPhase: reviewOptions.phase,
-        review, assigned: reviewContext?.assigned, reviewFingerprint: reviewContext?.fingerprint,
-        history: history && fs.existsSync(history) ? history : undefined, approvedInputs: savedPreviews,
-        delivery: delivery && (taskFlow === 'implement' || taskFlow === 'resolve')
-          ? [land && `Project folder: ${REPO_ROOT}`, taskDeliveryContext(record.cardId!, delivery, savedWorkspaceDir, command)].filter(Boolean).join('\n')
-          : undefined,
+      const snapshot = readTaskSnapshot({
+        action: taskFlow, board: KANBAN, project, task, number: record.cardId!,
+        current: true, studioId: record.studio, studioPin: record.studioPin, deliveryId: record.deliveryId,
+        transcript: spec.taskTurn?.transcript ?? spec.again?.carry?.transcript,
+        notes: !record.resumedFrom || spec.taskTurn ? record.input : undefined,
       })
+      if (!snapshot.card) throw new Error(`Cannot read card #${record.cardId}. Restore the card before retrying.`)
+      taskContext = buildTaskContext(snapshot, false, promptCommand(KANBAN, workDir))
     }
     paths = taskContext?.env ?? cachePaths({ board: KANBAN, project, studio })
   } catch (error) {
@@ -393,26 +354,79 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
     finally { letGo() }
     return 1
   }
-  const contextFor = (prior: typeof previous) => taskContext
-    ? applyPromptBlocks(taskContext.blocks, prior, 'all-changes')
-    : contextUpdate(prior, legacyBlocks(prior))
-  const context = contextFor(previous)
-  const diagnostics = [process.env.AI4KANBAN_SYNC_DIAGNOSTIC ? syncRepairPrompt(process.env.AI4KANBAN_SYNC_DIAGNOSTIC) : '',
-    retryDiag, conflictPrompt(KANBAN)]
-  const rest = [manualRecovery, discardedCardsPrompt(record.discardedCards)]
-  const assemble = (base: string, parts: string[]) => {
-    if (!taskFlow) return [...diagnostics, ...parts, base, ...rest].filter(Boolean).join('\n\n')
-    const split = base.indexOf('\n\n')
-    const [ask, notes] = split === -1 ? [base, ''] : [base.slice(0, split), base.slice(split + 2)]
-    return [...diagnostics, ask, ...parts, ...rest, notes].filter(Boolean).join('\n\n')
+
+  const legacyBlocks = (prior: typeof previous): ContextBlock[] => {
+    const studioRequest = {
+      action: record.action,
+      id: record.cardId ?? undefined,
+      deliveryId: record.deliveryId,
+      studio: record.studio,
+    }
+    const action = land ? 'land' : record.action
+    const parsed = studio && parseStudioFile(studioName(studio.id), studio.files['STUDIO.md'] ?? '', 'STUDIO.md')
+    const definition = parsed && 'def' in parsed ? parsed.def : undefined
+    const studioBlocks = studio ? studioContextBlocks(studio, action, definition?.name ?? studio.name, KANBAN, project) : []
+    const phase = deliveryPhase()
+    const work = record.action === 'implement' && phase === 'implement'
+    const studioRules = definition?.rules ?? delivery?.studio?.rules ?? ''
+    const workRules = work && studioWork(studioRules)
+    const launchStudio = !land && (!work || !studioRules) && (spec.studioAtLaunch || record.resumedFrom)
+      ? studioRulesBlock(studioRequest, !studio) : ''
+    const reviewContext = taskReviewContext()
+    const review = reviewContext?.review
+    const studioPreviews = review?.preview_definitions?.length
+      ? (deliveryFor(studioRequest)?.studio ?? studioFor(studioForRun(studioRequest)))?.previews
+      : undefined
+    const boundary = review ? reviewBoundary(review, reviewContext.assigned, studioPreviews,
+      { phase: phase === 'resolve' ? 'implement' : action }) : ''
+    const landRules = land && studioLand(studioRules)
+    const landingContext = land ? [
+      `Project folder: ${REPO_ROOT}. Saved workspace: ${savedWorkspaceDir}.`,
+      landRules && `## Land\n\n${landRules}\n\nRead linked Studio files under $WILDCRANE_STUDIO_DIR.`,
+    ].filter(Boolean).join('\n\n') : ''
+    return [
+      ['cache-paths', cachePathsText(paths, KANBAN, BOARD_STATE)],
+      ['delivery-studio', (work || land) && studio ? 'Studio: ' + studio.name + '.' : ''],
+      ...studioBlocks.filter(([key]) => !land && (key === 'studio' && !work || key === 'skills')),
+      reviewBlock(boundary, reviewContext?.fingerprint, prior),
+      studioBlocks.find(([key]) => key === 'config') ?? configurationBlock(''),
+      ['inline-studio', launchStudio],
+      ['work', workRules ? `## Work\n\n${workRules}\n\nRead linked Studio files under $WILDCRANE_STUDIO_DIR.` : ''],
+      ['implement-workspace', work && delivery?.worktree ? `Saved workspace: ${savedWorkspaceDir}.` : ''],
+      ['land', landingContext],
+    ]
   }
+  const contextFor = (prior: typeof previous) => {
+    if (!taskContext) return contextUpdate(prior, legacyBlocks(prior))
+    const guide = taskContext.blocks[0]!.key
+    const changed = prior?.['task-guide'] !== guide
+    const held = changed ? undefined : { ...prior }
+    // The same text can be a new request. Send it on every turn that supplies it.
+    if (held) delete held['task-notes']
+    const context = applyPromptBlocks(taskContext.blocks, held, 'all-changes')
+    context.sent['task-guide'] = guide
+    return context
+  }
+  const context = contextFor(previous)
+  const conflict = record.cloudExecution && record.cardId !== null
+    ? conflictInstructions(pendingConflicts(KANBAN).filter(row => row.files.some(file => numberOfCard(file.path) === record.cardId)))
+    : conflictPrompt(KANBAN)
+  const diagnostics = [process.env.AI4KANBAN_SYNC_DIAGNOSTIC ?? '', retryDiag, conflict]
+  const carried = taskFlow && taskFlow !== 'implement' && record.continues
+    ? [
+        record.continues.fork ? 'Follow the current task in this copy of an earlier discussion.' : 'This session previously refined the card.',
+        'Follow the card as it reads now and re-read it before editing.',
+      ].join(' ')
+    : ''
+  const rest = [manualRecovery, discardedCardsPrompt(record.discardedCards)]
+  const assemble = (base: string, parts: string[], carry = carried) =>
+    [...diagnostics, ...(taskFlow ? [base, carry, ...parts] : [...parts, base]), ...rest].filter(Boolean).join('\n\n')
   let prompt = assemble(basePrompt, context.parts)
   let forkPending = !spec.plan.resumeId && !!spec.plan.forkSource
 
   // Cloud dispatches changes to the shared board independently of this task.
   const scansBoard = !sub && !(record.cloudExecution && (record.cardId !== null || record.action === 'review-dismissals'))
   const before = scansBoard ? markBoard() : new Map<number, string>()
-  const workDir = active.cwd ?? REPO_ROOT
   // The catalogue the context ring's window comes from (#675), pulled behind the run rather
   // than in front of it: this supervisor outlives the download, and a run must never wait on
   // a network the board doesn't need. Whatever is already on disk answers until it lands.
@@ -614,8 +628,10 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
           code = 1
         }
       }
-      const said = timeoutFailure?.summary ?? spawnError ?? turn?.error ?? rendered
-      const failed = code !== 0 || turn?.ok === false || !!rendered || silent || !!blocker
+      const unfinishedSubRuns = record.action === 'implement' && !land && !subRunsStopped
+      const said = timeoutFailure?.summary ?? spawnError ?? turn?.error ?? rendered ??
+        (unfinishedSubRuns ? 'Implementation sub-runs could not be confirmed stopped.' : undefined)
+      const failed = code !== 0 || turn?.ok === false || !!rendered || silent || !!blocker || unfinishedSubRuns
       const failure: ExecutionFailure | undefined = failed && !asked
         ? timeoutFailure ?? spawnFailure ?? turn?.failure
           ?? (!blocker ? held.validationFailure : undefined)
@@ -854,7 +870,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
           record.cardId !== null && !openQuestions(record.cardId)) {
         const owner = peekRun(sessionId)
         const active = findDelivery(record.deliveryId)
-        if (owner && active?.status === 'active' && !requirementsPending(active)) {
+        if (owner && active?.status === 'active' && completedImplementationSession(active) === sessionId) {
           const continuation = resumeSessionId(owner)
           let diagnostic = 'The original Implement session is unavailable.'
           if (continuation) {
@@ -962,7 +978,10 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
         attempt.transport.promptInput === 'argument' ? 'ignore' : 'pipe', 'pipe', 'pipe',
       ]
       try {
-        let env = runEnv({ ...attempt.env, ...cacheEnv(paths), [DELIVERY_PHASE_ENV]: deliveryPhase() }, sessionId)
+        let env = runEnv({
+          ...attempt.env, ...cacheEnv(paths), [DELIVERY_PHASE_ENV]: deliveryPhase(),
+          ...(taskFlow === 'implement' && record.deliveryId ? { [DELIVERY_ID_ENV]: record.deliveryId } : {}),
+        }, sessionId)
         if (attempt.transport.prepareEnv) {
           env = await attempt.transport.prepareEnv(env, workDir, text => log.write(text), cancellation.signal)
           if (done) return
@@ -1044,7 +1063,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
             plan = attempt.fallback()
             if (forkPending && spec.again) {
               const fresh = contextFor(undefined)
-              prompt = assemble(buildRun({ ...spec.again, runtime: record.runtime }, false).prompt, fresh.parts)
+              prompt = assemble(taskFlow ? '' : buildRun({ ...spec.again, runtime: record.runtime }, workDir), fresh.parts, '')
               sent = fresh.sent
               forkPending = false
               log.write(`[board] ${end.error} Starting a fresh session with the task context.\n`)

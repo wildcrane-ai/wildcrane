@@ -5,21 +5,31 @@ Use the signed-in account and an existing task key, task ID, or number in a link
 ## Session context
 
 ```text
-akb task context <task> --action <action>
-akb goal context
+akb task context <task> --action <action> [--notes <text>]
+akb goal context [--studio <id>]
 ```
 
-`task context` prints the guide, card, Review, Studio and applicable configuration as Markdown.
-Pass `--action` with one of `card-chat`, `refine`, `revise`, `resolve`, `approve`, `implement`, or
-`archive`. The command exits with a usage error if `--action` is omitted.
-Use `--board` or `--dir` to choose the board, as with `task show`.
-When available, task context includes paths to the chat history and source discussion.
+`task context` prints the first-turn Markdown for `card-chat`, `refine`, `revise`, `resolve`,
+`implement`, or `land`. The action is required. A Land session also accepts
+`--action implement` for its Land prompt. Use `--notes` with a flow action to supply the current
+request, answers, or extra notes. Use `--board` or `--dir` to choose the board.
 
-`goal context` prints the discussion guide, any saved Goals in the current host session, and
-the path to the discussion history when available.
+The Markdown includes the guide, card, Review, Studio, and applicable configuration. It
+includes the chat history, source discussion, and saved delivery information when available.
+A pinned input manifest appears when the Runner has staged it for the current turn.
+Reading context leaves task and delivery state untouched. Execution commands manage
+authorization and workspace preparation.
+
+`goal context` prints the discussion guide, installed Studio catalog, a saved Goal index in the
+current host session, and the discussion history path when available. Pass `--studio <id>`
+inside a goal discussion to print that installed Studio's versioned planning instructions,
+available Previews, and applicable configuration.
 Both commands prepare read-only local guides and product docs on demand. Task context also
 prepares the task’s pinned Studio. The Markdown gives absolute paths for the current context,
 including the workspace’s Studio configuration cache when the workspace is known.
+
+Use `akb goal list` to refresh the index and `akb goal show <id>` to read the complete
+Goal, including the outcome, acceptance criteria, and Preview configuration.
 
 ## Conversation
 
@@ -47,3 +57,15 @@ Ctrl+C exits 130 and closes the local connection while the server reply continue
 `--stop` targets the reply active at entry. It reports whether the stop was requested,
 confirmed, unnecessary, or the target ended or was replaced. Use `akb task stop` to stop
 task execution. Pass a message, `--stop`, or history and follow options as separate calls.
+
+## Report a synchronization failure
+
+```text
+akb task fail <task> <reason...> [--board <dir>]
+```
+
+Run this from the active Runner synchronization repair session for the bound task.
+Exit code 0 confirms the first reason was saved locally. Runner stops the session
+and reports the task as failed, retrying the report when Cloud is reachable.
+An expired session, a task or board mismatch, or a local write error returns a
+nonzero exit code with an English diagnostic.

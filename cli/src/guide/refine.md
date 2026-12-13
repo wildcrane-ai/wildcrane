@@ -1,16 +1,12 @@
 # Refine a card
 
-Refine only what is needed to make the requested outcome buildable. Skip further refinement when it is ready to build.
+Refine the requirements and prepare all selected Previews. Skip further refinement when both are ready for review.
 
-- **Unchecked cards**: check unrefined agent-proposed cards (still on the creation scaffold) against the project, rejecting obsolete or completed work with `akb task remove <id> "<evidence>"` and stopping.
-- **Other obsolete or completed cards**: ask whether to discard, run no previews, and stop.
+- **Check viability**: check agent-proposed cards on the creation scaffold against the project. For obsolete or completed cards, stop before preparing Previews. Remove unchecked proposals with `akb task remove <id> "<evidence>"` and ask whether to discard other cards.
 - **Groups**: preserve subtask coverage and progress, fill gaps without duplication, and leave the parent open while subtasks remain.
-- **Verification**: plan representative checks for the outcome, project rules and material risks, confirm prerequisites, and keep optional coverage optional.
-- **Review**: use the supplied Review and read `akb task review <id>` if details are missing. If undecided, evaluate needed Previews against the Studio's rules and “Preview selection” in `$WILDCRANE_GUIDES_DIR/board.md`, then save `--previews <ids>` (`""` when none is needed).
-- **Previews**: follow the Studio's Preview rules (including agent-proposed tasks) and prepare every selected `<Preview id="...">` block directly for review. When a later Preview depends on confirming an earlier one, follow `$WILDCRANE_GUIDES_DIR/update-questions.md` and wait for the answer before preparing the dependent Preview.
-- **Delivery**: the Studio's delivery flow handles separate implementation and its checks.
-- **References**: rewrite mentions of cards no longer on the board.
-- **Decisions**: check relevant decisions in `docs/kanban/memory/agents/planner/planning.md` and use project evidence and conventions; ask before changing scope and only as `$WILDCRANE_GUIDES_DIR/update-questions.md` allows.
-- **Card**: save the refined card and selected Previews, follow the Studio rules and `$WILDCRANE_GUIDES_DIR/writing.md`, and fix every error from `akb task validate <id>`.
-
-Follow the printed closing steps. Wait only for required approvals; completion still requires Studio delivery checks.
+- **Review**: use the supplied Review or read `akb task review <id>` for missing details. If undecided, follow the Studio and "Preview selection" in `$WILDCRANE_GUIDES_DIR/board.md` and save `--previews <ids>` (`""` for none).
+- **Previews**: follow the Studio's rules and prepare every selected `<Preview id="...">` for review, including finished outputs such as videos and articles. Use `$WILDCRANE_GUIDES_DIR/update-questions.md` for required prerequisite confirmations and prepare each dependent Preview in the turn that confirms its prerequisite.
+- **Delivery**: follow the Studio's delivery flow for approved implementation, checks, and landing. Reserve project code changes for Coding delivery.
+- **Decisions**: check relevant decisions in `docs/kanban/memory/agents/planner/planning.md` and follow project evidence and conventions. Ask before changing scope, following `$WILDCRANE_GUIDES_DIR/update-questions.md`.
+- **Verification**: confirm prerequisites and plan representative checks for the outcome, project rules, and material risks. Keep optional checks optional.
+- **Card**: rewrite references to cards no longer on the board. Save the card and Previews under `$WILDCRANE_GUIDES_DIR/writing.md`. Before finishing, run `akb task validate <task>` and fix every error.

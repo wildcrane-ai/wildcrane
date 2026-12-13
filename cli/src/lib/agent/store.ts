@@ -1,18 +1,24 @@
 import { readFailure, readRetryHistory, readRetryPause, readRetryPlan } from './retry'
 
 import { executionOf, flowSessionKind } from '../cloud/execution'
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 import { forgetFileMemos, memoByFiles } from '../file-memo'
 import { STATUSES } from '../frontmatter'
 import { pidAlive, withLock } from '../lock'
-import { die, SESSIONS, SESSIONS_DIR, SESSIONS_LOCK } from '../paths'
+import { BOARD_STATE, REPO_ROOT, die, SESSIONS_DIR, SESSIONS_LOCK } from '../paths'
+import { SESSIONS_FOLDER, hasRunnerJob, realPathOf } from '../machine/project'
+import {
+  DELIVERIES_FOLDER, LEGACY_STATE_ARCHIVE, REFINE_STATE_FILE, RUNS_FOLDER,
+  hasLegacyState, legacyStatePath, readLegacyState, readStateFiles, recordFile, type StateFiles,
+} from '../machine/run-state'
 import { insideRun } from './env'
-import { asContext, asUsage } from './log'
+import { KEEP_LOGS, asContext, asUsage } from './log'
 import type {
   AgentAction,
-  AnswerVerdict,
   DeliveryLanding,
   DeliveryRecord,
   DeliveryReview,
@@ -33,13 +39,7 @@ import type {
 } from './types'
 import type { CardCreation } from '../view/types'
 
-/** How many finished runs the record keeps. Match KEEP_LOGS: a run whose log is gone is
- *  dropped here too, so the smaller of the two is what the Run dialog actually shows. */
-const KEEP_RUNS = 100
-
-// And how many ended deliveries. Far fewer are needed here than runs: this row is only
-// the live copy, and the permanent one is the file under docs/kanban/deliveries/, which is
-// tracked in git and never pruned.
+// The board keeps the permanent delivery audit separately.
 const KEEP_DELIVERIES = 30
 
 /** Where a run's log is written, from its id alone. */
@@ -50,8 +50,8 @@ export const eventsPathOf = (sessionId: string): string => path.join(SESSIONS_DI
  *  another folder. The record and the logs sit in the same folder (#590), so a history
  *  carried by hand into a renamed project arrives holding the paths it had where it was —
  *  and `prune` drops a finished run whose log it cannot find. */
-function logPathIn(held: unknown, sessionId: string): string {
-  return typeof held === 'string' && held.startsWith(SESSIONS_DIR + path.sep) ? held : logPathOf(sessionId)
+function logPathIn(held: unknown, sessionId: string, folder: string): string {
+  return typeof held === 'string' && held.startsWith(folder + path.sep) ? held : path.join(folder, `${sessionId}.log`)
 }
 
 // Names the clarify session went by in older builds: the whole refine flow as one action,
@@ -82,7 +82,7 @@ export const readAction = (action: unknown): AgentAction => {
   return action as AgentAction
 }
 
-/** Everything the file holds. */
+/** The board’s execution state. */
 export interface Store {
   runs: RunRecord[]
   deliveries: DeliveryRecord[]
@@ -95,38 +95,40 @@ export interface Store {
   refined?: number[]
 }
 
-/** Everything the record holds, newest last. Reads only — no lock, because a half-written
- *  file is never what a reader sees: every write is atomic (write, then rename). Parsed again
- *  only when the file changed. */
-export const readStore = memoByFiles(() => [SESSIONS], parseStore)
+let writing = false
+const readMemo = memoByFiles(() => [
+  legacyStatePath(BOARD_STATE), path.join(BOARD_STATE, LEGACY_STATE_ARCHIVE),
+  ...[RUNS_FOLDER, DELIVERIES_FOLDER, REFINE_STATE_FILE].map(name => path.join(BOARD_STATE, name)),
+], () => {
+  if (!writing && hasLegacyState(BOARD_STATE)) {
+    const legacy = readLegacyState(BOARD_STATE)
+    if (legacy && !legacyInUse(legacy)) {
+      withLock(SESSIONS_LOCK, "migrating this board's execution state", migrateState)
+    }
+  }
+  return readStoreAt(BOARD_STATE)
+})
 
-function parseStore(): Store {
-  let data: unknown
-  try {
-    data = JSON.parse(fs.readFileSync(SESSIONS, 'utf8'))
-  } catch {
-    return { runs: [], deliveries: [], marks: {} }
-  }
-  const box = data as {
-    runs?: unknown
-    live?: unknown
-    finished?: unknown
-    deliveries?: unknown
-    marks?: unknown
-    refined?: unknown
-  }
-  // `live`/`finished` is the shape the board UI's own registry wrote before the record
-  // became everyone's. Read so an upgrade mid-run keeps its history.
-  const raw = Array.isArray(box?.runs)
-    ? box.runs
-    : [...(Array.isArray(box?.live) ? box.live : []), ...(Array.isArray(box?.finished) ? box.finished : [])]
+export const readStore = (): Store => readMemo()
+
+// Runner preflights can read either layout without changing the board.
+export function readStoreAt(dir: string): Store {
+  return decodeStore(dir, readStateFiles(dir))
+}
+
+function decodeStore(dir: string, files: StateFiles): Store {
   const runs: RunRecord[] = []
-  const deliveries = readDeliveryRows(box?.deliveries)
-  for (const entry of raw as Partial<RunRecord>[]) {
-    if (!entry || typeof entry.sessionId !== 'string' || !entry.sessionId) continue
+  const logs = path.join(dir, SESSIONS_FOLDER)
+  const deliveries = [...files.deliveries.values()].flatMap(raw => {
+    const row = readDeliveryRow(raw)
+    return row ? [row] : []
+  }).sort((a, b) => a.startedAt - b.startedAt)
+  const byId = new Map(deliveries.map(delivery => [delivery.deliveryId, delivery]))
+  for (const entry of files.runs.values() as Iterable<Partial<RunRecord> | null>) {
+    if (!entry || typeof entry.sessionId !== 'string') continue
     if (!knownAction(entry.action)) continue
     const execution = executionOf(entry.cloudExecution ?? null)
-    const delivery = deliveries.find(d => d.deliveryId === entry.deliveryId)
+    const delivery = entry.deliveryId ? byId.get(entry.deliveryId) : undefined
     const legacyLand = (entry.sessionKind as string | undefined) === 'land'
       || (entry.cloudExecution as { sessionKind?: string } | undefined)?.sessionKind === 'land'
       || (!!entry.deliveryId && !!execution && delivery?.cloudExecution?.job === execution.job && !!delivery.landing)
@@ -141,7 +143,6 @@ function parseStore(): Store {
       sessionId: entry.sessionId,
       sessionKind,
       ...(deliveryPhase ? { deliveryPhase } : {}),
-      requirementsRevision: entry.requirementsRevision,
       cloudExecution: execution,
       studioPin: typeof entry.studioPin?.studio === 'string' && Number.isSafeInteger(entry.studioPin.version)
         && entry.studioPin.version > 0 ? entry.studioPin : undefined,
@@ -181,9 +182,6 @@ function parseStore(): Store {
       costSource: entry.costSource === 'runtime_rate' || entry.costSource === 'upstream' || entry.costSource === 'built_in_rate' ? entry.costSource : undefined,
       costIncomplete: entry.costIncomplete === true || undefined,
       usage: asUsage(entry.usage),
-      // How full the window was at the run's last request (#675). Whitelisted like
-      // everything else here: a reader that skipped it would drop it on the next write, and
-      // a live run writes this over and over while it goes.
       context: asContext(entry.context),
       model: typeof entry.model === 'string' && entry.model ? entry.model : undefined,
       result: typeof entry.result === 'string' ? entry.result : undefined,
@@ -198,13 +196,11 @@ function parseStore(): Store {
       // resumes on its agent's own row inside the harness it went on.
       runtime: typeof entry.runtime === 'string' && entry.runtime ? entry.runtime : undefined,
       agent: typeof entry.agent === 'string' && entry.agent ? entry.agent : undefined,
-      // What it ran as and where (#628). Whitelisted here like every other field: a reader
-      // that did not name them would drop them on the next write.
       version: typeof entry.version === 'string' && entry.version ? entry.version : undefined,
       cwd: typeof entry.cwd === 'string' && entry.cwd ? entry.cwd : undefined,
       argv: Array.isArray(entry.argv) && entry.argv.every((a: unknown) => typeof a === 'string') ? entry.argv : undefined,
       resumeId: typeof entry.resumeId === 'string' ? entry.resumeId : undefined,
-      logPath: logPathIn(entry.logPath, entry.sessionId),
+      logPath: logPathIn(entry.logPath, entry.sessionId, logs),
       resumedFrom: typeof entry.resumedFrom === 'string' ? entry.resumedFrom : undefined,
       continues: typeof entry.continues?.resumeId === 'string' && entry.continues.resumeId
         ? { resumeId: entry.continues.resumeId, ...(entry.continues.fork === true ? { fork: true } : {}) }
@@ -233,8 +229,7 @@ function parseStore(): Store {
     })
   }
   runs.sort((a, b) => a.startedAt - b.startedAt)
-  const refined = readRefined(box?.refined)
-  return { runs, deliveries, marks: readMarks(box?.marks), ...(refined ? { refined } : {}) }
+  return { runs, deliveries, marks: readMarks(files.refine.marks), refined: readRefined(files.refine.refined) }
 }
 
 const strings = (raw: unknown): string[] | undefined =>
@@ -351,16 +346,6 @@ export const cardCreation = (cardId: number, strict = false): CardCreation | und
   return state && state.runId === insideRun() ? undefined : state
 }
 
-function readDeliveryRows(raw: unknown): DeliveryRecord[] {
-  if (!Array.isArray(raw)) return []
-  const rows: DeliveryRecord[] = []
-  for (const entry of raw) {
-    const row = readDeliveryRow(entry)
-    if (row) rows.push(row)
-  }
-  return rows.sort((a, b) => a.startedAt - b.startedAt)
-}
-
 export function readDeliveryRow(raw: unknown): DeliveryRecord | null {
   const entry = raw as Partial<DeliveryRecord>
   if (!entry || typeof entry.deliveryId !== 'string' || !entry.deliveryId) return null
@@ -374,7 +359,8 @@ export function readDeliveryRow(raw: unknown): DeliveryRecord | null {
     sessions: Array.isArray(entry.sessions) ? entry.sessions.filter((s) => typeof s === 'string') : [],
     cloudExecution: executionOf(entry.cloudExecution ?? null),
     approved: typeof entry.approved === 'string' ? entry.approved : '',
-    requirementsRevision: entry.requirementsRevision,
+    implementation: typeof entry.implementation?.sessionId === 'string' && entry.implementation.sessionId
+      ? { sessionId: entry.implementation.sessionId } : undefined,
     // The plan a card-less build was started from (#481), where it was one.
     plan: text(entry.plan),
     initialQuestions:
@@ -386,9 +372,6 @@ export function readDeliveryRow(raw: unknown): DeliveryRecord | null {
       c && typeof c.sessionId === 'string' && Number.isInteger(c.step) && typeof c.at === 'number') : undefined,
     base: typeof entry.base === 'string' && entry.base ? entry.base : undefined,
     review: readReview(entry.review),
-    // What each round of answers concluded (#637). A delivery from before this has none,
-    // and a round nothing judged is a round the board will not guess at.
-    answers: readAnswers(entry.answers),
     priorStatus: typeof entry.priorStatus === 'string' && STATUSES.includes(entry.priorStatus) ? entry.priorStatus : undefined,
     commitMode:
       entry.commitMode === 'auto' || entry.commitMode === 'manual' || entry.commitMode === 'files'
@@ -551,23 +534,6 @@ const asLandingStatus = (value: unknown): LandingStatus =>
 // What each round of answers concluded about this delivery's requirements (#637). A row
 // missing either half is dropped rather than read as `unchanged`: a conclusion nobody can
 // read is a round nobody judged, and the board holds for one rather than guessing.
-function readAnswers(raw: unknown): AnswerVerdict[] | undefined {
-  if (!Array.isArray(raw)) return undefined
-  const answers = raw.flatMap((entry: Partial<AnswerVerdict>) => {
-    if (!entry || (entry.outcome !== 'changed' && entry.outcome !== 'unchanged')) return []
-    const why = text(entry.why)
-    if (!why) return []
-    return [
-      {
-        outcome: entry.outcome,
-        why,
-        at: typeof entry.at === 'number' ? entry.at : 0,
-        actedAt: typeof entry.actedAt === 'number' ? entry.actedAt : undefined,
-      },
-    ]
-  })
-  return answers.length ? answers : undefined
-}
 
 // Historical review stop info kept readable for legacy deliveries.
 function readReview(raw: unknown): DeliveryReview | undefined {
@@ -621,61 +587,156 @@ function asDeliveryStatus(value: unknown): DeliveryStatus {
   return value === 'finished' || value === 'failed' || value === 'cancelled' ? value : 'active'
 }
 
-// Persist the run registry atomically.
-function writeStore(store: Store): void {
-  const deliveries = pruneDeliveries(store.deliveries)
-  const kept = {
-    runs: prune(store.runs, deliveries),
-    deliveries,
-    marks: store.marks,
-    ...(store.refined ? { refined: store.refined } : {}),
+function writeJson(file: string, value: unknown): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const temp = `${file}.${randomUUID()}.tmp`
+  try {
+    fs.writeFileSync(temp, JSON.stringify(value, null, 2) + '\n')
+    fs.renameSync(temp, file)
+  } finally {
+    fs.rmSync(temp, { force: true })
   }
-  fs.mkdirSync(path.dirname(SESSIONS), { recursive: true })
-  const tmp = `${SESSIONS}.tmp`
-  fs.writeFileSync(tmp, JSON.stringify(kept, null, 2) + '\n')
-  // Rename rather than write in place, so a reader never catches half a file.
-  fs.renameSync(tmp, SESSIONS)
-  forgetFileMemos()
 }
 
-function prune(runs: RunRecord[], deliveries: DeliveryRecord[]): RunRecord[] {
-  const held = new Set(deliveries.filter(holdsCheckout).map((d) => d.deliveryId))
+function legacyInUse(legacy: StateFiles): boolean {
+  const livePid = (pid: unknown) => typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 && pidAlive(pid)
+  const running = [...legacy.runs.values()].some(run => {
+    if (run?.status !== 'running') return false
+    return livePid(run.agentPid) || (run.pid ? livePid(run.pid)
+      : typeof run.startedAt === 'number' && Date.now() - run.startedAt < PENDING_MS)
+  })
+  if (running) return true
+  // An old Runner may still verify the closed run after its watcher exits.
+  const stat = fs.statSync(legacyStatePath(BOARD_STATE), { throwIfNoEntry: false })
+  return !!stat && hasRunnerJob(realPathOf(REPO_ROOT), stat.mtimeMs)
+}
+
+// A pre-upgrade watcher still reads and writes its own run in sessions.json. New writes
+// use split files immediately. Archive the old registry once its watchers have drained.
+function migrateState(): StateFiles | undefined {
+  const legacy = readLegacyState(BOARD_STATE)
+  if (!legacy || legacyInUse(legacy)) return legacy
+  const split = readStateFiles(BOARD_STATE, null)
+  const deleted: string[] = []
+  for (const [folder, before, after] of [
+    [DELIVERIES_FOLDER, legacy.deliveries, split.deliveries], [RUNS_FOLDER, legacy.runs, split.runs],
+  ] as const) {
+    for (const [id, row] of before) {
+      if (!after.has(id)) writeJson(recordFile(BOARD_STATE, folder, id), row)
+    }
+    for (const [id, row] of after) {
+      if (row === null) deleted.push(recordFile(BOARD_STATE, folder, id))
+    }
+  }
+  const refine = path.join(BOARD_STATE, REFINE_STATE_FILE)
+  if (!fs.existsSync(refine)) writeJson(refine, legacy.refine)
+  fs.renameSync(legacyStatePath(BOARD_STATE), path.join(BOARD_STATE, LEGACY_STATE_ARCHIVE))
+  // A null record hides a deleted legacy row during the transition.
+  for (const file of deleted) fs.rmSync(file)
+  forgetFileMemos()
+  return undefined
+}
+
+const objectRow = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+
+// Apply changes in the decoded view to the original JSON, including nested fields.
+function applyChanges(raw: unknown, before: unknown, after: unknown): unknown {
+  if (isDeepStrictEqual(before, after)) return raw
+  if (Array.isArray(raw) && Array.isArray(before) && Array.isArray(after)) {
+    if (after.length > before.length && before.every((v, i) => isDeepStrictEqual(v, after[i]))) {
+      return [...raw, ...after.slice(before.length)]
+    }
+    if (raw.length === before.length && before.length === after.length) {
+      return after.map((value, i) => applyChanges(raw[i], before[i], value))
+    }
+  }
+  const next = objectRow(after)
+  if (!next) return after
+  const prior = objectRow(before) ?? {}
+  const saved = { ...objectRow(raw) }
+  for (const key of new Set([...Object.keys(prior), ...Object.keys(next)])) {
+    if (isDeepStrictEqual(prior[key], next[key])) continue
+    if (next[key] === undefined) delete saved[key]
+    else Object.defineProperty(saved, key, {
+      value: applyChanges(saved[key], prior[key], next[key]), enumerable: true, writable: true, configurable: true,
+    })
+  }
+  return saved
+}
+
+function writeRows<T>(folder: string, raw: StateFiles['runs'], legacy: StateFiles['runs'] | undefined,
+  before: Map<string, T>, after: Map<string, T>): void {
+  for (const [id, row] of after) {
+    const prior = before.get(id)
+    if (!isDeepStrictEqual(prior, row)) {
+      writeJson(recordFile(BOARD_STATE, folder, id), applyChanges(raw.get(id), prior, row))
+    }
+  }
+  for (const id of before.keys()) {
+    if (after.has(id)) continue
+    const file = recordFile(BOARD_STATE, folder, id)
+    if (legacy?.has(id)) writeJson(file, null)
+    else fs.rmSync(file, { force: true })
+  }
+}
+
+const runMap = (runs: RunRecord[]) => new Map(runs.map(run => [run.sessionId, run]))
+const deliveryMap = (deliveries: DeliveryRecord[]) => new Map(deliveries.map(delivery => [delivery.deliveryId, delivery]))
+const refineOf = ({ marks, refined }: Store) => ({ marks, refined })
+
+function writeStore(raw: StateFiles, legacy: StateFiles | undefined, before: Store, store: Store): void {
+  const held = new Set(legacy ? [] : store.deliveries.filter(holdsCheckout).map(d => d.deliveryId))
+  const deliveries = legacy ? store.deliveries : pruneDeliveries(store.deliveries, held)
+  const runs = legacy ? store.runs : prune(store.runs, held)
+  writeRows(DELIVERIES_FOLDER, raw.deliveries, legacy?.deliveries, deliveryMap(before.deliveries), deliveryMap(deliveries))
+  writeRows(RUNS_FOLDER, raw.runs, legacy?.runs, runMap(before.runs), runMap(runs))
+  if (!isDeepStrictEqual(refineOf(before), refineOf(store))) {
+    writeJson(path.join(BOARD_STATE, REFINE_STATE_FILE), applyChanges({ marks: {}, ...raw.refine }, refineOf(before), refineOf(store)))
+  }
+}
+
+function prune(runs: RunRecord[], held: ReadonlySet<string>): RunRecord[] {
   const live = runs.filter((r) => r.status === 'running')
   const finished = runs
     .filter((r) => r.status !== 'running' && (fs.existsSync(r.logPath) || (r.deliveryId && held.has(r.deliveryId))))
     .sort((a, b) => b.startedAt - a.startedAt)
-    .slice(0, KEEP_RUNS)
+    .slice(0, KEEP_LOGS)
   const spared = runs.filter(
     (r) => r.status !== 'running' && !finished.includes(r) && (!!r.discardedCards?.length || (r.deliveryId && held.has(r.deliveryId))),
   )
   return [...live, ...finished, ...spared].sort((a, b) => a.startedAt - b.startedAt)
 }
 
-function pruneDeliveries(deliveries: DeliveryRecord[]): DeliveryRecord[] {
-  const kept = deliveries.filter((d) => d.status === 'active' || holdsCheckout(d))
+function pruneDeliveries(deliveries: DeliveryRecord[], held: ReadonlySet<string>): DeliveryRecord[] {
+  const kept = deliveries.filter(d => held.has(d.deliveryId))
   const ended = deliveries
-    .filter((d) => !kept.includes(d))
+    .filter(d => !held.has(d.deliveryId))
     .sort((a, b) => b.startedAt - a.startedAt)
     .slice(0, KEEP_DELIVERIES)
   return [...kept, ...ended].sort((a, b) => a.startedAt - b.startedAt)
 }
 
-// Read off the row alone — no git, no board — because this runs on every write of a record
-// the board's screens poll twice a second.
-const holdsCheckout = (d: DeliveryRecord): boolean => d.status === 'active' || !!d.worktree
+const holdsCheckout = (d: DeliveryRecord): boolean => d.status === 'active' ||
+  (!!d.worktree && d.worktree !== '.' && fs.existsSync(path.resolve(REPO_ROOT, d.worktree)))
 
-/** Read the record, change it, write it back — with its lock held the whole way. Every
- *  writer goes through this, so two processes never lose each other's change. */
+/** Keep the same lock around admission checks, mutations and pruning. */
 export function withStore<T>(fn: (store: Store) => T): T {
   return withLock(SESSIONS_LOCK, "writing this board's run list", () => {
-    const store = readStore()
-    const before = JSON.stringify(store)
-    const out = fn(store)
-    // Only write when something moved. Every read goes through here — a board UI polls it
-    // a couple of times a second — and rewriting the same file that often would be a lot
-    // of churn for nothing.
-    if (JSON.stringify(store) !== before) writeStore(store)
-    return out
+    writing = true
+    try {
+      const legacy = migrateState()
+      const raw = readStateFiles(BOARD_STATE, legacy)
+      const before = decodeStore(BOARD_STATE, raw)
+      const store = structuredClone(before)
+      const out = fn(store)
+      if (!isDeepStrictEqual(store, before)) {
+        try { writeStore(raw, legacy, before, store) } finally { forgetFileMemos() }
+      }
+      return out
+    } finally {
+      writing = false
+    }
   })
 }
 

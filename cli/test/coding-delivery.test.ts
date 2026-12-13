@@ -9,8 +9,10 @@ import { landingOf } from '../src/lib/agent/delivery-archive'
 import { findDelivery } from '../src/lib/agent/deliveries'
 import { lockDeliveryProject } from '../src/lib/agent/delivery-workspace'
 import { DELIVERY_PHASE_ENV, RUN_ENV } from '../src/lib/agent/env'
-import { carriedSession, openRun, patch } from '../src/lib/agent/sessions'
+import { carriedSession, closeRun, openRun, patch, reconcileCardDelivery } from '../src/lib/agent/sessions'
 import { withStore } from '../src/lib/agent/store'
+import { locateArchived } from '../src/lib/cards'
+import { parseFrontmatter } from '../src/lib/frontmatter'
 import { setBoardRoot } from '../src/lib/paths'
 import { cleanupCodingWorkspace } from '../src/lib/studios/coding-delivery'
 
@@ -23,7 +25,8 @@ beforeEach(() => {
   fs.mkdirSync(path.join(root, 'docs', 'kanban', 'todo'), { recursive: true })
   setBoardRoot(root)
   fs.writeFileSync(path.join(root, 'docs/kanban/todo/1-saved-task.md'),
-    '---\ntitle: Saved task\nstatus: implementing\nstudio: coding\n---\n\nSaved work.\n')
+    '---\ntitle: Saved task\nstatus: implementing\nstudio: coding\n---\n\nSaved work.\n\n' +
+    '## Worth noting\n\n<Preview id="api-docs">\nExpected interface.\n</Preview>\n')
   process.chdir(root)
 })
 
@@ -87,7 +90,7 @@ it('holds unlanded or dirty Git work and resumes a partial cleanup without touch
   assert.equal(await cleanup(id), undefined)
 })
 
-it('removes a clean Git worktree and its branch after a successful archive', async () => {
+it('completes Implement, Land, and archive after editing the card and Preview during Implement', async () => {
   git(['init', '-qb', 'main'])
   git(['config', 'user.name', 'Test'])
   git(['config', 'user.email', 'test@example.test'])
@@ -95,10 +98,22 @@ it('removes a clean Git worktree and its branch after a successful archive', asy
   process.env[DELIVERY_PHASE_ENV] = 'implement'
   const opened = openRun({ action: 'implement', id: 1 }, 'Implement.')
   if ('error' in opened) assert.fail(opened.error)
+  const duplicate = openRun({ action: 'implement', id: 1 }, 'Another run.')
+  assert.equal('error' in duplicate && duplicate.reason, 'cardBusy')
   const { deliveryId: id, cwd: work, sessionId } = opened.run
   const branch = 'akb/' + id
   git(['commit', '-qm', 'Implement', '--allow-empty'], work)
-  patch(sessionId, run => { run.status = 'done'; run.endedAt = Date.now() })
+  const card = path.join(root, 'docs/kanban/todo/1-saved-task.md')
+  const documented = fs.readFileSync(card, 'utf8')
+    .replace('Saved work.', 'Updated delivery summary.')
+    .replace('<Preview', '## Worth noting after implementation\n\nSaved a clean commit.\n\n<Preview')
+    .replace('Expected interface.', 'Implemented interface.')
+    + '\n## Todo\n\n- [ ] Follow-up\n'
+  fs.writeFileSync(card, documented)
+  await closeRun(sessionId, { status: 'done', ok: true, code: 0 })
+  const completed = await reconcileCardDelivery(1)
+  assert.equal(completed.kind, 'resumable')
+  assert.equal(completed.implementationSessionId, sessionId)
   process.env[DELIVERY_PHASE_ENV] = 'land'
   const req = { action: 'implement' as const, id: 1, carry: { resumeId: sessionId, landFrom: sessionId } }
   const land = openRun(req, 'Land.', [], undefined, carriedSession(req)?.carried)
@@ -109,6 +124,9 @@ it('removes a clean Git worktree and its branch after a successful archive', asy
   assert.ok(fs.existsSync(work!))
   git(['merge', '-q', '--ff-only', branch])
   assert.equal((await taskArchive('1', { dir: root, cwd: root })).archive_status, 'archived')
+  const archived = locateArchived(1)
+  assert.ok(archived)
+  assert.equal(parseFrontmatter(fs.readFileSync(archived.target, 'utf8')).body, parseFrontmatter(documented).body)
   patch(land.run.sessionId, run => { run.status = 'done'; run.endedAt = Date.now() })
   assert.equal(await cleanup(id!), undefined)
   assert.ok(!fs.existsSync(work!))

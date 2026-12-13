@@ -7,20 +7,6 @@ description:
   zh: 精调需要你把关的开发内容，从界面设计到接口和数据库结构。实现和验证交给 Agent。
 needsArtifact: false
 buildPreviews: node skills/ui-mockup/scripts/check-mockup.mjs --studio check
-allowedFollowUps: |
-  Allow:
-  - Refactors or optimizations with substantial, demonstrable benefits.
-  - Fixes for evidenced bugs with plausible real-world triggers and impact worth fixing.
-  - Significant gaps in existing functionality.
-
-  Avoid:
-  - Fixes for unreproducible or unverified bugs.
-  - Issues already resolved by current code or covered by existing board tasks (queued, in progress, in review, etc.).
-  - Overdesign, speculative abstractions, or low-value polish.
-  - Release, deployment, publishing, or standalone verification/testing tasks — those are the user's call.
-  - Redundant mechanisms, entry points, or artifacts for needs already met by existing functionality.
-  - Defensive guards for contrived or unsupported edge cases, including low-impact bugs that require stacked rare conditions.
-  - Work on deprecated, retired, or unmaintained components.
 icon: code
 category: software-web
 featuredPreviews: [ui-design, api-docs, bug-context]
@@ -71,17 +57,33 @@ previews:
 
 ## Planning
 
-Plan software changes with `$WILDCRANE_GUIDES_DIR/refine.md` without editing project code. Use each Preview's
+Plan software changes without editing project code. Use each Preview's
 description to decide whether to select it. Read linked references and files under `$WILDCRANE_GUIDES_DIR` as needed.
 
 ## Work
 
-Follow `$WILDCRANE_GUIDES_DIR/implement.md` and the project's instructions. Use the
+Follow the project's instructions. Use the
 [implementation requirements](references/implement.md) to prepare the workspace, build and verify.
 
 ## Land
 
 Follow the [landing requirements](references/land.md) to land the saved work and clean up the delivery workspace after archive confirmation.
+
+## Follow-up
+
+Allow:
+- Refactors or optimizations with substantial, demonstrable benefits.
+- Fixes for evidenced bugs with plausible real-world triggers and impact worth fixing.
+- Significant gaps in existing functionality.
+
+Avoid:
+- Fixes for unreproducible or unverified bugs.
+- Issues already resolved by current code or covered by existing board tasks (queued, in progress, in review, etc.).
+- Overdesign, speculative abstractions, or low-value polish.
+- Release, deployment, publishing, or standalone verification/testing tasks — those are the user's call.
+- Redundant mechanisms, entry points, or artifacts for needs already met by existing functionality.
+- Defensive guards for contrived or unsupported edge cases, including low-impact bugs that require stacked rare conditions.
+- Work on deprecated, retired, or unmaintained components.
 
 ## Previews
 

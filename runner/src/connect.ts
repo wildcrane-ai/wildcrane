@@ -1,4 +1,4 @@
-import { clearStudioSnapshots } from './goals'
+import { clearStudioSnapshots } from './studio-catalog'
 // Staying connected: register, keep a Realtime topic open for hints, re-register on a timer
 // to stay the account's Runner, keep a presence connection so Cloud sees it go (#2163), and
 // read waiting jobs on connect and hint. Schedules wake on demand and at their next deadline.
@@ -107,9 +107,9 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
 
   const deps = (): Deps => {
     const base = options.deps ?? defaultDeps(registration!.machineId)
-    return { ...base, ...(options.deps ? {} : { authorize: async (job: api.Job) => {
+    return { ...base, ...(options.deps ? {} : { authorize: async (job: api.Job, checkCloudFolder = true) => {
       if (!validAccount()) return false
-      if (!job.projectDir) return true
+      if (!checkCloudFolder || !job.projectDir) return true
       const folders = await api.listFolders(registration!.machineId)
       if (!validAccount()) return false
       return folders.ok ? folders.value.folders.some(f => f.project === job.project && f.path === job.projectDir) : folders

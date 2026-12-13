@@ -11,6 +11,6 @@ Create a slide deck from an outline or revise individual slides in an existing d
 Make a three-slide team update using the attached notes. Put the context, results, and next steps on separate slides. Include short speaker notes. Show the slides first so I can revise the results slide before export.
 ```
 
-![Slide review with the results slide and its speaker notes selected](screenshots/slide-review.png)
+![Slide review with the results slide and its speaker notes selected](screenshots/slide-review.webp)
 
 > For a revision, identify the slide or its title. Request PowerPoint explicitly if you need the export.

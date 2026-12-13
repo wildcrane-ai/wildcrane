@@ -153,6 +153,8 @@ akb task remove WC-13 "Not needed this quarter"
 目标包含结果和 `## Done when` 验收清单：
 
 ```sh
+akb goal list
+akb goal show <id>
 akb goal new --title <title> (--body <markdown> | --body-file <path>) [--studio <id>] [--previews <ids>] [--preview-definitions-file <file>]
 akb goal save --id <goal> [--title <title>] [--body <markdown> | --body-file <path>] [--studio <id>] [--previews <ids>] [--preview-definitions-file <file>]
 akb goal drop --id <goal>
@@ -163,7 +165,7 @@ akb goal start --id <goal>
 
 将多行 Markdown 作为一个 `--body` 参数传入，或用 `--body-file` 读取已有文件。更新时省略两者会保留原正文。
 
-保存只更新草稿。网页讨论中，`start` 在本轮回复结束后发起任务，Runner 通过 `KANBAN_GOALS` 传递包含 `workspace?`、`studios` 和 `goals` 的草稿文件。外部会话中，`start` 立即发起并返回讨论链接。每个讨论最多保留 10 个目标。
+网页讨论和外部会话都直接读写 Cloud。新建目标会返回 Cloud 分配的 ID。每个讨论最多保留 10 个未撤回目标，可用 `list` 查看索引、用 `show` 读取完整 Markdown。收到版本冲突时，先重读再修改。用户授权后，`start` 立即发起任务。
 
 目标审阅要点及查询语义见 [目标审阅接口](../docs/api/goal-previews.md)。
 
@@ -199,24 +201,18 @@ akb goal start --id <goal>
 
 任务会话从 `$WILDCRANE_STUDIO_DIR/STUDIO.md` 读取审阅指引，从 `$WILDCRANE_DOCS_DIR/components/index.md` 查阅组件用法。`akb studio previews [--studio <id>]` 列出 Preview ID、标题与说明。`akb task review <task>` 查看审阅状态并选择 Preview，审阅决定在网页任务页提交。
 
-## 完成交付
-
-所属交付的当前运行登记自己的工作室步骤。最后一步同时结束交付并归档，返回既有归档交接。
+## 构建和落地
 
 ```sh
-akb delivery complete <id> [--commit <sha> --branch <name>]
-akb delivery cancel <id>
+akb task inspect <task>
+akb task context <task-number> --action implement --approved-only
+akb task resume <task>
+akb task cancel-build <task>
 ```
 
-`id` 接受卡片或交付编号。软件步骤提供已合入的完整 40 或 64 位提交号和目标分支，两项必须同时提供。
-Builder 自行创建分支和 worktree、处理冲突、检查并合入，登记接口校验参数和归属。
-文件步骤沿用工作室的成果清单与文件存在性校验，无需 Git。
+`inspect` 显示保存的工作区和构建进度。Git 项目同时显示工作分支、目标分支和已保存的基准提交。
+`--approved-only` 从本机看板读取保存的获批 Markdown。Implement 读取活动构建，Land 复用执行绑定，手动读取时使用该任务最近完成的构建。
+Land 核对当前获批正文和 Implement 的成功记录，应用并验证保存的成果，再运行 `akb task archive <task>`。归档中断后在原执行重试。
 
-完成后显示交付进展，最后一步显示交付已完成。
-同一运行重复登记相同结果返回原结果。结果不同、参数错误、运行不拥有当前步骤或成果不齐时非零退出，交付保留供恢复。
-成功退出的运行仍须完成登记。归档中断后可重试同一结果。
-
-`cancel` 停止运行并结束交付，保留磁盘成果。使用 `akb task resume <task>` 恢复 Cloud 任务，Runner 会接续原有交付。
-交付外仍可使用 `akb task archive <task>` 手动归档。`delivery conflict`、`delivery blocked` 和 `delivery discard` 已移除。
-
-`akb studio list` 列出当前工作区可用的工作室及其缓存目录。任务会话从 `$WILDCRANE_STUDIO_DIR` 读取固定版本的文件，终端可用 `akb studio file <studio> <path>` 打印文件。`akb studio validate <folder>` 校验本地工作室目录。`akb studio preview <card> --folder <draft> --base <baseline>` 生成差异和原文 Asset 标签，新建工作室用 `--base empty`。审阅通过后校验并发布本地草稿目录。
+`cancel-build` 结束本机活动构建并保留卡片、文件和分支。暂停用 `task stop` 或 `run stop`，移除任务用 `task remove`。
+按任务续跑用 `task resume`，也可以用 `run resume <run-id>` 续跑可核验的本机会话。

@@ -18,27 +18,19 @@ export const PUBLICATION_FILE = '.publication.json'
 export const STUDIO_CATALOG_FILE = 'catalog.json'
 export const versionText = (id: string, version: number) => `${JSON.stringify({ id, version })}\n`
 
-const catalogFields = ['category', 'maturity', 'featuredPreviews', 'dashboardUrl'] as const
+const catalogFields = ['category', 'maturity', 'featuredPreviews'] as const
 
 export type StudioPackageCatalog = StudioCatalogFields & {
   description?: Record<string, string>
   summaries?: Record<string, string>
   entrypoints?: string[]
-  allowedFollowUps?: string
 }
 
 export function studioPackageCatalog(files: StudioFiles): StudioPackageCatalog {
   try { return JSON.parse(files[STUDIO_CATALOG_FILE] ?? '{}') ?? {} } catch { return {} }
 }
 
-/** Published packages keep catalog metadata separate from the Runner source. */
-export function studioSource(files: StudioFiles): string {
-  const source = files[STUDIO_FILE] ?? ''
-  const rule = studioPackageCatalog(files).allowedFollowUps
-  if (typeof rule !== 'string' || !rule.trim()) return source
-  const lines = rule.trim().split(/\r?\n/).map(line => `  ${line}`).join('\n')
-  return source.replace(/^---\r?\n/, () => `---\nallowedFollowUps: |2-\n${lines}\n`)
-}
+export const studioSource = (files: StudioFiles): string => files[STUDIO_FILE] ?? ''
 
 export function studioDefinitionSource(files: StudioFiles): string {
   const source = studioSource(files)

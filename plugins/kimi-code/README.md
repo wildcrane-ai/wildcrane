@@ -8,6 +8,7 @@ Shape goals with Kimi Code in your own session and start them as WildCrane tasks
   goals, replying with one line and a link per goal. Review, change the studio, discard and
   **Start** on the web: Kimi Code never starts a task.
 - **Ask Kimi Code**: for your projects, recent discussions and agent connections.
+- **`task`** handles existing WildCrane tasks.
 - **`akb`**: when none is installed, Kimi Code is told the full path of the Runner's own. Not on
   Windows.
 

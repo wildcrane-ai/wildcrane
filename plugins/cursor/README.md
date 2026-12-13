@@ -7,6 +7,7 @@ Shape goals with Cursor in your own chat and start them as WildCrane tasks, run 
   replying with one line and a link per goal. Review, change the studio, discard and **Start** on
   the web: Cursor never starts a task.
 - **Ask Cursor**: for your projects, recent discussions and agent connections.
+- **`task`** handles existing WildCrane tasks.
 - **`akb`**: independent Cursor sessions use the executable at `bin/cli/akb` under the
   WildCrane home. The session instructions provide its full path.
 

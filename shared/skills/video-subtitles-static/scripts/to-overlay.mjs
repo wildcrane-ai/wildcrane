@@ -1,11 +1,23 @@
 #!/usr/bin/env node
 
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, isAbsolute, resolve, win32 } from "node:path";
 import { parseArgs } from "node:util";
 import { escapeHtml, parseCues, relativeHref } from "./captions.mjs";
 
-const usage = "Usage: node scripts/to-overlay.mjs --input <subtitles.vtt|srt> --out <overlay.html> [--audio-manifest <audio.json>] [--css <style.css>]";
+const usage = "Usage: node scripts/to-overlay.mjs --input <subtitles.vtt|srt> --out <overlay.html> [--audio-manifest <audio.json>] [--template <dir> | --css <style.css>]";
+
+async function templateFiles(dir) {
+  const manifest = resolve(dir, "template.md");
+  const css = resolve(dir, "style.css");
+  const text = await readFile(manifest, "utf8");
+  const frontmatter = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)?.[1];
+  if (!/^category:[ \t]*(?:subtitle-static|"subtitle-static"|'subtitle-static')[ \t]*(?:#.*)?$/m.test(frontmatter ?? "")) {
+    throw new Error(`${manifest} must declare category: subtitle-static.`);
+  }
+  if (!(await stat(css)).isFile()) throw new Error(`${css} must be a file.`);
+  return { manifest, css };
+}
 
 async function audioTags(manifest, output) {
   const clips = JSON.parse(await readFile(manifest, "utf8"));
@@ -30,7 +42,7 @@ async function audioTags(manifest, output) {
 function buildHtml(cues, cssHref, audio) {
   const divs = cues.map(({ start_ms, end_ms, text }) => {
     const html = escapeHtml(text).replaceAll("\n", "<br>");
-    return `    <div class="cue" data-overlay-start="${start_ms / 1000}" data-overlay-end="${end_ms / 1000}">${html}</div>`;
+    return `    <div class="cue" data-overlay-start="${start_ms / 1000}" data-overlay-end="${end_ms / 1000}"><span class="cue-text">${html}</span></div>`;
   });
 
   return `<!doctype html>
@@ -72,17 +84,20 @@ ${audio}</body>
 async function main() {
   const { values } = parseArgs({ options: {
     input: { type: "string" }, out: { type: "string" }, css: { type: "string" }, help: { type: "boolean" },
+    template: { type: "string" },
     "audio-manifest": { type: "string" },
   } });
   if (values.help) return console.log(usage);
   if (!values.input || !values.out) throw new Error(usage);
+  if (values.css !== undefined && values.template !== undefined) throw new Error("Choose either --template or --css.");
   if (![".vtt", ".srt"].includes(extname(values.input).toLowerCase())) throw new Error("Expected a WebVTT or SRT file.");
 
   const output = resolve(values.out);
   const dir = dirname(output);
-  const css = values.css ? resolve(values.css) : null;
+  const template = values.template !== undefined ? await templateFiles(values.template) : null;
+  const css = template?.css ?? (values.css ? resolve(values.css) : null);
   const manifest = values["audio-manifest"] ? resolve(values["audio-manifest"]) : null;
-  if ([resolve(values.input), css, manifest].includes(output)) throw new Error("Choose a separate output HTML file.");
+  if ([resolve(values.input), template?.manifest, css, manifest].includes(output)) throw new Error("Choose a separate output HTML file.");
   if (css) await access(css);
   const cues = parseCues(await readFile(values.input, "utf8"));
   if (!cues.length) throw new Error(`No valid cues found in ${values.input}.`);

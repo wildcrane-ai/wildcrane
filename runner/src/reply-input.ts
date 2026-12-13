@@ -10,34 +10,42 @@ export function replyPrompt(input: NonNullable<Job['replyInput']>, turn: {
   initialize: boolean
   blocks: PromptBlock[]
   task?: { previous?: SentContext }
+  discussion?: { previous?: SentContext }
   diagnostics: string[]
   textFiles: string
   continuation?: string
 }): { prompt: string; context?: ReplyContext; sent?: SentContext } {
   const parts = [...turn.diagnostics]
-  if (turn.continuation) {
+  if (turn.continuation && !turn.discussion) {
     const prompt = [...parts, turn.textFiles, turn.continuation].filter(Boolean).join('\n\n')
     return { prompt }
   }
 
-  const { task } = turn
+  const { task, discussion } = turn
+  const mode = turn.initialize ? 'initialize' : 'updates-only'
   let sent: SentContext | undefined
+  let context: ReplyContext | undefined
   if (task) {
     const prior = input.previousContext
     const previous = task.previous ?? (!turn.initialize && prior ? {
       review: prior.review === empty ? '' : prior.review,
       config: prior.setup === empty ? '' : prior.setup,
     } : undefined)
-    const update = applyPromptBlocks(turn.blocks, previous, turn.initialize ? 'initialize' : 'updates-only')
+    const update = applyPromptBlocks(turn.blocks, previous, mode)
+    parts.push(...update.parts)
+    sent = update.sent
+    context = { review: sent.review || empty, setup: sent.config || empty }
+  } else if (discussion) {
+    const update = applyPromptBlocks(turn.blocks, discussion.previous, mode)
     parts.push(...update.parts)
     sent = update.sent
   } else {
     parts.push(...turn.blocks.filter(block => turn.initialize || block.key === 'cache-paths').map(block => block.text))
   }
   return {
-    prompt: [...parts, turn.textFiles, input.body].filter(Boolean).join('\n\n'),
+    prompt: [...parts, turn.textFiles, turn.continuation ?? input.body].filter(Boolean).join('\n\n'),
     sent,
-    context: sent && { review: sent.review || empty, setup: sent.config || empty },
+    context,
   }
 }
 

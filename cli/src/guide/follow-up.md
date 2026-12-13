@@ -10,4 +10,6 @@ Consider only follow-ups surfaced by this work. Apply `$WILDCRANE_GUIDES_DIR/fol
 akb task create --source "#<card-number>" --slug <short-english-slug> "<title and request>"
 ```
 
-The task uses the source Studio, starts refinement, and waits for the user to execute or remove it.
+The task inherits the source project and Studio, starts refinement immediately, and waits for the
+user to execute or remove it. Pass `--previews` to save the initial selection and
+`--preview-definitions-file` for custom Previews.

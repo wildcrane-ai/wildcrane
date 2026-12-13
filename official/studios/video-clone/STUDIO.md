@@ -1,56 +1,48 @@
 ---
-name: Video clone
+name: Software promo video clone
 names:
-  zh: 视频克隆
+  zh: 软件宣传视频克隆
 description:
-  en: Recreate a reference as a complete editable video project and rendered MP4.
-  zh: 根据参考原片制作完整的可编辑视频工程和 MP4 成片。
+  en: Recreate a software demo or launch film with your own product UI and brand. Get an editable HyperFrames project and MP4.
+  zh: 用自己的产品界面和品牌素材复刻软件演示或发布片，交付可编辑的 HyperFrames 工程和 MP4。
 needsArtifact: true
 icon: video-clone
 previews:
-  format:
-    icon: storyboard
-    title:
-      en: Breakdown and estimate
-      zh: 节奏拆解与费用
-    description:
-      en: Review the source beats, proposed subject and design, and estimated generation costs.
-      zh: 分段审阅原片节奏，并确认主题、设计方案和预计生成费用。
+  config:
+    icon: outline
+    title: { en: "Task configuration", zh: "任务配置" }
+    description: { en: "Confirm the reference, target product, and any UI source.", zh: "确认参考片、目标产品和所需界面来源。" }
   video:
     icon: video
-    title:
-      en: Video
-      zh: 成片
-    description:
-      en: Compare the rendered recreation with the complete reference video.
-      zh: 对照完整原片审阅复刻成片。
+    title: { en: "Video comparison", zh: "视频对照" }
+    description: { en: "Review the shot breakdown and three keyframes, then compare the complete videos.", zh: "先审阅分段拆解和三个关键帧，再对照完整视频。" }
 category: audio-video
+maturity: experimental
 ---
 
 ## Planning
 
-- **Split by reference**: Keep one reference video on one card. For multiple references, follow `$WILDCRANE_GUIDES_DIR/add-task.md` to create a group with one child card per video.
-- Select `format,video` and prepare `format` first. Use `--mode confirm` for the breakdown, subject and design direction, and any estimated generation cost (see `$WILDCRANE_GUIDES_DIR/update-questions.md`). Wait for confirmation before starting production or paid generation.
+- **Split by reference**: Use one card per reference. Group multiple references using `$WILDCRANE_GUIDES_DIR/add-task.md`.
+- **Review order**: Select `config,video`. Save and confirm `config` before drafting `video`, then save and confirm the shot breakdown and three keyframes before full production. Use `--mode confirm` (see `$WILDCRANE_GUIDES_DIR/update-questions.md`) and continue the dependent work in the confirming turn.
 
 ## Work
 
-- **Reference**: Use a playable video from the task's Asset folder. Follow the [reference acquisition skill](skills/reference-acquisition/SKILL.md) for a supplied link or delegated search. Ask for the source if none is available.
-- **Production** preserves the reference's pacing, shot sequence and motion techniques. Combine live action, talking heads, generated media, HyperFrames animation and HTML overlays as needed.
-  - Follow the user's brief. Use supplied or original copy and media, and adapt the design to any supplied brand.
-  - If the brief leaves the subject open, choose a new subject that fits the reference's visual style and mood. For product or brand videos, invent a plausible brand in a different product or industry category.
-  - Make the recreation visually distinct through its palette, typography and key visual details.
-- **Revisions**: Reuse accepted assets. Update the affected parts of the project, re-render the MP4 and refresh the video comparison.
+- **Reference**: Use [reference selection](skills/reference-selection/SKILL.md) when the reference is open, and [reference acquisition](skills/reference-acquisition/SKILL.md) to fetch links into one browser-playable `reference.mp4` shared across Previews (preserving timing and aspect ratio).
+- **Pacing**: Use the reference for pacing, framing, motion, and sound cues, but prioritize the product story and readable holds—never force the reference runtime with fast-forwarding or rapid cuts.
+- **Real UI**: Build showcase UI shots as real HTML/CSS/SVG components directly in the canvas (removing screenshot frames and conflicting CSS transitions); capture continuous interactions as headless 2× DPR, 60 fps recordings of the real product with browser UI hidden.
+- **Narration**: Use an approved recording directly, or synthesize scripted narration with [segmented TTS](skills/segmented-tts/SKILL.md) and align it per [narration timing](references/video.md#narration-timing).
+- **Production**: Build the editable composition in `recreation/` with [HyperFrames](skills/hyperframes/SKILL.md) per [video comparison](references/video.md).
 
 ## Land
 
-Publish the approved editable project to the template catalog and deliver the rendered MP4 from the task's Asset folder or the requested destination. Follow the [video delivery guide](references/video.md) and record the template name, download command and MP4 path.
+After approval, follow [delivery](references/video.md#deliver) to render and verify the MP4 locally and hand it off with the editable project.
 
 ## Previews
 
-### format
+### config
 
-Follow the [breakdown guide](references/format.md). Show the source in one video `<Asset>` with `format.yaml` for segment playback and notes.
+Show a playable reference Asset, the target product, and the source for any UI shots. Link the original when available. If the target is open, propose a suitable product in the confirmation question.
 
 ### video
 
-Follow the [video guide](references/video.md). Show the full source and rendered MP4 in one video `<Compare>`.
+Follow [video comparison](references/video.md).

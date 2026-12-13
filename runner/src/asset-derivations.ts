@@ -2,7 +2,7 @@ import { copyFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { DerivationClaim } from '../../preview-components/src/internal/asset-store'
 import { transferTaskBlobs } from '../../cli/src/lib/cloud/path-assets-transfer'
-import { assetFileHash, uploadAsset } from '../../cli/src/lib/cloud/task-assets-upload'
+import { assetFileHash } from '../../cli/src/lib/cloud/task-assets-upload'
 import { availableAssetProfiles, deriveAsset, inAssetScratch } from './asset-plugins'
 import * as api from './api'
 import { localAssetSource } from './local-assets'
@@ -38,17 +38,15 @@ async function perform(machine: string, profiles: string[], claim: DerivationCla
       controller.signal.throwIfAborted()
       const { size } = await stat(result.path)
       if (!size) throw new Error('The derived file is empty.')
-      const sent = 'task' in target
-        ? await (async () => {
-            const digest = await assetFileHash(result.path)
-            const project = claim.project!
-            const scope = await api.readTaskAssetManifest(target.task)
-            if (!scope.ok) return scope
-            const transfer = await transferTaskBlobs(api.pathAssetTransfers, target.task, project, scope.value.transferScope ?? project,
-              [{ file: result.path, sha256: digest, size }], { signal: controller.signal, derivation: { id, lease } })
-            return transfer.ok ? { ok: true as const, value: transfer.value.get(digest)! } : transfer
-          })()
-        : await uploadAsset(api,target.artifact,{ file:result.path,type:result.content_type },undefined,undefined,{ id,lease })
+      if (!('task' in target)) return fail('legacy_derivation_retired', false)
+      const digest = await assetFileHash(result.path)
+      const project = claim.project!
+      const scope = await api.readTaskAssetManifest(target.task)
+      const sent = !scope.ok ? scope : await (async () => {
+        const transfer = await transferTaskBlobs(api.pathAssetTransfers, target.task, project, scope.value.transferScope ?? project,
+          [{ file: result.path, sha256: digest, size }], { signal: controller.signal, derivation: { id, lease } })
+        return transfer.ok ? { ok: true as const, value: transfer.value.get(digest)! } : transfer
+      })()
       if (!sent.ok) return fail(sent.code ?? 'upload_failed', !sent.status || sent.status >= 500 || sent.status === 409)
       const finished = await api.finishAssetDerivation(id,{ lease,upload:sent.value,content_type:result.content_type,meta:result.meta })
       if (!finished.ok) throw new Error(finished.error)

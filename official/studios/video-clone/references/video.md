@@ -1,37 +1,23 @@
-# Video
+# Video comparison
 
-Use the confirmed `format.yaml` to build an editable project for the full video. Keep source clips, audio, captions, overlays and coded animations editable in the project where used. Include the source files and media needed to reopen and render it, along with tool versions and short instructions for editing and rendering.
+## Breakdown and keyframes
 
-Follow the confirmed subject and design throughout. Replace the reference's copy, media and any branding. Use original or redistributable copy, media and fonts in the editable project.
+- **Inspect**: Sample `reference.mp4` against audio to separate hard cuts from continuous moves; for unclear speech cues, transcribe locally or with `akb tool transcribe reference.mp4` after cost approval.
+- **Breakdown**: Show `<Asset src="asset:reference.mp4" shots="asset:shots.yaml" />` with brief `notes` (or timed `beats` for a continuous take) covering key visual/audio/UI beats, capture approach per UI shot, and intended pacing changes.
+- **Keyframes**: Show three `<Compare>` blocks at distinct moments (reference on A; TSX, HTML, or image on B), labeled with timecode and shot.
 
-Render the complete `recreation.mp4` with overlays and audio included. Keep the editable project and MP4 on the same revision.
+## Full video
 
-## Review
+- **Editable project**: Build in `recreation/`, setting [narration timing](#narration-timing) before coding scenes.
+- **Comparison Preview**: Replace the breakdown and keyframes with `<Compare a="asset:reference.mp4" b="asset:recreation/index.html" frame="motion" shots="asset:recreation/shots.yaml" />` when timelines align, or separate playable Assets (recreation in `frame="motion"`, each with its own `shots`) when edits diverge.
 
-Put the complete reference on side A and the complete recreation on side B. Add `shots="asset:format.yaml"` when both videos share the reference timing. Update the same comparison after changes.
+### Narration timing
 
-- Review pacing, cuts, audio and overlays in synchronized playback.
-- Check that the video follows the confirmed subject, any change in subject or category fits the reference's style and mood, and any source branding has been fully replaced.
-- Check that the palette, typography and key design details are visibly distinct from the reference.
-- Before catalog publication, verify that the editable project bundles only original or redistributable copy, media and fonts.
-
-```markdown
-<Compare a="asset:reference.mp4" b="asset:recreation.mp4" a-label="Reference" b-label="Recreation" />
-```
+- **Hosted calls**: Get cost approval before hosted `akb tool tts` or `akb tool transcribe` calls unless already covered.
+- **`recreation/shots.yaml` contract**: Keep one marker per visual shot on the recreation clock, with global `start`/`end` seconds for any internal `beats`. When consecutive fast cuts share one `segmented-tts` audio segment, keep them contiguous with the same `narration: <segment-id>`.
+- **Validate alignment**: Copy `scripts/validate-assets.mjs` and `scripts/package.json` to a scratch folder and run `npm install --ignore-scripts` once for YAML support, then run `node <tools>/validate-assets.mjs alignment recreation/shots.yaml [<transcript.json|captions.vtt>]` (omit the final argument when there is no transcript or captions).
 
 ## Deliver
 
-Reopen the project, verify that a representative edit can be rendered, and play the MP4 through. Check the render with Node 18+ and `ffprobe`.
-
-```sh
-node scripts/validate-assets.mjs video recreation.mp4
-```
-
-Publish the approved project folder to the shared template catalog. Keep the final MP4 in the task. Add a root `template.md` with `name`, `category: video`, `title`, `summary`, `description`, and reference provenance in `source.site`, `source.references`, `source.captured` (with time zone) and `source.note`. Keep capture evidence outside the project folder. Use assets and evidence cleared for catalog sharing.
-
-Publish with a catalog maintainer account, within the 500-file and 50 MiB template limits, then verify the project downloads into an empty folder. Record the published template name and download command on the task.
-
-```sh
-akb template publish <project-folder> --evidence <reference-capture>
-akb template get <name> --to <empty-folder>
-```
+- **Render and check**: Render `recreation.mp4` locally from `recreation/` via HyperFrames and run `node scripts/validate-assets.mjs video recreation.mp4` (`ffprobe` on PATH); rerun the alignment check if final render timing changes.
+- **Hand off**: Attach `recreation.mp4` and a ZIP of the renderable `recreation/` folder as downloadable assets in `video`, copy both to any requested destination, and record the paths.

@@ -3,27 +3,15 @@
 // What every command takes is declared on the command (lib/cli/agent.ts, lib/cli/board.ts)
 // and the help is what that declaration says — there is no second copy of it here. What is
 // left is the guidance a table of options cannot hold: when to print a flow instead of
-// starting a run, and what a delivery is.
+// starting a run.
 //
 // Each block is attached to the command it is about, never to the root — `akb help` is
 // Commander's own list and stays that short.
 
 export const PRINT_FLOW_HELP = `
 Print it, or run it
-  --print     print the flow to follow in the current session, filled in for this board:
-              the card's path, remaining steps, relevant memory, full workflow, and closing command.
+  --print     print the workflow, context, and any manual closing steps for this session.
   (no flag)   start a separate session with its own context.
 
   Inside a task session, board actions print their flows. Prepare requested Previews there.
 `
-
-export const HELP_AFTER = {
-  /** Under `delivery`: what one is, which no verb of it says on its own. */
-  deliveries: (resumeCommand: string): string => `
-What a delivery is
-  A delivery freezes the approved requirements. A managed task saves implementation in its
-  workspace, then lands under the Studio's delivery instructions and runs \`task archive\`.
-  \`cancel\` ends it and preserves files. Use \`${resumeCommand}\` to continue unfinished work.
-
-`,
-}

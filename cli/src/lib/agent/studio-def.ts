@@ -1,7 +1,6 @@
 import { Ajv } from 'ajv'
 import { isMap, isScalar, parseDocument } from 'yaml'
 import { ICON_COLORS, ICON_NAMES, type AgentIcon } from '../agents/icon.ts'
-import { isDashboardUrl } from '../shared/dashboard-url.ts'
 import { extractPreviewBlocks, sourcePosition, withoutCode, PREVIEW_ID, type SourceProblem } from '../shared/preview-blocks.ts'
 import { studioDescriptionFor, studioLocale } from '../shared/studio-description.ts'
 
@@ -22,7 +21,6 @@ export interface StudioCatalogFields {
   category?: StudioCategory
   maturity?: StudioMaturity
   featuredPreviews?: string[]
-  dashboardUrl?: string
 }
 
 export interface StudioDef extends StudioCatalogFields {
@@ -62,10 +60,9 @@ export const STUDIO_SCHEMA = {
     description: { type: ['string', 'object'] }, summaries: titles,
     category: { type: 'string', enum: STUDIO_CATEGORIES },
     maturity: { type: 'string', enum: STUDIO_MATURITIES },
-    dashboardUrl: { type: 'string' },
     featuredPreviews: { type: 'array', minItems: 1, maxItems: 3, uniqueItems: true, items: { type: 'string', pattern: PREVIEW_ID.source } },
     entrypoints: { type: 'array', minItems: 1, maxItems: 10, uniqueItems: true, items: { type: 'string', pattern: PREVIEW_ID.source } },
-    needsArtifact: { type: 'boolean' }, allowedFollowUps: { type: 'string' }, icon,
+    needsArtifact: { type: 'boolean' }, icon,
     buildPreviews: { type: 'string', pattern: '\\S' },
     previews: { type: 'object', propertyNames: { pattern: PREVIEW_ID.source }, additionalProperties: {
       type: 'object', additionalProperties: false, properties: { title: titles, description: titles, icon },
@@ -88,7 +85,7 @@ function studioSections(body: string) {
     const start = heading.index + heading[0].indexOf('#')
     const content = heading.index + heading[0].length
     const name = /^##[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/.exec(body.slice(start, content))?.[1]
-    return { name, start, content, end: headings[index + 1]?.index ?? body.length }
+    return { name, lineStart: heading.index, start, content, end: headings[index + 1]?.index ?? body.length }
   })
 }
 
@@ -102,20 +99,43 @@ export function studioSetup(body: string): string {
   return text.replace(comments, '').trim() ? text : ''
 }
 
+export const studioFollowUp = (body: string): string => sectionText(body, 'Follow-up').replace(comments, '').trim()
+
 const legacyStudioRules = (body: string) => studioSections(body).length ? '' : body
 export const studioWork = (rules: string): string => (sectionText(rules, 'Work') || legacyStudioRules(rules)).replace(comments, '').trim()
 export const studioLand = (rules: string): string => (sectionText(rules, 'Land') || legacyStudioRules(rules)).replace(comments, '').trim()
 
-function checkStudioSections(body: string, fail: (offset: number, path: string, code: string, message: string, hint: string) => void) {
+export function studioTaskRules(rules: string): string {
+  let text = rules
+  for (const { name, lineStart, end } of studioSections(rules).reverse()) {
+    if (name === 'Follow-up') text = text.slice(0, lineStart) + text.slice(end)
+  }
+  return text.trim()
+}
+
+export function studioPlanning(rules: string): string {
+  const sections = studioSections(rules)
+  return [rules.slice(0, sections[0]?.start ?? rules.length), ...sections
+    .map(({ name, start, end }) => {
+      if (name === 'Follow-up') return ''
+      const section = rules.slice(start, end)
+      if (name !== 'Setup' && name !== 'Work' && name !== 'Land') return section
+      return extractPreviewBlocks(section).map(block => section.slice(block.start, block.end) + '\n\n').join('')
+    })].join('').replace(comments, '').trim()
+}
+
+function checkStudioSections(body: string, requireSections: boolean, fail: (offset: number, path: string, code: string, message: string, hint: string) => void) {
   const sections = studioSections(body)
   const instructions = {
     Land: 'Describe delivery, checks and what to record.',
     Work: 'Describe the workflow and tools.',
+    'Follow-up': 'Describe which follow-ups qualify, or omit the section.',
   }
-  for (const name of ['Land', 'Work'] as const) {
+  const names = requireSections ? (['Land', 'Work', 'Follow-up'] as const) : (['Follow-up'] as const)
+  for (const name of names) {
     const matching = sections.filter(section => section.name === name)
     const code = `studio-${name.toLowerCase()}`
-    if (!matching.length) fail(0, name, `${code}-missing`, `Missing ## ${name} section`, `Add ## ${name} to the Studio body. ${instructions[name]}`)
+    if (!matching.length && name !== 'Follow-up') fail(0, name, `${code}-missing`, `Missing ## ${name} section`, `Add ## ${name} to the Studio body. ${instructions[name]}`)
     for (const [index, section] of matching.entries()) {
       if (index) fail(section.start, name, `${code}-duplicate`, `Repeated ## ${name} section`, `Combine its contents under one ## ${name} heading.`)
       if (!body.slice(section.content, section.end).replace(comments, '').trim()) {
@@ -154,10 +174,6 @@ export function parseStudioFile(id: string, source: string, from: string, { requ
   const metadataProblem = (parts: string[], message: string, hint: string) => {
     const node = document.getIn(parts, true) as { range?: number[] } | undefined
     fail(metaOffset + (node?.range?.[0] ?? 0), parts.join('.'), 'studio-schema', message, hint)
-  }
-  const dashboardUrl = raw.dashboardUrl
-  if (dashboardUrl !== undefined && !isDashboardUrl(dashboardUrl)) {
-    metadataProblem(['dashboardUrl'], 'dashboardUrl must be an absolute HTTPS URL', 'Use an HTTPS URL with a hostname and no embedded credentials.')
   }
   const hasMap = description !== null && typeof description === 'object' && !Array.isArray(description)
   if (requireDescription && raw.summaries !== undefined) {
@@ -206,9 +222,9 @@ export function parseStudioFile(id: string, source: string, from: string, { requ
     fail(metaOffset + (node?.range?.[0] ?? 0), `featuredPreviews.${index}`, 'studio-schema',
       `Unknown Preview ${preview}`, 'Use a defined Preview ID.')
   }
-  if (requireSections) checkStudioSections(body, (offset, ...problem) => fail(bodyOffset + offset, ...problem))
+  checkStudioSections(body, requireSections, (offset, ...problem) => fail(bodyOffset + offset, ...problem))
   if (problems.length) return result()
-  const allowedFollowUps = (raw.allowedFollowUps as string | undefined)?.trim()
+  const allowedFollowUps = studioFollowUp(body)
   const descriptions = (hasMap ? description : raw.summaries) as Record<string, string> | undefined
   const defaultText = hasMap ? Object.values(descriptions!)[0]! : (description as string | undefined) ?? ''
   return { def: {
@@ -220,7 +236,6 @@ export function parseStudioFile(id: string, source: string, from: string, { requ
     ...(category ? { category } : {}),
     ...(maturity ? { maturity } : {}),
     ...(featuredPreviews ? { featuredPreviews } : {}),
-    ...(typeof dashboardUrl === 'string' ? { dashboardUrl } : {}),
     ...(raw.entrypoints ? { entrypoints: raw.entrypoints as string[] } : {}),
     ...(raw.icon ? { icon: raw.icon as AgentIcon } : {}),
     previews, rules: body.trim(),

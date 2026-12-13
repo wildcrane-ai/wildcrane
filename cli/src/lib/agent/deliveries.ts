@@ -2,13 +2,10 @@ import { executionOf, flowSessionKind, WRONG_TASK, type CloudExecution, type Flo
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { locate } from '../cards'
-import { cardFile } from '../cards'
+import { cardFile, locate } from '../cards'
 import { parseFrontmatter } from '../frontmatter'
-import { approvedCardRequirements } from '../shared/delivery-evidence'
 import { DELIVERIES, REPO_ROOT, rel } from '../paths'
 import { candidateBase } from './candidate'
-import { pendingAnswers, requirementsPending } from './answers'
 import { boardCommand } from './command'
 import { newDeliveryId, type DeliveryStart } from './commit-mode'
 import { insideRun } from './env'
@@ -21,16 +18,14 @@ import {
   refusal,
   retiredStudioRun,
   type AgentRequest,
-  type DeliveryCarryOn,
   type DeliveryRecord,
-  type DeliveryStatus,
   type DirectBuild,
   type RunRecord,
   type RunRefusal,
 } from './types'
 import { worktreeExists } from './worktree'
-import { withBoardLock } from '../lock'
 import { PROJECT_CHECKOUT } from './delivery-workspace'
+import { readApprovedRequirements } from './approved-requirements'
 
 // ---- the permanent record ---------------------------------------------------
 
@@ -313,7 +308,7 @@ export function resumeRefusal(delivery: DeliveryRecord, store?: Store): RunRefus
   const what = delivery.cardId === null ? 'the build' : `#${delivery.cardId}`
   const task = delivery.cardId === null ? '' : String(delivery.cardId)
   if (delivery.status === 'cancelled') {
-    return refusal('deliveryCancelled', `delivery ${id} was cancelled, and its files were preserved. Start ${what} again.`, { id, task })
+    return refusal('deliveryCancelled', `The build was cancelled and its files were preserved. Start ${what} again.`, { id, task })
   }
   // A **Start now** delivery holds no card (#428), so there is nothing here to check.
   if (delivery.cardId === null) return undefined
@@ -321,10 +316,10 @@ export function resumeRefusal(delivery: DeliveryRecord, store?: Store): RunRefus
   const live = store ?? readStore()
   const holder = activeIn(live, delivery.cardId)
   if (holder && holder.deliveryId !== id) {
-    const command = `${boardCommand()} delivery cancel ${holder.deliveryId}`
+    const command = `${boardCommand()} task cancel-build ${card}`
     return refusal(
       'deliveryHeld',
-      `delivery ${holder.deliveryId} is building #${card} now — end that one first with \`${command}\`.`,
+      `A build is active on task #${card} — end that one first with \`${command}\`.`,
       { other: holder.deliveryId, card, command },
     )
   }
@@ -340,7 +335,7 @@ export function resumeRefusal(delivery: DeliveryRecord, store?: Store): RunRefus
   if (after) {
     return refusal(
       'deliveryTakenOver',
-      `delivery ${after.deliveryId} took #${card} over after this one ended, so there is nothing left to carry on.`,
+      `A newer build owns task #${card}.`,
       { other: after.deliveryId, card },
     )
   }
@@ -356,10 +351,10 @@ export const unknownDelivery = (id: string): RunRefusal =>
 export const isResumable = (delivery: DeliveryRecord): boolean => !resumeRefusal(delivery)
 
 export function pendingDeliveryRun(delivery: DeliveryRecord, runs: RunRecord[], execution?: CloudExecution): RunRecord | undefined {
-  const latest = runs.filter(r => r.deliveryId === delivery.deliveryId && r.action === 'implement'
+  const latest = runs.filter(r => r.deliveryId === delivery.deliveryId && r.cardId === delivery.cardId && r.deliveryPhase !== 'land' && r.action === 'implement'
     && (!execution?.sessionKind || !r.cloudExecution?.sessionKind || r.cloudExecution.sessionKind === execution.sessionKind))
     .reverse().sort((a, b) => b.startedAt - a.startedAt)[0]
-  if (latest && (delivery.worktree === PROJECT_CHECKOUT || requirementsPending(delivery) || !delivery.completions?.some(c =>
+  if (latest && (delivery.worktree === PROJECT_CHECKOUT || !completedImplementationSession(delivery) || !delivery.completions?.some(c =>
     c.sessionId === latest.sessionId || c.resumedSessions?.includes(latest.sessionId)))) return latest
 }
 
@@ -370,7 +365,9 @@ export function resumableDelivery(store: Store, id: string): DeliveryRecord | Ru
   if (!row) return unknownDelivery(id)
   const file = row.cardId === null ? null : cardFile(row.cardId)
   const restored = file && parseFrontmatter(fs.readFileSync(file, 'utf8')).meta?.restored
-  if (restored && Date.parse(restored) > row.startedAt) return unknownDelivery(id)
+  if (restored && Date.parse(restored) > row.startedAt || row.cardId !== null &&
+      [...store.deliveries, ...cardAudits(row.cardId)].some(d =>
+        d.cardId === row.cardId && d.deliveryId !== id && d.startedAt > row.startedAt)) return unknownDelivery(id)
   if (row.status === 'finished') return row
   const refused = resumeRefusal(row, store)
   if (refused) return refused
@@ -395,8 +392,8 @@ export function activateDelivery(store: Store, row: DeliveryRecord, at: number, 
 }
 
 export function resumeRecord(id: string, execution?: CloudExecution): { ok: true; delivery: DeliveryRecord; runId?: string } | ({ ok: false } & RunRefusal) {
-  const found = namedDelivery(id)
-  if (!found) return { ok: false, ...unknownDelivery(id) }
+  const found = findDelivery(id) ?? endedDelivery(id)
+  if (!found || found.deliveryId !== id) return { ok: false, ...unknownDelivery(id) }
   if (execution?.card !== undefined && execution.card !== found.cardId) return { ok: false, ...refusal('deliveryTakenOver', WRONG_TASK) }
   return withStore(store => {
     const row = resumableDelivery(store, found.deliveryId)
@@ -408,25 +405,6 @@ export function resumeRecord(id: string, execution?: CloudExecution): { ok: true
     writeAudit(resumed, store.runs)
     return { ok: true, delivery: resumed }
   })
-}
-
-export function carryOnFrom(_deliveryId: string): DeliveryCarryOn {
-  return 'build'
-}
-
-// ---- the approved requirements ----------------------------------------------
-
-export function approvedRequirements(cardId: number): string {
-  const found = locate(cardId)
-  if (!found) return ''
-  const file = found.kind === 'group' ? path.join(found.target, 'root.md') : found.target
-  let text: string
-  try {
-    text = fs.readFileSync(file, 'utf8')
-  } catch {
-    return ''
-  }
-  return approvedCardRequirements(text)
 }
 
 // The card's frontmatter as it stands, or nothing when there is no reading it.
@@ -449,18 +427,35 @@ export const cardStatus = (cardId: number): string => cardMeta(cardId)?.status |
  *  none: a missing card holds nothing up. */
 export const openQuestions = (cardId: number): number => (cardMeta(cardId)?.questions.length ?? 0)
 
-export function refreshRequirements(delivery: DeliveryRecord, at: number, recover = false): RunRefusal | undefined {
-  const card = delivery.cardId
-  if (card === null || openQuestions(card)) return
-  const pending = pendingAnswers(delivery)
-  if (recover || pending.some(answer => answer.outcome === 'changed')) {
-    const approved = approvedRequirements(card)
-    if (!approved.trim()) return refusal('deliveryCardGone', 'The updated requirements could not be read from the task card.')
-    delivery.approved = approved
-    delivery.requirementsRevision = (delivery.requirementsRevision ?? 0) + 1
-  }
-  for (const answer of pending) answer.actedAt = at
+export const IMPLEMENT_BEFORE_LAND = 'Land requires a completed Implement session and no open questions.'
+
+export function completedImplementationSession(delivery: DeliveryRecord): string | undefined {
+  const sessionId = delivery.implementation?.sessionId
+  if (sessionId && delivery.sessions.includes(sessionId)) return sessionId
 }
+
+function taskBuilds(card: number, store: Store) {
+  const records = new Map(cardAudits(card).map(row => [row.deliveryId, row]))
+  for (const row of store.deliveries) {
+    if (row.cardId === card) records.set(row.deliveryId, row)
+  }
+  const file = cardFile(card)
+  const restoredAt = file ? Date.parse(parseFrontmatter(fs.readFileSync(file, 'utf8')).meta?.restored ?? '') : NaN
+  return [...records.values()]
+    .filter(row => Number.isNaN(restoredAt) || row.startedAt >= restoredAt)
+    .sort((a, b) => a.startedAt - b.startedAt)
+}
+
+/** Select a build by task, respecting a bound execution and a reopened card. */
+export function taskBuild(card: number, bound?: string, store = readStore()): DeliveryRecord | undefined {
+  const latest = taskBuilds(card, store).at(-1)
+  if (!bound || latest?.deliveryId === bound) return latest
+}
+
+export function finishedTaskBuild(card: number): DeliveryRecord | undefined {
+  return taskBuilds(card, readStore()).filter(row => row.status === 'finished').at(-1)
+}
+
 // ---- the live row -------------------------------------------------------------
 
 /** The delivery in flight on this card, or nothing when the card is free. */
@@ -478,16 +473,6 @@ export function findDelivery(id: string): DeliveryRecord | undefined {
   if (!key) return undefined
   const all = readStore().deliveries
   return all.find((d) => d.deliveryId === key) ?? all.find((d) => d.deliveryId.startsWith(key))
-}
-
-/** A delivery named by its own id, by any prefix of one, or by the card it is building —
- *  the one way `cancel`, `discard` and `approve` read what the user typed, so they can never
- *  disagree about which delivery was meant. */
-export function namedDelivery(id: string): DeliveryRecord | undefined {
-  const key = id.trim()
-  if (!key) return undefined
-  const byCard = /^#?\d+$/.test(key) ? activeDelivery(Number(key.replace('#', ''))) : undefined
-  return byCard ?? findDelivery(key) ?? endedDelivery(key)
 }
 
 /** Every delivery the live record holds, oldest first. */
@@ -540,7 +525,7 @@ export function joinDelivery(
       startedAt: run.startedAt,
       sessions: [],
       cloudExecution: executionOf(),
-      approved: cardId === null ? direct?.approved ?? '' : approvedRequirements(cardId),
+      approved: cardId === null ? direct?.approved ?? '' : readApprovedRequirements(cardId),
       // …and, where that was a plan, the file it was read from (#481) — the one way back to
       // it once the panel has let the plan go.
       plan: cardId === null ? direct?.plan : undefined,
@@ -598,32 +583,12 @@ function joinFlow(run: RunRecord, delivery: DeliveryRecord): void {
   run.flowId = delivery.deliveryId
 }
 
-/** End a delivery, and say how. Nothing happens to one that has already ended: a cancel
- *  and a run closing can reach here in either order, and the first answer stands. */
-export function endDelivery(deliveryId: string, status: Exclude<DeliveryStatus, 'active'>): DeliveryRecord | undefined {
-  const ended = withBoardLock(() => withStore((store) => {
-    const delivery = store.deliveries.find((d) => d.deliveryId === deliveryId)
-    if (!delivery || delivery.status !== 'active') return undefined
-    delivery.status = status
-    delivery.endedAt = Date.now()
-    return { ...delivery }
-  }))
-  if (ended) {
-    syncAudit(deliveryId)
-    // The checkout it built in, unless it is one somebody can still carry on (#720). A
-    // cancel reaches here before its run is stopped, so that one is left for the second
-    // call `cancelDelivery` makes once the run is down.
-
-  }
-  return ended
-}
-
 export async function settleDelivery(run: RunRecord): Promise<void> {
   // A successful process exit is not a delivery receipt.
   if (run.deliveryId) syncAudit(run.deliveryId, run)
 }
 
-/** A delivery paused on questions allows the answers to be applied. */
+/** A build paused on questions allows Resolve to edit the card. */
 export function deliveryAcceptsAnswers(cardId: number): boolean {
   return !!deliveryStateOf(cardId)?.paused
 }
@@ -664,7 +629,7 @@ export function heldByDelivery(cardId: number, program?: string): string | undef
     : `is in flight on #${cardId} — it is building the card as it was approved when it started, ` +
         `so the board won't change it. Take the card back with `
   return (
-    `delivery ${delivery.deliveryId} ${doing}` +
-    `Discard on the card page, or \`${cmd} delivery cancel ${delivery.deliveryId}\` to end it here.`
+    `A build ${doing}` +
+    `Discard on the card page, or \`${cmd} task cancel-build ${cardId}\` to end it here.`
   )
 }

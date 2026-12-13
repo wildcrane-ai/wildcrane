@@ -3,7 +3,7 @@ import { previewComponents } from '../references'
 import { readShotList, type ReadYaml } from './shots'
 
 export type CompareTag = { a: string; b: string; label: string; aLabel: string; bLabel: string; shots: string; frame?: PreviewFrame }
-export type Shot = { id: string; start: number; end: number; name: string }
+export type Shot = { id: string; start: number; end: number; name: string; notes?: string }
 
 export { COMPARE_IMAGES }
 export const COMPARE_VIDEOS = ['mp4', 'webm', 'mov']
@@ -32,10 +32,9 @@ export function compareKind(src: string): 'image' | 'video' | 'storyboard' | nul
   return COMPARE_IMAGES.includes(ext) ? 'image' : COMPARE_VIDEOS.includes(ext) ? 'video' : ext === 'json' ? 'storyboard' : null
 }
 
-/** What is wrong with a shots list, or null: `[{ "id": "S1", "start": 0, "end": 2.25, "name": "…" }, …]`,
- *  ids unique, each shot starting where the one before it ends. */
-export function shotsProblem(data: unknown): string | null {
-  const shape = 'Write a list of { "id": "S1", "start": 0, "end": 2.25, "name": "..." }, in order, each shot starting where the one before ends.'
+export function shotsProblem(data: unknown, allowGaps = false): string | null {
+  const timing = allowGaps ? 'without overlap' : 'each shot starting where the one before ends'
+  const shape = `Write a list of { "id": "S1", "start": 0, "end": 2.25, "name": "..." }, in order, ${timing}.`
   if (!Array.isArray(data) || data.length === 0) return `shots is not a non-empty list. ${shape}`
   const ids = new Set<string>()
   let at = 0
@@ -44,7 +43,8 @@ export function shotsProblem(data: unknown): string | null {
     if (!ok) return `Shot ${i + 1} is malformed. ${shape}`
     if (ids.has(s.id)) return `Shot id ${s.id} is repeated. Give every shot its own id.`
     ids.add(s.id)
-    if (Math.abs(s.start - at) > 0.01) return `Shot ${s.id} starts at ${s.start}s, but the one before ends at ${at}s. ${shape}`
+    const offset = s.start - at
+    if (offset < -0.01 || (!allowGaps && offset > 0.01)) return `Shot ${s.id} starts at ${s.start}s, but the one before ends at ${at}s. ${shape}`
     at = s.end
   }
   return null
@@ -54,11 +54,16 @@ export function shotsProblem(data: unknown): string | null {
 export const storyboardShots = (data: { shots: { id: string; start: number; end: number }[] }): Shot[] =>
   data.shots.map(({ id, start, end }) => ({ id, start, end, name: '' }))
 
+export function compareShotList(data: unknown, allowGaps = false): Shot[] | null {
+  if (shotsProblem(data, allowGaps)) return null
+  return (data as Shot[]).map(({ notes, ...shot }) =>
+    typeof notes === 'string' && notes.trim() ? { ...shot, notes } : shot)
+}
+
 /** The shots a file's text holds, or null when it is not a valid list. */
-export function parseShots(text: string, src: string, readYaml: ReadYaml): Shot[] | null {
+export function parseShots(text: string, src: string, readYaml: ReadYaml, allowGaps = false): Shot[] | null {
   try {
-    const data = readShotList(text, src, readYaml)
-    return shotsProblem(data) ? null : (data as Shot[])
+    return compareShotList(readShotList(text, src, readYaml), allowGaps)
   } catch {
     return null
   }

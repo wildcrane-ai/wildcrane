@@ -11,14 +11,17 @@
 
 export type Tail = ReturnType<typeof createTail>
 
-export function createTail(log: (text: string) => void) {
+export function createTail(log: (text: string) => void, message?: (text: string) => void) {
   let mode: 'none' | 'text' | 'thought' = 'none'
   let said = '' // the message being written right now — the last one is the run's result
   let final: string | undefined
 
   const close = () => {
     if (mode === 'none') return
-    if (mode === 'text' && said.trim()) final = said.trim()
+    if (mode === 'text' && said.trim()) {
+      final = said.trim()
+      message?.(final)
+    }
     said = ''
     mode = 'none'
     log('\n\n')

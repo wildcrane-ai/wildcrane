@@ -1,15 +1,17 @@
-import { queryPreviews, externalGoalSession, cloudGoal, cloudGoalStudios, goalContext } from '../../commands/goal-cloud'
+import { markSyncRepairFailed } from '../shared/sync-repair'
+import fs from 'node:fs'
+import { queryPreviews, goalSession, cloudGoal, cloudGoalStudios, goalContext, listGoals, showGoal } from '../../commands/goal-cloud'
 import { Option } from 'commander'
 
 import { BoardError, say } from '../io'
 import { die, KANBAN } from '../paths'
 import { resolveBoard, useBoard } from '../board-cli'
-import { syncStudios } from '../agent/cloud-studios'
-import { CONTEXT_ACTIONS, type ContextReceipt } from '../agent/context'
+import { studioVerification, syncStudios } from '../agent/cloud-studios'
+import { approvedContextAction, CONTEXT_ACTIONS, contextMarkdown, type ContextReceipt } from '../agent/context'
 import { FLOWS, flowVerb, type Flow, type FlowGroup, type FlowOption } from '../agent/flows'
-import { namedDelivery } from '../agent/deliveries'
-import type { DeliveryRecord } from '../agent/types'
-import { HELP_AFTER, PRINT_FLOW_HELP } from '../agent/manual'
+import { executionOf, WRONG_TASK } from '../cloud/execution'
+import { cloudError } from '../cloud/response'
+import { PRINT_FLOW_HELP } from '../agent/manual'
 import { cmdAgent } from '../../commands/agent'
 import { cloudImage, cloudMusic, cloudTts, cmdCloud } from '../../commands/cloud'
 import { cmdStemSeparate } from '../../commands/stem-separate'
@@ -36,6 +38,7 @@ import {
   taskUpdateQuestions,
   taskChat,
   taskContext,
+  taskApprovedRequirements,
   taskComment,
   taskCreate,
   taskList,
@@ -47,13 +50,12 @@ import {
 } from '../../commands/task'
 import { taskChatRead, taskChatFollow, validateChatOptions } from '../../commands/task-chat'
 import { cmdGuide } from '../../commands/guide'
-import { cmdStudioDashboardPublish, cmdStudioInstructions, cmdStudioList, cmdStudioRule, cmdStudioPull, cmdStudioClone, cmdStudioPush, cmdStudioCreate, cmdStudioValidate } from '../../commands/studio'
+import { cmdStudioInstructions, cmdStudioList, cmdStudioRule, cmdStudioPull, cmdStudioClone, cmdStudioPush, cmdStudioCreate, cmdStudioValidate } from '../../commands/studio'
 import {
-  cmdAnswered,
-  cmdCancel,
+  cmdCancelBuild,
   cmdReconcileDelivery,
   cmdReleaseDelivery,
-  cmdResumeDelivery,
+  cmdResumeBuild,
   cmdLog,
   cmdResume,
   cmdRuns,
@@ -63,7 +65,7 @@ import {
   cmdSubWait,
   cmdWatch,
 } from '../../commands/run'
-import { cmdGoal, cmdGoalStudios, cmdGoalPreviews, goalsFile, type GoalMove, type GoalOptions } from '../../commands/goal'
+import type { GoalMove, GoalOptions } from '../../commands/goal'
 import { listPreviews } from '../../commands/previews'
 import { cmdStudioPreview } from '../../commands/studio-preview'
 import { cmdTelemetry } from '../../commands/telemetry'
@@ -113,6 +115,10 @@ async function onBoard(
   // below, and a field read beside `runAction` names whichever board came before (#407).
   await runAction(cli, async () => {
     const found = resolveBoard('runs', { board: ctx.board, dir: ctx.dir, cwd: cli.cwd, installHint: cli.installHint })
+    const runnerBoard = process.env.AI4KANBAN_BOARD
+    if (executionOf()?.card !== undefined && runnerBoard && fs.realpathSync(found.board) !== fs.realpathSync(runnerBoard)) {
+      die(WRONG_TASK, 'run-refused')
+    }
     useBoard(found, ctx.dir !== null)
 
     if (runnerProject(found.board)) process.env.AI4KANBAN_HOME ??= runnerHome()
@@ -124,10 +130,7 @@ async function onBoard(
 // Inside an idea conversation (#2073) the studios are the workspace's, and there is no board.
 const studioList = (cmd: Command, cli: AgentCliOptions) => {
   const { board, dir } = cmd.optsWithGlobals()
-  if (!board && !dir) {
-    if (externalGoalSession()) return boardless(cmd, cli, cloudGoalStudios)
-    if (goalsFile()) return boardless(cmd, cli, () => cmdGoalStudios())
-  }
+  if (!board && !dir && goalSession()) return boardless(cmd, cli, cloudGoalStudios)
   return onBoard(cmd, cli, cmdStudioList, true)
 }
 
@@ -141,7 +144,7 @@ async function boardless(
 }
 
 function contextAnswer(cli: AgentCliOptions, context: Omit<ContextReceipt, 'ok'>) {
-  if (!cli.runnerReceipt) say(context.blocks.map(block => block.text).filter(Boolean).join('\n\n'))
+  if (!cli.runnerReceipt) say(contextMarkdown(context.blocks))
   return context
 }
 
@@ -169,42 +172,31 @@ function declareLocalRuns(program: Command, cli: AgentCliOptions, canonical?: { 
   const command = canonical ? cli.program : `${cli.program} raw`
   const noun = (name: string, summary: string, description?: string): Command => nounOf(program, name, summary, description)
 
-  const groups: Record<FlowGroup | 'run', Command> = {
+  const groups: Record<Exclude<FlowGroup, 'delivery'> | 'run', Command> = {
     card: canonical?.task ?? noun(
       'card',
-      'one card: build it, sharpen it, change it, finish it',
-      'Every verb here takes the card’s id. A card with a delivery in flight refuses all of them but ' +
-        `\`implement\` — \`${command} delivery cancel\` is what hands it back.`,
-    ),
-    delivery: noun(
-      'delivery',
-      'the build in flight on a card',
-      'Each verb takes the delivery, or the card it is on. The ' +
-        'current run records its step with `complete`.',
+      'plan, revise or build a card',
+      'Each command takes a task number.',
     ),
     run: noun(
       'run',
       'the agent processes — what is going, and what went',
-      'A run is one agent working once. A delivery is made of several, so ending a run leaves the ' +
-        `delivery in flight — \`${command} delivery cancel\` is what ends that.`,
+      `Use \`${cli.program} task cancel-build <task>\` to end an active build and preserve its saved work.`,
     ),
     memory: noun('memory', 'read and maintain project memory'),
   }
 
   for (const flow of FLOWS) {
-    if (flow.internal) continue
+    if (flow.group === 'delivery') continue
     if (canonical && flow.action === 'describe-project') {
       declareFlow(groups.memory, flow, cli, true)
-    } else if (!canonical || flow.group === 'card' && flow.action !== 'approve' || flow.action === 'review-memory' || flow.action === 'prune-memory') {
+    } else if (!canonical || flow.group === 'card' || flow.action === 'review-memory' || flow.action === 'prune-memory') {
       declareFlow(flow.group ? groups[flow.group] : program, flow, cli, !!canonical)
     }
   }
 
   declareRunning(groups.run, cli, !!canonical)
-  declareDelivery(groups.delivery, cli, !!canonical)
-
-  // What a delivery is belongs under the noun it is about, not on the root list.
-  groups.delivery.addHelpText('after', HELP_AFTER.deliveries(canonical ? `${command} task resume <task>` : `${command} delivery resume <delivery>`))
+  if (canonical) declareBuildCommands(canonical.task, cli)
 
   withShared((canonical?.studio ?? program).command('previews'))
     .allowExcessArguments()
@@ -221,12 +213,9 @@ function declareLocalRuns(program: Command, cli: AgentCliOptions, canonical?: { 
       if (this.args.length || opts.follow || opts.notes !== undefined) {
         return boardless(this, cli, () => die('Prepare Preview outputs in the task session using STUDIO.md.', 'bad-args'))
       }
-      const goalCatalog = canonical && (goalsFile() || (!ctxOf(this).board && externalGoalSession()))
+      const goalCatalog = canonical && !ctxOf(this).board && goalSession()
       if ((opts.triggers || goalCatalog) && opts.studio && !opts.print) {
-        await boardless(this, cli, async () => {
-          if (goalsFile() && !opts.workspace) return cmdGoalPreviews(opts.studio)
-          return queryPreviews(opts.studio, opts.workspace)
-        })
+        await boardless(this, cli, () => queryPreviews(opts.studio, opts.workspace))
       } else await onBoard(this, cli, () => listPreviews(opts.studio))
     })
 
@@ -299,18 +288,34 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     .argument('<task>')
     .summary('print the first-turn task context as Markdown')
     .requiredOption('--action <action>', 'choose the workflow: ' + CONTEXT_ACTIONS.join(', '), oneOf(CONTEXT_ACTIONS))
+    .option('--notes <text>', 'include the request, answers, or extra notes for this turn')
+    .addOption(new Option('--approved-only', 'read saved approved Markdown from the local board by task number (implement or land)').conflicts('notes'))
     .action(async function (this: Command, id: string) {
-      await boardless(this, cli, async (_, location) => contextAnswer(cli, await taskContext(id, this.opts().action, location)))
+      const { action, notes, approvedOnly } = this.opts()
+      if (approvedOnly) {
+        if (!approvedContextAction(action)) die('--approved-only requires --action implement or land.', 'bad-args')
+        const number = Number(id)
+        if (!/^\d+$/.test(id) || !Number.isSafeInteger(number) || number < 1) {
+          die('--approved-only requires a task number, e.g. 12.', 'bad-args')
+        }
+        return boardless(this, cli, (_, location) => {
+          const approved = taskApprovedRequirements(number, action, location)
+          if (!cli.runnerReceipt) say(approved.replace(/\n$/, ''))
+          return { approved }
+        })
+      }
+      if (action === 'card-chat' && notes !== undefined) die('--notes is only available for task flow actions.', 'bad-args')
+      await boardless(this, cli, async (_, location) => contextAnswer(cli, await taskContext(id, action, location, notes)))
     })
   withCreateOptions(withShared(task.command('create')))
     .argument('[request...]', 'what the task should do')
     .summary('prepare a task from a request or write a local card from a title')
-    .description('Pass a request with --studio to prepare a Cloud task asynchronously (add --blocked-by or --related as needed). ' +
-      'Use --source "#<card-number>" and --slug with a request for a follow-up that inherits the source project and Studio without --studio or Preview options. ' +
+    .description('Pass a request with --studio to create a Cloud task and start refinement (add --blocked-by or --related as needed). ' +
+      'Use --source "#<card-number>" and --slug with a request for a follow-up that inherits the source project and Studio. ' +
       'Use --title to allocate a number in Cloud and write a local card without selecting Previews.')
     .option('--project <id>', 'for a request: the project; default: this folder’s linked one')
-    .option('--previews <ids>', 'select comma-separated Studio Preview IDs, or "" for none (ignored when an agent creates a task; state them in the request instead)')
-    .option('--preview-definitions-file <path>', 'propose a JSON list of task Preview definitions (request form only)')
+    .option('--previews <ids>', 'save comma-separated Preview IDs, or "" for none (request form only)')
+    .option('--preview-definitions-file <path>', 'save a JSON list of custom Preview definitions (request form only)')
     .action(async function (this: Command, request: string[]) {
       const opts = this.opts()
       if (opts.title !== undefined) {
@@ -391,6 +396,16 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     .action(async function (this: Command, id: string) {
       await boardless(this, cli, (_, location) => taskResume(id, location, this.opts().runtime))
     })
+  withShared(task.command('fail'))
+    .argument('<task>')
+    .argument('<reason...>')
+    .summary('record an unrecoverable failure in the active Runner synchronization repair')
+    .action(async function (this: Command, task: string, reason: string[]) {
+      await boardless(this, cli, (_, location) => {
+        markSyncRepairFailed(task, reason.join(' '), location.board ?? undefined)
+        say('Synchronization failure recorded.')
+      })
+    })
   withShared(task.command('stop'))
     .argument('<task>')
     .summary('stop its current run')
@@ -412,20 +427,30 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
 
   withShared(goal.command('context'))
     .summary('print the first-turn discussion context')
-    .description('Print the discussion guide and saved goals as Markdown.')
+    .description('Print the discussion guide, saved goals, and installed Studios as Markdown.')
+    .option('--studio <id>', 'print only the selected Studio’s planning context')
     .action(async function (this: Command) {
-      await boardless(this, cli, async (_, location) => contextAnswer(cli, await goalContext(location)))
+      await boardless(this, cli, async (_, location) => contextAnswer(cli, await goalContext(location, this.opts<GoalOptions>().studio)))
+    })
+
+  withShared(goal.command('list'))
+    .summary('list goals in the current discussion')
+    .action(async function (this: Command) {
+      await boardless(this, cli, listGoals)
+    })
+  withShared(goal.command('show'))
+    .argument('<id>', 'the goal to read')
+    .summary('show a goal as Markdown')
+    .action(async function (this: Command, id: string) {
+      await boardless(this, cli, () => showGoal(id))
     })
 
   const changeGoal = (move: GoalMove) => async function (this: Command) {
-    await boardless(this, cli, () => {
-      const opts = this.opts<GoalOptions>()
-      return externalGoalSession() ? cloudGoal(move, opts) : cmdGoal(move, opts, cli.cwd)
-    })
+    await boardless(this, cli, () => cloudGoal(move, this.opts<GoalOptions>(), cli.cwd))
   }
   withGoalFields(withShared(goal.command('new'))
     .summary('create a goal')
-    .description('Create a goal. Pass its body with either --body or --body-file. Use a `## Done when` list for acceptance criteria.')
+    .description('Save a goal and return its Cloud ID. Use a `## Done when` list for acceptance criteria.')
     .requiredOption('--title <title>', 'the goal title (required)'))
     .action(changeGoal('new'))
   withGoalFields(withShared(goal.command('save'))
@@ -441,7 +466,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     .action(changeGoal('drop'))
   withShared(goal.command('start'))
     .summary('start a goal as a task')
-    .description('Start a goal as a task. In a Runner discussion, the task starts when the turn ends.')
+    .description('Start a goal as a task immediately when authorized by the user.')
     .requiredOption('--id <goal>', 'the goal to start (required)')
     .action(changeGoal('start'))
 
@@ -535,10 +560,10 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     withShared(parent.command('transcribe', visibility))
       .argument('<media>', 'the local video or audio file')
       .summary('transcribe the first audio stream in a Runner task')
-      .description('Transcribe the entire first audio stream in a Runner task. The extracted WAV uses the task attachment limit. Transcription costs $0.00517 per minute, billed by the second.')
+      .description('Transcribe the entire first audio stream in a Runner task, keeping recognized filler words, hesitations, and repetitions. The extracted WAV uses the task attachment limit. Transcription costs $0.00517 per minute, billed by the second.')
       .option('--language <auto|code>', 'language hint or auto (default)')
-      .requiredOption('--out <file>', 'where to write the JSON transcript')
-      .requiredOption('--vtt <file>', 'where to write the WebVTT captions')
+      .requiredOption('--out <file>', 'where to write the JSON transcript with word timestamps when available')
+      .requiredOption('--vtt <file>', 'where to write WebVTT captions with one cue per segment')
       .action(async function (this: Command, media: string) {
         const options = this.opts() as Parameters<typeof cmdTranscribe>[1]
         await boardless(this, cli, () => cmdTranscribe(media, options, cli.cwd))
@@ -766,21 +791,6 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
       await onBoard(this, cli, () => cmdStudioInstructions(agent, this.opts()))
     })
 
-  const dashboard = flowWord('dashboard').summary('manage a studio static dashboard')
-  dashboard
-    .command('publish')
-    .argument('<studio>', 'a studio id')
-    .argument('<dir>', 'folder containing index.html and static assets')
-    .option('--access <mode>', 'private or public')
-    .addOption(new Option('--name <name>').hideHelp())
-    .option('--workspace <id>', 'target workspace id')
-    .summary('pack and publish a static dashboard for a studio')
-    .action(async function (this: Command, studioId: string, dir: string) {
-      const opts = this.opts<{ access?: string; workspace?: string }>()
-      if (opts.workspace) await boardless(this, cli, () => cmdStudioDashboardPublish(studioId, dir, opts))
-      else await onBoard(this, cli, () => cmdStudioDashboardPublish(studioId, dir, opts))
-    })
-
   withShared(program.command('guide'))
     .argument('[topic]', 'one flow in full; left off, every flow is listed one line each')
     .summary('the flows the board works by, shipped with this command')
@@ -822,7 +832,6 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
 }
 
 const RUN_ID = "a run's id, any prefix of one that names only one run, or `last`. Left out, it means the newest run"
-const DELIVERY = 'the delivery, or the card it is on'
 
 // ---- akb raw card run <verb> -------------------------------------------------------------------
 
@@ -899,74 +908,39 @@ function declareRunning(run: Command, cli: AgentCliOptions, canonical: boolean):
     })
 }
 
-// ---- akb raw delivery <verb> --------------------------------------------------------------
-
-/** What you do to a build in flight, or to one that stopped. `conflict` is a flow and is
- *  declared with the rest of them; these start nothing. */
-function declareDelivery(delivery: Command, cli: AgentCliOptions, canonical: boolean): void {
-  const verb = (name: string, internal = false) => withShared(delivery.command(name, { hidden: canonical && internal }))
-
-  verb('answered')
-    .argument('<delivery>', DELIVERY)
-    .summary('say what a round of applied answers did to its requirements')
-    .description(
-      'Save the applied answers on the card, then record their effect before closing the questions. ' +
-        'Use exactly one flag with a one-line reason.',
-    )
-    .addOption(
-      new Option('--unchanged <why>', 'nothing it was approved to build moved — the delivery carries on').conflicts(
-        'changed',
-      ),
-    )
-    .option('--changed <why>', 'refresh the approved requirements for the next Implement run in this delivery')
-    .action(async function (this: Command, ...vals: unknown[]) {
-      const [named] = positional(vals) as [string]
-      await onBoard(this, cli, () => cmdAnswered(named, this.opts()))
+function declareBuildCommands(task: Command, cli: AgentCliOptions): void {
+  withShared(task.command('cancel-build'))
+    .argument('<task>', 'task number on this board', cardId)
+    .summary('end an active local build and preserve its workspace and branch')
+    .description('Use task stop or run stop to pause execution. Use task remove to remove the card.')
+    .action(async function (this: Command, card: number) {
+      await onBoard(this, cli, () => cmdCancelBuild(card))
     })
 
-  verb('cancel')
-    .argument('<delivery>', DELIVERY)
-    .summary('end it and hand the card back')
-    .description(
-      'Cancelling ends the delivery and preserves its saved work. To pause, stop its run.',
-    )
-    .action(async function (this: Command, ...vals: unknown[]) {
-      const [named] = positional(vals) as [string]
-      await onBoard(this, cli, () => cmdCancel(named))
+  if (!cli.runnerReceipt) return
+  const internal = task.command('__build', { hidden: true })
+  const verb = (name: string) => withShared(internal.command(name)).argument('<task>', 'task number', cardId)
+  const invoke = (cmd: Command, card: number, work: () => Promise<Record<string, unknown>>) => onBoard(cmd, cli, () => {
+    if (executionOf()?.card !== card) die(WRONG_TASK, 'run-refused')
+    return work()
+  })
+  verb('reconcile')
+    .option('--recover <build>', 'recover a verified legacy build')
+    .action(async function (this: Command, card: number) {
+      await invoke(this, card, () => cmdReconcileDelivery(card, this.opts().recover))
     })
-
-  if (!canonical) verb('resume')
-    .argument('<delivery>', DELIVERY)
-    .summary('carry one on that stopped short, from where it stopped')
-    .description(
-      'Reuse the saved workspace and approved requirements. The executing agent inspects existing ' +
-        'results before completing the remaining steps.',
-    )
-    .option('--follow', 'follow the delivery run to its result')
-    .option('--events', 'print structured run events while following')
-    .action(async function (this: Command, ...vals: unknown[]) {
-      const [named] = positional(vals) as [string]
-      await onBoard(this, cli, () => cmdResumeDelivery(named, this.opts()))
+  verb('release').action(async function (this: Command, card: number) {
+    await invoke(this, card, () => cmdReleaseDelivery(card))
+  })
+  verb('resume')
+    .option('--follow')
+    .option('--events')
+    .action(async function (this: Command, card: number) {
+      await invoke(this, card, () => cmdResumeBuild(card, this.opts()))
     })
-
-  verb('reconcile', true)
-    .argument('<card>', 'card number', cardId)
-    .summary('reconcile local delivery state for a card before recovery')
-    .option('--resume-delivery <delivery>', 'recover the named delivery after a legacy automatic cancellation')
-    .action(async function (this: Command, ...vals: unknown[]) {
-      const [id] = positional(vals) as [number]
-      await onBoard(this, cli, () => cmdReconcileDelivery(id, this.opts().resumeDelivery))
-    })
-
-  verb('release', true)
-    .argument('<card>', 'card number', cardId)
-    .summary('safely release an active delivery write lock while preserving saved work')
-    .action(async function (this: Command, ...vals: unknown[]) {
-      const [id] = positional(vals) as [number]
-      await onBoard(this, cli, () => cmdReleaseDelivery(id))
-    })
-
-
+  verb('discard').action(async function (this: Command, card: number) {
+    await invoke(this, card, () => cmdCancelBuild(card, true))
+  })
 }
 
 // ---- one flow -----------------------------------------------------------------------
@@ -975,15 +949,9 @@ function declareDelivery(delivery: Command, cli: AgentCliOptions, canonical: boo
 // own entry, and `--print` and `--follow` are added to all of them. It is declared onto the
 // noun it acts on (`parent`), or onto `akb` itself when it acts on nothing yet.
 function declareFlow(parent: Command, flow: Flow, cli: AgentCliOptions, canonical: boolean): void {
-  // A `delivery` verb answers to the delivery as well as to the card it is on, so the id is
-  // taken as written and read once the board is open — before that there is no record to
-  // look a delivery up in. What it is read INTO is the delivery itself (#428): a build with
-  // no card has no id to be resolved to, and a carded one is found by its delivery just the
-  // same.
-  const byDelivery = flow.group === 'delivery'
   const cmd = withShared(parent.command(flowVerb(flow), { hidden: canonical && flow.action === 'prune-memory' }))
   for (const arg of splitArgs(flow.argument)) {
-    cmd.argument(arg, argNote(arg, flow), arg.startsWith('<id') ? (byDelivery ? String : cardId) : undefined)
+    cmd.argument(arg, argNote(arg, flow), arg.startsWith('<id') ? cardId : undefined)
   }
   cmd.summary(flow.gloss)
   if (flow.more?.length) cmd.description(`${sentence(flow.gloss)} ${flow.more.join(' ')}`)
@@ -996,19 +964,13 @@ function declareFlow(parent: Command, flow: Flow, cli: AgentCliOptions, canonica
     .addHelpText('after', showPrint ? PRINT_FLOW_HELP : '')
     .action(async function (this: Command, ...vals: unknown[]) {
       const args = positional(vals)
-      await onBoard(this, cli, (p) =>
-        cmdStartRun(flow.action, byDelivery ? [deliveryOf(args[0] as string), ...args.slice(1)] : args, this.opts(), p),
-      )
+      const reflect = flow.action === 'reflect'
+      await onBoard(this, cli, (p) => {
+        const { problem } = studioVerification()
+        if (reflect && problem) throw cloudError(problem)
+        return cmdStartRun(flow.action, args, this.opts(), p)
+      }, reflect)
     })
-}
-
-/** The delivery a `delivery` verb was aimed at — named by its own id, by a prefix of one, or
- *  by the card it is on. The run carries the delivery from here, so a build with no card
- *  (#428) reaches its conflict run exactly as a carded one does. */
-function deliveryOf(named: string): DeliveryRecord {
-  const delivery = namedDelivery(named)
-  if (!delivery) throw new BoardError(`no delivery here answers to "${named}"`, { kind: 'unknown-delivery' })
-  return delivery
 }
 
 function addFlowOption(cmd: Command, option: FlowOption, hidden: boolean): void {
@@ -1023,7 +985,7 @@ function addFlowOption(cmd: Command, option: FlowOption, hidden: boolean): void 
 const splitArgs = (argument: string): string[] => (argument ? argument.split(/\s+/) : [])
 
 function argNote(arg: string, flow: Flow): string {
-  if (arg.startsWith('<id')) return flow.group === 'delivery' ? DELIVERY : "the card's id"
+  if (arg.startsWith('<id')) return "the task number"
   return flow.argumentNote ?? ''
 }
 
