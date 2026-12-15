@@ -152,7 +152,7 @@ async function downloadEntries(name: string, kind: 'previews' | 'evidence', file
 
 function category(value: string | undefined, line: string): string {
   if (!value) usage('Missing --category.', line)
-  if (!SLUG.test(value)) usage(`--category ${value}: use a lowercase word, like ui or video.`, line)
+  if (!SLUG.test(value)) usage(`--category ${value}: use a lowercase word, like ui or video-style.`, line)
   return value
 }
 
@@ -456,7 +456,7 @@ export function readTemplateMeta(text: string): PublishMeta {
   const name = text_('name')
   if (!SLUG.test(name)) refuse('name must use lowercase letters, numbers, and hyphens, like hero-tilted-screen.')
   const cat = text_('category')
-  if (!SLUG.test(cat)) refuse('category is a lowercase word, like ui or video.')
+  if (!SLUG.test(cat)) refuse('category is a lowercase word, like ui or video-style.')
   const rawTags = fm.tags === undefined || fm.tags === '' ? [] : fm.tags
   if (!Array.isArray(rawTags)) return refuse('tags must be a list, like [hero, saas].')
   const tags = [...new Set((rawTags as Yaml[]).map(String))]

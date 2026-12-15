@@ -1,6 +1,7 @@
 import { obj, str, type Json } from '../shared/json'
 import { RpcError, type Rpc } from '../shared/rpc'
 import { summary, type ManagedWork } from './background'
+import { codexMessageText } from './stream'
 
 const list = (value: unknown): Json[] => Array.isArray(value) ? value.map(obj) : []
 export const terminalKey = (thread: string, item: string) => `terminal:${thread}:${item}`
@@ -36,7 +37,6 @@ export async function activeTerminalHandles(rpc: Rpc, threadId: string, alive: (
   return handles
 }
 
-/** Only native lineage and the current connection can establish ownership. */
 export function codexWork() {
   const children = new Set<string>()
   const entries = new Map<string, ManagedWork>()
@@ -102,7 +102,7 @@ export function codexWork() {
     if (!children.has(threadId)) return
     const status = str(turn.status)
     if (!['completed', 'failed', 'interrupted'].includes(status)) return
-    const message = list(turn.items).filter(i => i.type === 'agentMessage' && i.phase !== 'commentary').map(i => str(i.text)).join('\n\n')
+    const message = list(turn.items).filter(i => i.type === 'agentMessage' && i.phase !== 'commentary').map(codexMessageText).filter(Boolean).join('\n\n')
     agent(threadId, { status: status === 'failed' ? 'errored' : status, message: str(obj(turn.error).message) || message })
   }
   const readThread = async (rpc: Rpc, threadId: string) => {
@@ -127,7 +127,7 @@ export function codexWork() {
   }
   return {
     children, entries, background, own, observe, observeTurn,
-    root(id: string, retained: string[] = []) { root = id; for (const child of retained) if (child !== id) children.add(child) },
+    root(id: string) { root = id },
     freeze() { for (const [id, entry] of entries) if (entry.status === 'running') background.add(id) },
     work: () => [...entries.values()].filter(e => background.has(e.id)),
     async terminate(rpc: Rpc, entry: ManagedWork, alive: () => boolean) {
@@ -140,7 +140,7 @@ export function codexWork() {
       }
       if (!alive()) return
       const current = entries.get(id)
-      if (!current || current.processId !== processId) throw Error('Codex background ownership changed during termination.')
+      if (!current || current.processId !== processId) throw Error('The Codex background terminal changed during termination.')
       current.status = 'interrupted'
       current.disposition = 'stopped'
     },
@@ -160,7 +160,6 @@ export function codexWork() {
             const known = entries.get(id)
             const previous = known?.processId === processId ? known : undefined
             entries.set(id, { ...previous, id, threadId, kind: 'terminal', itemId, processId,
-              ...(typeof terminal.osPid === 'number' ? { osPid: terminal.osPid } : {}),
               command: summary(str(terminal.command) || previous?.command || '', 600), status: 'running', result: previous?.result ?? '',
             })
             background.add(id)

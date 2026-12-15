@@ -7,7 +7,6 @@ export interface ManagedWork extends CleanupItem {
   kind: 'terminal' | 'agent'
   agentPath?: string
   itemId?: string
-  osPid?: number
   command?: string
   result: string
   exitCode?: number
@@ -33,10 +32,9 @@ export function batch(work: ManagedWork[]): ManagedWork[] {
   return result
 }
 
-export function settlementPrompt(work: ManagedWork[], execution: string, canKeep: boolean): string {
+export function settlementPrompt(work: ManagedWork[]): string {
   return [
     settleBackground.trim(),
-    `Service retention: ${canKeep ? 'the existing shared host can retain verified services' : 'unavailable on this connection'}. Execution: ${execution}.`,
     'Managed work (current batch):\n' + JSON.stringify(work),
   ].join('\n\n')
 }

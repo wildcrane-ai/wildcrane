@@ -87,7 +87,6 @@ export interface HarnessPlan {
   resumeId: string | null
   prepare?: LaunchPreparation
   startNote?: string
-  managedProcess?: boolean
   idleRecovery?: boolean
   idleTimeoutMs: number
   quietStderr?(line: string): boolean
@@ -129,7 +128,7 @@ export function planHarness(harness: Harness, req: Omit<HarnessPlanRequest, 'har
         images: transport.useImagePaths ? { ...images, mode: 'path' } : images,
         env: copyEnv(binary!, env), quietStderr: harness.quietStderr, transport,
         startNote: [req.note, languageNote, transport.note].filter(Boolean).join('\n') || undefined,
-        managedProcess: transport.managedProcess, idleRecovery: transport.idleRecovery, idleTimeoutMs,
+        idleRecovery: transport.idleRecovery, idleTimeoutMs,
         fallback: transport.fallback ? () => wrap(transport.fallback!())
           : !transport.useImagePaths && images.mode === 'protocol' && capability.mode === 'protocol' && capability.fallbackToPath
             ? () => build({ ...images, mode: 'path' }) : undefined,

@@ -1,5 +1,0 @@
-{
-  "scripts": {
-    "prepack": "node ../../scripts/pack-skills.mjs reference-acquisition reference-selection hyperframes segmented-tts"
-  }
-}

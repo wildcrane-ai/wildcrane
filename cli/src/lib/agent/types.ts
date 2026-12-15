@@ -354,8 +354,6 @@ export interface RunRecord {
   agentPid?: number
   agentStartedAt?: number
   agentEndedAt?: number
-  managedProcess?: boolean
-  agentIdentity?: string
   cleanup?: import('./harnesses/shared/cleanup').Cleanup
   /** The text the user typed for this run — an action's notes, or
    *  a reject's reason. */
@@ -373,6 +371,7 @@ export interface RunRecord {
   costUsd?: number
   costSource?: CostSource
   costIncomplete?: boolean
+  retrySpend?: { usage?: TokenUsage; costUsd?: number; costIncomplete?: boolean }
   /** The session's running total behind `costUsd`, on a connector that reports one (#1480). */
   sessionCostUsd?: number
   /** The session total this run started from, taken off `sessionCostUsd` for `costUsd` (#1483). */

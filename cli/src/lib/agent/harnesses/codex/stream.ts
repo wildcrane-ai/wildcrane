@@ -12,6 +12,14 @@ import { createLineReader, frame, type StreamRenderer } from '../shared/stream'
 import { priceUsd } from '../shared/prices'
 import type { TokenUsage } from '../../types'
 
+export function codexMessageText(item: Json): string {
+  const text = str(item.text)
+  if (text.trim() || !Array.isArray(item.content)) return text
+  return item.content.map(obj)
+    .filter(block => block.type === 'text' || block.type === 'outputText')
+    .map(block => str(block.text)).filter(Boolean).join('\n')
+}
+
 // A thing the agent started doing. Only the ones worth a line while they run: a
 // command can take minutes, and a log that waits for it to finish looks stalled.
 const imageSafeText = (text: string): string => text.replace(/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi, '[image]')
@@ -249,6 +257,7 @@ export function createCodexStreamRenderer(carried = false): StreamRenderer {
       }
       case 'item.completed': {
         const item = obj(ev.item)
+        if (item.type === 'agent_message') item.text = codexMessageText(item)
         collab(item, true)
         command(item, true)
         // view_image is input to the tool, never an outward reply.

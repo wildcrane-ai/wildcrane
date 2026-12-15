@@ -1,128 +1,88 @@
-// 帧引用按卡片清单解析。
+import type { Previews } from './previews';
+import { assetRequiredProblem, assetSources, assetVariantsProblem, isObject } from './references';
+import { assetTag, type MockupTag } from './tags';
+import { decodeFilePath } from './task-assets';
+import { storyboardMigration } from './format/storyboard';
 
-import type { Drawn, MockupView } from "./mockup-tag";
+export type StoryboardView = { items: MockupTag[]; previews: Previews };
 
-export type Voiceover = { mode: "none" } | { mode: "spoken"; text: string; source: string };
-export interface StoryboardFrame {
-  src: string;
-  alt: string;
-}
-export interface StoryboardShot {
-  id: string;
-  start: number;
-  end: number;
-  voiceover: Voiceover;
-  action: string;
-  captions: string[];
-  details: string;
-  frames: StoryboardFrame[];
-}
-export interface StoryboardSlide {
-  id: string;
-  title: string;
-  copy: string[];
-  notes?: string;
-  layout: string;
-  assets: string[];
-  preview: StoryboardFrame;
-}
-export type StoryboardSize = { width: number; height: number };
-
-/** The canvas a page is laid out on when the storyboard sets no `size`. */
-export const DEFAULT_SIZE = { width: 1920, height: 1080 };
-
-/** `ratio` is the picture's width ÷ height, `null` when it could not be read. `page` marks an
- *  HTML page, drawn from `doc`. */
-export type StoryboardFrameView = {
-  src: string;
-  alt: string;
-  href: string | null;
-  ratio: number | null;
-  load?: () => Promise<StoryboardFrameView>;
-  retry?: () => void;
-  html?: Drawn;
-  reload?: () => Promise<StoryboardFrameView>;
-  /** The picture's or page's original file, to download. */
-  file?: { name: string; load: () => Promise<string> };
-  /** Anything but a picture or a slide's page: drawn as its Asset (#526). */
-  view?: MockupView;
-};
-export type StoryboardShotView = Omit<StoryboardShot, "frames"> & { frames: StoryboardFrameView[] };
-export type StoryboardSlideView = Omit<StoryboardSlide, "preview"> & { preview: StoryboardFrameView };
-
-export type StoryboardView = {
-  src: string;
-  storyboard: true;
-  /** The page shape a missing picture is drawn in: the first known frame's, else the storyboard canvas. */
-  ratio: number;
-  size: StoryboardSize;
-  shots: StoryboardShotView[] | null;
-  slides: StoryboardSlideView[] | null;
+export type ReadStoryboardYaml = (text: string, options: { prettyErrors: false }) => {
+  contents: unknown;
+  errors: readonly { message: string; pos: readonly number[] }[];
+  getIn: (path: Iterable<unknown>, keepScalar: true) => unknown;
+  toJS: () => unknown;
 };
 
-/** Size in pixels read from a PNG, GIF, JPEG or WebP header — `null` when it is none of them. */
-export function imageSize(b: Uint8Array): { width: number; height: number } | null {
-  const u16be = (i: number) => (b[i]! << 8) | b[i + 1]!;
-  const u16le = (i: number) => b[i]! | (b[i + 1]! << 8);
-  const u32be = (i: number) => ((b[i]! << 24) >>> 0) + (b[i + 1]! << 16) + (b[i + 2]! << 8) + b[i + 3]!;
-  const ascii = (i: number, n: number) => String.fromCharCode(...b.subarray(i, i + n));
-  if (b.length >= 24 && b[0] === 0x89 && ascii(1, 3) === "PNG") return { width: u32be(16), height: u32be(20) };
-  if (b.length >= 10 && ascii(0, 4) === "GIF8") return { width: u16le(6), height: u16le(8) };
-  if (b.length >= 30 && ascii(0, 4) === "RIFF" && ascii(8, 4) === "WEBP") {
-    const chunk = ascii(12, 4);
-    if (chunk === "VP8 ") return { width: u16le(26) & 0x3fff, height: u16le(28) & 0x3fff };
-    if (chunk === "VP8L") return { width: 1 + (((b[22]! & 0x3f) << 8) | b[21]!), height: 1 + (((b[24]! & 0xf) << 10) | (b[23]! << 2) | (b[22]! >> 6)) };
-    if (chunk === "VP8X") return { width: 1 + (b[24]! | (b[25]! << 8) | (b[26]! << 16)), height: 1 + (b[27]! | (b[28]! << 8) | (b[29]! << 16)) };
-    return null;
+type Location = { line: number; column: number; at?: string };
+type StoryboardItem = { attrs: Record<string, unknown>; tag: MockupTag; location: Location };
+
+const fields = new Set(['src', 'bundle', 'label', 'alt', 'loop', 'frame', 'variants', 'captions', 'overlay', 'shots']);
+const maps = new Set(['variants', 'captions', 'overlay', 'shots']);
+
+export function readStoryboard(text: string, readYaml: ReadStoryboardYaml) {
+  const items: StoryboardItem[] = [];
+  const problems: (Location & { message: string })[] = [];
+  const location = (offset: number, index?: number): Location => {
+    const before = text.slice(0, offset);
+    return { line: before.split('\n').length, column: offset - before.lastIndexOf('\n'), ...(index !== undefined && { at: `Item ${index + 1}` }) };
+  };
+  const document = readYaml(text, { prettyErrors: false });
+  if (document.errors.length) {
+    for (const error of document.errors) {
+      const offset = error.pos[0] ?? 0;
+      const index = isObject(document.contents) && Array.isArray(document.contents.items)
+        ? document.contents.items.reduce((index: number, node: unknown, i: number) =>
+          isObject(node) && Array.isArray(node.range) && node.range[0] <= offset ? i : index, -1)
+        : -1;
+      problems.push({ ...location(offset, index < 0 ? undefined : index), message: error.message });
+    }
+    return { items, problems };
   }
-  if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
-    let i = 2;
-    while (i + 9 < b.length) {
-      if (b[i] !== 0xff) return null;
-      const marker = b[i + 1]!;
-      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { width: u16be(i + 7), height: u16be(i + 5) };
-      i += 2 + u16be(i + 2);
+  let data: unknown;
+  try { data = document.toJS(); }
+  catch (error) {
+    problems.push({ ...location(0), message: error instanceof Error ? error.message : String(error) });
+    return { items, problems };
+  }
+  if (!Array.isArray(data) || !data.length) {
+    problems.push({ ...location(0), message: storyboardMigration });
+    return { items, problems };
+  }
+  for (const [index, attrs] of data.entries()) {
+    const at = (key?: string) => {
+      const node = document.getIn(key ? [index, key] : [index], true);
+      return location(isObject(node) && Array.isArray(node.range) ? node.range[0] : 0, index);
+    };
+    const problem = (message: string, key?: string) => problems.push({ ...at(key), message });
+    if (!isObject(attrs)) { problem('Expected an Asset mapping.'); continue; }
+    const prior = problems.length;
+    for (const [key, value] of Object.entries(attrs)) {
+      if (!fields.has(key)) problem(`Unknown Asset parameter "${key}".`, key);
+      else if (key === 'loop' ? typeof value !== 'boolean' : typeof value !== 'string' && !(maps.has(key) && isObject(value))) {
+        problem(`${key} must be ${key === 'loop' ? 'a boolean' : maps.has(key) ? 'a path or mapping' : 'a string'}.`, key);
+      }
+    }
+    const required = assetRequiredProblem(attrs.src, attrs.bundle, attrs.label);
+    if (required) problem(required);
+    const tag = assetTag(attrs);
+    if (tag) {
+      if (attrs.variants !== undefined) {
+        const variants = assetVariantsProblem(attrs.variants, tag.src);
+        if (variants) problem(variants, 'variants');
+      }
+      if (attrs.captions !== undefined && !tag.captions) problem('Use a .srt or .vtt path for captions, or a mapping matching the variant labels.', 'captions');
+      if (attrs.overlay !== undefined && (!tag.overlay || isObject(attrs.overlay) && Object.keys(tag.overlay).length !== Object.keys(attrs.overlay).length)) {
+        problem('Use an HTML path for overlay, or a mapping of labels to HTML paths.', 'overlay');
+      }
+      if (attrs.shots !== undefined && !tag.shots) problem('Use a .yaml, .yml or .json path for shots, or a mapping matching the variant labels.', 'shots');
+      if (typeof attrs.bundle === 'string' && !attrs.bundle.endsWith('/')) problem('bundle must name a directory ending with /.', 'bundle');
+      for (const ref of assetSources(attrs)) {
+        if (/^(?:[a-z][\w+.-]*:|\/|#)|[\\\u0000-\u001f]/i.test(decodeFilePath(ref.src))) {
+          problem(`"${ref.src}" must be a path relative to the Storyboard.`);
+        }
+      }
+      if (problems.length === prior) items.push({ attrs, tag, location: at() });
     }
   }
-  return null;
-}
-
-const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
-const str = (v: unknown) => (typeof v === "string" ? v : "");
-const frameOf = (v: unknown): StoryboardFrame => ({ src: str(isObj(v) ? v.src : ""), alt: str(isObj(v) ? v.alt : "") });
-
-/** The shots or slides a storyboard's JSON holds, loosely read — `null` when it is neither. */
-export function parseStoryboard(data: unknown): { size: StoryboardSize; shots?: StoryboardShot[]; slides?: StoryboardSlide[] } | null {
-  if (!isObj(data)) return null;
-  const s = isObj(data.size) && Number(data.size.width) > 0 && Number(data.size.height) > 0 ? { width: Number(data.size.width), height: Number(data.size.height) } : DEFAULT_SIZE;
-  if (Array.isArray(data.shots)) {
-    const shots = data.shots.filter(isObj).map(
-      (x): StoryboardShot => ({
-        id: str(x.id),
-        start: Number(x.start) || 0,
-        end: Number(x.end) || 0,
-        voiceover: isObj(x.voiceover) && x.voiceover.mode === "spoken" ? { mode: "spoken", text: str(x.voiceover.text), source: str(x.voiceover.source) } : { mode: "none" },
-        action: str(x.action),
-        captions: Array.isArray(x.captions) ? x.captions.map(str) : [],
-        details: str(x.details),
-        frames: Array.isArray(x.frames) ? x.frames.map(frameOf) : [],
-      }),
-    );
-    return { size: s, shots };
-  }
-  if (Array.isArray(data.slides)) {
-    const slides = data.slides.filter(isObj).map(
-      (x): StoryboardSlide => ({
-        id: str(x.id),
-        title: str(x.title),
-        copy: Array.isArray(x.copy) ? x.copy.map(str) : [],
-        notes: str(x.notes) || undefined,
-        layout: str(x.layout),
-        assets: Array.isArray(x.assets) ? x.assets.map(str) : [],
-        preview: frameOf(x.preview),
-      }),
-    );
-    return { size: s, slides };
-  }
-  return null;
+  return { items, problems };
 }

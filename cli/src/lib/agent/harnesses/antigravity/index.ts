@@ -1,8 +1,5 @@
 import { protocolTransport } from '../transport'
-import fs from 'node:fs'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
-import { machineHome } from '../../../machine/home'
 
 import { home, output, type ModelChoice } from '../models'
 import { installedCommand } from '../shared/planning'
@@ -14,6 +11,8 @@ import { makeFailure } from '../../retry'
 
 const EFFORT_ID = /-(low|medium|high|xhigh|max)$/i
 const EFFORT_NAME = /\s*\((?:low|medium|high|xhigh|max)\)$/i
+const GEMINI_FLAGS = ['--gemini-dir', '--gemini_dir']
+const DISABLE_AUTO_UPDATE = 'AGY_CLI_DISABLE_AUTO_UPDATE'
 
 export function antigravityModels(output: string): ModelChoice[] {
   const models = new Map<string, ModelChoice>()
@@ -37,7 +36,7 @@ const ACP_SWITCHES = new Set([
 ])
 const ACP_VALUES = new Set([
   '--add-dir', '--agent', '--app-data-dir', '--app_data_dir', '--cli_dir_name', '--cli_log_file',
-  '--gemini-dir', '--gemini_dir', '--ide-mcp-port', '--ide_mcp_port', '--log-file',
+  ...GEMINI_FLAGS, '--ide-mcp-port', '--ide_mcp_port', '--log-file',
 ])
 
 function launchArgs(argv: string[]) {
@@ -70,17 +69,19 @@ function launchArgs(argv: string[]) {
   }
   if (!namesFlag(flags, ['--dangerously-skip-permissions'])) flags.push('--dangerously-skip-permissions')
   if (!namesFlag(flags, ['--disable-telemetry', '--disable_telemetry'])) flags.push('--disable-telemetry')
+  if (!namesFlag(flags, ['--process-per-session'])) flags.push('--process-per-session')
   return { binary: binary!, entry, flags }
 }
 
-function systemPrompt(text: string, _argv: string[], env: NodeJS.ProcessEnv) {
-  const rule = `${text}\n\nThe task working directory is ${env.PWD ?? process.cwd()}. Use it as the base for project files and commands. This additional workspace contains only language rules; do not write task output here.`
-  const hash = createHash('sha256').update(rule).digest('hex').slice(0, 16)
-  const root = path.join(machineHome(), 'prompts', `antigravity-${hash}`)
-  const file = path.join(root, '.agents', 'rules', 'language.md')
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, `---\ntrigger: always_on\n---\n\n${rule}\n`)
-  return { args: ['--add-dir', root] }
+function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  if (env[name] !== undefined || process.platform !== 'win32') return env[name]
+  const key = Object.keys(env).find(key => key.toUpperCase() === name && env[key] !== undefined)
+  if (key) return env[key]
+}
+
+function suppressAutoUpdate(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (envValue(env, DISABLE_AUTO_UPDATE) === undefined) env[DISABLE_AUTO_UPDATE] = 'true'
+  return env
 }
 
 export const ANTIGRAVITY: Harness = {
@@ -99,16 +100,25 @@ export const ANTIGRAVITY: Harness = {
     costSources: [{ source: 'built_in_rate', accounting: 'per_turn' }],
   },
   buildSessionArgs() { return [] },
+  configureLaunch(args, env) {
+    suppressAutoUpdate(env)
+    const gemini = envValue(env, 'GEMINI_HOME')
+    if (gemini && !namesFlag(args, GEMINI_FLAGS)) args.push('--gemini-dir', gemini)
+  },
   createTransport({ argv, cwd, values, localize }) {
     const { binary, entry, flags } = launchArgs(argv)
-    const command = localize([binary, ...entry, ...flags])
+    let systemPrompt: string | undefined
+    const command = localize([binary, ...entry, ...flags], text => {
+      systemPrompt = text
+      return { applied: true }
+    })
     command.splice(1 + entry.length, 0, 'acp')
     const flagsWithBinary = [binary, ...flags]
-    const gemini = flagValue(flagsWithBinary, ['--gemini-dir', '--gemini_dir'])
+    const gemini = flagValue(flagsWithBinary, GEMINI_FLAGS)
     const data = flagValue(flagsWithBinary, ['--app-data-dir', '--app_data_dir']) ?? 'antigravity-cli'
     const conversations = path.join(gemini ? path.resolve(cwd, gemini) : home('.gemini'), data, 'conversations')
     return protocolTransport(command, antigravityAcpClient(conversations,
-      flagValue(argv, ['--model']) ?? values.model, flagValue(argv, ['--effort']) ?? values.reasoning))
+      flagValue(argv, ['--model']) ?? values.model, flagValue(argv, ['--effort']) ?? values.reasoning, systemPrompt))
   },
   settings: [{
     key: 'model', agentOwned: true, label: 'Model', kind: 'text', flags: ['--model'],
@@ -133,19 +143,26 @@ export const ANTIGRAVITY: Harness = {
   }],
   discoverModels({ allowProbe, signal, binary }) {
     if (!allowProbe) return { models: [] }
-    return output(binary ?? installedCommand(ANTIGRAVITY).argv[0], ['models'], signal)
+    return output(binary ?? installedCommand(ANTIGRAVITY).argv[0], ['models'], signal, { env: ANTIGRAVITY.probeEnv!() })
       .then(text => ({ models: antigravityModels(text) }))
   },
   env: () => ({ ...process.env }),
-  systemPrompt,
+  probeEnv: () => suppressAutoUpdate({ ...process.env }),
   // `models` is read-only. Only explicit authentication errors mean signed out.
   login: {
     args: ['models'],
     timeoutMs: 1_000,
-    ready: (out) => antigravityModels(out).length > 0,
-    loggedOut: (out) => /authentication required|not (?:logged|signed) in|please (?:log|sign) in/i.test(out),
+    status(stdout, stderr) {
+      const out = `${stdout}\n${stderr}`
+      if (antigravityModels(out).length > 0) return true
+      if (/authentication required|not (?:logged|signed) in|please (?:log|sign) in/i.test(out)) return false
+    },
     login: 'agy',
   },
-  installs: () => [home('.local', 'bin', 'agy'), home('AppData', 'Local', 'Programs', 'Antigravity', 'bin', 'agy.exe')],
+  installs() {
+    const local = process.env.LOCALAPPDATA?.trim() || home('AppData', 'Local')
+    return [home('.local', 'bin', 'agy'), path.join(local, 'agy', 'bin', 'agy.exe'),
+      home('AppData', 'Local', 'Programs', 'Antigravity', 'bin', 'agy.exe')]
+  },
   install: 'https://antigravity.google/docs/cli/getting-started/',
 }

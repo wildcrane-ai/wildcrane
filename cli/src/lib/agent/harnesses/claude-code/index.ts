@@ -280,13 +280,16 @@ export const CLAUDE_CODE: Harness = {
 
   // Its own Read tool opens an image file, so a path in the message is the whole of it.
 
-  // `claude auth status` prints one JSON object saying whether it is signed in and how. Its
-  // `loggedIn` flag is read, not its exit code: this one does set the code, and two of the
-  // other three leave it at 0 in both states, so the output is the rule everywhere.
   login: {
-    args: ['auth', 'status'],
-    ready: (out) => /"loggedIn"\s*:\s*true/.test(out),
-    loggedOut: (out) => /"loggedIn"\s*:\s*false/.test(out),
+    args: ['auth', 'status', '--json'],
+    status(stdout) {
+      try {
+        const { loggedIn } = obj(JSON.parse(stdout))
+        return typeof loggedIn === 'boolean' ? loggedIn : undefined
+      } catch {
+        return undefined
+      }
+    },
     login: 'claude auth login',
   },
 

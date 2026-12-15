@@ -7,7 +7,7 @@ import { externalCacheEnv } from '../../runner/src/external-cache.ts'
 import manifest from './package.json' with { type: 'json' }
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const recovery = 'WildCrane could not connect to its Runner. Check the network and Node.js 22+, then reload the plugin.'
+const recovery = 'WildCrane could not connect to its Runner. Check the network and Node.js 24+, then reload the plugin.'
 
 // Own only the component connection; the shared Runner keeps its existing lock lifecycle.
 function connection() {

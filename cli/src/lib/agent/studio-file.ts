@@ -6,8 +6,8 @@ export function studioFileText(def: StudioDef): string {
   const { id, rules, previews, ...meta } = def
   const fields = Object.entries(meta).map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
   if (previews.length) {
-    fields.push('previews:', ...previews.map(({ id, title, description, icon }) =>
-      `  ${JSON.stringify(id)}: ${JSON.stringify({ title, description, icon })}`))
+    fields.push('previews:', ...previews.map(({ id, title, description }) =>
+      `  ${JSON.stringify(id)}: ${JSON.stringify({ title, description })}`))
   }
   return `---\n${fields.join('\n')}\n---\n\n${rules}\n`
 }

@@ -6,11 +6,9 @@ description:
   en: Research, write, and revise illustrated blog posts for the requested destinations.
   zh: 研究选题，撰写和修改带配图的博客文章。
 needsArtifact: true
-icon: blog
 category: writing
 previews:
   article-outline:
-    icon: outline
     title:
       en: Brief & outline
       zh: 简报与大纲
@@ -18,7 +16,6 @@ previews:
       en: Review the topic, angle, and structure before writing.
       zh: 动笔前审阅选题、切入点和文章大纲。
   article-images:
-    icon: post-image
     title:
       en: Images
       zh: 配图
@@ -26,7 +23,6 @@ previews:
       en: Review generated illustrations and cover images.
       zh: 审阅文章配图与封面图。
   article:
-    icon: article
     title:
       en: Article
       zh: 文章

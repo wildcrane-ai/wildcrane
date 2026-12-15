@@ -1,6 +1,7 @@
 import { bounded } from '../../../shared/conversation'
 import { DSH_CREDENTIAL_ERRORS } from '../../../shared/dsh-credentials'
-import { isSessionMissingText, makeFailure } from '../../retry'
+import { makeFailure } from '../../retry'
+import { sessionMissingMessage } from '../shared/failures'
 import { compareVersions } from '../../locate'
 import { acpSelect, advertisedFork, closeAcpSession, createAcpClient, hasSessionCapability, loadSession, setAcpOption } from '../shared/acp'
 import { applyAcpReasoning, reasoningFallback } from '../shared/acp-reasoning'
@@ -10,7 +11,7 @@ import { dshEstimateLine, dshSpend, type DshPricing } from './cost'
 import { dshMeta, dshProgress } from './progress'
 
 const missingSession = (error: RpcError) => error.code === -32602 &&
-  (isSessionMissingText(error.message) || isSessionMissingText(str(error.data)))
+  (sessionMissingMessage(error.message) || sessionMissingMessage(str(error.data)))
 
 const openFork = advertisedFork('DSH', { isMissingSource: missingSession })
 

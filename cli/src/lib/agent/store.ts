@@ -163,9 +163,7 @@ function decodeStore(dir: string, files: StateFiles): Store {
       agentPid: Number.isInteger(entry.agentPid) && entry.agentPid! > 0 ? entry.agentPid : undefined,
       agentStartedAt: typeof entry.agentStartedAt === 'number' ? entry.agentStartedAt : undefined,
       agentEndedAt: typeof entry.agentEndedAt === 'number' ? entry.agentEndedAt : undefined,
-      managedProcess: entry.managedProcess === true || undefined,
-      agentIdentity: typeof entry.agentIdentity === 'string' ? entry.agentIdentity : undefined,
-      cleanup: entry.cleanup && ['confirmed', 'unconfirmed'].includes(entry.cleanup.status) && typeof entry.cleanup.execution === 'string' && Array.isArray(entry.cleanup.kept) ? entry.cleanup : undefined,
+      cleanup: entry.cleanup && ['confirmed', 'unconfirmed'].includes(entry.cleanup.status) ? entry.cleanup : undefined,
       input: typeof entry.input === 'string' ? entry.input : undefined,
       ok: typeof entry.ok === 'boolean' ? entry.ok : undefined,
       code: entry.code ?? null,
@@ -181,6 +179,11 @@ function decodeStore(dir: string, files: StateFiles): Store {
       sessionCostFrom: typeof entry.sessionCostFrom === 'number' && entry.sessionCostFrom >= 0 ? entry.sessionCostFrom : undefined,
       costSource: entry.costSource === 'runtime_rate' || entry.costSource === 'upstream' || entry.costSource === 'built_in_rate' ? entry.costSource : undefined,
       costIncomplete: entry.costIncomplete === true || undefined,
+      retrySpend: entry.harness === 'antigravity' && entry.retrySpend && typeof entry.retrySpend === 'object' ? {
+        costUsd: typeof entry.retrySpend.costUsd === 'number' && entry.retrySpend.costUsd >= 0 ? entry.retrySpend.costUsd : undefined,
+        usage: asUsage(entry.retrySpend.usage),
+        costIncomplete: entry.retrySpend.costIncomplete === true || undefined,
+      } : undefined,
       usage: asUsage(entry.usage),
       context: asContext(entry.context),
       model: typeof entry.model === 'string' && entry.model ? entry.model : undefined,
@@ -210,7 +213,7 @@ function decodeStore(dir: string, files: StateFiles): Store {
         && typeof entry.formatRepair.errors === 'string'
         && [entry.formatRepair.cardIds, entry.formatRepair.changedIds, entry.formatRepair.existingIds].every((ids) => Array.isArray(ids) && ids.every(Number.isInteger))
         ? entry.formatRepair : undefined,
-      retry: readRetry(entry.retry, !!executionOf(entry.cloudExecution ?? null)),
+      retry: readRetry(entry.retry, !!executionOf(entry.cloudExecution ?? null), entry.harness),
       priorStatus: typeof entry.priorStatus === 'string' && STATUSES.includes(entry.priorStatus) ? entry.priorStatus : undefined,
       // The pictures the create sheet handed this run (#517), as paths in its own folder.
       pictures: readPictures(entry.pictures),
@@ -266,7 +269,7 @@ function readReasons(raw: unknown): RunReason[] | undefined {
   return reasons.length ? reasons : undefined
 }
 
-function readRetry(raw: unknown, task: boolean): RunRetry | undefined {
+function readRetry(raw: unknown, task: boolean, connector?: string): RunRetry | undefined {
   if (!raw || typeof raw !== 'object') return undefined
   const r = raw as Partial<RunRetry>
   const whole =
@@ -275,7 +278,7 @@ function readRetry(raw: unknown, task: boolean): RunRetry | undefined {
     typeof r.reason === 'string' && !!r.reason &&
     typeof r.at === 'number' && typeof r.since === 'number'
   return whole
-    ? { attempt: r.attempt as number, of: r.of as number, reason: r.reason as string, at: r.at as number, since: r.since as number, pending: readRetryPlan(r.pending, r.attempt as number, task), launching: r.launching === true || undefined }
+    ? { attempt: r.attempt as number, of: r.of as number, reason: r.reason as string, at: r.at as number, since: r.since as number, pending: readRetryPlan(r.pending, r.attempt as number, task, connector), launching: r.launching === true || undefined }
     : undefined
 }
 

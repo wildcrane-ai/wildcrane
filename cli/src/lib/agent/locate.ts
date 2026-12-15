@@ -267,11 +267,13 @@ export function copyEnv(file: string, given: NodeJS.ProcessEnv = process.env): N
   return { ...given, PATH: [path.dirname(file), given.PATH].filter(Boolean).join(path.delimiter) }
 }
 
-const probeOptions = (file: string) => ({ cwd: os.tmpdir(), env: copyEnv(file), windowsHide: true, shell: false })
+const probeOptions = (file: string, harness: Harness) => ({
+  cwd: os.tmpdir(), env: copyEnv(file, harness.probeEnv?.()), windowsHide: true, shell: false,
+})
 
-function probe(file: string): Answer {
+function probe(file: string, harness: Harness): Answer {
   const key = keyOf(file)
-  const start = spawnable(file, ['--version'], { ...probeOptions(file), stdio: ['ignore', 'pipe', 'pipe'], timeout: PROBE_MS })
+  const start = spawnable(file, ['--version'], { ...probeOptions(file, harness), stdio: ['ignore', 'pipe', 'pipe'], timeout: PROBE_MS })
   const run = spawnSync(start.command, start.args, { ...start.options, encoding: 'utf8' })
   const code = (run.error as NodeJS.ErrnoException | undefined)?.code
   const answer = { key, at: Date.now(), ...judge(code, run.status, run.stdout ?? '', run.stderr ?? '') }
@@ -279,11 +281,11 @@ function probe(file: string): Answer {
   return answer
 }
 
-function probeAsync(file: string): Promise<void> {
+function probeAsync(file: string, harness: Harness): Promise<void> {
   const key = keyOf(file)
   return new Promise((resolve) => {
     let [stdout, stderr] = ['', '']
-    const start = spawnable(file, ['--version'], { ...probeOptions(file), stdio: ['ignore', 'pipe', 'pipe'], timeout: PROBE_MS })
+    const start = spawnable(file, ['--version'], { ...probeOptions(file, harness), stdio: ['ignore', 'pipe', 'pipe'], timeout: PROBE_MS })
     const child = spawn(start.command, start.args, start.options)
     const done = (code: string | undefined, status: number | null) => {
       keep(file, { key, at: Date.now(), ...judge(code, status, stdout, stderr) })
@@ -299,7 +301,7 @@ function probeAsync(file: string): Promise<void> {
 /** Starts the copies nothing is known about at once, so the next `locate` waits on none. For a
  *  long-lived process, which must not block on a cold look. */
 export async function warm(harness: Harness): Promise<void> {
-  await Promise.all(copyFiles(harness).filter(({ file }) => !known(file, KEEP_MS)).map(({ file }) => probeAsync(file)))
+  await Promise.all(copyFiles(harness).filter(({ file }) => !known(file, KEEP_MS)).map(({ file }) => probeAsync(file, harness)))
 }
 
 /** The copy to run, or null when this machine has none. `maxAge` is how old an answer about the
@@ -307,13 +309,13 @@ export async function warm(harness: Harness): Promise<void> {
 export function locate(harness: Harness, maxAge = KEEP_MS): Copy | null {
   const files = copyFiles(harness)
   const copies = files.map(({ file, entry }): Copy => {
-    const { starts, version } = known(file, KEEP_MS) ?? probe(file)
+    const { starts, version } = known(file, KEEP_MS) ?? probe(file, harness)
     return { file, entry, starts, version }
   })
   for (;;) {
     const best = pick(copies)
     if (!best?.starts || known(best.file, maxAge)) return best
-    const { starts, version } = probe(best.file)
+    const { starts, version } = probe(best.file, harness)
     Object.assign(best, { starts, version })
     if (starts) return pick(copies)
   }

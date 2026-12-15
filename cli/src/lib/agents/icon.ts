@@ -9,7 +9,7 @@ export const ICON_NAMES = [
   'carousel', 'carousel-outline', 'slides', 'wireframe', 'screen', 'video', 'storyboard', 'template', 'shots', 'api',
   'schema', 'compare', 'stack', 'studio', 'code', 'checklist', 'card', 'plan', 'proposal', 'dismissed', 'inbox',
   'notebook', 'squeeze', 'folder', 'reply', 'feedback', 'software', 'product-video', 'social-post', 'blog', 'deck',
-  'video-clone', 'studio-kit',
+  'studio-kit',
 ] as const
 
 /** The palette keys a part may colour with. */

@@ -14,9 +14,8 @@
 
 - Two images share a synchronized viewer.
 
-### Video & Storyboard
+### Video & motion
 
 - Two playable sources share one playback bar. Use `frame="motion"` to play one or two HyperFrames compositions, optionally beside a video or an HTML viewer that implements the playback SDK. Either side can hold the composition. The aspect selector resizes the HyperFrames sides. Select a side's speaker to hear it.
 - The video supplies the clock when present. For two SDK viewers, A supplies the clock. A shorter side holds its last frame until the shared loop restarts. Audible sides have a sound toggle in their own header.
-- With `frame="motion"`, or when A is a video and B is a video or shot storyboard, `shots="asset:shots.yaml"` accepts a YAML or JSON list of `{ "id": "S1", "start": 0, "end": 2.25, "name": "..." }` with unique IDs. Motion allows gaps and numbers shot titles in playback order. Video and storyboard comparisons use contiguous times starting at `0`. For motion or two videos, optional Markdown `notes` appear below the shared playback bar.
-- When B is a storyboard, A's storyboard JSON also works as the timeline. B's shot IDs match A's timeline (`$WILDCRANE_DOCS_DIR/components/Storyboard.md`).
+- For two videos or `frame="motion"`, `shots="asset:shots.yaml"` accepts a YAML or JSON list. Each entry has a unique `id`, `start`, `end` and `name`. Optional Markdown `notes` appear below the shared playback bar. Use contiguous times from 0 seconds for two videos. Motion allows gaps and numbers shot titles in playback order.

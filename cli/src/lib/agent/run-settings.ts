@@ -156,7 +156,7 @@ export function withSystemLanguage(
   const text = systemLanguage(language)
   if (!text) return { argv, env }
   const added = argv.length ? harness.systemPrompt?.(text, argv, env) : undefined
-  if (!added?.args?.length && !Object.keys(added?.env ?? {}).length) {
+  if (!added?.applied && !added?.args?.length && !Object.keys(added?.env ?? {}).length) {
     const note = language === 'zh'
       ? '语言规则未能更新：连接器、已有会话或自设系统提示词不支持注入。请自行另开支持的会话以采用新规则。'
       : 'Language rules could not be updated: the connector, existing session, or custom system prompt prevents injection. Open a supported new session to apply them.'

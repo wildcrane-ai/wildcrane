@@ -1,4 +1,4 @@
-import { isSessionMissingFailure, isSessionMissingText, makeFailure } from '../../retry'
+import { isSessionMissingFailure, makeFailure } from '../../retry'
 import { bounded } from '../../../shared/conversation'
 import { acpSelect, acpUsage, createAcpClient, distinctForkId, FORK_UNAVAILABLE } from '../shared/acp'
 import { applyAcpReasoning, reasoningFallback } from '../shared/acp-reasoning'
@@ -6,10 +6,11 @@ import { acpCostFile } from '../shared/acp-cost'
 import { readFileSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { TurnEnd } from '../shared/client'
-import { ExecutionError, providerFailure } from '../shared/failures'
+import { ExecutionError, providerFailure, sessionMissingMessage } from '../shared/failures'
 import { num, obj, str, type Json } from '../shared/json'
 import { RpcError, type Rpc } from '../shared/rpc'
 import { grokModelState } from './models'
+import { authenticateGrok, grokRetryDiagnostics, grokSessionMissing, grokSupportsImages, GROK_INITIALIZE_META } from './protocol'
 
 const GROK_SESSION_INFO_TIMEOUT_MS = 3_000
 
@@ -68,7 +69,8 @@ async function forkGrokSession(rpc: Rpc, cwd: string, source: string, until: num
   } catch (error) {
     if (!(error instanceof RpcError)) throw error
     const failure = providerFailure(error.data, error.message)
-    const missing = isSessionMissingFailure(failure) || isSessionMissingText(str(error.data))
+    const missing = grokSessionMissing(error) || isSessionMissingFailure(failure) || failure.code === 'provider_failed'
+      && (sessionMissingMessage(error.message) || sessionMissingMessage(str(error.data)))
       || method === '_x.ai/session/fork' && error.code === -32603
         && (obj(error.data).code === 'not_found' || /^No such file or directory \(os error 2\)$/.test(str(error.data)))
     if (error.code !== -32601 && !missing) throw error
@@ -116,9 +118,14 @@ function rememberEffort(cwd: string, id: string, value: string): void {
 export function grokAcpClient(model?: string, forkSource?: string, reasoning?: string) {
   return createAcpClient({
     costKey: 'grok', model, requireNativeImages: true, sessionScopedPermissions: true,
+    initializeMeta: GROK_INITIALIZE_META, cancelOnAbort: true,
     usageUpdatesReportContext: false, preferModelConfig: true,
     fork: forkSource ? { source: forkSource, open: ({ rpc, cwd, until }, source) => forkGrokSession(rpc, cwd, source, until) } : undefined,
     extend: io => ({
+      authenticate: authenticateGrok,
+      isMissingSession: grokSessionMissing,
+      supportsImages: grokSupportsImages,
+      ...grokRetryDiagnostics(),
       async configure(session, id, config, initialized, log) {
         const option = 'reasoning_effort'
         const state = grokModelState(initialized)

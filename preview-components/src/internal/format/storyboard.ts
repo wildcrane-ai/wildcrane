@@ -1,17 +1,23 @@
-import { parsePreviewFrame, type PreviewFrame } from '../frame-variants'
+const TAG = /^<Storyboard\b([^<>]*?)\/>$/;
+const ATTR = /([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 
-const attr = (name: string) => new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)
-const SRC_ATTR = attr('src')
-const FRAME_ATTR = attr('frame')
-const LABEL_ATTR = attr('label')
+export const storyboardExtension = (src: string) => /\.ya?ml$/i.test(src);
 
-export function storyboardAttrs(raw: string): { src: string; label?: string; frame?: PreviewFrame } | null {
-  const tag = /^<Storyboard\b([^<>]*?)\/>$/.exec(raw.trim())
-  if (!tag) return null
-  const src = SRC_ATTR.exec(tag[1]!)
-  if (!src) return null
-  const label = LABEL_ATTR.exec(tag[1]!)
-  const text = label ? (label[1] ?? label[2])!.trim() : ''
-  const frame = FRAME_ATTR.exec(tag[1]!)
-  return { ...(frame && { frame: parsePreviewFrame(frame[1] ?? frame[2]) }), src: (src[1] ?? src[2])!, ...(text ? { label: text } : {}) }
+export const storyboardMigration = 'Use a .yaml or .yml file containing an ordered list of Assets. Move frame= to frame on each applicable item.';
+
+export function storyboardAttributes(raw: string): Record<string, string> | null {
+  const tag = TAG.exec(raw.trim());
+  if (!tag) return null;
+  const attrs: Record<string, string> = Object.create(null);
+  for (const match of tag[1]!.matchAll(ATTR)) {
+    if (Object.hasOwn(attrs, match[1]!)) return null;
+    attrs[match[1]!] = (match[2] ?? match[3])!;
+  }
+  return tag[1]!.replace(ATTR, '').trim() ? null : attrs;
+}
+
+export function storyboardAttrs(raw: string): { src: string; label?: string } | null {
+  const attrs = storyboardAttributes(raw);
+  if (!attrs?.src || Object.keys(attrs).some(key => key !== 'src' && key !== 'label')) return null;
+  return { src: attrs.src, label: attrs.label?.trim() || undefined };
 }

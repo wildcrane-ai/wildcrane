@@ -3,9 +3,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { FILE_LIMITS, PUBLICATION_FILE, VERSION_FILE, isAboutFile, studioSizeProblem, type StudioFiles } from '../shared/studio-files.ts'
+import { FILE_LIMITS, PUBLICATION_FILE, VERSION_FILE, isAboutFile, safeStudioPath, studioScreenshotPrefix, studioSizeProblem, type StudioFiles } from '../shared/studio-files.ts'
+import { studioImageDeclarations, studioImagePrefix } from '../shared/studio-images.ts'
 
-const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' }
 const PACKAGE_FILE = 'package.json'
 
 function* studioEntries(dir: string, base = dir): Generator<{ file: string; directory: boolean }> {
@@ -23,10 +23,12 @@ export function filesOf(dir: string, base = dir): string[] {
   return [...studioEntries(dir, base)].filter(entry => !entry.directory).map(entry => entry.file)
 }
 
-export function readStudioFile(dir: string, file: string): string {
+function readStudioFile(dir: string, file: string, image = false): string {
   const full = path.join(dir, file)
   const bytes = fs.readFileSync(full)
-  if (isAboutFile(file) && !file.endsWith('.md')) return 'data:' + MIME[path.extname(file)] + ';base64,' + bytes.toString('base64')
+  const prefix = image ? studioImagePrefix(file)
+    : isAboutFile(file) && !file.endsWith('.md') ? studioScreenshotPrefix(file) : undefined
+  if (prefix) return prefix + bytes.toString('base64')
   try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) }
   catch { throw new Error(file + ': expected a UTF-8 text file') }
 }
@@ -34,13 +36,15 @@ export function readStudioFile(dir: string, file: string): string {
 function readPackedFolder(dir: string): StudioFiles {
   const files = filesOf(dir).sort()
   if (files.filter(file => file !== VERSION_FILE).length > FILE_LIMITS.count) throw new Error('Studio file count limit exceeded')
+  const manifest = files.includes(PACKAGE_FILE) ? readStudioFile(dir, PACKAGE_FILE) : undefined
+  const { paths } = studioImageDeclarations(manifest, safeStudioPath)
   let total = 0
   return Object.fromEntries(files.map(file => {
     const size = fs.statSync(path.join(dir, file)).size
     if (file !== VERSION_FILE) total += size
     const problem = studioSizeProblem(file, size, total)
     if (problem) throw new Error(problem.file + ': ' + problem.reason)
-    return [file, readStudioFile(dir, file)]
+    return [file, file === PACKAGE_FILE ? manifest! : readStudioFile(dir, file, paths.has(file))]
   }))
 }
 

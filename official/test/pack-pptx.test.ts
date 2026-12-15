@@ -4,8 +4,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { createRequire } from 'node:module'
 import { after, describe, it } from 'node:test'
 
+
+const cli = createRequire(new URL('../../cli/package.json', import.meta.url))
+const { stringify } = cli('yaml')
 
 const studioFile = (file: string): string => fs.readFileSync(new URL(`../studios/slide-deck/references/${file}`, import.meta.url), 'utf8')
 
@@ -14,6 +18,8 @@ after(() => fs.rmSync(scratch, { recursive: true, force: true }))
 
 const script = path.join(scratch, 'pack-pptx.mjs')
 fs.writeFileSync(script, studioFile('deck-builder/scripts/pack-pptx.mjs'))
+fs.mkdirSync(path.join(scratch, 'node_modules'))
+fs.symlinkSync(path.dirname(cli.resolve('yaml/package.json')), path.join(scratch, 'node_modules', 'yaml'), 'dir')
 
 const png = (tag: number) => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, tag])
 
@@ -38,17 +44,17 @@ function unzip(buf: Buffer): Map<string, Buffer> {
   return out
 }
 
-/** Write a card folder with `files` and the storyboard, pack it, and read the result back. */
-function pack(storyboard: unknown, files: Record<string, Buffer>) {
+/** Write a card folder with `files` and the deck source, pack it, and read the result back. */
+function pack(deck: unknown, files: Record<string, Buffer>) {
   const dir = path.join(scratch, 'assets', '969')
   fs.rmSync(dir, { recursive: true, force: true })
   for (const [name, bytes] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true })
     fs.writeFileSync(path.join(dir, name), bytes)
   }
-  fs.writeFileSync(path.join(dir, 'storyboard.json'), JSON.stringify(storyboard))
+  fs.writeFileSync(path.join(dir, 'deck.yaml'), stringify(deck))
   const out = path.join(dir, 'deck.pptx')
-  const res = spawnSync(process.execPath, [script, path.join(dir, 'storyboard.json'), out], { encoding: 'utf8' })
+  const res = spawnSync(process.execPath, [script, path.join(dir, 'deck.yaml'), out], { encoding: 'utf8' })
   return { res, zip: res.status === 0 ? unzip(fs.readFileSync(out)) : null }
 }
 
@@ -80,7 +86,7 @@ describe("Slide deck PowerPoint packer", () => {
     assert.match(text(zip!, '[Content_Types].xml'), /Extension="png"/)
   })
 
-  it('sizes the slide to the storyboard ratio, 16:9 when it sets none', () => {
+  it('sizes the slide to the deck ratio, 16:9 when it sets none', () => {
     const files = { 'slides/a.png': png(1) }
     assert.match(text(pack({ version: 1, size: { width: 1080, height: 1440 }, slides: [slide('a', 'pages/a.html')] }, files).zip!, 'ppt/presentation.xml'), /cx="9144000" cy="12192000"/)
     assert.match(text(pack({ version: 1, slides: [slide('a', 'pages/a.html')] }, files).zip!, 'ppt/presentation.xml'), /cx="12192000" cy="6858000"/)

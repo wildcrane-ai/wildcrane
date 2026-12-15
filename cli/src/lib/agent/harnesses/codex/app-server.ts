@@ -1,18 +1,16 @@
 import type { Cleanup } from '../shared/cleanup'
 import { DEFAULT_IDLE_TIMEOUT_MS, idleFailure } from '../../idle'
 import { progressSnapshots, toolOutput } from '../shared/events'
-import { isSessionMissingFailure, isSessionMissingText, makeFailure, type ExecutionFailure } from '../../retry'
-import { executionFailure } from '../shared/failures'
+import { isSessionMissingFailure, makeFailure, type ExecutionFailure } from '../../retry'
+import { ExecutionError, executionFailure, sessionMissingMessage } from '../shared/failures'
 import { codexFailure } from './failures'
 import { bounded, CONVERSATION_MS } from '../../../shared/conversation'
 import type { LocalReplyPart } from '../../../shared/reply-parts'
 import type { RunClient, ClientTurn, TurnEnd } from '../shared/client'
-import { randomUUID } from 'node:crypto'
-import { setTimeout as delay } from 'node:timers/promises'
 import { batch, CODEX_SETTLE_MS, settlementPrompt, summary, type ManagedWork } from './background'
 import { itemTerminal, STOPPED_CLEANUP_DETAIL } from '../shared/cleanup'
 import { activeTerminalHandles, codexWork, terminalKey } from './work'
-import { createCodexStreamRenderer } from './stream'
+import { codexMessageText, createCodexStreamRenderer } from './stream'
 import { childSpend, readCodexRunFacts } from './session'
 import { addUsage, ownUsage, ZERO_USAGE } from '../shared/usage'
 import { obj, str, type Json } from '../shared/json'
@@ -22,8 +20,8 @@ import type { TokenUsage, ContextWindow } from '../../types'
 
 const list = (value: unknown): Json[] => Array.isArray(value) ? value.map(obj) : []
 
-/** Keep saved exec plans and user flags, but use a persistent server for supported shapes. */
-export function createCodexConnection(argv: string[]): { argv: string[]; client: RunClient } | undefined {
+/** Convert saved exec plans and user flags to a per-turn app-server command. */
+export function codexConnection(argv: string[]): { argv: string[]; options: Options } | undefined {
   const execAt = argv.indexOf('exec')
   if (execAt < 1) return undefined
   const server = [argv[0]!, 'app-server']
@@ -68,16 +66,27 @@ export function createCodexConnection(argv: string[]): { argv: string[]; client:
     }
   }
   if (roots.length) server.push('-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`)
-  const proxy = process.env.WILDCRANE_CODEX_PROXY
-  return { argv: proxy && process.env.WILDCRANE_CODEX_SERVER ? [process.execPath, proxy, ...server] : server, client: createCodexClient(options) }
+  return { argv: server, options }
 }
 
 interface Options {
   mode?: 'resume' | 'fork'
   threadId?: string
   cwd?: string
+  developerInstructions?: string
   images: string[]
 }
+
+const legacyDenial = { decision: { denied: { rejection: 'WildCrane cannot approve actions in an unattended run.' } } }
+const interactiveRefusals = new Map<string, Json>([
+  ['item/tool/requestUserInput', { answers: {} }],
+  ['mcpServer/elicitation/request', { action: 'decline', content: null }],
+  ['item/commandExecution/requestApproval', { decision: 'decline' }],
+  ['item/fileChange/requestApproval', { decision: 'decline' }],
+  ['item/permissions/requestApproval', { permissions: {}, scope: 'turn' }],
+  ['applyPatchApproval', legacyDenial],
+  ['execCommandApproval', legacyDenial],
+])
 
 /** Codex app-server v2, checked against the CLI's generated protocol. */
 export function createCodexClient(options: Options = { images: [] }): RunClient {
@@ -85,7 +94,6 @@ export function createCodexClient(options: Options = { images: [] }): RunClient 
   let commandCheck = () => false
   return {
     structured: true,
-    managedProcess: true,
     idleRecovery: true,
     background: () => background,
     activeCommand: () => commandCheck(),
@@ -97,7 +105,7 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
   const since = Date.now()
   const renderer = createCodexStreamRenderer()
   let idling = false
-  let preparingUntil = Math.min(io.prepareUntil ?? Infinity, Date.now() + CONVERSATION_MS.prepare)
+  const preparingUntil = Math.min(io.prepareUntil ?? Infinity, Date.now() + CONVERSATION_MS.prepare)
   const phase = (phase: import('../../../shared/conversation').ConversationPhase) => io.event?.({ kind: 'phase', data: { phase, at: new Date().toISOString() } })
   let initializedConnection = false
   let submitted = false
@@ -121,15 +129,11 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
   const began = () => { if (!submitted || started || ended) return; started = true; clearTimeout(startupTimer); phase('started') }
   const work = codexWork()
   const children = work.children
-  const execution = randomUUID()
-  let host: Json = {}
-  let cleanup: Cleanup = { status: 'confirmed', execution, kept: [] }
-  let hostCleanup: 'confirmed' | 'unconfirmed' | undefined
+  let cleanup: Cleanup = { status: 'confirmed' }
   let settlement: { work: ManagedWork[]; polled: Set<string>; reply?: Json } | undefined
   const settlementReplies: string[] = []
   let replySnapshots = new Map<string, string>()
   const visible = new Map<string, string>()
-  const retained = new Map<string, string>()
   let settleTimer: ReturnType<typeof setTimeout> | undefined
   const presented = new Map<string, string>()
   const offered = new Map<string, string>()
@@ -143,6 +147,7 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
   const ownCommands = new Set<string>()
   let currentTurn = ''
   let threadId = ''
+  let confirmInterrupt: ((turn: Json) => void) | undefined
   let active = true
   let timer: ReturnType<typeof setTimeout> | undefined
   let ended = false
@@ -174,9 +179,6 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
     io.stdout.off('close', closed)
     io.stdin.off('error', inputFailed)
     if (settlement && cleanup.status === 'confirmed') note('Codex cleanup ended before background results were verified.')
-    if (classified?.code === 'codex_ownership_unconfirmed') {
-      cleanup = { ...cleanup, status: 'unconfirmed', detail: classified.detail ?? classified.summary }
-    }
     cleanup.items = work.work().map(({ id, threadId, processId, status, disposition }) => ({ id, threadId, processId, status, disposition }))
     io.log(renderer.flush())
     const usage = ownUsage(total, baseline)
@@ -194,11 +196,11 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
   }
   const closed = () => {
     const reason = 'Codex connection closed before all work and results finished.'
-    if (hostCleanup !== 'confirmed' && work.work().some(w => ['running', 'unknown'].includes(w.status))) note('Connection lost; managed cleanup is unconfirmed.')
+    if (work.work().some(w => !itemTerminal(w))) note('Connection lost; managed cleanup is unconfirmed.')
     end(reason, makeFailure('runtime', reason, { code: 'connection_lost', detail: reason }))
   }
   const inputFailed = (e: Error) => {
-    if (hostCleanup !== 'confirmed' && work.work().some(w => ['running', 'unknown'].includes(w.status))) note('Connection input failed; managed cleanup is unconfirmed.')
+    if (work.work().some(w => !itemTerminal(w))) note('Connection input failed; managed cleanup is unconfirmed.')
     end(e.message, executionFailure(e))
   }
   io.stdout.once('close', closed)
@@ -221,16 +223,21 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
     idling = true
     const unknownWork = () => [...work.entries.values()].some(item => ['running', 'unknown', 'interrupted'].includes(item.status))
     const uncertain = unknownWork()
-    const ownedTurn = currentTurn
+    const turnId = currentTurn
     try {
-      if (host.idleRecovery !== true || !threadId || !ownedTurn || !active || settlement) throw Error('Codex did not confirm that this turn can be interrupted for recovery.')
-      const receipt = await bounded(rpc.call('wildcrane/stopForRetry', { threadId, turnId: ownedTurn, instance: host.instance, lease: host.lease }),
+      if (!threadId || !turnId || !active || settlement) throw Error('Codex did not confirm that this turn can be interrupted for recovery.')
+      const completion = new Promise<Json>(resolve => { confirmInterrupt = resolve })
+      const [, turn] = await bounded(Promise.all([rpc.call('turn/interrupt', { threadId, turnId }), completion]),
         CONVERSATION_MS.prepare, 'Codex did not confirm stopping the idle turn.')
-      if (receipt.instance !== host.instance || receipt.lease !== host.lease || receipt.threadId !== threadId || receipt.turnId !== ownedTurn) throw Error('Codex returned a different turn or owner.')
-      if (uncertain || unknownWork()) throw Error('Codex has operations with unconfirmed results.')
-      cleanup.idleStop = { threadId, turnId: ownedTurn }
+      if (turn.status !== 'interrupted') throw Error('Codex did not record the interrupted turn.')
+      if (uncertain || unknownWork() || list(turn.items).some(item => ['inProgress', 'interrupted'].includes(str(item.status)))) {
+        throw Error('Codex has operations with unconfirmed results.')
+      }
+      cleanup.idleStop = { threadId, turnId }
     } catch (error) {
       if (!ended) note(error instanceof Error ? error.message : String(error))
+    } finally {
+      confirmInterrupt = undefined
     }
     const reason = io.idleSignal?.reason as ExecutionFailure | undefined
     const failure = reason?.code === 'idle_timeout' ? reason : idleFailure(DEFAULT_IDLE_TIMEOUT_MS)
@@ -268,7 +275,8 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
     if (['collabAgentToolCall', 'subAgentActivity'].includes(str(raw.type))) { if (proof) began(); childUpdates(); return }
     const key = `${id}:${completed}`
     if (seenItems.has(key)) return
-    seenItems.add(key)
+    if (completed && raw.type === 'agentMessage') raw = { ...raw, text: codexMessageText(raw) }
+    if (!completed || raw.type !== 'agentMessage' || str(raw.text).trim()) seenItems.add(key)
     if (raw.type === 'agentMessage' && raw.phase !== 'commentary') {
       if (completed) {
         replySnapshots = new Map(visible)
@@ -313,26 +321,6 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
     finally { expired = true }
     childUpdates()
   }
-  const finishManaged = async (until: number) => {
-    if (ended) return
-    const kept = work.work().filter(w => w.disposition === 'keep' && w.status === 'running')
-    cleanup.kept = kept.map(w => w.id)
-    const confirmed = cleanup.status === 'confirmed'
-    if (host.instance && (confirmed || kept.length)) {
-      try {
-        const answer = await bounded(rpc.call('wildcrane/settled', { threadId, execution, instance: host.instance,
-          lease: host.lease, confirmed,
-          kept: kept.map(w => ({ threadId: w.threadId, itemId: w.itemId, processId: w.processId })),
-        }), Math.max(0, until - Date.now()), 'Codex host did not confirm retention and release.')
-        if (answer.confirmed !== confirmed || answer.instance !== host.instance || answer.lease !== host.lease) throw Error('Codex host returned an invalid retention acknowledgement.')
-      } catch (e) {
-        cleanup.kept = []
-        const detail = e instanceof Error ? e.message : String(e)
-        note([cleanup.detail, detail].filter(Boolean).join(' '))
-      }
-    } else if (kept.length) { cleanup.kept = []; note('This connection cannot retain services after its exclusive backend closes.') }
-    end()
-  }
   const terminate = async (entry: ManagedWork, until: number) => {
     let expired = false
     const failure = `Could not confirm stopping Codex background terminal ${entry.id}`
@@ -343,7 +331,7 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
     } catch (e) {
       if (ended) return
       const current = work.entries.get(entry.id)
-      if (!current || current.processId !== entry.processId) throw Error('Codex background ownership changed during termination.')
+      if (!current || current.processId !== entry.processId) throw Error('The Codex background terminal changed during termination.')
       current.disposition = 'unconfirmed'
       note(`${failure}: ${e instanceof Error ? e.message : String(e)}`)
     } finally { expired = true }
@@ -377,14 +365,13 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
         const pending = settlement
         for (const before of pending.work) {
           const current = work.entries.get(before.id)
-          if (!current || current.threadId !== before.threadId || current.processId !== before.processId) throw Error('Codex background ownership changed during cleanup.')
+          if (!current || current.threadId !== before.threadId || current.processId !== before.processId) throw Error('Codex background work changed during cleanup.')
           if (current.status === 'running') {
-            if (current.kind === 'terminal' && current.processId && retained.get(current.id) === current.processId && host.instance) current.disposition = 'keep'
-            else if (current.kind === 'terminal' && current.processId && current.intentionalStop) {
+            if (current.kind === 'terminal' && current.processId && current.intentionalStop) {
               await terminate(current, verifyUntil)
               if (ended) return
             } else if (current.kind === 'agent' || pending.polled.has(current.id)) current.disposition = 'await'
-            else throw Error(`Background work ${current.id} is still running; neither a necessary wait nor service retention could be verified.`)
+            else throw Error(`Background work ${current.id} is still running; could not verify a wait or stop.`)
           } else if (current.status === 'unknown') throw Error(`Background work ${current.id} disappeared without a verified result.`)
           else {
             if (!current.intentionalStop && replySnapshots.get(current.id) !== snapshot(current)) {
@@ -396,19 +383,18 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
         }
         settlement = undefined
       }
-      const outstanding = work.work().filter(w => offered.get(w.id) !== snapshot(w) && presented.get(w.id) !== snapshot(w) && w.disposition !== 'keep' && w.disposition !== 'unconfirmed' && !(w.intentionalStop && hasResult(w)))
+      const outstanding = work.work().filter(w => offered.get(w.id) !== snapshot(w) && presented.get(w.id) !== snapshot(w) && w.disposition !== 'unconfirmed' && !(w.intentionalStop && hasResult(w)))
       if (outstanding.length) {
         const entries = batch(outstanding).map(w => ({ ...w }))
         for (const entry of entries) offered.set(entry.id, snapshot(entry))
         settlement = { work: entries, polled: new Set() }
         armCleanup()
-        await start(settlementPrompt(entries, execution, !!host.instance))
+        await start(settlementPrompt(entries))
         return
       }
-      const awaited = work.work().filter(w => w.status === 'running' && w.disposition !== 'keep' && w.disposition !== 'unconfirmed')
+      const awaited = work.work().filter(w => w.status === 'running' && w.disposition !== 'unconfirmed')
       if (awaited.length) { count(awaited.length); schedule(); return }
-      count(0)
-      await finishManaged(Date.now() + CODEX_SETTLE_MS.verify)
+      end()
     } catch (e) {
       note(e instanceof Error ? e.message : String(e))
       end(cleanup.detail)
@@ -417,22 +403,18 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
   const rpc = connect(io.stdout, io.stdin, msg => {
     if (ended) return
     if (msg.id !== undefined) {
-      // Never silently grant an approval the user's command did not grant.
+      const response = interactiveRefusals.get(msg.method ?? '')
+      if (response) {
+        rpc.reply(msg.id, response)
+        return
+      }
       rpc.refuse(msg.id, 'WildCrane cannot answer interactive requests in an unattended run.')
       const reason = `Codex requested interaction: ${msg.method}`
       end(reason, makeFailure('runtime', reason, { code: 'provider_refused' }))
       return
     }
     const p = obj(msg.params)
-    if (msg.method === 'wildcrane/cleanup') {
-      if (p.status === 'confirmed') hostCleanup = 'confirmed'
-      else if (p.status === 'unconfirmed') {
-        hostCleanup = 'unconfirmed'
-        note(str(p.diagnostic) || 'Codex cleanup is unconfirmed.')
-      }
-      return
-    }
-    const source = str(p.threadId)
+    const source = str(p.threadId) || str(obj(p.thread).id) || str(p.conversationId)
     if (!work.own(source)) return
     if (msg.method === 'item/commandExecution/terminalInteraction') {
       const turnId = str(p.turnId)
@@ -450,8 +432,7 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
       const itemTurn = str(p.turnId)
       if (source === threadId && submitted && active && itemTurn === currentTurn && itemTurn &&
           raw.type === 'commandExecution' && str(raw.id)) {
-        const id = terminalKey(source, str(raw.id))
-        if (!retained.has(id)) ownCommands.add(id)
+        ownCommands.add(terminalKey(source, str(raw.id)))
       }
       if (source === threadId && active && msg.method === 'item/completed' && !historicalTurns.has(itemTurn)) observeVisibleResults(raw)
       armCleanup()
@@ -477,7 +458,8 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
     if (!main) {
       if (live && msg.method === 'item/completed') {
         const item = obj(p.item)
-        if (freshOutput(`${source}:${str(item.id)}`, toolOutput(str(item.text) || str(item.aggregatedOutput)))) io.activity?.()
+        const text = item.type === 'agentMessage' ? codexMessageText(item) : str(item.text)
+        if (freshOutput(`${source}:${str(item.id)}`, toolOutput(text || str(item.aggregatedOutput)))) io.activity?.()
       }
       if (msg.method === 'turn/completed') { work.observeTurn(source, obj(p.turn)); armCleanup() }
       childUpdates(); return
@@ -520,11 +502,14 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
       if (completedTurns.has(id)) return
       completedTurns.add(id)
       for (const raw of list(turn.items)) { work.observe(threadId, raw); observeVisibleResults(raw); item(raw, true) }
-      if (idling) return
+      if (idling) {
+        if (id === currentTurn) confirmInterrupt?.(turn)
+        return
+      }
       if (turn.status !== 'completed') {
         const reason = str(obj(turn.error).message) || `Codex turn ${str(turn.status)}.`
         const failure = turn.status === 'failed' ? codexFailure(turn.error, reason) : makeFailure('runtime', reason, { code: 'turn_stopped', detail: reason })
-        end(reason, failure)
+        end(failure.summary, failure)
         return
       }
       active = false
@@ -538,7 +523,7 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
         settlementReplies.push(update)
         emit('item.completed', { item: { ...reply, type: 'agent_message', phase: 'commentary' } })
       }
-      count(work.work().filter(w => w.status === 'running' && w.disposition !== 'keep').length)
+      count(work.work().filter(w => w.status === 'running').length)
       void check()
     }
   })
@@ -568,43 +553,37 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
     if (io.signal?.aborted) { cancelled(); return done }
     if (io.idleSignal?.aborted) { void idle(); return done }
     phase('preparing')
-    const initialized = await bounded(rpc.call('initialize', { clientInfo: { name: 'wildcrane', version: '1' }, capabilities: { experimentalApi: true } }), preparingUntil - Date.now(), 'Codex initialize timed out.')
+    await bounded(rpc.call('initialize', { clientInfo: { name: 'wildcrane', version: '1' }, capabilities: { experimentalApi: true } }), preparingUntil - Date.now(), 'Codex initialize timed out.')
     initializedConnection = true
-    host = obj(initialized.wildcrane)
-    if (host.instance) cleanup.instance = str(host.instance)
     phase('initialized')
     rpc.notify('initialized')
     const mode = options.mode ?? (io.resumeId ? 'resume' : undefined)
     const method = `thread/${mode ?? 'start'}`
-    const params = { cwd: options.cwd ?? io.cwd, ...(mode ? { threadId: options.threadId ?? io.resumeId } : {}) }
-    let response: Json | undefined
-    let waiting = false
-    while (!ended && !response) {
-      try {
-        response = await bounded(rpc.call(method, params), preparingUntil - Date.now(), `Codex ${method} timed out.`)
-      } catch (error) {
-        const failure = error instanceof RpcError ? codexFailure(error.data, error.message) : undefined
-        if (mode === 'fork' && error instanceof RpcError && (isSessionMissingFailure(failure) || isSessionMissingText(error.message))) {
-          end(error.message, makeFailure('runtime', error.message, { code: 'codex_fork_source_missing', detail: failure?.detail ?? error.message }))
-          return done
-        }
-        if (mode !== 'fork' || failure?.code !== 'codex_source_busy') throw error
-        if (!waiting) {
-          waiting = true
-          io.event?.({ kind: 'log', data: { text: failure.summary } })
-        }
-        await delay(500, undefined, { signal: io.signal })
-        preparingUntil = Date.now() + CONVERSATION_MS.prepare
-      }
+    const params: Json = { cwd: options.cwd ?? io.cwd, ...(mode ? { threadId: options.threadId ?? io.resumeId } : {}) }
+    if (options.developerInstructions) {
+      const defaults = await bounded(rpc.call('config/read', { cwd: params.cwd, includeLayers: false }), preparingUntil - Date.now(), 'Codex config/read timed out.')
+      const existing = str(obj(defaults.config).developer_instructions)
+      params.developerInstructions = existing.trim() ? `${existing}\n\n${options.developerInstructions}` : options.developerInstructions
     }
-    if (ended || !response) return done
+    if (ended) return done
+    const response = await bounded(rpc.call(method, params), preparingUntil - Date.now(), `Codex ${method} timed out.`)
+      .catch(error => {
+        if (!(mode && error instanceof RpcError)) throw error
+        const failure = codexFailure(error.data, error.message)
+        if (!isSessionMissingFailure(failure) && !(failure.code === 'provider_failed' && sessionMissingMessage(error.message))) throw error
+        const code = mode === 'fork' ? 'codex_fork_source_missing' : failure.code === 'session_mismatch' ? 'session_mismatch' : 'session_not_found'
+        throw new ExecutionError(makeFailure('runtime', error.message, { code, detail: failure.detail }))
+      })
+    if (ended) return done
     const thread = obj(response.thread)
     for (const turn of list(thread.turns)) historicalTurns.add(str(turn.id))
     threadId = str(thread.id)
     if (!threadId) throw Error('Codex did not return a thread id.')
-    if (mode === 'resume' && threadId !== params.threadId) throw Error('Codex did not return the requested session.')
-    work.root(threadId, list(response.retainedThreads).map(t => str(t.id)))
-    for (const terminal of list(response.retainedTerminals)) retained.set(terminalKey(str(terminal.threadId), str(terminal.itemId)), str(terminal.processId))
+    if (mode === 'resume' && threadId !== params.threadId) {
+      throw new ExecutionError(makeFailure('runtime', 'Codex did not return the requested session.', { code: 'session_mismatch' }))
+    }
+    if (mode === 'fork' && threadId === params.threadId) throw Error('Codex did not create a distinct Fork session.')
+    work.root(threadId)
     provider = str(thread.modelProvider) || undefined
     model = str(response.model) || str(thread.model) || undefined
     if (model) io.gotModel(model)

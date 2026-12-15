@@ -1,8 +1,8 @@
 import { frameDeclarations } from '../../../preview-components/src/internal/frame-declarations'
 import { shotDeclarations } from '../../../preview-components/src/internal/shot-declarations'
-import { parse as parseYaml } from 'yaml'
+import { parse as parseYaml, parseDocument } from 'yaml'
 import path from 'node:path'
-import { explicitBundle } from './cloud/asset-bundle'
+import { resolveAssetBundle } from './cloud/asset-bundle'
 // 卡片预览引用的文件：与 Runner 上传共用 SDK 的依赖收集，在会话结束前报出缺失、越界和不符合声明的内容。
 
 import fs from 'node:fs'
@@ -26,7 +26,7 @@ export async function validatePreviewFiles(card: string, id: number, text: strin
     if (!lines.has(file)) lines.set(file, new Set())
     lines.get(file)!.add(line)
   })
-  const bundles = new Map(sources.flatMap(source => source.bundle ? [[source.src, source.bundle] as const] : []))
+  const bundles = new Set<string>()
   const warnings = new Set<string>()
   const fileLines = new Map<string, string[]>()
   const lineOf = (file: string, source: string) => {
@@ -39,17 +39,19 @@ export async function validatePreviewFiles(card: string, id: number, text: strin
   }
   const host: CollectorHost = {
     isolate: true,
-    nativeBundle: src => bundles.has(src),
-    resolve: (src, owner) => {
+    readYaml: parseDocument,
+    nativeBundle: (_src, file) => bundles.has(file),
+    resolve: (src, owner, bundle) => {
       const dependency = owner !== card
       try {
-        const bundle = !dependency ? bundles.get(src) : undefined
         const resolved = src === bundle ? null : resolveBoardAsset(KANBAN, BOARD_STATE, id, src, owner, dependency)
         const file = bundle ? (() => {
           const root = fs.realpathSync(path.join(BOARD_STATE,'assets',String(id)))
           if (src !== bundle && !resolved) throw Error('The bundle entrypoint must be a task Asset')
-          const manifest = explicitBundle(root,bundle,resolved)
-          return manifest.files.get(manifest.entrypoint)!
+          const manifest = resolveAssetBundle(root, bundle, resolved, dependency ? owner : undefined)
+          const entry = manifest.files.get(manifest.entrypoint)!
+          bundles.add(entry)
+          return entry
         })() : resolved
         if (!file) return null
         if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) throw new MissingAssetFile('no such file')
@@ -81,15 +83,13 @@ export async function validatePreviewFiles(card: string, id: number, text: strin
     retained: () => [],
   }
   const graph = await collectSources(sources, card, host)
-  for (const { line, message } of shotDeclarations(text, graph, file => fs.readFileSync(file, 'utf8'), parseYaml)) {
-    errors.push({ file: rel(card), line, rule: 'preview-shots', message })
+  for (const { file, line, message } of shotDeclarations(text, graph, file => fs.readFileSync(file, 'utf8'), parseYaml)) {
+    errors.push({ file: rel(file ?? card), line, rule: 'preview-shots', message })
   }
   const frames = frameDeclarations(text, graph)
   for (const problem of frames.problems) {
-    const line = problem.file ? lineOf(problem.file, JSON.stringify(problem.at.split('/').at(-1))) : problem.line ?? 1
-    errors.push({ file: rel(problem.file ?? card), line, rule: 'preview-frame', message: `${problem.at}: ${problem.message}` })
+    errors.push({ file: rel(problem.file ?? card), line: problem.line, rule: 'preview-frame', message: `${problem.column ? `Column ${problem.column}. ` : ''}${problem.at}: ${problem.message}` })
   }
-  const kinds = new Map(graph.map((n) => [n.key, n.kind]))
   for (const node of graph) {
     const file = rel(node.file ?? card)
     if (node.file && frames.motionFiles.has(node.key)) {
@@ -104,14 +104,10 @@ export async function validatePreviewFiles(card: string, id: number, text: strin
     for (const p of node.problems) {
       const line = p.line ?? (p.at && node.file ? lineOf(node.file, JSON.stringify(p.src)) : 1)
       if (p.optional) warn?.(`${file}:${line} [preview-file] ${p.src}: ${p.message}. The overlay audio segment will be skipped.`)
-      else errors.push({ file, line, rule: 'preview-file', message: `${p.at ? `${p.at}: ` : ''}${p.src}: ${p.message}. Fix the reference or add the file.` })
-    }
-    // A storyboard or compare holds files, never another compare, nor a storyboard in a storyboard (#526).
-    if (node.kind !== 'storyboard' && node.kind !== 'compare') continue
-    for (const [src, key] of node.dependencies) {
-      const kind = kinds.get(key)
-      if (kind === 'compare' || (node.kind === 'storyboard' && kind === 'storyboard')) {
-        errors.push({ file, line: 1, rule: 'preview-nesting', message: `${src} is a ${kind}, which cannot go inside a ${node.kind}. Name its files directly.` })
+      else {
+        const where = `${p.column ? `Column ${p.column}. ` : ''}${p.at ? `${p.at}: ` : ''}`
+        const source = p.src === node.file ? '' : `${p.src}: `
+        errors.push({ file, line, rule: 'preview-file', message: `${where}${source}${p.message}` })
       }
     }
   }

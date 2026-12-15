@@ -12,20 +12,13 @@ export const syncStopped = { ok: false, code: 'stopped', error: 'Task preparatio
 
 type SyncRefusal = Extract<Call<unknown>, { ok: false }>
 
-export const staleArchiveReceipt = ({ code, error }: SyncRefusal) => code === 'version_conflict'
-  || code === 'conflict' && error === 'The current card and attachment archive versions must be synchronized.'
-
-export const landLeaseLost = ({ code, error }: SyncRefusal) => code === 'conflict' && [
-  'The Land job no longer holds the project lease.', 'This job has ended or moved to another computer.',
-].includes(error)
-
 export const resumeArchive = (job: Job) => cloudLanguage(job) === 'zh'
   ? 'Cloud 未能确认已保存的归档。请在保存交付的运行电脑上继续任务。'
   : 'Cloud could not confirm the saved archive. Resume the task on the Runner computer that holds the delivery.'
 
 export function landArchiveRefusal(job: Job, failure: SyncRefusal): string {
   const zh = cloudLanguage(job) === 'zh'
-  if (failure.code === 'conflict' && ['Land no longer has review authorization.', 'The current Land job must synchronize this archive.'].includes(failure.error)) {
+  if (failure.code === 'review_outdated') {
     return zh ? 'Land 的审核授权已变化。请确认当前审核后继续任务。'
       : 'Land review authorization changed. Confirm the current review and resume the task.'
   }
@@ -53,7 +46,7 @@ export function syncRefusal(job: Job, failure: Extract<Call<unknown>, { ok: fals
     case 'machine_offline':
       return zh ? '请连接运行电脑。' : 'Connect the Runner computer.'
     case 'quota_exceeded':
-      return /takes files up to/i.test(failure.error)
+      return failure.status === 413
         ? zh ? '请缩小超出额度的附件。' : 'Reduce the size of the attachment.'
         : zh ? '请释放附件空间或升级额度。' : 'Free up attachment storage or upgrade your plan.'
     case 'storage_limit_reached':
@@ -77,7 +70,7 @@ export function syncRefusal(job: Job, failure: Extract<Call<unknown>, { ok: fals
 
 export const retryableSync = (failure: Extract<Call<unknown>, { ok: false }>) => !failure.failure && temporaryCloudFailure(failure)
 
-export function writeBlock(failure: { code?: string; status?: number; error: string }): 'storage' | 'allowance' | undefined {
+export function writeBlock(failure: { code?: string; status?: number }): 'storage' | 'allowance' | undefined {
   if (failure.code === 'daily_write_budget_reached') return 'allowance'
-  if (failure.code === 'storage_limit_reached' || failure.code === 'quota_exceeded' && failure.status !== 413 && /free up space/i.test(failure.error)) return 'storage'
+  if (failure.code === 'storage_limit_reached' || failure.code === 'quota_exceeded' && failure.status === 403) return 'storage'
 }

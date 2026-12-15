@@ -26,7 +26,6 @@ import { STOP_MS, defaultDeps, folderFor, runJob, type Deps } from './jobs'
 import { keepPresence, type Presence } from './presence'
 import { modelLists, refreshModels } from './runtimes'
 import { MODEL_REFRESH_MS } from './model-list'
-import { codexServer } from './codex-server'
 import { errno, logRunner } from './runner-log'
 import { openAgentFolder, openTaskFolder } from './task-folder'
 import { logSync } from './sync-debug'
@@ -78,7 +77,6 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
   let closed = false
   let closing: Promise<void> | undefined
   let ownsExecution = false
-  let codex: Awaited<ReturnType<typeof codexServer>> | undefined
   let redetect = false
   let preparing = false
   let attempts = 0
@@ -547,9 +545,7 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
         }, (options.deps?.stopMs ?? STOP_MS) + 1_000)
       })])
       clearTimeout(timeout)
-      await startingCodex
-      await codex?.close()
-      for (const [key, value] of Object.entries(codex?.env ?? {})) if (process.env[key] === value) delete process.env[key]
+      await startup
       try {
         if (release && !keptWorkers && registration) await api.release(registration.machineId)
       } finally {
@@ -571,16 +567,13 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
   }, 200)
   accountWatch.unref()
 
-  const startingCodex = (lock ? Promise.resolve(lock) : acquireMachine(options.kind)).then(async release => {
+  const startup = (lock ? Promise.resolve(lock) : acquireMachine(options.kind)).then(release => {
     releaseMachine = release
     if (closed) return
     adoptLegacy()
     releaseRecord = executorRecord()
     pruneChats()
-    codex = await codexServer()
-    if (closed) return
     ownsExecution = true
-    Object.assign(process.env, codex.env)
     void tick()
   }).catch(error => {
     if (closed) return

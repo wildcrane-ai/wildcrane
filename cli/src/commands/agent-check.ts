@@ -11,10 +11,10 @@ import { spawnable } from '../lib/agent/spawnable'
 import { say } from '../lib/io'
 import { die } from '../lib/paths'
 
-function run(file: string, args: string[]): { out: string; error?: string } {
-  const start = spawnable(file, args, { env: copyEnv(file), stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 })
+function run(file: string, args: string[], env?: NodeJS.ProcessEnv) {
+  const start = spawnable(file, args, { env: copyEnv(file, env), stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 })
   const ran = spawnSync(start.command, start.args, { ...start.options, encoding: 'utf8' })
-  return { out: `${ran.stdout ?? ''}${ran.stderr ?? ''}`.trim(), error: ran.error?.message }
+  return { stdout: ran.stdout ?? '', stderr: ran.stderr ?? '', error: ran.error?.message }
 }
 
 export function cmdAgentCheck(name: string): Record<string, unknown> {
@@ -26,15 +26,16 @@ export function cmdAgentCheck(name: string): Record<string, unknown> {
   const answer = { agent: harness.name, file: copy?.file ?? null, version: copy?.version ?? null }
   if (!copy) die(`${harness.label} not found: no \`${binary}\` on the PATH or in its usual install folders.`, { kind: 'agent-missing' })
   if (!copy.starts) {
-    const said = run(copy.file, ['--version'])
-    die(`${harness.label} at ${copy.file} failed to start: ${said.error ?? said.out.split('\n')[0] ?? 'no output'}`, { kind: 'agent-broken' })
+    const said = run(copy.file, ['--version'], harness.probeEnv?.())
+    const output = `${said.stdout}\n${said.stderr}`.trim()
+    die(`${harness.label} at ${copy.file} failed to start: ${said.error ?? (output.split('\n')[0] || 'no output')}`, { kind: 'agent-broken' })
   }
   if (harness.name === 'dsh' && !dshFound(copy.file, binaryOnPath, copy.version)) {
     die(`${harness.label}: dsh-acp is installed, but the dsh it starts is not — install dsh beside it or on the PATH.`, { kind: 'agent-missing' })
   }
   if (harness.login) {
-    const said = run(copy.file, harness.login.args).out
-    if (!harness.login.ready(said) && harness.login.loggedOut(said)) {
+    const { stdout, stderr } = run(copy.file, harness.login.args, harness.probeEnv?.())
+    if (harness.login.status(stdout, stderr) === false) {
       die(`${harness.label} is signed out: run \`${harness.login.login}\`.`, { kind: 'agent-signed-out' })
     }
   }

@@ -5,6 +5,7 @@ import { previewComponentNames } from '../../../../preview-components/src/intern
 import { DOC_TOPICS, GUIDE_TOPICS } from './guide-topics.ts'
 import { studioLocale } from './studio-description.ts'
 import { isStudioScreenshot } from './studio-screenshots.ts'
+import { readStudioImages, studioBase64Bytes } from './studio-images.ts'
 
 export type StudioFiles = Record<string, string>
 
@@ -177,11 +178,8 @@ export function studioFileBody(path: string, text: string): { bytes: Uint8Array<
   if (isStudioScreenshot(path)) {
     const prefix = studioScreenshotPrefix(path)
     if (text.startsWith(prefix)) {
-      const data = text.slice(prefix.length)
-      if (/^[A-Za-z0-9+/]*={0,2}$/.test(data) && data.length % 4 === 0) {
-        const raw = atob(data)
-        if (btoa(raw) === data) return { bytes: Uint8Array.from(raw, c => c.charCodeAt(0)), binary: true }
-      }
+      const bytes = studioBase64Bytes(text.slice(prefix.length))
+      if (bytes) return { bytes, binary: true }
     }
   }
   const bytes = encoder.encode(text)
@@ -216,7 +214,7 @@ function mcpProblem(text: string): string | null {
 
 export type FilesProblem = Partial<SourceProblem> & { file: string; reason: string; tooLarge?: boolean }
 
-type StudioFileChecks = { allowLegacyPreviewCopy?: boolean; allowLegacySections?: boolean; allowLegacyDescription?: boolean }
+type StudioFileChecks = { allowLegacyPreviewCopy?: boolean; allowLegacySections?: boolean; allowLegacyDescription?: boolean; allowLegacyIcons?: boolean }
 
 export function formatStudioProblem({ file, line, column, reason, hint }: FilesProblem) {
   const location = line === undefined ? file : `${file}:${line}:${column ?? 1}`
@@ -233,7 +231,7 @@ export function checkStudioFiles(value: unknown, official = false, checks: Studi
 /** Every problem `checkStudioFiles` would refuse the files for. */
 export const studioFilesProblems = (value: unknown, official = false): FilesProblem[] => inspect(value, official).problems
 
-function inspect(value: unknown, official: boolean, { allowLegacyPreviewCopy, allowLegacySections, allowLegacyDescription }: StudioFileChecks = {}): { problems: FilesProblem[]; def?: StudioDef; files?: StudioFiles } {
+function inspect(value: unknown, official: boolean, { allowLegacyPreviewCopy, allowLegacySections, allowLegacyDescription, allowLegacyIcons }: StudioFileChecks = {}): { problems: FilesProblem[]; def?: StudioDef; files?: StudioFiles } {
   const problems: FilesProblem[] = []
   const fail = (file: string, reason: string, tooLarge = false) => {
     problems.push({ file, reason, ...(tooLarge ? { tooLarge } : {}) })
@@ -300,11 +298,12 @@ function inspect(value: unknown, official: boolean, { allowLegacyPreviewCopy, al
   }
 
   const source = files[STUDIO_FILE]
-  const read = typeof source === 'string' ? parseStudioFile('studio', source, STUDIO_FILE, { requirePreviewCopy: !official && !allowLegacyPreviewCopy, requireSections: !allowLegacySections, requireDescription: !allowLegacyDescription }) : null
+  const read = typeof source === 'string' ? parseStudioFile('studio', source, STUDIO_FILE, { requirePreviewCopy: !official && !allowLegacyPreviewCopy, requireSections: !allowLegacySections, requireDescription: !allowLegacyDescription, rejectLegacyIcons: !allowLegacyIcons }) : null
   if (!read) fail(STUDIO_FILE, 'is missing')
   else if ('problem' in read) for (const problem of read.problems) problems.push({ ...problem, reason: problem.message })
   if (!read || 'problem' in read) return { problems }
   const def = read.def
+  problems.push(...readStudioImages(files, safeStudioPath).problems)
   if (!problems.length && !allowLegacyDescription) {
     const packed = studioPublicationFiles(files as StudioFiles, def)
     if (Object.keys(packed).length > FILE_LIMITS.count) return fail('files', `holds at most ${FILE_LIMITS.count} files including generated metadata`, true)
@@ -384,13 +383,18 @@ export function cloneFiles(files: StudioFiles, name?: string): { files: StudioFi
     if (!document.get('description') || (typeof document.get('description') === 'string' && !read.def.description.trim())) {
       document.set('description', quoted(read.def.name))
     }
+    document.delete('icon')
+    const previewNode = document.get('previews', true)
+    if (isMap(previewNode)) for (const { value } of previewNode.items) {
+      if (isMap(value)) value.delete('icon')
+    }
     return `---\n${document.toString({ lineWidth: 0 })}---\n`
   })
   return { files: kept }
 }
 
 export function previewCatalog(files: StudioFiles) {
-  const read = parseStudioFile('studio', files[STUDIO_FILE] ?? '', STUDIO_FILE)
+  const read = parseStudioFile('studio', studioDefinitionSource(files), STUDIO_FILE)
   if ('problem' in read) throw new Error(read.problem)
   return read.def.previews
 }

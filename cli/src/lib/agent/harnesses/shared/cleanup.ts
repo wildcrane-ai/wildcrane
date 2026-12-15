@@ -1,4 +1,4 @@
-export type Disposition = 'collected' | 'stopped' | 'await' | 'keep' | 'unconfirmed'
+type Disposition = 'collected' | 'stopped' | 'await' | 'unconfirmed'
 export interface CleanupItem {
   id: string
   threadId: string
@@ -9,9 +9,8 @@ export interface CleanupItem {
 
 export interface Cleanup {
   status: 'confirmed' | 'unconfirmed'
-  execution: string
-  instance?: string
-  kept: string[]
+  /** Retained terminal IDs in older run records. */
+  kept?: string[]
   idleStop?: { threadId: string; turnId: string }
   detail?: string
   items?: CleanupItem[]
@@ -36,7 +35,6 @@ export function stoppedCleanupConfirmed(cleanup: { status: string; detail?: stri
 }
 
 export function idleStopConfirmed(cleanup: Cleanup | undefined, session: string | undefined): boolean {
-  return !!session && cleanup?.status === 'confirmed' && !!cleanup.instance
-    && Array.isArray(cleanup.kept) && cleanup.kept.length === 0
+  return !!session && cleanup?.status === 'confirmed' && !cleanup.kept?.length
     && cleanup.idleStop?.threadId === session && typeof cleanup.idleStop.turnId === 'string' && !!cleanup.idleStop.turnId
 }

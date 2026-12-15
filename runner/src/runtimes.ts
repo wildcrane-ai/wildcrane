@@ -137,21 +137,22 @@ export const modelLists = new ModelLists(sources)
 function probeLogin(binary: string, harness: Harness): Promise<boolean | undefined> {
   const probe = harness.login!
   return new Promise((resolve) => {
-    let output = ''
+    let stdout = ''
+    let stderr = ''
     let child
     try {
-      const start = spawnable(binary, probe.args, { stdio: ['ignore', 'pipe', 'pipe'], env: copyEnv(binary) })
+      const start = spawnable(binary, probe.args, { stdio: ['ignore', 'pipe', 'pipe'], env: copyEnv(binary, harness.probeEnv?.()) })
       child = spawn(start.command, start.args, start.options)
     } catch {
       return resolve(undefined)
     }
     const timer = setTimeout(() => { child.kill(); resolve(undefined) }, probe.timeoutMs ?? LOGIN_PROBE_MS)
-    child.stdout?.on('data', (d) => (output += d))
-    child.stderr?.on('data', (d) => (output += d))
+    child.stdout?.setEncoding('utf8').on('data', (d) => (stdout += d))
+    child.stderr?.setEncoding('utf8').on('data', (d) => (stderr += d))
     child.on('error', () => resolve(undefined))
     child.on('close', () => {
       clearTimeout(timer)
-      resolve(probe.ready(output) ? true : probe.loggedOut(output) ? false : undefined)
+      resolve(probe.status(stdout, stderr))
     })
   })
 }

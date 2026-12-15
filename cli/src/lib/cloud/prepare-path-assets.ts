@@ -1,3 +1,4 @@
+import { parseDocument } from 'yaml'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -18,7 +19,7 @@ import { frameDeclarations } from '../../../../preview-components/src/internal/f
 import { taskOfAssets } from '../shared/board-files'
 import { ASSET_FILE_LIMIT } from '../shared/file-limits'
 import { renderError } from '../preview-validation'
-import { explicitBundle } from './asset-bundle'
+import { resolveAssetBundle } from './asset-bundle'
 import type { AssetPlan } from './asset-plugin'
 import { assetFileHash, contentType, undrawn } from './task-assets-upload'
 import { transferTaskBlobs, type AssetTransferApi, type PlannedBlob, type TransferResult } from './path-assets-transfer'
@@ -148,17 +149,16 @@ export async function preparePathAssets(
 
   try {
     const sources = bodyReferences(body)
-    const bundles = new Map(sources.flatMap(ref => ref.bundle ? [[ref.src, ref.bundle] as const] : []))
     const explicit = new Map<string, { prefix: string; files: Map<string, string> }>()
     const graph = await collectSources(sources, card, {
       isolate: true,
       nativeBundle: (_source, target) => explicit.has(canonical(target)),
-      resolve: (source, owner) => {
-        const bundle = owner === card ? bundles.get(source) : undefined
+      readYaml: parseDocument,
+      resolve: (source, owner, bundle) => {
         let target = source === bundle ? null : resolveBoardAsset(ws.board, state, ws.number, source, owner, owner !== card)
         if (bundle) {
           if (source !== bundle && !target) throw new Error('The bundle entrypoint must be a task Asset')
-          const found = explicitBundle(folder, bundle, target)
+          const found = resolveAssetBundle(folder, bundle, target, owner === card ? undefined : owner)
           target = found.files.get(found.entrypoint)!
           const pathKey = canonical(target)
           const prefix = pathKey.slice(0, -(found.entrypoint.length + 1))
@@ -174,8 +174,8 @@ export async function preparePathAssets(
       read: (file, kind) => {
         const snapshot = snapshotOf(file)
         if (snapshot.size > ASSET_FILE_LIMIT) throw new Error('This asset is over 100 MiB.')
-        if (kind !== 'html') return referenceText(file, kind)
         htmlSnapshots.set(file, snapshot)
+        if (kind !== 'html') return referenceText(file, kind)
         return drawMockup(file, dependency => {
           if (fs.statSync(dependency, { throwIfNoEntry: false })?.isFile() && !htmlSnapshots.has(dependency)) {
             htmlSnapshots.set(dependency, snapshotOf(dependency))

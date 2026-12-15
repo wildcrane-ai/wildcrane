@@ -1,6 +1,6 @@
 # WildCrane for OpenCode
 
-Discuss goals, review them on the WildCrane website, and manage tasks from OpenCode. Uses your existing WildCrane login, projects and billing. Requires OpenCode 2.2.7+ and Node.js 22+. The Runner downloads on first use.
+Discuss goals, review them on the WildCrane website, and manage tasks from OpenCode. Uses your existing WildCrane login, projects and billing. Requires OpenCode 2.2.7+ and Node.js 24+. The Runner downloads on first use.
 
 ## Install
 

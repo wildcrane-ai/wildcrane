@@ -7,50 +7,34 @@ description:
   zh: 精调需要你把关的开发内容，从界面设计到接口和数据库结构。实现和验证交给 Agent。
 needsArtifact: false
 buildPreviews: node skills/ui-mockup/scripts/check-mockup.mjs --studio check
-icon: code
 category: software-web
 featuredPreviews: [ui-design, api-docs, bug-context]
 previews:
   bug-context:
-    icon:
-      - {d: "M8 5.5 6.5 3m9.5 2.5L17.5 3M3.6 8.5 7 10m-3.9 3.5h4m-3 5 3.5-2.2m12.8-7.8L17 10m3.9 3.5h-4m3 5-3.5-2.2", s: "k", w: 1.7}
-      - {d: "M12 4.5a3.4 3.4 0 0 1 3.4 3.4V9H8.6V7.9A3.4 3.4 0 0 1 12 4.5z", f: "y", o: true}
-      - {d: "M9 8.5h6a2.5 2.5 0 0 1 2.5 2.5v4.8a5.5 5.5 0 0 1-11 0V11A2.5 2.5 0 0 1 9 8.5z", f: "p", o: true}
-      - {d: "M12 10.8v7.5", s: "o", w: 1.7}
     title: {en: Bug context, zh: Bug 上下文}
     description: {en: "Use for fixes that need a review of the bug’s behavior, impact, or cause.", zh: "修复前需要审阅 Bug 的表现、影响或根因时使用。"}
   tech-choices:
-    icon: stack
     title: {en: Tech choices, zh: 技术选型}
     description: {en: "Compare libraries, tools, or services when a technical choice needs review.", zh: "需要审阅库、工具或服务的选型时使用。"}
   emails:
-    icon: email
     title: {en: Emails, zh: 邮件}
     description: {en: "Review new or changed email copy or layouts.", zh: "需要审阅新增或变更的邮件文案或排版时使用。"}
   ui-design:
-    icon: screen
     title: {en: UI design, zh: 界面设计}
     description: {en: "Review new or changed screens, interactions, or user-facing content.", zh: "需要审阅新增或变更的界面、交互或用户可见内容时使用。"}
   api-docs:
-    icon: api
     title: {en: API design, zh: 接口设计}
     description: {en: "Review new or changed public APIs, CLI commands, or data contracts.", zh: "需要审阅新增或变更的公开 API、CLI 命令或数据契约时使用。"}
   schema:
-    icon: schema
     title: {en: Schema, zh: 数据库结构}
     description: {en: "Review database schema changes before implementation.", zh: "实施前需要审阅数据库结构变更时使用。"}
   compatibility:
-    icon:
-      - {d: "M3 6h4V4.8a2 2 0 0 1 4 0V6h3v4.5h1a1.5 1.5 0 0 1 0 3h-1V18H3z", f: "s", o: true}
-      - {d: "M14 6h7v12h-7v-4.5h1a1.5 1.5 0 0 0 0-3h-1z", f: "m", o: true}
     title: {en: Compatibility, zh: 兼容性}
     description: {en: "Review backward compatibility when a breaking change for external users or integrations requires a decision.", zh: "面向外部用户或集成的破坏性变更需要权衡兼容方案时使用。"}
   prompts:
-    icon: prompt
     title: {en: Prompts, zh: 提示词}
     description: {en: "Review changes to agent prompts, skills, instructions, or prompt context.", zh: "需要审阅提示词、技能、指令或提示词上下文的变更时使用。"}
   competitor-research:
-    icon: compare
     title: {en: Competitor research, zh: 竞品研究}
     description: {en: "Review competitor evidence when it informs a decision or answers a research question.", zh: "需要用竞品证据支持决策或回答调研问题时使用。"}
 ---

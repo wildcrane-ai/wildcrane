@@ -23,7 +23,7 @@ try {
     bundle: true,
     platform: 'node',
     format: 'esm',
-    target: 'node18',
+    target: 'node24',
     outExtension: { '.js': '.mjs' },
     loader: { '.md': 'text', '.tsx': 'text', '.json': 'text' },
     legalComments: 'none',

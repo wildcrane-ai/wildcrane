@@ -2,6 +2,9 @@ import { setMaxListeners } from 'node:events'
 import fs from 'node:fs/promises'
 import { setTimeout as pause } from 'node:timers/promises'
 import type { BlobInput, UploadCheck, UploadReceipt, UploadStatus } from '../../../../preview-components/src/internal/task-assets'
+import { cloudEndpoints } from './config'
+import { readSession } from './session'
+import { UploadCheckpoint, uploadDirectory } from './upload-checkpoint'
 
 export type TransferResult<T> = { ok: true; value: T }
   | { ok: false; error: string; code?: string; status?: number }
@@ -18,7 +21,6 @@ const limit = 6
 let active = 0
 const waiting: (() => void)[] = []
 const inFlight = new Map<string, Promise<TransferResult<string>>>()
-const resumable = new Map<string, UploadReceipt>()
 const accounts = new Map<string, { controller: AbortController; count: number; error?: Problem }>()
 const hardRejection = (result: Problem) => result.status === 401 || result.status === 402
   || ['unauthenticated', 'storage_limit_reached', 'daily_write_budget_reached'].includes(result.code ?? '')
@@ -49,7 +51,8 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-async function upload(api: AssetTransferApi, receipt: UploadReceipt, blob: PlannedBlob, signal: AbortSignal): Promise<TransferResult<string>> {
+async function upload(api: AssetTransferApi, receipt: UploadReceipt, blob: PlannedBlob, checkpoint: UploadCheckpoint,
+  signal: AbortSignal): Promise<TransferResult<string>> {
   const read = async (offset: number, length: number) => {
     if ('bytes' in blob) return blob.bytes.subarray(offset, offset + length)
     const bytes = Buffer.allocUnsafe(length)
@@ -66,10 +69,11 @@ async function upload(api: AssetTransferApi, receipt: UploadReceipt, blob: Plann
   if (receipt.parts) {
     const parts = receipt.parts
     // A file has one part queued at a time so other files can use the available slots.
-    for (let part = 1; part <= parts.count; part++) {
+    for (let part = checkpoint.nextPart; part <= parts.count; part++) {
       const offset = (part - 1) * parts.size
       const sent = await put(parts.url.replace('{part}', String(part)), offset, Math.min(parts.size, blob.size - offset))
       if (!sent.ok) return sent
+      checkpoint.save(receipt, part + 1)
     }
     const completed = await slot(signal, () => api.complete(receipt.url, signal))
     if (!completed.ok) return completed
@@ -89,7 +93,6 @@ export async function transferTaskBlobs(
   account.count++
   const signal = options.signal ? AbortSignal.any([account.controller.signal, options.signal]) : account.controller.signal
   setMaxListeners(0, signal)
-  for (const [key, receipt] of resumable) if (!(Date.parse(receipt.expires_at) > Date.now())) resumable.delete(key)
   const result = (problem: Problem) => {
     if (!account.error && hardRejection(problem)) {
       account.error = problem
@@ -111,13 +114,15 @@ export async function transferTaskBlobs(
     ok: false, code: signal.aborted ? 'interrupted' : 'asset_transfer_failed',
     error: error instanceof Error ? error.message : 'Asset transfer was interrupted.',
   }
-  const owned = new Map<string, { blob: PlannedBlob; key: string; receiptKey: string; done: ReturnType<typeof deferred<TransferResult<string>>> }>()
+  const owned = new Map<string, { blob: PlannedBlob; key: string; checkpoint: UploadCheckpoint; done: ReturnType<typeof deferred<TransferResult<string>>> }>()
   const all = new Map<string, Promise<TransferResult<string>>>()
   try {
+    const scope = [cloudEndpoints().api, readSession()?.subject ?? accountKey, project]
+    let dir: string | undefined
     for (const blob of blobs) {
       if (all.has(blob.sha256)) continue
       // A derivation needs its own task- and lease-bound receipt.
-      const key = JSON.stringify([project, blob.sha256, options.derivation?.id, options.derivation?.lease])
+      const key = JSON.stringify([scope, blob.sha256, blob.size, options.derivation?.id, options.derivation?.lease])
       const existing = inFlight.get(key)
       if (existing) {
         all.set(blob.sha256, existing)
@@ -126,23 +131,30 @@ export async function transferTaskBlobs(
       const done = deferred<TransferResult<string>>()
       all.set(blob.sha256, done.promise)
       inFlight.set(key, done.promise)
-      owned.set(blob.sha256, { blob, key, receiptKey: JSON.stringify([task, key]), done })
+      const checkpoint = new UploadCheckpoint(dir ??= uploadDirectory(), task, key)
+      owned.set(blob.sha256, { blob, key, checkpoint, done })
     }
     if (owned.size) {
       try {
         const checks = new Map<string, UploadStatus>()
+        const record = (sha256: string, status: UploadStatus) => {
+          checks.set(sha256, status)
+          const checkpoint = owned.get(sha256)?.checkpoint
+          if (status.state === 'missing') checkpoint?.save(status.upload)
+          else checkpoint?.clear()
+        }
         const unchecked: BlobInput[] = []
-        for (const [sha256, { blob, receiptKey }] of owned) {
-          const receipt = resumable.get(receiptKey)
-          if (!receipt) {
+        for (const [sha256, { blob, checkpoint }] of owned) {
+          const id = checkpoint.restore()
+          if (!id) {
             unchecked.push({ sha256, size: blob.size })
             continue
           }
-          const url = `/v1/tasks/${encodeURIComponent(task)}/assets/uploads/${encodeURIComponent(receipt.id)}/claim`
+          const url = `/v1/tasks/${encodeURIComponent(task)}/assets/uploads/${encodeURIComponent(id)}/claim`
           const claimed = await slot(signal, () => guarded.claim(url, signal))
-          if (claimed.ok) checks.set(sha256, claimed.value)
+          if (claimed.ok) record(sha256, claimed.value)
           else if (claimed.status === 404) {
-            resumable.delete(receiptKey)
+            checkpoint.clear()
             unchecked.push({ sha256, size: blob.size })
           } else {
             const problem = result(claimed)
@@ -162,9 +174,7 @@ export async function transferTaskBlobs(
             if (check.state === 'rejected') {
               refused ??= { ok: false, code: check.error.code, error: check.error.message }
             } else {
-              checks.set(check.sha256, check)
-              const item = owned.get(check.sha256)
-              if (check.state === 'missing' && item) resumable.set(item.receiptKey, check.upload)
+              record(check.sha256, check)
             }
           }
           if (refused) {
@@ -173,12 +183,13 @@ export async function transferTaskBlobs(
             return problem
           }
         }
-        await Promise.all([...owned.values()].map(async ({ blob, done, receiptKey }) => {
+        await Promise.all([...owned.values()].map(async ({ blob, done, checkpoint }) => {
           try {
             const initial = checks.get(blob.sha256)
             if (!initial) throw new Error('Cloud omitted an upload status.')
             let state: UploadStatus = initial
-            const expires = Date.now() + 90_000
+            // Allow one full two-minute idle lease plus the next claim.
+            const expires = Date.now() + 150_000
             while (state.state === 'pending') {
               if (Date.now() >= expires) {
                 done.resolve({ ok: false, code: 'upload_pending', status: 409, error: 'Another client is uploading this content.' })
@@ -189,14 +200,11 @@ export async function transferTaskBlobs(
               const claimed = await slot<TransferResult<UploadStatus>>(signal, () => guarded.claim(route, signal))
               if (!claimed.ok) { done.resolve(result(claimed)); return }
               state = claimed.value
-            }
-            if (state.state === 'missing') {
-              resumable.set(receiptKey, state.upload)
-              while (resumable.size > 8192) resumable.delete(resumable.keys().next().value!)
+              if (state.state === 'missing') checkpoint.save(state.upload)
             }
             const sent = state.state === 'ready' ? { ok: true as const, value: state.receipt }
-              : await upload(guarded, state.upload, blob, signal)
-            if (sent.ok) resumable.delete(receiptKey)
+              : await upload(guarded, state.upload, blob, checkpoint, signal)
+            if (sent.ok || sent.status === 400 || sent.status === 404 || sent.status === 409) checkpoint.clear()
             done.resolve(sent.ok ? sent : result(sent))
           } catch (error) {
             done.resolve(failed(error))
@@ -214,7 +222,10 @@ export async function transferTaskBlobs(
     }
     return account.error ?? (signal.aborted ? failed(signal.reason) : { ok: true, value: receipts })
   } finally {
-    for (const item of owned.values()) if (inFlight.get(item.key) === item.done.promise) inFlight.delete(item.key)
+    for (const item of owned.values()) {
+      item.checkpoint.close()
+      if (inFlight.get(item.key) === item.done.promise) inFlight.delete(item.key)
+    }
     if (--account.count === 0) accounts.delete(accountKey)
   }
 }

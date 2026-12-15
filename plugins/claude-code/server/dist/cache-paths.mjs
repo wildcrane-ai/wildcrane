@@ -1,4 +1,4 @@
-// wildcrane-runner 0.6.163 — built by runner/scripts/build.mjs. Do not edit.
+// wildcrane-runner 0.6.166 — built by runner/scripts/build.mjs. Do not edit.
 import { createRequire as __ai4kanbanRequire } from 'node:module'
 const require = __ai4kanbanRequire(import.meta.url)
 var __defProp = Object.defineProperty;
@@ -19739,7 +19739,7 @@ function date4(params) {
 var previewComponents = {
   asset: { name: "Asset" },
   compare: { name: "Compare", summary: "Compare two Assets" },
-  storyboard: { name: "Storyboard", summary: "Shot or slide JSON + referenced files" },
+  storyboard: { name: "Storyboard", summary: "Ordered list of Assets in YAML (.yaml / .yml)" },
   set: { name: "Set", summary: "Group related Assets" }
 };
 var previewComponentNames = Object.values(previewComponents).map((component) => component.name);

@@ -6,6 +6,7 @@ import { createStderrFilter } from './shared/stream'
 import { executionFailure } from './shared/failures'
 import { harnessByName } from './index'
 import type { HarnessName } from './names'
+import { openCodeInitialized } from './opencode-startup'
 import type { HarnessTurnInput, HarnessTurnResult } from './transport'
 import { imageDelivery, planHarness, type HarnessPlan, type HarnessPlanRequest, type ImageDelivery } from './shared/planning'
 
@@ -99,6 +100,10 @@ export async function executeHarnessTurn(
       onContext(reading) {
         context = reading
         input.onContext?.(reading)
+      },
+      onEvent(event) {
+        if (plan.harness === 'opencode' && event.kind === 'phase' && event.data.phase === 'initialized') openCodeInitialized(child)
+        input.onEvent?.(event)
       },
       onSnapshot: input.onSnapshot && (result => input.onSnapshot!(normalize(result))),
     })

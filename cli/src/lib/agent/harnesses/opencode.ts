@@ -1,9 +1,11 @@
 import { installedCommand } from './shared/planning'
 import { protocolTransport } from './transport'
 import { join } from 'node:path'
-import { acpSelect, advertisedFork, createAcpClient, missingSessionService } from './shared/acp'
+import { advertisedFork, createAcpClient, missingSessionService } from './shared/acp'
 import { applyAcpReasoning, reasoningFallback } from './shared/acp-reasoning'
 import { home, modelChoices, modelsIn, obj, output, reasoningChoices, reasoningSetting, str, versionAtLeast } from './models'
+import { openCodeUpdates } from './opencode-acp'
+import { discoverOpenCodeV2 } from './opencode-models'
 import { machineFile, type Harness } from './types'
 
 // OpenCode, reached through ACP: `opencode acp` holds the conversation over stdin and stdout,
@@ -16,7 +18,10 @@ import { machineFile, type Harness } from './types'
 const openFork = advertisedFork('OpenCode', { isMissingSource: missingSessionService })
 
 async function openCodeModels(binary: string, signal: AbortSignal) {
-  const [version, verbose] = await Promise.all([output(binary, ['--version'], signal), output(binary, ['models', '--verbose'], signal)])
+  const version = await output(binary, ['--version'], signal)
+  if (versionAtLeast(version, [2, 0, 0])) return discoverOpenCodeV2(binary, signal)
+  if (signal.aborted) return { models: [] }
+  const verbose = await output(binary, ['models', '--verbose'], signal)
   const supportsEffort = versionAtLeast(version, [1, 18, 30])
   const chunks = verbose.split(/^([^\s/]+\/\S+)\s*$/m)
   const models = []
@@ -55,12 +60,15 @@ export const OPENCODE: Harness = {
     const transport = (source?: string) =>
       protocolTransport(command, createAcpClient({
         costKey: 'opencode', model: values.model, requireNativeImages: true,
+        preferModelConfig: true, cancelOnAbort: true,
+        clientMeta: { 'opencode/child-session-updates': true },
         fork: source ? { source, open: openFork } : undefined,
-        extend: () => ({
+        extend: io => ({
+          ...openCodeUpdates(io),
           async configure(session, id, config, _initialized, log) {
             const effort = values.reasoning
             if (!effort) return
-            if (acpSelect(config, 'model').current !== values.model || !await applyAcpReasoning(session, id, config, 'effort', effort)) {
+            if (!await applyAcpReasoning(session, id, config, 'effort', effort)) {
               log(`[board] ${reasoningFallback('OpenCode', effort)}\n`)
             }
           },
@@ -113,8 +121,13 @@ export const OPENCODE: Harness = {
     } catch {
       // Not JSON: OpenCode would refuse it anyway.
     }
-    const instructions = [...(Array.isArray(own.instructions) ? own.instructions : []), file]
-    return { env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...own, instructions }) } }
+    const { instructions, ...rest } = own
+    const config = JSON.stringify(rest).slice(1, -1)
+    const previous = Array.isArray(instructions) ? JSON.stringify(instructions).slice(1, -1) : ''
+    // OpenCode substitutes config variables before parsing JSON. Escape the path we inject.
+    const literal = JSON.stringify(file).replace(/\{(?=(?:env|file):)/g, '\\u007b')
+    const added = `"instructions":[${[previous, literal].filter(Boolean).join(',')}]`
+    return { env: { OPENCODE_CONFIG_CONTENT: `{${[config, added].filter(Boolean).join(',')}}` } }
   },
 
   // All four come out of the conversation (shared/acp.ts). A blank cost is a real answer:

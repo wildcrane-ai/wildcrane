@@ -1,28 +1,32 @@
-import { protocolTransport } from '../transport'
 import { join } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 
 import { grokAcpClient } from './acp'
 import { discoverGrokModels } from './models'
 import { home, modelChoices, modelsIn, obj, reasoningSetting } from '../models'
 import { installedCommand } from '../shared/planning'
+import { protocolTransport } from '../transport'
 import { namesFlag, type Harness } from '../types'
 
 // Default to Grok's workspace sandbox and preserve an explicit profile.
 function grokEnv(): NodeJS.ProcessEnv {
-  return { ...process.env, GROK_SANDBOX: process.env.GROK_SANDBOX || 'workspace' }
+  return {
+    ...process.env,
+    GROK_SANDBOX: process.env.GROK_SANDBOX || 'workspace',
+    GROK_DISABLE_AUTOUPDATER: process.env.GROK_DISABLE_AUTOUPDATER ?? '1',
+  }
 }
 
-// Grok Build 2.x reports image support over ACP. Keep the approval flag before `stdio`
-// for unattended runs.
 export const GROK: Harness = {
   name: 'grok',
   protocolFork: true,
   label: 'Grok Build',
   icon: '/agents/grok.svg',
-  command: 'grok agent --always-approve stdio',
+  command: 'grok agent --always-approve --no-leader stdio',
+  formerCommands: ['grok agent --always-approve stdio'],
   idleTimeoutMs: 11 * 60_000,
   capabilities: {
-    resumes: true, forks: true, earlyResume: 'persists_at_open', loginProbe: false,
+    resumes: true, forks: true, earlyResume: 'persists_at_open', loginProbe: true,
     stopsOnRateLimit: false, models: 'acp_probe', images: { mode: 'protocol' },
     reports: ['cost', 'tokens', 'model', 'context'], contextRequires: '_x.ai/session/info',
     costAccounting: 'per_turn', replyImages: false,
@@ -35,7 +39,10 @@ export const GROK: Harness = {
     return []
   },
   createTransport({ argv, values, forkSource, localize }) {
-    const command = localize(argv)
+    const [binary, agent, approve, stdio, ...extra] = argv
+    const oldDefault = agent === 'agent' && approve === '--always-approve' && stdio === 'stdio'
+      && !namesFlag(extra, ['--leader', '--no-leader'])
+    const command = localize(oldDefault ? [binary!, agent, approve, '--no-leader', stdio, ...extra] : argv)
     const transport = (source?: string) =>
       protocolTransport(command, grokAcpClient(values.model, source, values.reasoning))
     return { ...transport(forkSource), ...(forkSource ? { fallback: () => transport() } : {}) }
@@ -89,7 +96,8 @@ export const GROK: Harness = {
       const models = await discoverGrokModels(argv, signal, env).catch(() => [])
       if (models.length) return { models }
     }
-    return { models: modelChoices(modelsIn(home('.grok', 'models_cache.json'), (data) => Object.keys(obj(obj(data).models)))) }
+    const cache = join(process.env.GROK_HOME || home('.grok'), 'models_cache.json')
+    return { models: modelChoices(modelsIn(cache, (data) => Object.keys(obj(obj(data).models)))) }
   },
 
   // Everything that could send a Grok run to a provider the user didn't pick: where the
@@ -107,7 +115,22 @@ export const GROK: Harness = {
   ],
 
   env: grokEnv,
+  probeEnv: grokEnv,
 
-  installs: () => [...(process.env.GROK_BIN_DIR ? [join(process.env.GROK_BIN_DIR, 'grok')] : []), home('.grok', 'bin', 'grok')],
+  login: {
+    args: ['models'],
+    status(stdout, stderr) {
+      const lines = stripVTControlCharacters(`${stdout}\n${stderr}`).split(/\r?\n/).map(line => line.trim())
+      if (lines.includes('You are not authenticated.')) return false
+      if (lines.some(line => line === 'You are using XAI_API_KEY.' || line === 'You are authenticated via deployment key.'
+        || /^(?:You are logged in with .+|Model '.+' is using its own API key)\.$/.test(line))) return true
+    },
+    login: 'grok login',
+  },
+  installs: () => [
+    ...(process.env.GROK_BIN_DIR ? [join(process.env.GROK_BIN_DIR, 'grok')] : []),
+    ...(process.env.GROK_HOME ? [join(process.env.GROK_HOME, 'bin', 'grok')] : []),
+    home('.grok', 'bin', 'grok'),
+  ],
   install: 'curl -fsSL https://x.ai/cli/unified/install.sh | bash',
 }

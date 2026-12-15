@@ -37,6 +37,7 @@ const validPath = (name: string) => name !== VERSION_FILE && safeStudioPath(name
 export function encodeStudioZip(files: StudioFiles) {
   const names = Object.keys(files).sort()
   if (!names.length || names.length > FILE_LIMITS.count || names.some(name => !validPath(name))) throw Error('Invalid Studio ZIP paths.')
+  // Keep declared images outside screenshots/ encoded as text for older Runners.
   const entries = names.map(name => ({ name: encoder.encode(name), ...studioFileBody(name, files[name]!) }))
   let expandedBytes = 0, localBytes = 0, directoryBytes = 0
   for (const { name, bytes } of entries) {

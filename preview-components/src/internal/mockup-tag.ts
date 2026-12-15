@@ -40,7 +40,7 @@ export type Drawn = {
 };
 
 /** Two sides sharing one player and how its play bar is cut (#1740, #1803). */
-export type CompareSides = { a: Drawn; b: Drawn | StoryboardView; shots?: Shot[]; breakdown?: StoryboardView };
+export type CompareSides = { a: Drawn; b: Drawn; shots?: Shot[] };
 
 /** A preview dependency that can be read again after background preparation. */
 export class AssetPreparing extends Error {

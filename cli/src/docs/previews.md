@@ -9,7 +9,7 @@ A Preview shows a real output for review. In a task, write the result inside the
 | `Asset` | One file, such as a web page, image, video, document or code diff. |
 | `Compare` | Two versions side by side, such as a layout before and after a change. |
 | `Set` | Related files. |
-| `Storyboard` | An ordered sequence of shots with referenced files. |
+| `Storyboard` | An ordered list of Assets in a YAML file (`.yaml` or `.yml`). |
 
 ## Supported files
 

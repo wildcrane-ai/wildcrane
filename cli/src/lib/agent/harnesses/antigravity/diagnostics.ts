@@ -1,8 +1,10 @@
 import path from 'node:path'
 import { translating } from '../../language'
 import { makeFailure, type ExecutionFailure } from '../../retry'
-import { ExecutionError, providerFailure } from '../shared/failures'
+import { ExecutionError, retryAfterMs } from '../shared/failures'
 import { obj, str, type Json } from '../shared/json'
+import { RpcError } from '../shared/rpc'
+import type { TerminalError } from './session'
 
 export const ANTIGRAVITY_ACP_VERSION = '1.5.21'
 
@@ -13,39 +15,101 @@ export function antigravityResumeFailure(mismatch = false): ExecutionError {
   return new ExecutionError(makeFailure('runtime', summary, { code: mismatch ? 'session_mismatch' : 'session_not_found' }))
 }
 
-export function antigravityFailure(reason: string, data?: unknown, stopping = false): ExecutionFailure {
-  const provider = providerFailure(data, reason)
-  const zh = translating()
-  if (stopping || /^(?:the turn was )?cancel(?:led|ed)\b/i.test(reason)) {
-    return makeFailure('runtime', zh ? 'Antigravity 运行已停止。' : 'Antigravity turn stopped.', { code: 'antigravity_cancelled', detail: reason })
+const TEMPORARY_HTTP = new Set([502, 503, 504, 529])
+const MANUAL_STATUS = new Set([
+  'VALIDATION_REQUIRED', 'LOGIN_REQUIRED', 'UNAUTHENTICATED', 'UNAUTHORIZED', 'PERMISSION_DENIED', 'AUTHENTICATION_ERROR',
+  'PERMISSION_ERROR', 'INVALID_REQUEST_ERROR', 'INVALID_ARGUMENT', 'FAILED_PRECONDITION', 'INVALID_MODEL',
+  'INVALID_CONFIG', 'CONFIGURATION_ERROR', 'NOT_FOUND', 'SESSION_NOT_FOUND', 'RESOURCE_EXHAUSTED', 'QUOTA_EXHAUSTED', 'INSUFFICIENT_QUOTA',
+  'RATE_LIMITED', 'RATE_LIMIT_EXCEEDED', 'RATE_LIMIT_ERROR',
+])
+
+function httpStatus(value: unknown): number | undefined {
+  const status = typeof value === 'string' && /^[1-5]\d\d$/.test(value) ? Number(value) : value
+  if (typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599) return status
+}
+
+function shortError(message: string): string {
+  return (message.trim().split(/\r?\n/, 1)[0] ?? '')
+    .split(/\s*(?:(?:response\s+)?headers?|set-cookie|authorization)\s*[:=]|\s*[\[{]\s*"/i, 1)[0]!
+    .replace(/https?:\/\/[^\s<>"]+/gi, '[URL]')
+    .replace(/\bBearer\s+\S+|\b[\w-]*(?:token|api[_-]?key)\s*[=:]\s*[^,\s]+/gi, '[redacted]')
+    .trim()
+}
+
+export function antigravityCancelled(reason: string): ExecutionFailure {
+  return makeFailure('runtime', translating() ? 'Antigravity 运行已停止。' : 'Antigravity turn stopped.', {
+    code: 'antigravity_cancelled', detail: reason,
+  })
+}
+
+const QUOTA_NOTICE = /^(?:\r?\n)?(?:⚠️? )?Individual quota reached\. Please upgrade your subscription to increase your limits\. Resets in (?=\d)(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.(?:\r?\n)?$/u
+
+export function antigravityQuotaNotice() {
+  let text = ''
+  let receivedAt = 0
+  let modelReply = false
+  let sawTool = false
+  return {
+    update(change: Json) {
+      const kind = change.sessionUpdate
+      if (kind === 'tool_call' || kind === 'tool_call_update') {
+        // The final step can hit quota after earlier generations have run tools.
+        sawTool = true
+        text = ''
+        modelReply = false
+      } else if (kind === 'agent_thought_chunk' || kind === 'usage_update' && text) {
+        modelReply = true
+      } else if (kind === 'agent_message_chunk' && !modelReply) {
+        const chunk = str(obj(change.content).text)
+        if (text.length + chunk.length > 256) modelReply = true
+        else {
+          text += chunk
+          receivedAt = Date.now()
+        }
+      }
+    },
+    failure(done: Json): ExecutionFailure | undefined {
+      if (done.stopReason !== 'end_turn' || modelReply || (!sawTool && done.usage != null)) return
+      const match = QUOTA_NOTICE.exec(text)
+      if (!match || match[0] !== text) return
+      const delay = (Number(match[1] ?? 0) * 3600 + Number(match[2] ?? 0) * 60 + Number(match[3] ?? 0)) * 1000
+      const reset = new Date(receivedAt + delay)
+      if (!Number.isFinite(reset.getTime())) return
+      const detail = translating() ? `预计重置时间 ${reset.toISOString()}。` : `Estimated reset time ${reset.toISOString()}.`
+      return makeFailure('runtime', text.trim(), {
+        code: 'antigravity_quota_exhausted', detail, retryAfterMs: Math.max(0, reset.getTime() - Date.now()),
+      })
+    },
   }
-  let code = provider.code
-  let hint: string | undefined
-  const info = obj(data)
-  const diagnostic = [reason, str(info.code), str(info.type)].join(' ')
-  if (info.status === 401 || /sign in|log in|authentication|unauthenticated|unauthorized|invalid credentials/i.test(diagnostic)) {
-    code = 'unauthenticated'
-    hint = zh ? '请在本机运行 agy 登录后重试。' : 'Run agy on this computer to sign in, then retry.'
-  } else if (/unknown model|invalid model|model.*(?:unavailable|not found|not recognized)|thought[_ ]level|unknown config option/i.test(diagnostic)) {
-    code = 'invalid_model'
-    hint = zh ? '请运行 agy models 检查模型和思考强度。' : 'Run agy models to check the model and reasoning level.'
-  } else if (info.status === 403 || permissionDenied(diagnostic)) {
-    code = 'permission_denied'
-    hint = zh ? '请检查 Antigravity 的权限规则后重试。' : 'Check Antigravity permission rules, then retry.'
-  } else if (/quota|credits|resource.exhausted/i.test(diagnostic)) {
-    code = 'quota_exhausted'
-    hint = zh ? '请等待额度恢复，或检查 Antigravity 账号额度后重试。' : 'Wait for the limit to reset or check your Antigravity credits, then retry.'
-  } else if (code === 'rate_limited' || /rate.?limit|\b429\b/i.test(diagnostic)) {
-    code = 'antigravity_rate_limited'
-    hint = zh ? '请等待限额恢复后重试。' : 'Wait for the rate limit to reset, then retry.'
-  } else if (code === 'service_overloaded' || /\b(?:502|503|504|529|service unavailable|overloaded)\b/i.test(diagnostic)) {
-    code = 'service_overloaded'
-  } else if (code === 'connection_lost' || /network|\bEOF\b|connection|unavailable|deadline|timed?\s*out|timeout|dial tcp|\bDNS\b/i.test(diagnostic)) {
-    code = 'connection_lost'
-    hint = zh ? '请检查网络连接后重试。' : 'Check the network connection, then retry.'
-  }
-  return makeFailure('runtime', hint ? `${reason}\n${hint}` : reason, {
-    code, detail: [reason, hint].filter(Boolean).join('\n'), retryAfterMs: provider.retryAfterMs,
+}
+
+export function antigravityFailure({ terminal, error, transportLost, submitted = true }: {
+  terminal?: TerminalError
+  error?: unknown
+  transportLost?: boolean
+  submitted?: boolean
+}): ExecutionFailure {
+  const rpc = error instanceof RpcError ? error : undefined
+  const data = obj(rpc?.data)
+  const nested = obj(data.error)
+  const signals = [data.status, data.statusCode, data.httpStatus, data.code, data.type,
+    nested.status, nested.statusCode, nested.code, data.reason, nested.reason, rpc?.code]
+  const details = [...(terminal?.details ?? []), ...[data.details, nested.details].flatMap(value => Array.isArray(value) ? value : [])].map(obj)
+  const reasons = details.filter(item => item['@type'] === 'type.googleapis.com/google.rpc.ErrorInfo').map(item => item.reason)
+  const statuses = new Set([terminal?.status, ...signals].map(httpStatus).filter(status => status !== undefined))
+  const manual = [...signals, ...reasons].some(value => MANUAL_STATUS.has(str(value).toUpperCase()))
+  const temporary = statuses.size === 1 && TEMPORARY_HTTP.has([...statuses][0]!)
+  const transient = !manual && (transportLost && !terminal || submitted && temporary)
+  const headers = obj(data.headers)
+  const waits = details.filter(item => item['@type'] === 'type.googleapis.com/google.rpc.RetryInfo')
+    .map(item => str(item.retryDelay)).filter(delay => /^\d+(?:\.\d{1,9})?s$/.test(delay))
+    .map(delay => Math.min(Number(delay.slice(0, -1)) * 1000, Number.MAX_SAFE_INTEGER))
+  const wait = Math.max(retryAfterMs(headers['retry-after'] ?? headers['Retry-After']) ?? -1, ...waits)
+  const reason = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+  const message = [terminal?.message, str(nested.message), str(data.message), reason].map(text => shortError(text ?? '')).find(Boolean)
+  return makeFailure('runtime', message || (translating() ? 'Antigravity 本轮执行失败。' : 'Antigravity turn failed.'), {
+    code: transient ? 'antigravity_temporary' : 'antigravity_error',
+    retryAfterMs: transient && wait >= 0 ? wait : undefined,
   })
 }
 

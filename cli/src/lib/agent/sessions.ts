@@ -1,12 +1,12 @@
 import { DELIVERY_ID_ENV, deliveryPhase } from './env'
 import { idleStopConfirmed, stoppedCleanupConfirmed } from './harnesses/shared/cleanup'
-import { hasLiveCodexExecution, verifyCodexStopState, verifyCodexStopStateSync, type CodexStopVerification, type CodexVerifyInput } from './harnesses/codex/verify'
-import { connectionStopped, stopConnection } from './connection-process'
+import { verifyCodexStopState, type CodexStopVerification, type CodexVerifyInput } from './harnesses/codex/verify'
 import { ExecutionError } from './harnesses/shared/failures'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { agentRecovery, isSessionMissingFailure, pauseLine, recoveryPrompt, RETRY_FILE_ENV, resumeBlocked, retryContinuePrompt } from './retry'
+import { agentRecovery, antigravityProviderFailure, isSessionMissingFailure, pauseLine, recoveryPrompt, RETRY_FILE_ENV, resumeBlocked, retryContinuePrompt } from './retry'
+import { addUsage } from './harnesses/shared/usage'
 import { workspaceTask } from '../cloud/tasks'
 import { activeStudioPin, missingStudioVersion, readStudioSession, readVersion } from './cloud-studios'
 import { executionHeld, executionOf, WRONG_TASK, type CloudExecution } from '../cloud/execution'
@@ -179,16 +179,17 @@ function reap(runs: RunRecord[], reaped: RunRecord[] = [], restore: RunRecord[] 
     // `runIsLive` gives a run with no pid yet its PENDING_MS — the command that started it
     // hasn't spawned the watcher. Past that, nothing is ever going to report on it.
     if (r.status !== 'running' || matches && !matches(r) || runIsLive(r)) continue
-    r.status = r.stopping ? 'stopped' : 'interrupted'
-    r.code = null
-    if (r.status === 'stopped' && r.retry) delete r.retry.pending
+    const failedAntigravity = r.harness === 'antigravity' && (r.retryPause || antigravityProviderFailure(r.failure))
+    r.status = r.stopping ? 'stopped' : failedAntigravity ? 'error' : 'interrupted'
+    r.code = r.status === 'error' ? 1 : null
+    if (r.status === 'error') r.retryPause ??= 'manual'
+    if ((r.status === 'stopped' || failedAntigravity) && r.retry) delete r.retry.pending
     if (r.retry?.launching) {
       r.retryPause = 'unsafe'
       r.error = [r.retry.reason, pauseLine('unsafe')].filter(Boolean).join('\n')
     }
     // Its watcher is gone, so nothing else will end what its agent started (#1302).
-    if (r.managedProcess) void stopConnection(r.agentPid ? { pid: r.agentPid, identity: r.agentIdentity } : undefined, 12_000)
-    else if (r.pid) killMarked(runMark(r.sessionId), r.agentPid && r.agentStartedAt ? { pid: r.agentPid, since: r.agentStartedAt } : undefined)
+    if (r.pid) killMarked(runMark(r.sessionId), r.agentPid && r.agentStartedAt ? { pid: r.agentPid, since: r.agentStartedAt } : undefined)
     // We only know it ended by the time we noticed, so this duration is an upper bound.
     r.endedAt = now
     stampDuration(r, r.endedAt)
@@ -375,7 +376,6 @@ function codexVerifyInput(
   run: RunRecord,
   session: string,
   allRuns?: readonly RunRecord[],
-  needsBackendProbe = false,
 ): CodexVerifyInput {
   const delivery = run.deliveryId ? findDelivery(run.deliveryId) ?? endedDelivery(run.deliveryId) : undefined
   const deliveryWorktree = !run.cwd && delivery && delivery.deliveryId === run.deliveryId && delivery.worktree && delivery.worktree !== PROJECT_CHECKOUT
@@ -391,7 +391,6 @@ function codexVerifyInput(
     taskId: workspaceTask(),
     runs: allRuns,
     selfSessionId: run.sessionId,
-    needsBackendProbe,
   }
 }
 
@@ -400,17 +399,16 @@ function staticCleanupUnconfirmed(run: RunRecord, session: string | undefined, f
     ? (run.status === 'stopped' ? !stoppedCleanupConfirmed(run.cleanup) : run.cleanup.status === 'unconfirmed')
     : false
   return !!run.pendingWrites || cleanupUnconfirmed || !!run.blocker
-    || !!run.managedProcess && failure?.code === 'idle_timeout' && !idleStopConfirmed(run.cleanup, session)
+    || run.harness === 'codex' && failure?.code === 'idle_timeout' && !idleStopConfirmed(run.cleanup, session)
 }
 
-async function verifyCodexForRun(
+function verifyCodexForRun(
   run: RunRecord,
   session: string | undefined,
   allRuns?: readonly RunRecord[],
-  failure = run.failure,
-): Promise<CodexStopVerification | undefined> {
+): CodexStopVerification | undefined {
   if (run.harness !== 'codex' || !session) return undefined
-  return verifyCodexStopState(codexVerifyInput(run, session, allRuns, staticCleanupUnconfirmed(run, session, failure)))
+  return verifyCodexStopState(codexVerifyInput(run, session, allRuns))
 }
 
 function sessionOwnedByCard(run: RunRecord, session: string | undefined, allRuns?: readonly RunRecord[]): boolean {
@@ -428,15 +426,12 @@ function runRecoveryEvidence(
   allRuns?: readonly RunRecord[],
   codex?: CodexStopVerification,
 ) {
-  const root = run.agentPid ? { pid: run.agentPid, since: run.agentStartedAt ?? run.startedAt, identity: run.agentIdentity } : undefined
-  const baseStopped = run.status !== 'running' && (run.managedProcess
-    ? connectionStopped(root)
-    : processesStopped(runMark(run.sessionId, run.agentStartedAt ?? run.startedAt), root))
+  const root = run.agentPid ? { pid: run.agentPid, since: run.agentStartedAt ?? run.startedAt } : undefined
+  const stopped = run.status !== 'running' && processesStopped(runMark(run.sessionId, run.agentStartedAt ?? run.startedAt), root)
   const staticUnconfirmed = staticCleanupUnconfirmed(run, session, failure)
   const verified = codex ?? (run.harness === 'codex' && session
-    ? verifyCodexStopStateSync(codexVerifyInput(run, session, allRuns, staticUnconfirmed))
+    ? verifyCodexStopState(codexVerifyInput(run, session, allRuns))
     : undefined)
-  const stopped = baseStopped && (!verified || verified.stopped)
   const ownershipOk = sessionOwnedByCard(run, session, allRuns) && (!verified || verified.ownershipOk)
   return {
     stopped,
@@ -456,7 +451,7 @@ function manualRecoveryEvidence(
   const canRetryOriginal = run.harness === 'antigravity' && failure?.code === 'session_not_found'
   const session = missingSession && !canRetryOriginal ? undefined : resumeSessionId(run)
   const evidence = runRecoveryEvidence(run, session, failure, allRuns, codex)
-  if (!run.managedProcess && failure?.code === 'idle_timeout' && evidence.stopped && !run.blocker && !run.cleanup?.kept?.length && run.harness !== 'codex') {
+  if (failure?.code === 'idle_timeout' && evidence.stopped && !run.blocker && !run.cleanup?.kept?.length && run.harness !== 'codex' && run.harness !== 'antigravity') {
     return { ...evidence, unconfirmedCleanup: false }
   }
   return evidence
@@ -513,6 +508,15 @@ function retryAsk(r: RunRecord): AgentRequest | undefined {
   }
 }
 
+function runSpend({ usage, costUsd, costIncomplete, retrySpend }: RunRecord): NonNullable<RunRecord['retrySpend']> {
+  if (!retrySpend) return { usage, costUsd, costIncomplete }
+  return {
+    usage: usage && retrySpend.usage ? addUsage(retrySpend.usage, usage) : usage ?? retrySpend.usage,
+    costUsd: costUsd === undefined && retrySpend.costUsd === undefined ? undefined : (costUsd ?? 0) + (retrySpend.costUsd ?? 0),
+    costIncomplete: costIncomplete || retrySpend.costIncomplete,
+  }
+}
+
 function toView(
   r: RunRecord,
   gone?: ReadonlySet<number>,
@@ -525,8 +529,10 @@ function toView(
   const open = r.action !== 'sub' && !retiredStudioRun(r.action) && canPickUp(r) && !endedDeliveryRefusal(r, refusals)
   const evidence = open ? manualRecoveryEvidence(r, allRuns, codexMap?.get(r.sessionId)) : undefined
   const canResume = !!evidence && !manualResumeRefusal(r, evidence, 'session')
+  const { retrySpend, ...run } = r
   return {
-    ...r,
+    ...run,
+    ...(retrySpend ? { ...runSpend(r), costSource: r.costSource ?? (retrySpend.costUsd === undefined ? undefined : 'built_in_rate') } : {}),
     durationMs: r.status !== 'running' && r.endedAt ? r.endedAt - r.startedAt : undefined,
     canResume,
     canRetry: (!canResume && r.deliveryPhase !== 'land' && evidence && !manualResumeRefusal(r, evidence, 'fresh')
@@ -601,7 +607,7 @@ export async function listRuns(matches?: (run: RunRecord) => boolean): Promise<R
     if (r.action === 'sub' || retiredStudioRun(r.action) || !canPickUp(r) || r.harness !== 'codex' || endedDeliveryRefusal(r, refusals)) continue
     const failure = r.failure ?? r.retry?.pending?.failure
     const session = isSessionMissingFailure(failure) ? undefined : resumeSessionId(r)
-    const verified = await verifyCodexForRun(r, session, all, failure)
+    const verified = verifyCodexForRun(r, session, all)
     if (verified) codexMap.set(r.sessionId, verified)
   }
   return runs.map((r) => toView(r, gone, refusals, all, codexMap))
@@ -655,7 +661,7 @@ export async function getRun(id: string, bytes?: number): Promise<RunView | null
   if (!found) return null
   const failure = found.failure ?? found.retry?.pending?.failure
   const session = isSessionMissingFailure(failure) ? undefined : resumeSessionId(found)
-  const codex = canPickUp(found) && !retiredStudioRun(found.action) ? await verifyCodexForRun(found, session, runs, failure) : undefined
+  const codex = canPickUp(found) && !retiredStudioRun(found.action) ? verifyCodexForRun(found, session, runs) : undefined
   const codexMap = codex ? new Map([[found.sessionId, codex]]) : undefined
   const view = toView(found, goneCards([found]), undefined, runs, codexMap)
   const raw = readLogTail(found.logPath, bytes) ?? ''
@@ -972,7 +978,7 @@ export function planningSession(
     if (!session || !sessionOwnedByCard(r, session, all)) return false
     if (r.status === 'done') {
       if (r.harness === 'codex') {
-        const codex = verifiedMap?.get(r.sessionId) ?? verifyCodexStopStateSync(codexVerifyInput(r, session, all, false))
+        const codex = verifiedMap?.get(r.sessionId) ?? verifyCodexStopState(codexVerifyInput(r, session, all))
         if (!codex.ownershipOk) return false
       }
       return true
@@ -1001,7 +1007,7 @@ export async function preparePlanningCarry(req: AgentRequest): Promise<ReadonlyM
   for (const r of all) {
     if (r.status === 'running' || r.cardId !== req.id || !PLANNING.has(r.action) || r.harness !== 'codex') continue
     const session = resumeSessionId(r)
-    const verified = await verifyCodexForRun(r, session, all, r.failure)
+    const verified = verifyCodexForRun(r, session, all)
     if (verified) out.set(r.sessionId, verified)
   }
   return out.size ? out : undefined
@@ -1176,7 +1182,7 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
   }
   const recoverMissing = prev.harness !== 'antigravity' && !isLand && !!build && !opts?.requireSession
   const forced = !isLand && (opts?.fresh === true || recoverMissing && missingRunSession(prev))
-  const requireSession = !forced && !automatic && (isLand || !!build || options === true || opts?.requireSession === true)
+  const requireSession = !forced && !automatic && (isLand || !!build || options === true || opts?.requireSession === true || prev.harness === 'antigravity')
   const manual = requireSession ? 'session' : forced ? 'fresh' : undefined
   const strictBuild = build ?? (forced && prev.action === 'implement' ? prev.deliveryId : undefined)
   const expectedDelivery = process.env[DELIVERY_ID_ENV]
@@ -1209,8 +1215,7 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
   if (automatic && !pending) return refusal('runContinued', 'The automatic retry is no longer pending.')
   const resetReplay = !isLand && pending?.sessionAction === 'reset_replay'
   let session = forced || resetReplay ? undefined : resumeSessionId(prev)
-  const checkFailure = manual ? (prev.failure ?? prev.retry?.pending?.failure) : pending?.failure
-  const codex = await verifyCodexForRun(prev, session, runs, checkFailure)
+  const codex = verifyCodexForRun(prev, session, runs)
   if (manual) {
     const evidence = manualRecoveryEvidence(prev, runs, codex)
     const blocked = manualResumeRefusal(prev, evidence, manual)
@@ -1222,7 +1227,7 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
     if (session && !evidence.ownershipOk) {
       return retryRefusal(prev, 'unsafe')
     }
-    const replayable = pending.failure.code !== 'idle_timeout' && (neverStarted(prev) || resetReplay)
+    const replayable = prev.harness !== 'antigravity' && pending.failure.code !== 'idle_timeout' && (neverStarted(prev) || resetReplay)
     if (agentRecovery({ ...evidence, replayable }) === 'unsafe') {
       return retryRefusal(prev, 'unsafe')
     }
@@ -1428,6 +1433,13 @@ async function resumeHeld(
     if (automatic && (latest.stopping || latest.status === 'stopped' || !latest.retry?.pending)) {
       return refusal('runContinued', 'The automatic retry is no longer pending.')
     }
+    if (automatic && latest.harness === 'antigravity') {
+      const evidence = runRecoveryEvidence(latest, resumeSessionId(latest), latest.failure, all)
+      if (!evidence.ownershipOk || evidence.session !== plan.resumeId || resumeBlocked(evidence)) {
+        return refusal('runNoSession', resumeBlocked(evidence) ?? 'Could not verify the original Antigravity session.')
+      }
+      record.retrySpend = runSpend(latest)
+    }
     if (latest.discardedCards?.some((c) => c.pending || locate(c.id))) {
       return refusal('discardUnfinished', 'A card discard did not finish. Retry discarding it before resuming creation.')
     }
@@ -1603,7 +1615,7 @@ export async function closeRun(
     if (res.retryHistory?.length) run.retryHistory = res.retryHistory
     if (run.retry) {
       delete run.retry.launching
-      if (res.status === 'stopped') delete run.retry.pending
+      if (res.status === 'stopped' || res.retryPause && run.harness === 'antigravity') delete run.retry.pending
     }
     if (res.note) run.note = res.note
     if (res.errorWhy?.length) run.errorWhy = res.errorWhy
@@ -1746,17 +1758,14 @@ export async function stopSubRuns(parentId: string): Promise<boolean> {
   const stopped = await Promise.all(live.map(async run => {
     await runIsDown(run.sessionId)
     const saved = peekRun(run.sessionId) ?? run
-    const root = saved.agentPid ? { pid: saved.agentPid, since: saved.agentStartedAt ?? saved.startedAt, identity: saved.agentIdentity } : undefined
+    const root = saved.agentPid ? { pid: saved.agentPid, since: saved.agentStartedAt ?? saved.startedAt } : undefined
     if (runIsLive(saved)) return false
-    if (saved.managedProcess) {
-      if (!connectionStopped(root)) return false
-      if (saved.cleanup?.status !== 'unconfirmed') return true
-      const subSession = resumeSessionId(saved)
-      if (saved.harness !== 'codex' || !subSession) return false
-      const verified = await verifyCodexStopState(codexVerifyInput(saved, subSession, undefined, true))
-      return verified.stopped && verified.found && verified.settled
-    }
-    return !root || processesStopped(runMark(saved.sessionId, root.since), root)
+    if (root && !processesStopped(runMark(saved.sessionId, root.since), root)) return false
+    if (saved.harness !== 'codex' || saved.cleanup?.status !== 'unconfirmed') return true
+    const subSession = resumeSessionId(saved)
+    if (!subSession) return false
+    const verified = verifyCodexStopState(codexVerifyInput(saved, subSession))
+    return verified.found && verified.settled
   }))
   return stopped.every(Boolean) && liveSubRuns(parentId).length === 0
 }
@@ -1799,16 +1808,6 @@ function verifyDeliveryRunsStopped(
       (r.deliveryId === deliveryId || (r.cardId === cardId && holdsCard(r.action))),
   )
   for (const r of related) {
-    if (r.managedProcess) {
-      if (!connectionStopped(r.agentPid ? { pid: r.agentPid, identity: r.agentIdentity } : undefined)) {
-        return `Associated managed agent process for run ${r.sessionId} is still alive without an active watcher.`
-      }
-      const session = r.harness === 'codex' ? resumeSessionId(r) : undefined
-      if (session && hasLiveCodexExecution(session)) {
-        return `Associated Codex execution for run ${r.sessionId} is still active.`
-      }
-      continue
-    }
     if (r.pid || r.agentPid) {
       const probed = probeProcesses(
         runMark(r.sessionId, r.agentStartedAt ?? r.startedAt),

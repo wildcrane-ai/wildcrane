@@ -1,0 +1,6 @@
+- src: pages/cover.html
+  label: 用看板交付 AI 工作
+  alt: 封面：标题与副标题居中
+- src: pages/results.tsx
+  label: 三个月交付 212 张卡片
+  alt: 大数字 212，下方一行说明

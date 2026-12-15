@@ -14,11 +14,8 @@ export interface LoginProbe {
   args: string[]
   /** A slow network probe must leave readiness unknown without holding the picker. */
   timeoutMs?: number
-  /** True for output that says somebody is logged in. Read FIRST, so a CLI that prints both
-   *  never draws a warning. */
-  ready(output: string): boolean
-  /** True for output that says nobody is. */
-  loggedOut(output: string): boolean
+  /** Undefined when the probe did not report authentication status. */
+  status(stdout: string, stderr: string): boolean | undefined
   /** The command that logs the user back in, as a person would type it. */
   login: string
 }
@@ -57,7 +54,7 @@ export interface SessionArgsRequest {
   session: SessionMode
 }
 
-type SystemPrompt = (text: string, argv: string[], env: NodeJS.ProcessEnv) => { args?: string[]; env?: NodeJS.ProcessEnv }
+type SystemPrompt = (text: string, argv: string[], env: NodeJS.ProcessEnv) => { args?: string[]; env?: NodeJS.ProcessEnv; applied?: boolean }
 
 export interface TransportContext {
   argv: string[]
@@ -89,6 +86,7 @@ export interface Harness
   formerCommands?: string[]
   providerEnv?: string[]
   env(): NodeJS.ProcessEnv
+  probeEnv?(): NodeJS.ProcessEnv
   configureLaunch?(argv: string[], env: NodeJS.ProcessEnv, values: Record<string, string>): void | LaunchPreparation
   quietStderr?(line: string): boolean
   login?: LoginProbe

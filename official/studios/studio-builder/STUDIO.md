@@ -8,12 +8,10 @@ description:
 entrypoints: [studio-authoring]
 needsArtifact: false
 buildPreviews: node skills/ui-mockup/scripts/check-mockup.mjs --studio check
-icon: studio-kit
 category: platform-tools
 featuredPreviews: [studio, sample]
 previews:
   market-research:
-    icon: compare
     title:
       en: Market research
       zh: 市场调研
@@ -21,7 +19,6 @@ previews:
       en: Review the recommended scope, common workflow, and sample outputs.
       zh: 审阅建议范围、常见流程和成品示例。
   studio:
-    icon: studio
     title:
       en: Studio
       zh: 工作室
@@ -29,7 +26,6 @@ previews:
       en: Review the Studio definition and changes to supporting files.
       zh: 审阅工作室定义和附属文件改动。
   sample:
-    icon: file
     title:
       en: Sample
       zh: 样品
@@ -69,7 +65,7 @@ finished results a person reviews for details and quality). A task uses the Stud
   Select each Preview once with `--previews`. For dependent drafts, document when to use `--mode confirm` (see `$WILDCRANE_GUIDES_DIR/update-questions.md`).
 - **Example**: use `--previews copy`. If final copy needs a confirmed idea, save the idea in `copy` and confirm it first. Otherwise, draft the final copy directly.
 - **Follow-up**: omit `## Follow-up` by default. When finished tasks should propose follow-up work, follow [follow-up rules](references/follow-up.md).
-- **Icons**: follow [icon rules](references/icons.md) for the Studio and optional Preview icons.
+- **Cover and OG images**: when adding a Studio cover or OG image, follow the [cover and OG image requirements]($WILDCRANE_DOCS_DIR/studio-md.md#add-cover-and-og-images).
 
 ### Previews
 

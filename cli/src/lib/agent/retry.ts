@@ -163,17 +163,12 @@ export function makeFailure(
   }
 }
 
-const SESSION_MISSING_RE =
-  /no rollout found for thread id|invalid paginated history lineage|missing source rollout|no conversation found with session id|session[_\s-]*not[_\s-]*found|session[_\s-]*mismatch|(?:session|thread|conversation)\s+\S+\s+not\s+found|unknown\s+(?:session|thread)|did not resume the requested conversation|did not return the requested session/i
-
-export function isSessionMissingText(text: string | undefined): boolean {
-  return !!text && SESSION_MISSING_RE.test(text)
+export function antigravityProviderFailure(failure: ExecutionFailure | undefined): boolean {
+  return failure?.code === 'antigravity_error' || failure?.code === 'antigravity_temporary' || failure?.code === 'antigravity_quota_exhausted'
 }
 
 export function isSessionMissingFailure(failure: ExecutionFailure | undefined): boolean {
-  if (!failure) return false
-  if (failure.code === 'session_not_found' || failure.code === 'session_mismatch' || failure.code === 'codex_fork_source_missing') return true
-  return isSessionMissingText(failure.summary) || isSessionMissingText(failure.detail)
+  return failure?.code === 'session_not_found' || failure?.code === 'session_mismatch' || failure?.code === 'codex_fork_source_missing'
 }
 
 type RecoveryEvidence = {
@@ -201,6 +196,7 @@ export function agentRecovery(evidence: RecoveryEvidence): Recovery {
 export const recoveryPrompt = recoverTurn.trim()
 
 export function retryContinuePrompt(failure: ExecutionFailure, attempt?: number, maxAttempts = MAX_RETRY_ATTEMPTS): string {
+  if (antigravityProviderFailure(failure)) return recoveryPrompt
   const head = attempt
     ? `Previous attempt (${attempt}/${maxAttempts + 1}) failed [${failure.source}${failure.code ? `:${failure.code}` : ''}]: ${failure.summary}`
     : `Previous execution failed [${failure.source}${failure.code ? `:${failure.code}` : ''}]: ${failure.summary}`
@@ -225,15 +221,20 @@ export function planRetry(
   now = Date.now(),
   backoff = backoffMs,
   task = false,
+  connector?: string,
 ): { plan: RetryPlan } | { pause: RetryPause } {
   if (!Number.isSafeInteger(attempt) || attempt < 1) return { pause: 'unsafe' }
   const of = MAX_RETRY_ATTEMPTS
   if (failure.code === 'completed_operation_failed') return { pause: task ? 'manual' : 'unsafe' }
-  if (failure.code === 'dsh_rate_limited') return { pause: 'manual' }
+  if (['dsh_rate_limited', 'context_window_exceeded', 'session_archived', 'codex_config_invalid', 'codex_active_writer'].includes(failure.code ?? '')) return { pause: 'manual' }
   if (failure.code === 'antigravity_cancelled') return { pause: 'stopped' }
-  if (['provider_refused', 'credential_missing', 'executable_missing', 'execution_blocked', 'unauthenticated', 'quota_exhausted', 'insufficient_quota', 'antigravity_rate_limited', 'permission_denied', 'invalid_model'].includes(failure.code ?? '')
-    || failure.source === 'runtime' && /\b(?:401 unauthorized|please (?:log in|login|sign in)|authentication failed|permission denied|(?:credits?|quota) (?:is |has been )?(?:exhausted|exceeded)|invalid model selection)\b/i.test(failure.summary)) {
-    return { pause: 'authorization' }
+  if (failure.code !== 'antigravity_temporary') {
+    const authorization = ['provider_refused', 'credential_missing', 'executable_missing', 'execution_blocked', 'unauthenticated', 'quota_exhausted', 'insufficient_quota', 'antigravity_rate_limited', 'permission_denied', 'invalid_model'].includes(failure.code ?? '')
+    if (antigravityProviderFailure(failure)) return { pause: 'manual' }
+    if (connector === 'antigravity' && (failure.source === 'runtime' || failure.source === 'runner')) {
+      return { pause: authorization ? 'authorization' : 'manual' }
+    }
+    if (authorization) return { pause: 'authorization' }
   }
   if (attempt > of) return { pause: 'limit' }
   const delay = failure.retryAfterMs
@@ -325,12 +326,12 @@ export function readRetryPause(raw: unknown): RetryPause | undefined {
   return undefined
 }
 
-export function readRetryPlan(raw: unknown, attempt: number, task = false): RetryPlan | undefined {
+export function readRetryPlan(raw: unknown, attempt: number, task = false, connector?: string): RetryPlan | undefined {
   if (!raw || typeof raw !== 'object') return
   const { at, of, failure: rawFailure, sessionAction } = raw as Partial<RetryPlan>
   const failure = readFailure(rawFailure)
   if (!failure || typeof at !== 'number' || !Number.isFinite(at)) return
-  const decision = planRetry(failure, attempt, Date.now(), backoffMs, task)
+  const decision = planRetry(failure, attempt, Date.now(), backoffMs, task, connector)
   if ('plan' in decision && of === decision.plan.of) {
     return { at, of, failure, ...(SESSION_ACTIONS.has(sessionAction as SessionAction) ? { sessionAction } : {}) }
   }

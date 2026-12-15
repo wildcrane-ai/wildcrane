@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { assetPath } from '../../../../preview-components/src/internal/asset-store'
-import { taskAssetPath } from '../../../../preview-components/src/internal/task-assets'
+import { assetRef, relativeAssetRef, taskAssetPath } from '../../../../preview-components/src/internal/task-assets'
 import { ASSET_FILE_LIMIT } from '../shared/file-limits'
 
 export const BUNDLE_FILE_LIMIT = 2048
@@ -43,4 +43,15 @@ export function bundleFiles(dir: string, skipHidden = false) {
   }
   visit(dir)
   return files
+}
+
+export function resolveAssetBundle(root: string, bundle: string, entry: string | null, owner?: string) {
+  if (owner) {
+    if (!bundle.endsWith('/')) throw new Error('bundle must name a directory ending with /.')
+    const source = assetRef(inside(root, owner))
+    const ref = relativeAssetRef(bundle + 'index.html', source)
+    if (!ref) throw new Error('The bundle directory must be inside the task asset folder.')
+    bundle = ref.slice(0, -'index.html'.length)
+  }
+  return explicitBundle(root, bundle, entry)
 }

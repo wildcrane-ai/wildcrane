@@ -13,6 +13,7 @@ import path from 'node:path'
 
 import { tryLock } from '../lock'
 import { hashInput, safeStudioPath, skillFile, studioSkills, studioDefinitionSource, studioFileBody, STUDIO_FILE, VERSION_FILE, type StudioSkill } from '../shared/studio-files'
+import { readStudioImages } from '../shared/studio-images'
 import { decodeStudioZip, isDigest, STUDIO_ZIP_LIMIT, type StudioPackage } from '../shared/studio-package'
 import { studioName } from '../shared/board-files.ts'
 import { packOfficial } from '../../../../official/pack.ts'
@@ -173,10 +174,14 @@ export function cachedStudioSkillBlock(held: HeldVersion): string {
 const studioCache = () => bundledCacheDirectory('studios')
 
 export function materializeStudio(held: Pick<HeldVersion, 'id' | 'version' | 'files'>): string {
-  const folder = path.join(studioCache(), `${bundleName(held.id, held.version)}-${filesHash(held.files).slice(0, 8)}`)
+  const { bitmaps } = readStudioImages(held.files, safeStudioPath)
+  const digest = filesHash(held.files)
+  // Keep the bitmap cache separate from older clients' data URL files.
+  const cacheDigest = bitmaps.size ? contextFingerprint('studio images:' + digest) : digest
+  const folder = path.join(studioCache(), `${bundleName(held.id, held.version)}-${cacheDigest.slice(0, 8)}`)
   const files = new Map(Object.entries(held.files).map(([file, text]) => {
     if (!safeStudioPath(file)) throw new Error(`Invalid Studio file: ${file}`)
-    return [file, studioFileBody(file, text).bytes]
+    return [file, bitmaps.get(file)?.bytes ?? studioFileBody(file, text).bytes]
   }))
   return materializeReadOnlyCache(folder, files)
 }

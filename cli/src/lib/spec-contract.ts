@@ -7,11 +7,13 @@ import { parse as parseYaml } from 'yaml'
 
 import { enclosingGroupRoot, idPrefix, isLegacyRecurring, walkMd } from './cards'
 import { ARCHIVE, BOARD_STATE, KANBAN, rel, TODO } from './paths'
-import { compareAttrs, compareKind, shotsProblem, storyboardProblem, type Shot } from './compare'
-import { assetName, storyboardMarkers, storyboardTag } from './storyboard'
+import { compareAttrs, shotsProblem } from '../../../preview-components/src/internal/format/compare'
+import { frameVideo } from '../../../preview-components/src/internal/frame-variants'
+import { storyboardAttributes, storyboardMigration } from '../../../preview-components/src/internal/format/storyboard'
+import { assetName } from './preview-path'
 import { validatePreviewFiles } from './preview-files'
 import { isTaskAssetRef } from '../../../preview-components/src/internal/task-assets'
-import { bodyComponentTags } from '../../../preview-components/src/internal/references'
+import { assetRequiredProblem, assetVariantsProblem, bodyComponentTags } from '../../../preview-components/src/internal/references'
 import { readShotList } from '../../../preview-components/src/internal/format/shots'
 import { resolveBoardAsset } from './machine/asset-path'
 import { dependencyCycle } from './validate'
@@ -129,10 +131,10 @@ export async function validateSpec(file: string, text: string, id?: number, cont
         if (!/\blabel="[^"]+"/.test(line)) add(i + 1, 'set-label', 'Add a non-empty label="..." attribute to the Set tag.')
       }
     }
-    if (/^\s*<(?:Asset|Compare|Storyboard|Set|Mockup)\b/.test(line)) {
+    if (/^\s*<(?:Asset|Compare|Set|Mockup)\b/.test(line)) {
       const frame = /\sframe(?=\s|=|\/>)/.test(line.replace(/"[^"]*"|'[^']*'/g, ""))
-      if (frame && (!/^\s*<(?:Asset|Compare|Storyboard)\b/.test(line) || !/\sframe\s*=\s*(?:"[^"]*"|'[^']*')/.test(line))) {
-        add(i + 1, 'preview-frame', 'Write a quoted frame attribute on Asset, Compare, or Storyboard.')
+      if (frame && (!/^\s*<(?:Asset|Compare)\b/.test(line) || !/\sframe\s*=\s*(?:"[^"]*"|'[^']*')/.test(line))) {
+        add(i + 1, 'preview-frame', 'Write a quoted frame attribute on Asset or Compare.')
       }
     }
     if (/^\s*<(?:Asset|Mockup)\b/.test(line)) {
@@ -140,10 +142,9 @@ export async function validateSpec(file: string, text: string, id?: number, cont
         add(i + 1, 'mockup-block', 'Put the self-closing <Asset ... /> tag on its own line, with blank lines separating it from prose.')
       }
       const src = line.match(/\ssrc="([^"]*)"/)?.[1] ?? ''
-      const bundle = /^\s*<Asset\b/.test(line) && /\sbundle="[^"]+"/.test(line)
-      if ((!src && !bundle) || !/\slabel="[^"]+"/.test(line)) {
-        add(i + 1, 'mockup-attributes', 'Use a non-empty label and a src (or bundle for an Asset).')
-      }
+      const bundle = /^\s*<Asset\b/.test(line) ? line.match(/\sbundle="([^"]+)"/)?.[1] : undefined
+      const required = assetRequiredProblem(src, bundle, line.match(/\slabel="([^"]+)"/)?.[1])
+      if (required) add(i + 1, 'mockup-attributes', required)
       if (/\sdevice(?=\s|=|\/>)/.test(line.replace(/"[^"]*"|'[^']*'/g, ""))) add(i + 1, 'mockup-device', 'Remove the retired device attribute from this Asset.')
       if (/\sshots(?=\s|=|\/>)/.test(line.replace(/"[^"]*"|'[^']*'/g, "")) && !/\sshots\s*=\s*(?:"[^"]*"|'[^']*')/.test(line)) {
         add(i + 1, 'preview-shots', 'Write a quoted shots attribute on Asset.')
@@ -155,8 +156,19 @@ export async function validateSpec(file: string, text: string, id?: number, cont
         add(i + 1, 'asset-src', `src="${src}" must name a file within this task's asset folder. Fix the reference or add the file.`)
       }
     }
-    if (/^\s*<Storyboard\b/.test(line) && (storyboardTag(line) === null || lines[i - 1]?.trim() || lines[i + 1]?.trim())) {
-      add(i + 1, 'storyboard-block', 'Put one self-closing <Storyboard src="asset:storyboard.json" /> tag on its own line, with blank lines around it.')
+    if (/^\s*<Storyboard\b/.test(line)) {
+      const attrs = storyboardAttributes(line)
+      if (!attrs?.src || lines[i - 1]?.trim() || lines[i + 1]?.trim()) {
+        add(i + 1, 'storyboard-block', 'Put one self-closing <Storyboard src="asset:storyboard.yaml" /> tag on its own line, with blank lines around it.')
+      } else {
+        const extra = Object.keys(attrs).filter(key => key !== 'src' && key !== 'label')
+        if (extra.length) add(i + 1, 'storyboard-attributes', `Storyboard accepts src and label. ${storyboardMigration}`)
+        if (id !== undefined) {
+          const named = assetName(attrs.src, id, ['yaml', 'yml'])
+          if (!('name' in named)) add(i + 1, 'storyboard-src', `Storyboard src is ${named.actual}; expected ${named.expected}. ${storyboardMigration}`)
+          else if (!existingAsset(file, id, attrs.src)) add(i + 1, 'storyboard-src', `Storyboard src ${attrs.src} names no file in this card's asset folder. Write the YAML there or fix the path.`)
+        }
+      }
     }
     if (/^\s*<Compare\b/.test(line)) {
       const attrs = compareAttrs(line)
@@ -202,7 +214,6 @@ export async function validateSpec(file: string, text: string, id?: number, cont
   if (markers.length !== 1) add(markers[1] ?? end + 2, 'boundary', `Found ${markers.length} <!-- agent --> boundaries; expected exactly one, between the human and agent sections.`)
   for (const problem of cardTodoProblems(file, visible, inPreview)) add(problem.line, problem.code, `${problem.message}. ${problem.hint}`)
   if (id !== undefined) {
-    errors.push(...validateStoryboards(file, id, body))
     const attachments = await validatePreviewFiles(file, id, body, warn)
     errors.push(...attachments.filter(problem => problem.rule !== 'asset-reference'
       || !errors.some(error => error.file === problem.file && error.line === problem.line)))
@@ -238,12 +249,10 @@ function variantsProblem(raw: string, src: string, card: string, id?: number): s
   } catch {
     return `variants is not valid JSON. ${shape}`
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return `variants is not a JSON object. ${shape}`
-  const files = Object.values(parsed)
-  if (files.length < 2 || !files.every((f) => typeof f === 'string' && f)) return `variants needs at least two labels, each naming a file. ${shape}`
-  if (!files.includes(src)) return `src="${src}" is not one of the variants. Set src to the version shown first.`
+  const problem = assetVariantsProblem(parsed, src)
+  if (problem) return problem.startsWith('src=') ? problem : `${problem} ${shape}`
   if (id === undefined) return null
-  for (const file of files as string[]) {
+  for (const file of Object.values(parsed as Record<string, string>)) {
     if (!isTaskAssetRef(file) || !existingAsset(card, id, file)) {
       return `Variant ${file} must name a file within this task's asset folder. Fix the reference or add the file.`
     }
@@ -254,28 +263,16 @@ function variantsProblem(raw: string, src: string, card: string, id?: number): s
 function compareProblem(attrs: Record<string, string>, card: string, id: number): { rule: string; message: string } | null {
   const src = (message: string) => ({ rule: 'compare-src', message })
   const shots = (message: string) => ({ rule: 'compare-shots', message })
-  const json = (file: string): unknown => {
-    try {
-      return file.endsWith('.json') ? JSON.parse(fs.readFileSync(file, 'utf8')) : null
-    } catch {
-      return null
-    }
-  }
-  const files: Record<string, unknown> = {}
   for (const side of ['a', 'b'] as const) {
     const named = assetName(attrs[side]!, id, [])
     if (!('name' in named)) return src(`Compare ${side} is ${named.actual}; expected ${named.expected}.`)
-    const file = existingAsset(card, id, attrs[side]!)
-    if (!file) return src(`Compare ${side} ${attrs[side]} names no file in this card's asset folder. Write the file there or fix the path.`)
-    const data = (files[side] = json(file)) as { a?: unknown; b?: unknown } | null
-    if (typeof data?.a === 'string' && typeof data.b === 'string') return src(`Compare ${side} ${attrs[side]} is another compare. Compare its two files directly.`)
+    if (!existingAsset(card, id, attrs[side]!)) return src(`Compare ${side} ${attrs[side]} names no file in this card's asset folder. Write the file there or fix the path.`)
   }
+  if (attrs.shots === undefined) return null
   const motion = attrs.frame === 'motion'
-  const video = compareKind(attrs.a!) === 'video'
-  const board = files.b as { shots?: unknown } | null
-  const script = !motion && video && Array.isArray(board?.shots)
-  if (attrs.shots === undefined) return script ? shots('shots is required when b is a storyboard. Add shots="..." naming a storyboard or shots list of video a.') : null
-  if (!motion && !(video && (script || compareKind(attrs.b!) === 'video'))) return shots('shots is for a motion Compare or a video beside another video or its storyboard. Remove it from this Compare tag.')
+  if (!motion && ![attrs.a!, attrs.b!].every(frameVideo)) {
+    return shots('Use shots on a motion Compare or a comparison of two videos.')
+  }
   const read = (at: string): { data: unknown } | { message: string } => {
     const named = assetName(at, id, ['json', 'yaml', 'yml'])
     if (!('name' in named)) return { message: `Compare shots is ${named.actual}; expected ${named.expected}.` }
@@ -289,27 +286,8 @@ function compareProblem(attrs: Record<string, string>, card: string, id: number)
   }
   const list = read(attrs.shots)
   if ('message' in list) return shots(list.message)
-  const why = motion || Array.isArray(list.data) || /\.ya?ml$/i.test(attrs.shots) ? shotsProblem(list.data, motion) : storyboardProblem(list.data)
-  if (why) return shots(`${attrs.shots}: ${why}`)
-  if (!script) return null
-  const bad = storyboardProblem(board)
-  if (bad) return src(`${attrs.b}: ${bad}`)
-  const known = new Set((Array.isArray(list.data) ? list.data : (list.data as { shots: Shot[] }).shots).map((s: Shot) => s.id))
-  const extra = (board as { shots: Shot[] }).shots.find((s) => !known.has(s.id))
-  return extra ? shots(`${attrs.b} has shot ${extra.id}, which ${attrs.shots} lacks. Add ${extra.id} to ${attrs.shots}, or drop it from ${attrs.b}.`) : null
-}
-
-/** Every storyboard the card points at is a JSON file in its asset folder. Its contents are the
- *  owner agent's to check, with that agent's `scripts/validate-storyboard.mjs` (#992). */
-export function validateStoryboards(file: string, id: number, text: string): ContractError[] {
-  const errors: ContractError[] = []
-  for (const marker of storyboardMarkers(text)) {
-    const named = assetName(marker.src, id, ['json'])
-    const add = (message: string) => errors.push({ file: rel(file), line: marker.line, rule: 'storyboard-src', message })
-    if (!('name' in named)) add(`Storyboard src is ${named.actual}; expected ${named.expected}.`)
-    else if (!existingAsset(file, id, marker.src)) add(`Storyboard src ${marker.src} names no file in this card's asset folder. Write the JSON there or fix the path.`)
-  }
-  return errors
+  const why = shotsProblem(list.data, motion)
+  return why ? shots(`${attrs.shots}: ${why}`) : null
 }
 
 export function formatContractErrors(errors: readonly ContractError[]): string {

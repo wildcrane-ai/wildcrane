@@ -10,12 +10,14 @@ import { bundleBaseTag, hasHyperframeRoot, prependToHead, previewBundleUrl } fro
 import { canvasSize, previewCanvasSize } from './preview-canvas';
 import { parseCues } from './format/captions';
 import { schemaProblem } from './schema';
-import { compareShotList, parseShots, storyboardShots, type Shot } from './format/compare';
+import { compareShotList, parseShots, type Shot } from './format/compare';
 import { readShotList, validateShotList, type ReadYaml, type VideoShot } from './format/shots';
 import { AssetPreparing, type CaptionFile, type CompareSides, type CompareSpec, type ComponentSpec, type Drawn, type InlineImage, type MockupView } from './mockup-tag';
 import { assetRef, decodeFilePath, isAssetRef, isLegacyAssetRef, isTaskAssetRef, relativeAssetRef, taskAssetPath, cardAssetPath, isTaskAssetPath, type TaskAssetManifest, type TaskAssetRef } from './task-assets';
 import { GLB } from './references';
-import { DEFAULT_SIZE, imageSize, parseStoryboard, type StoryboardFrame, type StoryboardFrameView, type StoryboardView } from './storyboard';
+import { readStoryboard, type ReadStoryboardYaml, type StoryboardView } from './storyboard';
+import { storyboardExtension, storyboardMigration } from './format/storyboard';
+import { assetSources } from './references';
 
 export type ArtifactVersion = { version: number; content: unknown; file: { url: string; content_type: string } | null; component?: { name: string; version: string } | null; asset?: AssetInfo; pathRef?: { path: string; revision: number; route: string } };
 export type Artifact = { id: string; type: string; name: string; latest_version: number | null; versions: ArtifactVersion[] };
@@ -25,6 +27,7 @@ export type FileCacheKey = { scope: string; artifactId: string; version: number 
 export type Services = {
   accessAsset?: (url: string, options: AccessRequest) => Promise<AssetAccess>;
   readYaml: ReadYaml;
+  readYamlDocument: ReadStoryboardYaml;
   headFile?: (url: string) => Promise<unknown>;
   readFile: (url: string, cacheKey?: FileCacheKey, signal?: AbortSignal, reload?: boolean) => Promise<Blob>;
   evictFile?: (key: FileCacheKey) => Promise<void>;
@@ -479,6 +482,25 @@ export class Previews {
     });
   }
 
+  viewOfStoryboard(src: string, label?: string): MockupView {
+    return this.once(`storyboard:${src}`, () => {
+      if (!taskAssetPath(src) || !storyboardExtension(src)) return { src, error: storyboardMigration };
+      const ordinary = this.viewOfSrc(src, label);
+      if (ordinary.error !== undefined) return ordinary;
+      return {
+        ...ordinary,
+        deferred: undefined,
+        storyboard: async () => {
+          await this.prepareReference(src);
+          const ref = this.refOfSrc(src);
+          if (!ref) throw new Error(this.services.copy.card.mockup.previewFailed);
+          return this.storyboard(ref);
+        },
+        reload: async () => (await this.reload([src])).viewOfStoryboard(src, label),
+      };
+    });
+  }
+
   private overlays = new Map<string, LoadVideoOverlay>();
 
   videoOverlayOfSrc(src: string | undefined): LoadVideoOverlay | undefined {
@@ -680,8 +702,6 @@ export class Previews {
             },
           },
         };
-      case "storyboard":
-        return { src, storyboard: async () => this.storyboard(art, src, await this.storyboardData({ art, version: v }), requestedFrame) };
       case "compare":
         return { src, compare: { label: src, aLabel: '', bLabel: '', load: async () => {
           const data = await resource.json();
@@ -796,12 +816,8 @@ export class Previews {
     };
   }
 
-  private async side(ref: Ref): Promise<Drawn | StoryboardView | null> {
+  private async side(ref: Ref): Promise<Drawn | null> {
     const view = this.viewOf(ref, ref.art.name);
-    if (view.storyboard) {
-      const parsed = await this.storyboardData(ref);
-      return parsed?.slides ? null : this.storyboard(ref.art, view.src, parsed);
-    }
     if (view.deferred) {
       const drawn = await view.deferred.load();
       if (!drawn.mediaAccess && !drawn.imageAccess) return drawn;
@@ -861,7 +877,6 @@ export class Previews {
           if (this.host.loadArtifact) await this.prepareReference(src);
           const ref = this.refOfSrc(src);
           if (!ref) return {};
-          if (ref.art.type === "storyboard") return { breakdown: this.storyboard(ref.art, ref.art.name, await this.storyboardData(ref)) };
           const list = Array.isArray(ref.version.content) ? compareShotList(ref.version.content, motion)
             : parseShots((await this.textOf(ref.version, "shots")) ?? "", src, this.services.readYaml, motion);
           return { shots: list ?? undefined };
@@ -875,7 +890,7 @@ export class Previews {
         if (!aRef || !bRef) return sides();
         const ta = aRef.art.type;
         const tb = bRef.art.type;
-        if (!(ta === tb ? ta === "image" || ta === "video" : ta === "video" && tb === "storyboard")) return sides();
+        if (ta !== tb || (ta !== "image" && ta !== "video")) return sides();
         const [left, right] = await Promise.allSettled([this.side(aRef), this.side(bRef)]);
         const values = [left, right].flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
         if (values.includes(null)) return sides();
@@ -890,10 +905,8 @@ export class Previews {
         const { value: a } = left;
         const { value: b } = right;
         if (!a || !b) return sides();
-        const out: CompareSides = { a: "storyboard" in a ? { src: t.a, error: this.services.copy.card.mockup.previewFailed } : a, b };
-        if (out.a.error !== undefined || ("error" in b && b.error !== undefined)) return out;
-        Object.assign(out, await readShots());
-        if (!out.shots && !out.breakdown && "storyboard" in b && b.shots) out.shots = storyboardShots({ shots: b.shots });
+        const out: CompareSides = { a, b };
+        if (ta === "video" && a.error === undefined && b.error === undefined) Object.assign(out, await readShots());
         return out;
       },
     };
@@ -923,60 +936,32 @@ export class Previews {
     return out;
   }
 
-  private async storyboardData({ art, version }: Ref) {
-    const data = await this.resource(art, version).json();
-    this.fileReferences(manifestOf(art.type), data, art, version);
-    return parseStoryboard(data);
-  }
-
-  private storyboardFrame(owner: string, f: StoryboardFrame, canvasRatio: number, variant?: PreviewFrame, mayPrepare = true): StoryboardFrameView {
-    const source = this.relative(f.src, owner);
-    const ref = this.refOfSrc(source);
-    const reload = async () => (await this.reload([source])).storyboardFrame(owner, f, canvasRatio, variant);
-    const none: StoryboardFrameView = { src: f.src, alt: f.alt, href: null, ratio: null, reload };
-    if (!ref) {
-      const id = this.pinOfSrc(source)?.artifact;
-      if (mayPrepare && this.host.loadArtifact && (id || artifactId.test(source))) {
-        return { ...none, load: async () => {
-          await this.prepare(source);
-          const ready = this.storyboardFrame(owner, f, canvasRatio, variant, false);
-          if (ready.load) return ready.load();
-          if (ready.view) return ready;
-          throw new Error("Frame unavailable");
-        } };
-      }
-      return id ? { ...none, retry: this.retryOf(id) } : none;
+  private async storyboard({ art, version }: Ref): Promise<StoryboardView> {
+    const text = await this.resource(art, version).text("");
+    const { items, problems } = readStoryboard(text ?? "", this.services.readYamlDocument);
+    if (problems.length) throw new Error(problems[0]!.message);
+    const owner = version.pathRef?.path ?? art.name;
+    const relative = (src: string) => this.relative(src, owner);
+    const map = (paths: string | Record<string, string> | undefined) =>
+      typeof paths === 'string' ? relative(paths) : paths && Object.fromEntries(
+        Object.entries(paths).map(([label, src]) => [label, relative(src)]),
+      );
+    const list = items.map(({ attrs, tag }) => {
+      const reference = relative(tag.src);
+      const src = attrs.src ? reference : [relative(tag.src + 'index.html'), relative(tag.src + 'index.htm')]
+        .find(src => !!this.pinOfSrc(src) || !!this.refOfSrc(src)) ?? reference;
+      return {
+        ...tag, src, variants: tag.variants.map(variant => ({ ...variant, src: relative(variant.src) })),
+        captions: map(tag.captions), overlay: map(tag.overlay), shots: map(tag.shots),
+      };
+    });
+    if (this.host.loadArtifact) {
+      const deps = items.flatMap(({ attrs }, i) => [list[i]!.src, ...assetSources({ ...attrs, bundle: undefined }).map(({ src }) => relative(src))]);
+      await Promise.all([...new Set(deps)].map(src => this.prepareReference(src)));
     }
-    const file = this.fileOf(ref.art, ref.version);
-    const web = ref.art.type === "html";
-    if (ref.art.type !== "image" && !web) return { ...none, view: this.arranged(source, ["compare", "storyboard"]) };
-    const entry = entryOf(ref.version.asset);
-    const known = canvasSize(entry?.variants[entry.default_variant ?? 'original']?.meta?.image_size ?? entry?.source.meta?.image_size);
-    const stub = { ...none, file, ratio: web ? canvasRatio : known ? known.width / known.height : null };
-    if (!web && !ref.version.file) return stub;
-    const read = async () => {
-      if (web) {
-        const drawn = await this.drawOf(ref, f.src, variant).deferred?.load();
-        if (!drawn || drawn.error || !drawn.page && drawn.doc === undefined) throw new Error("Frame unavailable");
-        return { ...stub, href: ref.art.id, html: drawn };
-      }
-      const blob = await this.resource(ref.art, ref.version).blob();
-      const measured = stub.ratio === null ? imageSize(new Uint8Array(await blob.slice(0, 64 * 1024).arrayBuffer())) : null;
-      return { ...stub, href: urlOf(blob), ratio: measured && measured.height > 0 ? measured.width / measured.height : stub.ratio };
-    };
-    let loaded: Promise<StoryboardFrameView> | undefined;
-    return { ...stub, load: () => loaded ??= read().catch(error => { loaded = undefined; throw error; }) };
+    return { items: list, previews: this };
   }
 
-  private storyboard(art: Artifact, src: string, parsed: ReturnType<typeof parseStoryboard>, variant?: PreviewFrame): StoryboardView {
-    const size = parsed?.size ?? DEFAULT_SIZE;
-    const canvasRatio = size.width / size.height;
-    const frame = (f: StoryboardFrame) => this.storyboardFrame(art.name, f, canvasRatio, variant);
-    const shots = parsed?.shots?.map(s => ({ ...s, frames: s.frames.map(f => frame(f)) })) ?? null;
-    const slides = parsed?.slides?.map(s => ({ ...s, preview: frame(s.preview) })) ?? null;
-    const first = [...(slides?.map(s => s.preview) ?? []), ...(shots?.flatMap(s => s.frames) ?? [])].find(f => f.ratio);
-    return { src, storyboard: true, ratio: first?.ratio ?? canvasRatio, size, shots, slides };
-  }
 }
 
 /** The artifact ids a JSON version draws inside itself, as its type's manifest declares. */
@@ -988,6 +973,7 @@ const innerIdsOf = (ref: Ref | null) => (ref ? innerIds(ref) : []);
 
 const EXTS: Record<string, string> = {
   "application/json": "json",
+  "application/yaml": "yaml",
   [PDF]: "pdf",
   [OFFICE_TYPES[".docx"]]: "docx",
   [OFFICE_TYPES[".pptx"]]: "pptx",
@@ -1014,6 +1000,6 @@ function withExt(name: string, contentType: string): string {
   const ext = EXTS[contentType.split(";")[0]!.trim().toLowerCase()];
   if (!ext) return name;
   const has = name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
-  const same = has === ext || (ext === "jpeg" && has === "jpg") || (ext === "html" && has === "htm");
+  const same = has === ext || (ext === "yaml" && has === "yml") || (ext === "jpeg" && has === "jpg") || (ext === "html" && has === "htm");
   return same ? name : `${name}.${ext}`;
 }

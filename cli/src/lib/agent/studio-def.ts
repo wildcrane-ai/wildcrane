@@ -1,6 +1,6 @@
 import { Ajv } from 'ajv'
 import { isMap, isScalar, parseDocument } from 'yaml'
-import { ICON_COLORS, ICON_NAMES, type AgentIcon } from '../agents/icon.ts'
+import { ICON_COLORS, ICON_NAMES } from '../agents/icon.ts'
 import { extractPreviewBlocks, sourcePosition, withoutCode, PREVIEW_ID, type SourceProblem } from '../shared/preview-blocks.ts'
 import { studioDescriptionFor, studioLocale } from '../shared/studio-description.ts'
 
@@ -8,7 +8,6 @@ export interface StudioPreview {
   id: string
   title?: Record<string, string>
   description?: Record<string, string>
-  icon?: AgentIcon
 }
 
 export type StudioPreviewResponse = StudioPreview & { instructions?: string }
@@ -33,7 +32,6 @@ export interface StudioDef extends StudioCatalogFields {
   needsArtifact: boolean
   buildPreviews?: string
   allowedFollowUps?: string
-  icon?: AgentIcon
   previews: StudioPreview[]
   rules: string
 }
@@ -145,7 +143,7 @@ function checkStudioSections(body: string, requireSections: boolean, fail: (offs
   }
 }
 
-export function parseStudioFile(id: string, source: string, from: string, { requirePreviewCopy = false, requireSections = false, requireDescription = false } = {}): { def: StudioDef } | { problem: string; problems: SourceProblem[] } {
+export function parseStudioFile(id: string, source: string, from: string, { requirePreviewCopy = false, requireSections = false, requireDescription = false, rejectLegacyIcons = false } = {}): { def: StudioDef } | { problem: string; problems: SourceProblem[] } {
   const problems: SourceProblem[] = []
   const fail = (offset: number, path: string, code: string, message: string, hint: string) => problems.push({ file: from, ...sourcePosition(source, offset), path, code, message, hint })
   const result = () => ({ problem: problems.map(p => `${p.file}:${p.line}:${p.column} ${p.path}: ${p.code} — ${p.message}. ${p.hint}`).join('\n'), problems })
@@ -158,6 +156,21 @@ export function parseStudioFile(id: string, source: string, from: string, { requ
   if (problems.length) return result()
   let raw: Record<string, unknown>
   try { raw = document.toJS({ maxAliasCount: 0 }) } catch { fail(metaOffset, '', 'yaml-syntax', 'YAML aliases are not supported', 'Write metadata explicitly.'); return result() }
+  if (rejectLegacyIcons) {
+    const rejectIcon = (parts: string[]) => {
+      const node = document.getIn(parts, true) as { range?: number[] } | undefined
+      fail(metaOffset + (node?.range?.[0] ?? 0), parts.join('.'), 'studio-schema', 'Legacy icon declaration',
+        'Remove the icon field from STUDIO.md.')
+    }
+    if (document.has('icon')) rejectIcon(['icon'])
+    const previews = document.get('previews', true)
+    if (isMap(previews)) for (const { key, value } of previews.items) {
+      if (isScalar(key) && isMap(value) && value.has('icon')) {
+        rejectIcon(['previews', String(key.value), 'icon'])
+      }
+    }
+    if (problems.length) return result()
+  }
   if (!validate(raw)) {
     for (const error of validate.errors ?? []) {
       const parts = error.instancePath.split('/').slice(1)
@@ -165,7 +178,7 @@ export function parseStudioFile(id: string, source: string, from: string, { requ
       if (key) parts.push(String(key))
       const node = parts.length ? document.getIn(parts, true) as { range?: number[] } | undefined : document.contents
       const path = parts.join('.')
-      const hint = path === 'description' ? descriptionHint : 'Use only Studio metadata and previews: {id: {title?, description?, icon?}} with the declared field types.'
+      const hint = path === 'description' ? descriptionHint : 'Use only Studio metadata and previews: {id: {title?, description?}} with the declared field types.'
       fail(metaOffset + (node?.range?.[0] ?? 0), path, 'studio-schema', `${path || 'metadata'} ${error.message}`, hint)
     }
   }
@@ -193,7 +206,7 @@ export function parseStudioFile(id: string, source: string, from: string, { requ
     metadataProblem(['description'], 'Description must be non-blank text or a map of translations', descriptionHint)
   }
   const body = source.slice(bodyOffset)
-  const map = (raw.previews ?? {}) as Record<string, Omit<StudioPreview, 'id'>>
+  const map = (raw.previews ?? {}) as Record<string, Omit<StudioPreview, 'id'> & { icon?: unknown }>
   const previewNode = document.get('previews', true)
   const previews: StudioPreview[] = []
   const seen = new Set<string>()
@@ -206,7 +219,8 @@ export function parseStudioFile(id: string, source: string, from: string, { requ
       continue
     }
     seen.add(id)
-    const preview = { id, ...map[id] }
+    const { icon: _legacyIcon, ...entry } = map[id] ?? {}
+    const preview: StudioPreview = { id, ...entry }
     previews.push(preview)
     if (!requirePreviewCopy) continue
     for (const field of ['title', 'description'] as const) for (const lang of ['en', 'zh']) {
@@ -237,7 +251,6 @@ export function parseStudioFile(id: string, source: string, from: string, { requ
     ...(maturity ? { maturity } : {}),
     ...(featuredPreviews ? { featuredPreviews } : {}),
     ...(raw.entrypoints ? { entrypoints: raw.entrypoints as string[] } : {}),
-    ...(raw.icon ? { icon: raw.icon as AgentIcon } : {}),
     previews, rules: body.trim(),
   } }
 }

@@ -1,5 +1,5 @@
-import { ExecutionError, executionFailure, providerFailure } from '../shared/failures'
-import { isSessionMissingText, makeFailure, type ExecutionFailure } from '../../retry'
+import { ExecutionError, executionFailure, providerFailure, sessionMissingMessage } from '../shared/failures'
+import { isSessionMissingFailure, makeFailure, type ExecutionFailure } from '../../retry'
 import { ownUsage, ZERO_USAGE } from '../shared/usage'
 // The board's side of the ZCode Protocol (#258).
 //
@@ -276,11 +276,23 @@ function forkTarget(events: unknown, messages: unknown): string | undefined {
   return wouldRestore ? undefined : target
 }
 
+async function resumeSession(rpc: Rpc, sessionId: string, workspace: Json): Promise<Json> {
+  try {
+    return await rpc.call('session/resume', { sessionId, workspace })
+  } catch (error) {
+    if (!(error instanceof RpcError)) throw error
+    const failure = providerFailure(error.data, error.message)
+    throw new ExecutionError(failure.code === 'provider_failed' && sessionMissingMessage(error.message)
+      ? { ...failure, code: 'session_not_found' }
+      : failure)
+  }
+}
+
 async function forkSession(rpc: Rpc, source: string, workspace: Json, io: ClientTurn): Promise<{ sessionId: string; opened: Json }> {
   const unavailable = (summary: string) => new ExecutionError(makeFailure('runtime', summary, { code: FORK_UNAVAILABLE }))
   try {
-    const origin = await rpc.call('session/resume', { sessionId: source, workspace }).catch(error => {
-      if (error instanceof RpcError && isSessionMissingText(error.message)) throw unavailable(error.message)
+    const origin = await resumeSession(rpc, source, workspace).catch(error => {
+      if (error instanceof ExecutionError && isSessionMissingFailure(error.failure)) throw unavailable(error.message)
       throw error
     })
     const events = await rpc.call('session/events', { sessionId: source })
@@ -525,7 +537,7 @@ async function oneTurn(io: ClientTurn, options: ZcodeOptions): Promise<TurnEnd> 
     let opened: Json
     if (io.resumeId) {
       sessionId = io.resumeId
-      opened = await rpc.call('session/resume', { sessionId, workspace })
+      opened = await resumeSession(rpc, sessionId, workspace)
     } else if (options.forkSource) {
       ({ sessionId, opened } = await forkSession(rpc, options.forkSource, workspace, io))
     } else {
@@ -590,7 +602,7 @@ async function oneTurn(io: ClientTurn, options: ZcodeOptions): Promise<TurnEnd> 
     // user reads it, and nothing is added on top of it but the missing-key line.
     const error = e instanceof Error ? e.message : String(e)
     const result = tail.end()
-    const failure = executionFailure(e)
+    const failure = e instanceof RpcError ? providerFailure(e.data, e.message) : executionFailure(e)
     if (failure.code === FORK_UNAVAILABLE && !live && !io.signal?.aborted && !io.idleSignal?.aborted) {
       return { ok: false, error, failure, canFallback: true }
     }

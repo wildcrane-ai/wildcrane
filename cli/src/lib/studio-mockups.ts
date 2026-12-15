@@ -2,9 +2,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { bodyComponentTags, isObject } from '../../../preview-components/src/internal/references'
+import { readStoryboard, type ReadStoryboardYaml } from '../../../preview-components/src/internal/storyboard'
+import { storyboardExtension } from '../../../preview-components/src/internal/format/storyboard'
+import { bodyComponentTags } from '../../../preview-components/src/internal/references'
+import { assetTag, type MockupTag } from '../../../preview-components/src/internal/tags'
 import { hasHyperframeRoot } from '../../../preview-components/src/internal/hyperframe-document'
-import { taskAssetPath } from '../../../preview-components/src/internal/task-assets'
+import { relativeAssetRef, taskAssetPath } from '../../../preview-components/src/internal/task-assets'
 import { htmlTags, htmlValue } from '../../../preview-components/src/internal/web-references'
 
 export const mockupCache = () => path.join(os.homedir(), '.cache', 'wildcrane', 'mockup-check')
@@ -24,7 +27,7 @@ export function hasExecutableHtml(html: string): boolean {
   return false
 }
 
-export function studioMockupEntries(body: string, folder: string, id: number): Set<string> {
+export function studioMockupEntries(body: string, folder: string, id: number, readYaml: ReadStoryboardYaml): Set<string> {
   const entries = new Set<string>()
   const bundles = new Set<string>()
   const add = (ref?: string, explicit = false, motion = false) => {
@@ -38,24 +41,31 @@ export function studioMockupEntries(body: string, folder: string, id: number): S
     selected.add(file)
     return true
   }
+  const addAsset = (tag: MockupTag, bundle: unknown, resolve: (src: string) => string | undefined) => {
+    if (typeof bundle === 'string' && bundle) {
+      if (tag.src !== bundle) add(resolve(tag.src), true)
+      else if (bundle.endsWith('/')) add(resolve(bundle + 'index.html'), true) || add(resolve(bundle + 'index.htm'), true)
+      return
+    }
+    add(resolve(tag.src), false, tag.frame === 'motion')
+    for (const variant of tag.variants) add(resolve(variant.src), false, tag.frame === 'motion')
+  }
   for (const { name, attrs } of bodyComponentTags(body)) {
     const motion = attrs.frame === 'motion'
     if (name === 'Compare' && attrs.a && attrs.b) {
       add(attrs.a, false, motion)
       add(attrs.b, false, motion)
     } else if (name === 'Asset' || name === 'Mockup') {
-      if (attrs.bundle) {
-        if (attrs.src) add(attrs.src, true)
-        else if (attrs.bundle.endsWith('/')) {
-          add(attrs.bundle + 'index.html', true) || add(attrs.bundle + 'index.htm', true)
-        }
-        continue
-      }
-      add(attrs.src, false, motion)
-      if (attrs.variants) {
-        let variants: unknown
-        try { variants = JSON.parse(attrs.variants) } catch { continue }
-        if (isObject(variants)) for (const ref of Object.values(variants)) if (typeof ref === 'string') add(ref, false, motion)
+      const tag = assetTag(attrs)
+      if (tag) addAsset(tag, attrs.bundle, src => src)
+    } else if (name === 'Storyboard' && attrs.src && storyboardExtension(attrs.src)) {
+      const relative = taskAssetPath(attrs.src, id)
+      if (relative === null) continue
+      const file = path.join(folder, relative)
+      if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile() || fs.realpathSync(file) !== file) continue
+      const { items } = readStoryboard(fs.readFileSync(file, 'utf8'), readYaml)
+      for (const { attrs: item, tag } of items) {
+        addAsset(tag, item.bundle, src => relativeAssetRef(src, attrs.src!) ?? undefined)
       }
     }
   }

@@ -69,6 +69,21 @@ WildCrane 通过**预定义 Preview（审阅节点）**把人从琐碎的执行�
 
 在 [**AI Studio 画廊 →**](https://wildcrane.ai/zh/studios)探索更多 AI Studio，也可以浏览[英文版](https://wildcrane.ai/studios)。
 
+## 制作动态桌宠
+
+「桌宠制作」Studio 可以把文字描述、照片或角色图做成动态桌宠。四条路线统一输出透明帧，用于预览和生成经校验的安装包。
+
+- **2D 纯代码像素**在固定像素网格上为分层部件制作动作。
+- **2D 生图条带**以已确认的角色图为参考生成一组动作姿势。
+- **2.5D Sprite Stacking**从四视图雕刻体素分件，通过切片堆叠制作动作。
+- **3D 精灵动画**用 3D 姿态代理引导重绘，或从模型直接渲染动画帧。
+
+**星灯机甲**是带发光细节的 2.5D Sprite Stacking 桌宠。下方动图展示了它的 16 方向转向。
+
+![星灯机甲的 16 方向转向](brand/readme/desktop-pet-lumen-mech.webp)
+
+[桌宠制作工作室用法与案例](official/studios/desktop-pet/README.zh.md)
+
 ## 用 Studio Builder 创建 AI Studio
 
 WildCrane 内置 **Studio Builder**，可以根据你描述的工作流创建一个可试跑的 AI Studio。[打开 Studio Builder](https://app.wildcrane.ai/studios/wf_builtin_studio_builder)
@@ -127,7 +142,7 @@ previews:
 
 ### Claude Code
 
-需要 Node.js 22+（[环境要求与详细配置](plugins/claude-code/README.md)）：
+需要 Node.js 24+（[环境要求与详细配置](plugins/claude-code/README.md)）：
 
 ```sh
 claude plugin marketplace add wildcrane-ai/wildcrane
@@ -136,7 +151,7 @@ claude plugin install wildcrane@wildcrane
 
 ### Codex
 
-需要 Node.js 22+（[环境要求与详细配置](plugins/codex/README.md)）：
+需要 Node.js 24+（[环境要求与详细配置](plugins/codex/README.md)）：
 
 ```sh
 codex plugin marketplace add wildcrane-ai/wildcrane --ref codex-plugin

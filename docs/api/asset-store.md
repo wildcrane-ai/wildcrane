@@ -6,6 +6,10 @@ Task files are addressed by task ID and canonical relative path. Card references
 
 Hash files locally and call `POST /v1/tasks/{task}/assets/uploads` once with the unique `{ sha256, size }` pairs. The batch reserves storage against the workspace payer. A `ready` response already has verified bytes. For `missing`, use the receipt's whole-file URL or numbered part URLs followed by its completion URL. For `pending`, wait the given interval and POST to `claim_url` until the bytes are ready or a new receipt is issued. Whole and multipart completion verify the content digest and size. Original bytes and variants share one project-level Blob pool.
 
+Runner and CLI save the owner receipt ID and confirmed part progress locally. On retry they POST to `/v1/tasks/{task}/assets/uploads/{receipt}/claim` before resuming. The owner can reclaim the same upload until its receipt expires or another client takes over. After two minutes without owner activity, a waiting client can claim a new receipt and storage object. Owner claims, incoming bytes during slow transfers and accepted parts renew the lease. Polling a waiting receipt does not.
+
+The upload receipt fixes the layout for its lifetime. After applying the layout migration and deploying Cloud with support for both layouts, set `ASSET_DERIVATION_SMALL_PARTS=on` to issue new derivation receipts with an 8 MiB whole-file limit and 8 MiB parts. Unset the flag to return to issuing 50 MiB layouts. Keep both layouts supported while issued receipts are active.
+
 Runner shares six concurrent requests across asset transfers in its process. It shares an in-flight transfer for a project and digest and stops queued work on a hard rejection from the effective account. Once the required Blobs are ready and local fingerprints still match, publish by path in one manifest update. A stale `base_revision` refuses the write. Read the current manifest before retrying. A board commit atomically replaces the board-managed paths and retains paths owned by API callers and tools. A failed discovery can carry an error alongside the last readable entry.
 
 - `GET /v1/tasks/{task}/assets/manifest` returns `{ revision, entries }`.

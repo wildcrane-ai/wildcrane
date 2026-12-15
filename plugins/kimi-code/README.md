@@ -2,7 +2,7 @@
 
 Shape goals with Kimi Code in your own session and start them as WildCrane tasks, run on this computer.
 
-- **Needs**: Kimi Code 2.4 or later (the `kimi` command), and Node 22 or later. macOS and Linux.
+- **Needs**: Kimi Code 2.4 or later (the `kimi` command), and Node 24 or later. macOS and Linux.
   The older `kimi-cli` has no plugins.
 - **Goals**: tell Kimi Code what you want to build; it asks in the conversation and saves the
   goals, replying with one line and a link per goal. Review, change the studio, discard and

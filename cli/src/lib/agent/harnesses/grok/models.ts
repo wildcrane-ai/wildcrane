@@ -3,6 +3,7 @@ import { copyEnv } from '../../locate'
 import { spawnable } from '../../spawnable'
 import { arr, obj, str } from '../models'
 import { connect } from '../shared/rpc'
+import { GROK_INITIALIZE_META } from './protocol'
 
 export function grokModelState(initialized: unknown) {
   const state = obj(obj(obj(initialized)._meta).modelState)
@@ -32,7 +33,7 @@ export async function discoverGrokModels(argv: string[], signal: AbortSignal, en
     if (msg.id !== undefined) rpc.refuse(msg.id, 'Unavailable during model discovery.')
   }, { jsonrpc: true })
   try {
-    const initialized = await rpc.call('initialize', { protocolVersion: 1, clientCapabilities: {} })
+    const initialized = await rpc.call('initialize', { protocolVersion: 1, clientCapabilities: {}, _meta: GROK_INITIALIZE_META })
     return grokModelState(initialized).models.map(({ id, name, reasoning }) => ({ id, name, ...(reasoning.length ? { reasoning } : {}) }))
   } finally {
     signal.removeEventListener('abort', stop)

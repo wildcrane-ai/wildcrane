@@ -2,7 +2,7 @@
 
 Shape goals with dsh in your own chat and start them as WildCrane tasks, run on this computer.
 
-- **Needs**: dsh, [pnpm](https://pnpm.io/installation) 10.5 or later, and Node 22 or later. macOS and Linux.
+- **Needs**: dsh, [pnpm](https://pnpm.io/installation) 10.5 or later, and Node 24 or later. macOS and Linux.
 - **`discuss-goal`** helps you shape new work with dsh. On the web, review saved goals, change
   their Studio, discard them, or select **Start**.
 - **`task`** lets you discuss, refine, revise, resolve questions, implement, or land an existing task.

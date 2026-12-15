@@ -6,11 +6,9 @@ description:
   en: Create wireframes, samples, and finished slides, with PowerPoint export on request.
   zh: 制作线框稿、样张和完整演示文稿，按需导出 PowerPoint。
 needsArtifact: true
-icon: deck
 category: writing
 previews:
   deck-draft:
-    icon: wireframe
     title:
       en: Wireframes & samples
       zh: 线框稿与样张
@@ -18,7 +16,6 @@ previews:
       en: Review slide structure and sample visual pages.
       zh: 审阅页面结构与代表性样张的视觉风格。
   slides:
-    icon: slides
     title:
       en: Slides
       zh: 演示文稿
@@ -44,10 +41,10 @@ previews:
 Create or revise the requested slide work, reusing the project's applicable template and
 brand.
 
-- **Resources**: follow [page and narrative rules](shared/RULES.md); use the
-  [slide schema](shared/references/slides.schema.json),
-  [example](shared/references/slides.example.json) and
-  [validator](shared/scripts/validate-storyboard.mjs) for Storyboards.
+- **Resources** — Follow the [page and narrative rules](shared/RULES.md). Use the
+  [deck schema](shared/references/slides.schema.json) and [example](shared/references/deck.example.yaml)
+  for the source. The [validator](shared/scripts/validate-storyboard.mjs) generates the
+  [Storyboard](shared/references/storyboard.example.yaml) for review.
 - **Changes**: preserve existing slide IDs, content, notes and assets outside the requested
   change; update affected pages and previews without remaking unrelated media or exports.
 
@@ -67,29 +64,31 @@ Show the wireframes or final-look samples the task requests.
   labelled with their content; each slide has a sticky note on its layout and how to make its assets.
 - **Samples**: use representative layouts in the final visual recipe; reuse existing samples
   when they still apply.
-- **Preview**: write wireframes to `storyboard.json` and samples to `samples.json` in the
-  card's asset folder, showing only the requested results in the built-in Storyboard.
+- **Preview** — Keep wireframes and samples in separate folders. Generate the requested
+  lists from their deck sources and show each with its notes Asset when present.
 
-  `<Storyboard src="asset:storyboard.json" label="<wireframes>" />`
+  `<Storyboard src="asset:wireframes/storyboard.yaml" label="Wireframes" />`
 
-  `<Storyboard src="asset:samples.json" label="<samples>" />`
+  `<Storyboard src="asset:samples/storyboard.yaml" label="Samples" />`
 
-- **Acceptance**: validate each Storyboard, then confirm it pages through, zooms and shows
-  each slide's notes on the card; fix a failing preview in place.
+- **Acceptance** — Check paging and zoom on the card. Check the notes against the page
+  order and fix any errors in the source before regenerating the preview.
 
 ### slides
 
 Produce or revise the requested finished slides or PowerPoint using the established visual
 recipe and applicable confirmed wireframes and samples.
 
-- **Slides**: keep the finished storyboard, its pages and assets, and the render project in
+- **Slides**: keep the finished deck source, its preview, pages, assets and render project in
   `deck/`, with pinned dependencies and no machine paths. Preserve the wireframes and samples
   in their saved locations. Check each finished slide against its layout note and visual recipe.
 
-  `<Storyboard src="asset:deck/storyboard.json" />`
+  `<Storyboard src="asset:deck/storyboard.yaml" />`
+
+  Include `<Asset src="asset:deck/notes.md" label="Speaker notes" />` when present.
 
 - **PowerPoint**: export only when the task requests it; render affected pages to
-  `slides/<slide id>.png` beside the finished storyboard at `size` and pack the complete deck
+  `slides/<slide id>.png` beside `deck.yaml` at `size` and pack that source
   with the Studio's [PowerPoint packer](references/deck-builder/scripts/pack-pptx.mjs) into
   `<short-name>.pptx`, using a lowercase slug of the card title. Never use a PowerPoint-generation library.
 - **Existing images**: a task with approved image previews packs those images as they are;

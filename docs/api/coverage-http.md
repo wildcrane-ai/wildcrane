@@ -151,6 +151,8 @@ CLI handler sources are linked in [the command inventory](coverage-akb.md).
 | `POST /v1/invite-request` | Verified but unadmitted account requests admission | — | — | API only; not an active Web entry | [index.ts](../../cloud/src/index.ts) |
 | `POST /v1/self-check` | Admitted account; post-deploy write check | — | — | Operations only | [index.ts](../../cloud/src/index.ts) |
 | `POST /v1/speech` | Generate hosted or cloned speech; WildCrane API balance | `tool tts` | — | Covered; no current Web generator | [index.ts](../../cloud/src/index.ts) |
+| `GET /v1/speech/voices` | List hosted voices with gender, style tags, bilingual descriptions and sample URLs (anonymous) | `tool tts --list-voices`, `tool tts --sample` | — | Covered | [speech-samples.ts](../../cloud/src/speech-samples.ts) |
+| `GET/HEAD /v1/speech/samples/{sha256}.mp3` | Read public sample MP3s by content hash; anonymous | `tool tts --sample` | — | Covered | [speech-samples.ts](../../cloud/src/speech-samples.ts) |
 | `POST /v1/image` | Generate image; WildCrane API balance | `tool image <prompt...> --aspect <ratio> [--tier <tier>] [--ref <file>] --out <file>` | — | Covered; no current Web generator | [index.ts](../../cloud/src/index.ts) |
 | `POST /v1/music` | Generate instrumental track; WildCrane API balance | `tool music <prompt...> [--seconds <n>] --out <file>` | — | Covered; no current Web generator | [index.ts](../../cloud/src/index.ts) |
 | `POST /v1/transcriptions` | Queue transcription of a task audio artifact version | `tool transcribe` | — | Covered | [transcriptions.ts](../../cloud/src/transcriptions.ts) |

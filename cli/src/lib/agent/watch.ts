@@ -5,7 +5,6 @@ import recoverManual from '../../prompts/recover-manual.md'
 import { reviewBoundary } from '../shared/review-plan'
 import { inPlaceLanding, recordDeliveryArchive, recordImplementationCommit } from './delivery-archive'
 import { DELIVERY_ID_ENV, DELIVERY_PHASE_ENV, deliveryPhase, taskReviewContext } from './env'
-import { connectionIdentity, connectionStopped, endConnection } from './connection-process'
 import { verifyCodexStopState } from './harnesses/codex/verify'
 import { deliveryFor, findDelivery, openQuestions } from './deliveries'
 import { lockDeliveryProject, PROJECT_CHECKOUT, verifiedDeliveryWorkspace } from './delivery-workspace'
@@ -56,10 +55,11 @@ import { costLine, durationLine, modelLine, RESULT_MARKER, usageLine } from './l
 import { harnessByName, requiresOriginalSession } from './harnesses'
 import { openPlan } from './resolve'
 import { executeHarnessTurn, promptInput, type HarnessPlan } from './harnesses/launch'
+import { spawnOpenCode } from './harnesses/opencode-startup'
 import type { HarnessTurnResult } from './harnesses/transport'
 import { createIdleWatchdog, idleFailure } from './idle'
 import { idleStopConfirmed } from './harnesses/shared/cleanup'
-import { agentRecovery, backoffMs, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, pauseLine, planRetry, retryBudget, RETRY_FILE_ENV, retryContinuePrompt, retryLine, retryRecord, resumeBlocked, recoveryPrompt, waitForRetry, type ExecutionFailure, type RetryPause, type RetryRecord, type RetryRuntime, type SessionAction } from './retry'
+import { agentRecovery, antigravityProviderFailure, backoffMs, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, pauseLine, planRetry, retryBudget, RETRY_FILE_ENV, retryContinuePrompt, retryLine, retryRecord, resumeBlocked, recoveryPrompt, waitForRetry, type ExecutionFailure, type RetryPause, type RetryRecord, type RetryRuntime, type SessionAction } from './retry'
 import { runtimeById } from './runtimes'
 import { executionFailure } from './harnesses/shared/failures'
 import { isPollingTool, turnSubmitted, type RunEvent } from './harnesses/shared/events'
@@ -265,13 +265,14 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
   const event = (e: RunEvent) => {
     observeActivity(e)
     const hadPending = pendingOperations.size > 0
-    if (e.kind === 'tool_call' && !isPollingTool(e.data.title) && !['read', 'search', 'fetch'].includes(e.data.kind)) {
-      hadEffects = true
-      if (!['completed', 'failed'].includes(e.data.status)) pendingOperations.add(e.data.toolCallId)
+    if (e.kind === 'tool_call' && !isPollingTool(e.data.title)) {
+      const mayWrite = !['read', 'search', 'fetch'].includes(e.data.kind)
+      hadEffects ||= mayWrite
+      if ((mayWrite || record.harness === 'antigravity') && !['completed', 'failed'].includes(e.data.status)) pendingOperations.add(e.data.toolCallId)
     }
     if ((e.kind === 'tool_call' || e.kind === 'tool_call_update') && ['completed', 'failed'].includes(e.data.status ?? '')) pendingOperations.delete(e.data.toolCallId)
     const newSubmission = !submitted && turnSubmitted(e)
-    const operationsChanged = record.cloudExecution && hadPending !== (pendingOperations.size > 0)
+    const operationsChanged = (record.cloudExecution || record.harness === 'antigravity') && hadPending !== (pendingOperations.size > 0)
     if (newSubmission || operationsChanged) patch(sessionId, run => {
       if (newSubmission) run.submitted = true
       if (operationsChanged) run.pendingWrites = pendingOperations.size > 0
@@ -462,6 +463,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
       if (!r.retry?.launching) return
       r.retry.attempt = nextAttempt
       delete r.retry.launching
+      if (r.harness === 'antigravity') delete r.failure
     })
     event({
       kind: 'retry',
@@ -585,17 +587,17 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
       const silent = !!timeoutFailure
       // Its sub-runs end first, so what they leave is in the folder this close reads.
       const subRunsStopped = await stopSubRuns(sessionId)
-      if (silent && !subRunsStopped) patch(sessionId, run => { run.cleanup = { status: 'unconfirmed', execution: sessionId, kept: [] } })
+      if (silent && !subRunsStopped) patch(sessionId, run => { run.cleanup = { status: 'unconfirmed' } })
       const taskCompleted = completed()
-      if ((taskCompleted || releaseProject || localImplement) && (!plan.managedProcess || codingLand || localImplement)) {
+      if (taskCompleted || releaseProject || localImplement || record.harness === 'codex') {
         endChild()
         const mark = runMark(sessionId, agentStartedAt)
-        const root = child?.pid ? { pid: child.pid, since: agentStartedAt, identity: peekRun(sessionId)?.agentIdentity } : undefined
-        const isDown = () => plan.managedProcess ? connectionStopped(root) : !root || processesStopped(mark, root)
+        const root = child?.pid ? { pid: child.pid, since: agentStartedAt } : undefined
+        const isDown = () => !root || processesStopped(mark, root)
         const until = Date.now() + STOP_GRACE_MS + STOP_CLOSE_MS
         while (!isDown() && Date.now() < until) await sleep(100)
         if (!isDown()) {
-          spawnError = 'Task completed, but its background processes could not be confirmed stopped.'
+          spawnError = 'The agent\'s background processes could not be confirmed stopped.'
           code = 1
         }
       }
@@ -650,17 +652,17 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
         const attempt = Math.max(held.retry?.attempt ?? 1, budget?.attempt() ?? 1)
         const missingSession = isSessionMissingFailure(failure)
         const mark = runMark(sessionId, agentStartedAt)
-        const root = child?.pid ? { pid: child.pid, since: agentStartedAt, identity: held.agentIdentity } : undefined
-        const stopped = () => plan.managedProcess ? connectionStopped(root) : processesStopped(mark, root)
+        const root = child?.pid ? { pid: child.pid, since: agentStartedAt } : undefined
+        const stopped = () => processesStopped(mark, root)
         const until = Date.now() + STOP_GRACE_MS + STOP_CLOSE_MS
         while (!stopped() && Date.now() < until) await sleep(100)
-        let isStopped = stopped()
+        const isStopped = stopped()
         const session = plan.transport.structured && !spawnFailure && !missingSession ? resumeSessionId(held) : undefined
         let unconfirmedCleanup = pendingOperations.size > 0 || !subRunsStopped || !!blocker
           || backgroundActive || turn?.cleanup?.status === 'unconfirmed'
-          || (silent && (uncertainAtIdle || plan.managedProcess && !idleStopConfirmed(turn?.cleanup, session)))
+          || (silent && (uncertainAtIdle || record.harness === 'codex' && !idleStopConfirmed(turn?.cleanup, session)))
         if (!silent && unconfirmedCleanup && isStopped && subRunsStopped && !blocker && session && record.harness === 'codex') {
-          const verified = await verifyCodexStopState({
+          const verified = verifyCodexStopState({
             session,
             cwd: held.cwd,
             deliveryId: held.deliveryId,
@@ -671,14 +673,11 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
             taskId: workspaceTask(),
             runs: readRuns(),
             selfSessionId: sessionId,
-            needsBackendProbe: true,
           })
-          if (!verified.stopped) isStopped = false
-          else if (!verified.ownershipOk) unconfirmedCleanup = true
-          else if (verified.found && verified.settled) unconfirmedCleanup = false
+          if (verified.ownershipOk && verified.found && verified.settled) unconfirmedCleanup = false
         }
         const tracksSubmission = plan.transport.structured || plan.transport.promptInput === 'protocol'
-        const canResetReplay = !forkPending && !land && !silent && isStopped && !unconfirmedCleanup && !pendingOperations.size && !submitted
+        const canResetReplay = record.harness !== 'antigravity' && !forkPending && !land && !silent && isStopped && !unconfirmedCleanup && !pendingOperations.size && !submitted
           && (held.unspawned === true || (tracksSubmission && !hadEffects && !record.resumedFrom))
         const recovery = missingSession
           ? (canResetReplay && !requiresOriginalSession(record.harness) ? 'replay' : 'unsafe')
@@ -700,7 +699,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
             event({ kind: 'log', data: { text } })
           }
         } else {
-          const decision = planRetry(failure, attempt, Date.now(), retryBackoff, !!held.cloudExecution)
+          const decision = planRetry(failure, attempt, Date.now(), retryBackoff, !!held.cloudExecution, record.harness)
           if ('pause' in decision) {
             retryPause = decision.pause
           } else {
@@ -741,6 +740,14 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
           }
         }
         if (retryPause && !stoppedByUser()) {
+          const pause = retryPause
+          if (record.harness === 'antigravity') patch(sessionId, r => {
+            r.failure = failure
+            r.retryPause = pause
+            r.error = joinNotes(failure.summary, resumeDiagnostic ?? pauseLine(pause))
+            r.retryHistory = retryHistory
+            if (r.retry) delete r.retry.pending
+          })
           event({
             kind: 'retry',
             data: {
@@ -920,8 +927,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
       } catch {
         // already gone
       }
-      if (plan.managedProcess) endConnection(child)
-      else endAgent(child, runMark(sessionId), STOP_GRACE_MS)
+      endAgent(child, runMark(sessionId), STOP_GRACE_MS)
     }
 
     // Putting the command down and declaring the run over whether or not its pipes come
@@ -987,10 +993,13 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
           if (done) return
           if (stoppedByUser()) return finish(null, true)
         }
-        child = spawnPrepared(cmd, args, {
+        const start = () => spawnPrepared(cmd, args, {
           cwd: workDir, env,
           shell: false, stdio,
-        }, attempt.prepare) as typeof child
+        }, attempt.prepare) as NonNullable<typeof child>
+        child = attempt.harness === 'opencode'
+          ? await spawnOpenCode(start, env, workDir, cancellation.signal)
+          : start()
       } catch (error) {
         patch(sessionId, r => { r.unspawned = true })
         spawnFailure = executionFailure(error)
@@ -1003,8 +1012,6 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
       if (proc.pid) patch(sessionId, r => {
         r.agentPid = proc.pid
         r.agentStartedAt = since
-        r.managedProcess = attempt.managedProcess
-        r.agentIdentity = attempt.managedProcess ? connectionIdentity(proc.pid!) : undefined
       })
       proc.on('error', err => {
         spawnFailure = executionFailure(err)
@@ -1015,7 +1022,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
         log.write(`\n[error] ${spawnError}`)
       })
       proc.once('exit', () => {
-        if (!ending && !attempt.managedProcess) killMarked(runMark(sessionId), proc.pid ? { pid: proc.pid, since } : undefined)
+        if (!ending) killMarked(runMark(sessionId), proc.pid ? { pid: proc.pid, since } : undefined)
       })
       const idle = new AbortController()
       const attemptWatch = watchdog = createIdleWatchdog(() => {
@@ -1025,7 +1032,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
         uncertainAtIdle = pendingOperations.size > 0
         patch(sessionId, run => {
           run.failure = failure
-          if (attempt.idleRecovery || uncertainAtIdle) run.cleanup = { status: 'unconfirmed', execution: sessionId, kept: [] }
+          if (attempt.idleRecovery || uncertainAtIdle) run.cleanup = { status: 'unconfirmed' }
         })
         if (attempt.idleRecovery) idle.abort(failure)
         else { if (attempt.transport.promptInput === 'protocol') cancellation.abort(); giveUp(false) }
@@ -1054,8 +1061,8 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
       if (end.canFallback && attempt.fallback && (!forkPending || spec.again) &&
           !spawnFailure && !submitted && !hadEffects && !timeoutFailure && !stoppedByUser()) {
         endChild()
-        const root = proc.pid ? { pid: proc.pid, since, identity: peekRun(sessionId)?.agentIdentity } : undefined
-        const stopped = () => attempt.managedProcess ? connectionStopped(root) : !root || processesStopped(runMark(sessionId, since), root)
+        const root = proc.pid ? { pid: proc.pid, since } : undefined
+        const stopped = () => !root || processesStopped(runMark(sessionId, since), root)
         const until = Date.now() + STOP_GRACE_MS + STOP_CLOSE_MS
         while (!stopped() && Date.now() < until && !stoppedByUser()) await sleep(100)
         if (!done && !stoppedByUser() && stopped()) {
@@ -1090,6 +1097,17 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
       }
       if (done) return
       turn = end
+      if (antigravityProviderFailure(end.failure) && !stoppedByUser() && !timeoutFailure) {
+        patch(sessionId, r => {
+          r.failure = end.failure
+          r.error = end.error
+          r.usage = end.usage
+          r.costUsd = end.costUsd
+          r.costIncomplete = end.costIncomplete
+          r.costSource = end.costSource
+          r.context = end.context
+        })
+      }
       if (end.cleanup) patch(sessionId, r => {
         r.cleanup = uncertainAtIdle || timeoutFailure && pendingOperations.size ? { ...end.cleanup!, status: 'unconfirmed' } : end.cleanup
       })

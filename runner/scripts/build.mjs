@@ -22,6 +22,7 @@ const CLI_DIR = path.join(PKG_DIR, '..', 'cli')
 const { version: CLI_VERSION, akbContract: AKB_CONTRACT } = JSON.parse(fs.readFileSync(path.join(CLI_DIR, 'package.json'), 'utf8'))
 const PLUGINS_DIR = path.join(PKG_DIR, '..', 'plugins')
 const PLUGIN_DISTS = Object.keys(SKILLS).map((host) => path.join(PLUGINS_DIR, host, 'server', 'dist'))
+fs.rmSync(path.join(PKG_DIR, 'dist'), { recursive: true, force: true })
 for (const dir of PLUGIN_DISTS) fs.rmSync(dir, { recursive: true, force: true })
 copySkills(PLUGINS_DIR)
 
@@ -32,9 +33,6 @@ const entries = [
   ['settings-main.ts', path.join(PKG_DIR, 'dist', 'settings.mjs')],
   ['plugin-main.ts', path.join(PKG_DIR, 'dist', 'plugin.mjs')],
   ['akb-proxy.ts', path.join(PKG_DIR, 'dist', 'akb-proxy.mjs')],
-  ['codex-retained.ts', path.join(PKG_DIR, 'dist', 'codex-retained.mjs')],
-  ['codex-backend.ts', path.join(PKG_DIR, 'dist', 'codex-backend.mjs')],
-  ['codex-proxy.ts', path.join(PKG_DIR, 'dist', 'codex-proxy.mjs')],
   ...PLUGIN_DISTS.map((dir) => ['plugin-start.ts', path.join(dir, 'start.mjs')]),
   ['external-cache.ts', path.join(PLUGINS_DIR, 'claude-code', 'server', 'dist', 'cache-paths.mjs')],
 ]
@@ -47,7 +45,7 @@ await Promise.all([
       bundle: true,
       platform: 'node',
       format: 'esm',
-      target: 'node22',
+      target: 'node24',
       loader: { '.html': 'text', '.txt': 'text', '.md': 'text', '.svg': 'text', '.tsx': 'text', '.json': 'text' },
       banner: { js: `// wildcrane-runner ${VERSION} — built by runner/scripts/build.mjs. Do not edit.\n${REQUIRE_SHIM}` },
       define: { __RUNNER_VERSION__: JSON.stringify(VERSION), __AKB_VERSION__: JSON.stringify(CLI_VERSION), __AKB_CONTRACT__: String(AKB_CONTRACT) },
@@ -59,14 +57,14 @@ await Promise.all([
   esbuild.build({
     entryPoints: [path.join(PLUGINS_DIR, 'opencode', 'index.mjs')],
     outfile: path.join(PLUGINS_DIR, 'opencode', 'dist', 'index.mjs'),
-    bundle: true, platform: 'node', format: 'esm', target: 'node22', loader: { '.md': 'text' },
+    bundle: true, platform: 'node', format: 'esm', target: 'node24', loader: { '.md': 'text' },
     nodePaths: [path.join(PKG_DIR, 'node_modules')],
     banner: { js: REQUIRE_SHIM }, legalComments: 'none',
   }),
   esbuild.build({
     entryPoints: [path.join(PLUGINS_DIR, 'opencode', 'manage.mjs')],
     outfile: path.join(PLUGINS_DIR, 'opencode', 'dist', 'manage.mjs'),
-    bundle: true, platform: 'node', format: 'esm', target: 'node22', loader: { '.md': 'text' },
+    bundle: true, platform: 'node', format: 'esm', target: 'node24', loader: { '.md': 'text' },
     nodePaths: [path.join(PKG_DIR, 'node_modules')], mainFields: ['module', 'main'], legalComments: 'none',
   }),
   buildAkb(path.join(PKG_DIR, 'dist', 'akb')),
@@ -80,7 +78,7 @@ async function buildAkb(dir) {
     bundle: true,
     platform: 'node',
     format: 'esm',
-    target: 'node22',
+    target: 'node24',
     loader: { '.html': 'text', '.txt': 'text', '.md': 'text', '.svg': 'text', '.tsx': 'text', '.json': 'text' },
     // 保持 CLI 构建标记格式。
     banner: { js: `#!/usr/bin/env node\n// ai4kanban ${CLI_VERSION} — built by runner/scripts/build.mjs. Do not edit.\n${REQUIRE_SHIM}` },

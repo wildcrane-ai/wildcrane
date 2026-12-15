@@ -6,7 +6,7 @@ it on first start, and the Runner updates itself. One Runner serves every tool o
 
 - **看板与技能**：通过插件连接云端项目；Runner 在绑定目录和运行任务时把 kanban 技能写入项目，无需手动安装，并维护提交保护，保留用户文件和已有钩子。
 
-- **Needs**: Claude Code 2.1.287 or later with plugin mods on, or ZCode; and Node 22 or later on the PATH.
+- **Needs**: Claude Code 2.1.287 or later with plugin mods on, or ZCode; and Node 24 or later on the PATH.
 - **Settings**: `/wildcrane` opens this computer's settings in the browser — sign-in, project
   folders and AI tools. Projects and tasks are on the web. In ZCode, ask in the conversation to
   open WildCrane settings, sign in, or add this folder to a project.

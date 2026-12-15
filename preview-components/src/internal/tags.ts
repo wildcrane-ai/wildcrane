@@ -25,28 +25,35 @@ const TAG = new RegExp(`<(?:${asset.name}|Mockup)\\b([^<>]*?)\\/>`, "g");
 const ATTR = /(\w+)\s*=\s*"([^"]*)"|(\w+)\s*=\s*'([^']*)'/g;
 const LOOP = /(?:^|\s)loop(?=\s|$)/;
 
+export function assetTag(attrs: Record<string, unknown>): MockupTag | null {
+  const src = attrs.src || attrs.bundle;
+  if (typeof src !== 'string' || !src) return null;
+  const variants = variantsOf(attrs.variants, src);
+  const frame = parsePreviewFrame(attrs.frame);
+  return {
+    src,
+    frame: !attrs.bundle && [src, ...variants.map(v => v.src)].every(src => frameWeb(src, frame)) ? frame : undefined,
+    label: typeof attrs.label === 'string' ? attrs.label : '',
+    alt: typeof attrs.alt === 'string' ? attrs.alt : '',
+    loop: attrs.loop === true,
+    variants,
+    overlay: parseOverlay(attrs.overlay),
+    captions: parseCaptions(attrs.captions, variants),
+    shots: parseShotsAttribute(attrs.shots, variants),
+  };
+}
+
 /** Every mockup tag in a run of raw HTML, in the order they appear. */
 export function mockupTags(raw: string): MockupTag[] {
   const found: MockupTag[] = [];
   for (const match of raw.matchAll(TAG)) {
-    const attrs: Record<string, string> = {};
+    const attrs: Record<string, unknown> = {};
     for (const a of match[1]!.matchAll(ATTR)) {
       attrs[(a[1] ?? a[3])!] = (a[2] ?? a[4])!;
     }
-    const src = attrs.src || attrs.bundle;
-    if (!src) continue;
-    const bare = match[1]!.replace(ATTR, "");
-    const loop = LOOP.test(bare);
-    const overlay = parseOverlay(attrs.overlay);
-    const variants = variantsOf(attrs.variants, src);
-    const captions = parseCaptions(attrs.captions, variants);
-    const shots = parseShotsAttribute(attrs.shots, variants);
-    found.push({
-      src, frame: !attrs.bundle && [src, ...variants.map(v => v.src)].every(src => frameWeb(src, parsePreviewFrame(attrs.frame))) ? parsePreviewFrame(attrs.frame) : undefined, label: attrs.label ?? "", alt: attrs.alt ?? "", loop, variants,
-      ...(overlay === undefined ? {} : { overlay }),
-      ...(captions === undefined ? {} : { captions }),
-      ...(shots === undefined ? {} : { shots }),
-    });
+    attrs.loop = LOOP.test(match[1]!.replace(ATTR, ""));
+    const tag = assetTag(attrs);
+    if (tag) found.push(tag);
   }
   return found;
 }

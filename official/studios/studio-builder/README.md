@@ -4,6 +4,8 @@ Turn recurring work into a reusable Studio. You can also revise an existing Stud
 
 Start a task with Studio builder. For a new Studio, describe the recurring work, typical inputs, desired outputs, and a representative request to trial. To revise an existing Studio, name it and describe what to change.
 
+For optional Studio cover and OG images, see [Add cover and OG images](https://wildcrane.ai/docs/studio-md#add-cover-and-og-images).
+
 ## Review stages
 
 1. When exploring an unfamiliar workflow, start in **Market research** to confirm the recommended scope, common flow, and sample outputs.

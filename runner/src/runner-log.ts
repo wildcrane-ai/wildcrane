@@ -26,7 +26,8 @@ const EVENTS = {
 
 const SOURCES = new Set(['terminal', 'codex', 'claude-code', 'cursor', 'dsh', 'zcode', 'kimi', 'grok', 'opencode', 'antigravity'])
 const STAGES = new Set(['plugin_entry', 'spawn', 'download', 'signin', 'lock', 'startup', 'registration', 'realtime',
-  'pull', 'push', 'create_artifact', 'create_upload', 'upload', 'complete_upload', 'commit_version'])
+  'pull', 'push', 'create_artifact', 'create_upload', 'upload', 'complete_upload', 'commit_version',
+  'derivation', 'asset_manifest', 'claim_upload', 'upload_part', 'finish_derivation', 'report_derivation'])
 const CODES = new Set([
   'already_running', 'artifacts_unavailable', 'bad_request', 'board_content_conflict', 'conflict', 'content_too_large',
   'connection_closed', 'crashed', 'daily_write_budget_reached', 'forbidden', 'heartbeat_error', 'heartbeat_timeout',
@@ -34,6 +35,7 @@ const CODES = new Set([
   'node', 'not_found', 'open_timeout', 'ph_close', 'ph_error', 'quota_exceeded', 'refused', 'runner_elsewhere',
   'runner_outdated', 'send_failed', 'service_unavailable', 'signed_out', 'storage_limit_reached', 'system',
   'timeout', 'unauthenticated', 'unavailable', 'unreachable', 'version_conflict',
+  'asset_transfer_failed', 'derivation_failed', 'legacy_derivation_retired', 'not_yours', 'payload_too_large', 'upload_failed', 'upload_pending',
   'EACCES', 'EADDRINUSE', 'EIO', 'EMFILE', 'ENOENT', 'ENOSPC', 'ENOTDIR', 'EPERM', 'EROFS',
 ])
 const SIGNALS = new Set(['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGKILL', 'SIGABRT', 'SIGQUIT', 'SIGSEGV'])
@@ -53,6 +55,7 @@ type Fields = {
   stage?: unknown
   task?: unknown
   job?: unknown
+  derivation?: unknown
   pid?: unknown
   code?: unknown
   status?: unknown
@@ -192,6 +195,7 @@ export function logRunner<C extends Component>(component: C, event: (typeof EVEN
     stage: allowed(STAGES, fields.stage),
     task: integer(fields.task, 1, Number.MAX_SAFE_INTEGER),
     job: matches(component === 'task' ? JOB_ID : UUID, fields.job),
+    derivation: matches(UUID, fields.derivation),
     pid: integer(fields.pid, 1, Number.MAX_SAFE_INTEGER),
     code: fields.code === undefined ? undefined : allowed(CODES, fields.code) ?? 'unknown_error',
     status: integer(fields.status, 100, 599),

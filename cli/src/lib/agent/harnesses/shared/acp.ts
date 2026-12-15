@@ -7,7 +7,7 @@ import { SKILL_VERSION } from '../../../../version'
 import { acpCostFile, readAcpCost, saveAcpCost } from './acp-cost'
 import type { ClientTurn, RunClient, TurnEnd } from './client'
 import { createEventCollector, type EventCollector } from './events'
-import { ExecutionError, executionFailure, providerFailure } from './failures'
+import { ExecutionError, executionFailure, providerFailure, sessionMissingMessage } from './failures'
 import { hint, num, obj, str, type Json } from './json'
 import { connect, RpcError, type Rpc } from './rpc'
 import { createTail, type Tail } from './tail'
@@ -102,8 +102,8 @@ const RESTARTED = '[board] that conversation is gone — the task was restarted 
 
 // A fresh session and the id the agent gave it — what a first run opens, and what a restart
 // opens in place of the one that died.
-async function newSession(rpc: Rpc, cwd: string): Promise<{ opened: Json; sessionId: string }> {
-  const opened = await rpc.call('session/new', { cwd, mcpServers: [] })
+async function newSession(rpc: Rpc, cwd: string, meta?: Json): Promise<{ opened: Json; sessionId: string }> {
+  const opened = await rpc.call('session/new', { cwd, mcpServers: [], _meta: meta })
   const sessionId = str(opened.sessionId)
   if (!sessionId) throw new Error('the agent opened a session without giving it an id')
   return { opened, sessionId }
@@ -129,6 +129,18 @@ interface AcpFork {
   load?: boolean
 }
 
+function acpFailure(error: RpcError): ExecutionFailure {
+  const failure = providerFailure(error.data, error.message)
+  return failure.code === 'provider_failed' && error.code === -32000
+    ? { ...failure, code: 'unauthenticated' }
+    : failure
+}
+
+function acpSessionMissing(error: RpcError, failure = acpFailure(error)): boolean {
+  return failure.code === 'session_not_found' || failure.code === 'provider_failed'
+    && (error.code === -32602 || error.code === -32603) && sessionMissingMessage(error.message)
+}
+
 export function advertisedFork(label: string, hooks?: {
   checkSource?(session: AcpSession, source: string): Promise<void>
   isMissingSource?(error: RpcError): boolean
@@ -145,8 +157,9 @@ export function advertisedFork(label: string, hooks?: {
         until - Date.now(), 'ACP session/fork timed out.')
     } catch (error) {
       if (!(error instanceof RpcError)) throw error
-      const failure = providerFailure(error.data, error.message)
-      if (error.code !== -32601 && !isSessionMissingFailure(failure) && !hooks?.isMissingSource?.(error)) throw error
+      const failure = acpFailure(error)
+      if (error.code !== -32601 && !isSessionMissingFailure(failure)
+        && !acpSessionMissing(error, failure) && !hooks?.isMissingSource?.(error)) throw error
       throw new ExecutionError({ ...failure, code: FORK_UNAVAILABLE,
         detail: `session/fork: ${error.message} (ACP ${error.code ?? 'error'})` })
     }
@@ -167,13 +180,20 @@ type AcpSpend = Pick<TurnEnd, 'usage' | 'context' | 'costUsd' | 'costSource' | '
 
 interface AcpExtensions {
   validate?(initialized: Json, capabilities: Json): void
-  resume?(session: AcpSession, id: string): Promise<Json>
+  authenticate?(session: AcpSession, initialized: Json): Promise<void>
+  sessionMeta?(capabilities: Json, log: (line: string) => void): Json | undefined
+  resume?(session: AcpSession, id: string, meta?: Json): Promise<Json>
   isMissingSession?(error: RpcError): boolean
   configure?(session: AcpSession, id: string, activeConfig: Json, initialized: Json, log: (line: string) => void): Promise<void>
   preparingPrompt?(id: string, files: readonly string[]): void
+  validatePromptText?(text: string): void
+  supportsImages?(initialized: Json): boolean
   acceptsImages?(initialized: Json, activeConfig: Json): boolean
   projectUpdate?(change: Json): Json | undefined
   update?(change: Json, events: EventCollector): void
+  /** Return a retry status when the provider is still working. */
+  notification?(method: string, params: Json, sessionId: string): { code?: string } | void
+  afterPrompt?(done: Json): Promise<void>
   retryImagesAsPaths?(error: RpcError): boolean
   permissionRequested?(params: Json): void
   spend?(done: Json, model: string | undefined, costUsd: number | undefined, hasTotal: boolean, log: (line: string) => void): AcpSpend
@@ -197,6 +217,8 @@ interface AcpOptions {
   fallbackOnSetupFailure?: boolean
   sessionScopedPermissions?: boolean | 'fork'
   cancelOnAbort?: boolean
+  clientMeta?: Json
+  initializeMeta?: Json
   /** Thought starts the turn and tool updates count as work. */
   progressFromToolsAndThought?: boolean
   usageUpdatesReportContext?: boolean
@@ -233,7 +255,7 @@ async function oneTurn(io: ClientTurn, options: AcpOptions): Promise<TurnEnd> {
   let started = false
   let contentAt = 0
   let thinkingAt = 0
-  let thinking = false
+  let status: 'thinking' | 'retrying' | undefined
   let currentSession = ''
   let live = false
   let promptPending = false
@@ -283,12 +305,12 @@ async function oneTurn(io: ClientTurn, options: AcpOptions): Promise<TurnEnd> {
       const tool = kind === 'tool_call' || kind === 'tool_call_update'
       const work = message || kind === 'tool_call' || kind === 'plan' || options.progressFromToolsAndThought && tool
       if (thought || message) io.activity?.()
-      if (thought && (!thinking || Date.now() - thinkingAt >= 1000)) {
+      if (thought && (status !== 'thinking' || Date.now() - thinkingAt >= 1000)) {
         io.event?.({ kind: 'status', data: { state: 'thinking', source: 'acp' } })
         thinkingAt = Date.now()
-        thinking = true
-      } else if (thinking && work) {
-        thinking = false
+        status = 'thinking'
+      } else if (status && work) {
+        status = undefined
         io.event?.({ kind: 'status', data: { state: 'running', source: 'acp' } })
       }
       if (!started && (work || options.progressFromToolsAndThought && thought)) { started = true; phase('started') }
@@ -317,7 +339,16 @@ async function oneTurn(io: ClientTurn, options: AcpOptions): Promise<TurnEnd> {
       emit()
       return
     }
-    if (msg.id === undefined) return
+    if (msg.id === undefined) {
+      if (!live || !msg.method) return
+      const retry = extensions?.notification?.(msg.method, obj(msg.params), currentSession)
+      if (promptPending && retry) {
+        io.activity?.()
+        status = 'retrying'
+        io.event?.({ kind: 'status', data: { state: 'retrying', source: 'acp', ...retry } })
+      }
+      return
+    }
     if (msg.method === 'session/request_permission') {
       const params = obj(msg.params)
       const scoped = options.sessionScopedPermissions === true || options.sessionScopedPermissions === 'fork' && fork
@@ -344,23 +375,30 @@ async function oneTurn(io: ClientTurn, options: AcpOptions): Promise<TurnEnd> {
     phase('preparing')
     const initialized = await bounded(rpc.call('initialize', {
       protocolVersion: PROTOCOL_VERSION,
-      clientCapabilities: CLIENT_CAPABILITIES,
+      clientCapabilities: options.clientMeta ? { ...CLIENT_CAPABILITIES, _meta: options.clientMeta } : CLIENT_CAPABILITIES,
       clientInfo: { name: 'ai4kanban', version: SKILL_VERSION },
+      _meta: options.initializeMeta,
     }), until - Date.now(), 'ACP initialize timed out.')
     phase('initialized')
     const capabilities = obj(initialized.agentCapabilities)
     session = { rpc, capabilities, cwd: io.cwd, until }
     extensions?.validate?.(initialized, capabilities)
-    const caps = obj(capabilities.promptCapabilities)
+    const supportsImages = extensions?.supportsImages?.(initialized) ?? (obj(capabilities.promptCapabilities).image === true)
     const imageFiles = io.imageFiles ?? []
-    if (options.requireNativeImages && imageFiles.length && caps.image !== true) {
+    if (options.requireNativeImages && imageFiles.length && !supportsImages) {
       throw new ExecutionError(makeFailure('runtime', 'This agent does not advertise ACP image input support.', { code: 'execution_blocked' }))
+    }
+    if (extensions?.authenticate) {
+      io.signal?.throwIfAborted()
+      await extensions.authenticate(session, initialized)
+      io.signal?.throwIfAborted()
     }
 
     let sessionId = io.resumeId ?? ''
     let prompt = io.prompt
     let opened: Json
     let publishForkAtSubmit = !!fork
+    const meta = extensions?.sessionMeta?.(capabilities, log)
     if (fork) {
       const forked = await fork.open(session, fork.source)
       sessionId = forked.sessionId
@@ -377,11 +415,11 @@ async function oneTurn(io: ClientTurn, options: AcpOptions): Promise<TurnEnd> {
       }
     } else if (sessionId) {
       try {
-        opened = await (extensions?.resume ? extensions.resume(session, sessionId) : loadSession(session, sessionId))
+        opened = await (extensions?.resume ? extensions.resume(session, sessionId, meta) : loadSession(session, sessionId))
       } catch (error) {
-        if (!(error instanceof RpcError) || obj(error.data).code !== 'session_not_found' && !extensions?.isMissingSession?.(error)) throw error
+        if (!(error instanceof RpcError) || !acpSessionMissing(error) && !extensions?.isMissingSession?.(error)) throw error
         if (!io.restartPrompt) throw new ExecutionError(makeFailure('runtime', error.message, { code: 'session_not_found' }))
-        const fresh = await bounded(newSession(rpc, io.cwd), until - Date.now(), 'ACP session/new timed out.')
+        const fresh = await bounded(newSession(rpc, io.cwd, meta), until - Date.now(), 'ACP session/new timed out.')
         opened = fresh.opened
         sessionId = fresh.sessionId
         costBefore = 0
@@ -391,7 +429,7 @@ async function oneTurn(io: ClientTurn, options: AcpOptions): Promise<TurnEnd> {
         emit()
       }
     } else {
-      const fresh = await bounded(newSession(rpc, io.cwd), until - Date.now(), 'ACP session/new timed out.')
+      const fresh = await bounded(newSession(rpc, io.cwd, meta), until - Date.now(), 'ACP session/new timed out.')
       opened = fresh.opened
       sessionId = fresh.sessionId
       io.gotResumeId(sessionId)
@@ -426,7 +464,7 @@ async function oneTurn(io: ClientTurn, options: AcpOptions): Promise<TurnEnd> {
 
     const images: Json[] = []
     const files: string[] = []
-    const inline = caps.image === true && extensions?.acceptsImages?.(initialized, activeConfig) !== false
+    const inline = supportsImages && extensions?.acceptsImages?.(initialized, activeConfig) !== false
     for (const file of imageFiles) {
       let bytes: Buffer | undefined
       if (inline) {
@@ -440,6 +478,12 @@ async function oneTurn(io: ClientTurn, options: AcpOptions): Promise<TurnEnd> {
       } else files.push(file)
     }
 
+    const promptText = (paths: readonly string[]) => {
+      const text = prompt + attachmentPaths(paths)
+      extensions?.validatePromptText?.(text)
+      return text
+    }
+    const text = promptText(files)
     if (Date.now() >= until) throw Error('ACP preparation timed out.')
     phase('ready')
     if (io.signal?.aborted) throw Error('ACP preparation was cancelled.')
@@ -452,16 +496,24 @@ async function oneTurn(io: ClientTurn, options: AcpOptions): Promise<TurnEnd> {
     live = true
     phase('submitted')
     promptPending = true
-    const submit = (paths: readonly string[], blocks: Json[]) => rpc.call('session/prompt', {
-      sessionId, prompt: [{ type: 'text', text: prompt + attachmentPaths(paths) }, ...blocks],
+    const submit = (text: string, blocks: Json[]) => rpc.call('session/prompt', {
+      sessionId, prompt: [{ type: 'text', text }, ...blocks],
     })
     let done: Json
     try {
-      done = await submit(files, images)
-    } catch (error) {
-      if (!images.length || started || io.signal?.aborted || io.idleSignal?.aborted
-        || !(error instanceof RpcError) || !extensions?.retryImagesAsPaths?.(error)) throw error
-      done = await submit(imageFiles, [])
+      try {
+        done = await submit(text, images)
+      } catch (error) {
+        if (!images.length || started || io.signal?.aborted || io.idleSignal?.aborted
+          || !(error instanceof RpcError) || !extensions?.retryImagesAsPaths?.(error)) throw error
+        done = await submit(promptText(imageFiles), [])
+      }
+      if (extensions?.afterPrompt && !io.signal?.aborted && !io.idleSignal?.aborted) {
+        tail.end()
+        events.end()
+        emit()
+        await extensions.afterPrompt(done)
+      }
     } finally {
       promptPending = false
     }
@@ -489,7 +541,7 @@ async function oneTurn(io: ClientTurn, options: AcpOptions): Promise<TurnEnd> {
     return { context, ...cost, ok: !failure, result, error: failure?.summary, failure }
   } catch (caught) {
     let error = caught instanceof Error ? caught.message : String(caught)
-    let failure = caught instanceof RpcError ? providerFailure(caught.data, error) : executionFailure(caught)
+    let failure = caught instanceof RpcError ? acpFailure(caught) : executionFailure(caught)
     const diagnosis = extensions?.diagnose?.(caught, failure)
     if (diagnosis) ({ error, failure } = diagnosis)
     tail.end()

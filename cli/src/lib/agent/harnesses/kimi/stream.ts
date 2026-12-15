@@ -84,7 +84,7 @@ export function createKimiStreamRenderer(cwd: string, resumeId?: string): Stream
   let facts: KimiRunFacts | undefined
   let lookedAt = 0
   const events = createEventCollector()
-  // `Agent` calls still running; Kimi reports how each ended on its result's `status:` line.
+  // Track Agent calls so their full transcripts stay out of tool result events.
   const subagents = new Set<string>()
 
   // Look beside the stream for what the stream doesn't say. Kept up the whole run rather
@@ -135,8 +135,7 @@ export function createKimiStreamRenderer(cwd: string, resumeId?: string): Stream
       case 'tool': {
         const id = str(row.tool_call_id)
         const text = str(row.content)
-        if (subagents.delete(id)) events.toolResult(id, /^status: completed$/m.test(text) ? 'completed' : 'failed', '')
-        else events.toolResult(id, 'completed', text)
+        events.toolResult(id, 'completed', subagents.delete(id) ? '' : text)
         return ''
       }
       default:

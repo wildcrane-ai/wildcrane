@@ -532,17 +532,19 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
 
     withShared(parent.command('tts', visibility))
       .argument('[text...]', 'what to say')
-      .summary('generate speech in a hosted or cloned voice')
-      .option('--voice <name>', 'a hosted voice')
+      .summary('list, sample or synthesize voices')
+      .option('--list-voices', 'print the public hosted voice catalog as JSON')
+      .option('--sample', 'download a free hosted voice sample as MP3')
+      .option('--voice <id>', 'a hosted voice ID from --list-voices (quote IDs with spaces)')
       .option('--ref <audio>', 'a 5–30 second voice reference, at most 5 MiB')
       .option('--ref-text <text>', 'the reference transcript')
       .option('--language <code>', 'the cloned speech language (en, es, zh)')
       .option('--text-file <file>', 'read the text to speak from a file')
-      .option('--tier <tier>', 'standard (default) for drafts and samples, premium for the final video')
+      .option('--tier <tier>', 'standard (default) or premium')
       .option('--out <file>', 'where to write the audio; cloned and hosted Chinese voices write MP3')
       .action(async function (this: Command, text: string[]) {
         const options = this.opts() as Omit<Parameters<typeof cloudTts>[0], 'text'>
-        await boardless(this, cli, (p) => cloudTts({ ...options, text: text.join(' ') }, commandPath(p), cli.cwd))
+        await boardless(this, cli, (p) => cloudTts({ ...options, text: text.length ? text.join(' ') : undefined }, commandPath(p), cli.cwd))
       })
 
     withShared(parent.command('music', visibility))
@@ -590,7 +592,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
 
   withShared(template.command('list-tags'))
     .summary("a category's tags, with how many templates carry each")
-    .option('--category <category>', 'ui, video, …')
+    .option('--category <category>', 'ui, video-style, …')
     .action(async function (this: Command) {
       await boardless(this, cli, (p) => templateTags(this.opts() as { category?: string }, p))
     })
@@ -598,7 +600,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
   withShared(template.command('search'))
     .argument('[words...]', 'keywords in template metadata')
     .summary('find templates by category, tag, access or keyword')
-    .option('--category <categories>', 'comma-separated categories, for example video,motion,prop')
+    .option('--category <categories>', 'comma-separated categories, for example ui,video-style')
     .option('--tags <tags>', 'match any of these comma-separated tags')
     .option('--access <access>', 'free or pro')
     .option('--limit <n>', '1–20 results (default 10)')

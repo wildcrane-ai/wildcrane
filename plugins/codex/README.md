@@ -6,7 +6,7 @@ on first start, and the Runner updates itself.
 
 - **看板与技能**：通过插件连接云端项目；Runner 在绑定目录和运行任务时把 kanban 技能写入项目，无需手动安装，并维护提交保护，保留用户文件和已有钩子。
 
-- **Needs**: Codex 0.159 or later, and Node 22 or later (found on the PATH or in the usual nvm,
+- **Needs**: Codex 0.159 or later, and Node 24 or later (found on the PATH or in the usual nvm,
   Volta, Homebrew, fnm, asdf and mise places).
 - **`discuss-goal`** helps you shape new work with Codex. On the web, review saved goals, change
   their Studio, discard them, or select **Start**.

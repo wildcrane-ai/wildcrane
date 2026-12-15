@@ -2,11 +2,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { KANBAN, REPO_ROOT } from '../paths'
 import type { DeliveryStart } from '../agent/commit-mode'
-import { connectionStopped } from '../agent/connection-process'
 import { checkoutAt, commonGitDir, containsCommit, PROJECT_CHECKOUT, verifiedWorkspace } from '../agent/delivery-workspace'
 import { readStore } from '../agent/store'
 import { isCodingStudio } from '../shared/board-files'
-import { hasLiveCodexExecution } from '../agent/harnesses/codex/verify'
 import { processesStopped, runMark } from '../agent/stop'
 import type { DeliveryRecord, RunRefusal } from '../agent/types'
 import { currentBranch, git, headCommit } from '../agent/worktree'
@@ -155,11 +153,9 @@ export function cleanupCodingWorkspace(deliveryId: string, card: number): string
     for (const run of store.runs) {
       if (run.deliveryId !== deliveryId && (!run.cwd || !inside(dir, path.resolve(run.cwd)))) continue
       const since = run.agentStartedAt ?? run.startedAt
-      const agent = run.agentPid ? { pid: run.agentPid, since, identity: run.agentIdentity } : undefined
-      const session = run.resumeId ?? (run.continues?.fork ? undefined : run.continues?.resumeId)
+      const agent = run.agentPid ? { pid: run.agentPid, since } : undefined
       requireCleanup(run.status !== 'running' && !run.pendingWrites && !run.cleanup?.kept?.length &&
-        !(session && run.harness === 'codex' && hasLiveCodexExecution(session)) &&
-        (!agent || (run.managedProcess ? connectionStopped(agent) : processesStopped(runMark(run.sessionId, since), agent))),
+        (!agent || processesStopped(runMark(run.sessionId, since), agent)),
       'A delivery process could not be confirmed stopped.')
     }
     directory(root)

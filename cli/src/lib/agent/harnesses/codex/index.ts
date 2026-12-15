@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { AKB_DIR, KANBAN, REPO_ROOT } from '../../../paths'
-import { createCodexConnection } from './app-server'
+import { codexConnection, createCodexClient } from './app-server'
 import { createCodexStreamRenderer } from './stream'
 import { byVersion, folders } from '../../locate'
 import { arr, home, num, obj, str } from '../models'
@@ -222,10 +222,18 @@ export const CODEX: Harness = {
     return codexExtraArgs(argv, cwd)
   },
   createTransport({ argv, localize }) {
-    const args = localize(argv)
-    const stream = () => streamTransport(args, createCodexStreamRenderer(['resume', 'fork'].includes(args.at(-2) ?? '')))
-    const connection = createCodexConnection(args)
-    if (connection) return { ...protocolTransport(connection.argv, connection.client), fallback: stream }
+    const stream = () => {
+      const args = localize(argv)
+      return streamTransport(args, createCodexStreamRenderer(['resume', 'fork'].includes(args.at(-2) ?? '')))
+    }
+    const connection = codexConnection(argv)
+    if (connection) {
+      const args = localize(connection.argv, text => {
+        connection.options.developerInstructions = text
+        return { applied: true }
+      })
+      return { ...protocolTransport(args, createCodexClient(connection.options)), fallback: stream }
+    }
     return { ...stream(), note: 'Custom Codex command preserved; managed background cleanup is unavailable for this command shape.' }
   },
   // Earlier defaults, saved verbatim by older boards.
@@ -237,11 +245,11 @@ export const CODEX: Harness = {
   installs: codexInstalls,
   pinned: () => process.env.CODEX_CLI_PATH?.trim() || undefined,
 
-  // 自设系统指令保持原样；无法追加时由调用方明确提示。
-  systemPrompt(text, argv) {
+  // The exec fallback has no config/read RPC.
+  systemPrompt(text, argv, env) {
     if (namesFlag(argv, ['developer_instructions', 'model_instructions_file'])) return {}
     try {
-      const config = fs.readFileSync(path.join(process.env.CODEX_HOME || home('.codex'), 'config.toml'), 'utf8')
+      const config = fs.readFileSync(path.join(env.CODEX_HOME || home('.codex'), 'config.toml'), 'utf8')
       if (/^\s*(?:developer_instructions|model_instructions_file)\s*=/m.test(config)) return {}
     } catch {
       // 无配置文件。
@@ -414,8 +422,11 @@ export const CODEX: Harness = {
   // in".
   login: {
     args: ['login', 'status'],
-    ready: (out) => /^\s*Logged in\b/m.test(out),
-    loggedOut: (out) => /^\s*Not logged in\b/m.test(out),
+    status(stdout, stderr) {
+      const out = `${stdout}\n${stderr}`
+      if (/^\s*Logged in\b/m.test(out)) return true
+      if (/^\s*Not logged in\b/m.test(out)) return false
+    },
     login: 'codex login',
   },
 

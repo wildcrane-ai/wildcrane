@@ -76,15 +76,17 @@ export function CopyFeedback({ status, anchor, lang, id }: { id?: string; status
 }
 
 type CopyButtonProps = Omit<ComponentProps<"button">, "onClick" | "children"> & {
-  text?: string; label: string; lang: Lang; scope?: unknown; showLabel?: boolean; manual?: boolean; iconSize?: number; onCopied?: () => void;
+  text?: string; label: string; lang: Lang; scope?: unknown; showLabel?: boolean; manual?: boolean; iconSize?: number; onCopied?: () => void; keepFocus?: boolean;
 };
-export function CopyButton({ text, label, lang, scope, showLabel, manual, iconSize = 12, onCopied, disabled, ...props }: CopyButtonProps) {
+export function CopyButton({ text, label, lang, scope, showLabel, manual, iconSize = 12, onCopied, disabled, keepFocus, ...props }: CopyButtonProps) {
   const { status, pending, copy } = useCopyText(text, scope);
   const anchor = useRef<HTMLButtonElement>(null);
   const feedbackId = useId();
   const title = status === "success" ? undefined : status === "idle" ? label : words[lang][status];
   return <>
-    <button {...props} ref={anchor} type="button" aria-label={label} title={title} disabled={disabled || text === undefined || pending} aria-busy={pending} aria-describedby={feedbackId} data-copy-button data-status={status} onClick={() => { void copy().then(ok => { if (ok) onCopied?.(); }); }}>
+    <button {...props} ref={anchor} type="button" aria-label={label} title={title} disabled={disabled || text === undefined || (pending && !keepFocus)}
+      aria-disabled={(pending && keepFocus) || props["aria-disabled"]} aria-busy={pending} aria-describedby={feedbackId} data-copy-button data-status={status}
+      onClick={() => { void copy().then(ok => { if (ok) onCopied?.(); }); }}>
       <CopyIcon status={status} size={iconSize} />{showLabel && (status === "success" ? words[lang].copied : status === "pending" ? words[lang].pending : label)}
     </button>
     <CopyFeedback id={feedbackId} status={status} anchor={anchor} lang={lang} />

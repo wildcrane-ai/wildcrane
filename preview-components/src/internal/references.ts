@@ -4,7 +4,7 @@ import { markdownDestinations } from './markdown-destinations.ts';
 export const previewComponents = {
   asset: { name: 'Asset' },
   compare: { name: 'Compare', summary: 'Compare two Assets' },
-  storyboard: { name: 'Storyboard', summary: 'Shot or slide JSON + referenced files' },
+  storyboard: { name: 'Storyboard', summary: 'Ordered list of Assets in YAML (.yaml / .yml)' },
   set: { name: 'Set', summary: 'Group related Assets' },
 } as const;
 
@@ -18,22 +18,36 @@ const sourceTags = [...previewComponentNames.filter(name => name !== set.name), 
 export type Source = { src: string; types: string[]; link?: true; bundle?: string; overlay?: true };
 
 const STORYBOARD = ['storyboard'];
-const ARRANGED = ['storyboard', 'compare'];
 // Any other JSON stays a plain file.
 const ASSET = ['asset'];
 export const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 export type Variant = { label: string; src: string };
 
-/** `variants` as written: two or more, `src` among them — anything else is no variants. */
-export function variantsOf(raw: string | undefined, src: string): Variant[] {
-  if (!raw) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return [];
+export function assetRequiredProblem(src: unknown, bundle: unknown, label: unknown): string | undefined {
+  if (!(typeof src === 'string' && src || typeof bundle === 'string' && bundle) ||
+      typeof label !== 'string' || !label.trim()) return 'Use a non-empty label and a src (or bundle for an Asset).';
+}
+
+export function assetVariantsProblem(variants: unknown, src: string): string | undefined {
+  if (!isObject(variants)) return 'variants must be a mapping.';
+  const files = Object.values(variants);
+  if (files.length < 2 || files.some(file => typeof file !== 'string' || !file)) {
+    return 'variants needs at least two labels, each naming a file.';
   }
+  if (!files.includes(src)) return `src="${src}" is not one of the variants. Set src to the version shown first.`;
+}
+
+/** `variants` as written: two or more, `src` among them — anything else is no variants. */
+function mapping(raw: unknown): Record<string, unknown> | undefined {
+  if (typeof raw === 'string') {
+    try { raw = JSON.parse(raw); } catch { return; }
+  }
+  if (isObject(raw)) return raw;
+}
+
+export function variantsOf(raw: unknown, src: string): Variant[] {
+  const parsed = mapping(raw);
   if (!isObject(parsed)) return [];
   const list = Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === "string" && !!e[1]);
   if (list.length < 2 || !list.some(([, s]) => s === src)) return [];
@@ -51,17 +65,15 @@ function isCaptionPath(value: unknown): value is string {
   return typeof value === 'string' && (value.startsWith('asset:') || !/^(?:[a-z][\w+.-]*:|\s|[/\\])/i.test(value)) && !/[?#\\]/.test(value) && /\.(?:srt|vtt)$/i.test(value);
 }
 
-export function parseCaptions(raw: string | undefined, variants: Variant[]): Captions | undefined {
+export function parseCaptions(raw: unknown, variants: Variant[]): Captions | undefined {
   if (!raw) return;
   if (!variants.length) return isCaptionPath(raw) ? raw : undefined;
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (!isObject(value) || Object.keys(value).length !== variants.length) return;
-    const labels = variants.map(({ label }) => label);
-    if (labels.every(label => Object.hasOwn(value, label) && isCaptionPath(value[label]))) {
-      return Object.fromEntries(labels.map(label => [label, value[label] as string]));
-    }
-  } catch { /* Invalid pairing leaves the media playable. */ }
+  const value = mapping(raw);
+  if (!value || Object.keys(value).length !== variants.length) return;
+  const labels = variants.map(({ label }) => label);
+  if (labels.every(label => Object.hasOwn(value, label) && isCaptionPath(value[label]))) {
+    return Object.fromEntries(labels.map(label => [label, value[label] as string]));
+  }
 }
 
 export type Overlay = string | Record<string, string>;
@@ -70,15 +82,12 @@ function isOverlayPath(value: unknown): value is string {
   return typeof value === 'string' && (value.startsWith('asset:') || !/^(?:[a-z][\w+.-]*:|[/\\#])/i.test(value)) && /\.html?(?:[?#].*)?$/i.test(value);
 }
 
-export function parseOverlay(raw: string | undefined): Overlay | undefined {
-  if (!raw) return;
-  if (!raw.trimStart().startsWith('{')) return isOverlayPath(raw) ? raw : undefined;
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (isObject(value)) {
-      return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => isOverlayPath(entry[1])));
-    }
-  } catch { /* An invalid optional overlay leaves the video playable. */ }
+export function parseOverlay(raw: unknown): Overlay | undefined {
+  if (isOverlayPath(raw)) return raw;
+  const value = mapping(raw);
+  if (value) {
+    return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => isOverlayPath(entry[1])));
+  }
 }
 
 export function overlayPath(overlay: Overlay | undefined, label: string | null) {
@@ -93,16 +102,13 @@ function isShotsPath(value: unknown): value is string {
   return typeof value === 'string' && (value.startsWith('asset:') || !/^(?:[a-z][\w+.-]*:|\s|[/\\])/i.test(value)) && !/[?#\\]/.test(value) && /\.(?:ya?ml|json)$/i.test(value);
 }
 
-export function parseShotsAttribute(raw: string | undefined, variants: Variant[]): Shots | undefined {
-  if (!raw) return;
-  if (!raw.trimStart().startsWith('{')) return isShotsPath(raw) ? raw : undefined;
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (isObject(value) && variants.length && Object.keys(value).length === variants.length &&
-        variants.every(({ label }) => Object.hasOwn(value, label) && isShotsPath(value[label]))) {
-      return value as Record<string, string>;
-    }
-  } catch { /* An invalid map is reported by task validation. */ }
+export function parseShotsAttribute(raw: unknown, variants: Variant[]): Shots | undefined {
+  if (isShotsPath(raw)) return raw;
+  const value = mapping(raw);
+  if (value && variants.length && Object.keys(value).length === variants.length &&
+      variants.every(({ label }) => Object.hasOwn(value, label) && isShotsPath(value[label]))) {
+    return value as Record<string, string>;
+  }
 }
 
 function visibleBody(body: string): string {
@@ -148,42 +154,47 @@ export function* bodyComponentTags(body: string) {
   }
 }
 
+export function assetSources(attrs: Record<string, unknown>): Source[] {
+  const src = typeof attrs.src === 'string' ? attrs.src : '';
+  const bundle = typeof attrs.bundle === 'string' && attrs.bundle ? attrs.bundle : undefined;
+  const source = src || bundle;
+  if (!source) return [];
+  const out: Source[] = [{ src: source, types: ASSET, ...(bundle && { bundle }) }];
+  for (const src of Object.values(mapping(attrs.variants) ?? {})) {
+    if (typeof src === 'string' && src) out.push({ src, types: ASSET });
+  }
+  const variants = variantsOf(attrs.variants, source);
+  const add = (paths: Captions | undefined, overlay?: true) => {
+    for (const src of typeof paths === 'string' ? [paths] : Object.values(paths ?? {})) {
+      out.push({ src, types: overlay ? [] : ASSET, ...(overlay && { overlay }) });
+    }
+  };
+  add(parseOverlay(attrs.overlay), true);
+  add(parseCaptions(attrs.captions, variants));
+  add(parseShotsAttribute(attrs.shots, variants));
+  return out;
+}
+
 export function bodyReferences(body: string, located?: (src: string, line: number) => void): Source[] {
   const text = visibleBody(body);
   const out: Source[] = [];
-  const add = (src: string, types: string[], offset: number, link?: true, bundle?: string, overlay?: true) => {
-    out.push({ src, types, ...(link && { link }), ...(bundle && { bundle }), ...(overlay && { overlay }) });
-    if (located) located(src, text.slice(0, offset).split('\n').length);
+  const add = (ref: Source, offset: number) => {
+    out.push(ref);
+    if (located) located(ref.src, text.slice(0, offset).split('\n').length);
   };
-  for (const { name, attrs: a, offset } of componentTags(text)) {
+  for (const { name, attrs, offset } of componentTags(text)) {
     if (name === compare.name) {
-      if (!a.a || !a.b) continue;
-      for (const k of ['a', 'b', 'shots']) if (a[k]) add(a[k]!, ARRANGED, offset);
-    } else if (a.src || (name === asset.name && a.bundle)) {
-      add(a.src || a.bundle!, name === storyboard.name ? STORYBOARD : name === asset.name ? ASSET : [], offset, undefined, name === asset.name ? a.bundle : undefined);
-      if (a.variants) {
-        try {
-          const v: unknown = JSON.parse(a.variants);
-          if (isObject(v)) for (const src of Object.values(v)) if (typeof src === 'string' && src) add(src, name === asset.name ? ASSET : [], offset);
-        } catch { /* 无效 variants 沿用普通 src。 */ }
-      }
-      if (name === asset.name || name === 'Mockup') {
-        const overlay = parseOverlay(a.overlay);
-        if (typeof overlay === 'string') add(overlay, [], offset, undefined, undefined, true);
-        else if (overlay) for (const src of Object.values(overlay)) add(src, [], offset, undefined, undefined, true);
-        const variants = variantsOf(a.variants, a.src || a.bundle!);
-        const captions = parseCaptions(a.captions, variants);
-        if (typeof captions === 'string') add(captions, ['asset'], offset);
-        else if (captions) for (const src of Object.values(captions)) add(src, ['asset'], offset);
-        const shots = parseShotsAttribute(a.shots, variants);
-        if (typeof shots === 'string') add(shots, ASSET, offset);
-        else if (shots) for (const src of Object.values(shots)) add(src, ASSET, offset);
-      }
+      if (!attrs.a || !attrs.b) continue;
+      for (const src of [attrs.a, attrs.b, attrs.shots]) if (src) add({ src, types: ASSET }, offset);
+    } else if (name === storyboard.name) {
+      if (attrs.src) add({ src: attrs.src, types: STORYBOARD }, offset);
+    } else {
+      for (const ref of assetSources(name === asset.name ? attrs : { ...attrs, bundle: undefined })) add(ref, offset);
     }
   }
   const markdown = text.replace(TAG, tag => tag.replace(/[^\n]/g, ' '));
   const images = new Set(Array.from(markdownDestinations(markdown, true), image => image.start));
-  for (const { src, offset, start } of markdownDestinations(markdown)) add(src, [], offset, images.has(start) ? undefined : true);
+  for (const { src, offset, start } of markdownDestinations(markdown)) add({ src, types: [], ...(!images.has(start) && { link: true }) }, offset);
   return out;
 }
 export const bodySources = (body: string): string[] => [...new Set(bodyReferences(body).map(r => r.src))];
@@ -200,7 +211,7 @@ export const TYPES: Record<string, string> = {
   '.bmp': 'image/bmp', '.tif': 'image/tiff', '.tiff': 'image/tiff', '.avif': 'image/avif',
   '.heic': 'image/heic', '.heif': 'image/heif',
   '.html': 'text/html', '.htm': 'text/html', '.md': 'text/markdown', '.mdx': 'text/markdown',
-  '.json': 'application/json', '.txt': 'text/plain', '.srt': 'application/x-subrip', '.vtt': 'text/vtt',
+  '.json': 'application/json', '.yaml': 'application/yaml', '.yml': 'application/yaml', '.txt': 'text/plain', '.srt': 'application/x-subrip', '.vtt': 'text/vtt',
   '.otf': 'font/otf', '.ttf': 'font/ttf', '.woff': 'font/woff', '.woff2': 'font/woff2', '.css': 'text/css',
   '.glb': GLB,
   '.tmx': 'application/xml', '.tmj': 'application/json', '.tsj': 'application/json',

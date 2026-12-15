@@ -11,10 +11,8 @@ name: Coding
 description: Plan and deliver software changes.
 category: software-web
 featuredPreviews: [prompts]
-icon: software
 previews:
   prompts:
-    icon: prompt
     title: {en: Prompts, zh: 提示词}
     description: {en: Review changes to instructions., zh: 审阅指令变更。}
 ---
@@ -37,11 +35,9 @@ or Set for more than two files.
 
 ```
 
-- **Metadata**: required non-blank `name` and `description`; optional `names`, `needsArtifact`,
-  Studio `icon` and `previews`. Preview IDs are unique and lowercase with dashes.
+- **Metadata**: required non-blank `name` and `description`; optional `names`, `needsArtifact` and `previews`. Preview IDs are unique and lowercase with dashes.
   Custom Preview authoring requires non-blank `en` and `zh` entries in both `title` and
-  `description`. A missing `icon` displays `file`. Older definitions remain readable:
-  labels fall back to English, another supplied title, or the ID. Review points open
+  `description`. Older definitions remain readable. Labels fall back to English, another supplied title, or the ID. Review points open
   the description when it is available in the current language.
 - **Studio description**: `description: string | Record<string, string>`. Write a string
   in the user's language, or provide a nonempty translation map keyed by unique language tags
@@ -57,15 +53,14 @@ or Set for more than two files.
   admission rules for Follow-up and Reflect. Omit it to disable both. Built-in Coding
   includes the section. The retired `allowedFollowUps` frontmatter field fails validation.
 - **Schema**: use one shared strict JSON Schema, with additionalProperties:false for
-  Studio metadata and each Preview metadata object, explicit locale keys, no coercion,
-  and existing glyph/path-part icon constraints. Reject nulls, malformed or duplicate YAML
-  keys, unknown fields, invalid locale values and invalid icons. `when`, `file`, `components`,
+  Studio metadata and each Preview metadata object, explicit locale keys, and no coercion.
+  Reject nulls, malformed or duplicate YAML keys, unknown fields, and invalid locale values. `when`, `file`, `components`,
   `format`, `land`, `scheduled`, `memoryFiles`, `runtime`, `session`, `after` and `stages`
   do not belong in the new definition. YAML is checked before constructing its map.
 - **Sections**: include one nonempty top-level `## Work` and `## Land`. Use `## Setup` and
   `## Planning` when needed. An optional `## Previews` can group Markdown guidance or links.
 - **Preview order**: `previews` is optional. Its YAML key order sets catalog order. Use stable
-  IDs when editing titles or icons. Existing definitions with legacy body tags remain readable.
+  IDs when editing titles. Existing definitions with legacy body tags remain readable.
 - **Context**: planning uses Markdown guidance from the pinned Studio definition. Delivery
   uses its current phase instructions and reads linked guidance as needed. Planning and
   delivery omit `## Follow-up` from their Studio instructions. Follow-up and Reflect use
@@ -77,7 +72,7 @@ or Set for more than two files.
   Reading, validation or publication never executes a referenced script.
 - **Task output**: wrap results in `<Preview id="<id>">` / `</Preview>`,
   with Markdown and existing components rendered inside them. The app supplies labels
-  and icons from the task-bound Studio map, not from generated text or the latest market
+  from the task-bound Studio map, not from generated text or the latest market
   version. `akb task validate` checks IDs, including recorded historical IDs, and declared
   component restrictions. Card sync and archive accept formatting defects. The review
   extracts valid closed blocks and displays remaining Preview tags as text. Single results
@@ -111,7 +106,7 @@ HTTP writes report the same problems in `bad_request` error details and create n
 | Code | Condition | Repair hint |
 | --- | --- | --- |
 | yaml-syntax / yaml-duplicate-key | Invalid YAML or repeated key | Correct the indicated YAML location |
-| studio-schema | Unknown field, wrong type, invalid icon or locale title | Correct the field against its expected schema |
+| studio-schema | Unknown field, wrong type, legacy icon or invalid locale title | Correct the field against its expected schema |
 | studio-land-missing | Studio body has no `## Land` section | Add the heading and describe delivery |
 | studio-land-empty | The section has no instructions | Describe delivery, checks and what to record |
 | studio-land-duplicate | Studio body has multiple `## Land` headings | Combine instructions under one heading |
@@ -233,7 +228,8 @@ akb raw components --studio coding --docs
 ## HTTP
 
 Use the existing bearer credential, workspace access rules and response envelope.
-Studio Preview entries are `{id, title?, description?, icon?}` in YAML order.
+Studio Preview entries are `{id, title?, description?}` in YAML order.
+Residual `package.json` icon declarations and historical stored icon fields are silently ignored.
 `title` and `description` are locale maps. Previously stored entries can still include
 `instructions`. Task-defined Previews carry their own required `instructions`.
 
@@ -333,9 +329,8 @@ open Goals that use it return `404 not_found`.
 ### `GET /v1/marketplace/studios?workspace=<id>`
 
 Returns `{data, next}`. Each entry includes the catalog metadata, its installation
-status in the workspace, and `previews: [{id, title?, icon?: AgentIcon}]` in YAML
-order. Titles are localized maps. Icons use the Studio metadata format (a named
-glyph or an array of SVG path descriptors) and are omitted when undefined.
+status in the workspace, and `previews: [{id, title?}]` in YAML order.
+Titles are localized maps.
 
 ### `POST /v1/marketplace/studios`
 
@@ -401,7 +396,7 @@ on reruns and stop ambiguous active tasks for review; migration never starts exe
 
 CLI create/pull/push, HTTP read/create/update and marketplace publish/clone preserve full
 STUDIO.md, display maps and linked resources in the version fingerprint. Normal reads have
-no H2/icon-comment, old directory or role execution fallback. Title/icon edits retain the
+no H2/icon-comment, old directory or role execution fallback. Title edits retain the
 same selected ID, reading position and file grouping. Existing approval consistency holds.
 
 ### Cutover history
@@ -435,6 +430,6 @@ Omit `view` for the original JSON response with files.
 Runners bind an execution to the version selected during preparation and validate
 the ZIP and file digests before caching it. Other tasks on the machine can reuse
 that version after confirming its metadata with Cloud.
-Published packages store the catalog fields in `catalog.json` for compatibility with
+Catalog-only fields use `catalog.json` for compatibility with
 older Runners. Pulling a Studio restores the declared fields to `STUDIO.md`. Follow-up
 admission rules stay in the `STUDIO.md` body.

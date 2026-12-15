@@ -1,7 +1,7 @@
 # WildCrane for Antigravity CLI
 
-Requires Antigravity CLI and Node.js 22+. Install or update from the same URL, then open a new AGy session.
-需要 Antigravity CLI 和 Node.js 22+。从同一地址安装或更新，再开启新的 AGy 会话。
+Requires Antigravity CLI and Node.js 24+. Install or update from the same URL, then open a new AGy session.
+需要 Antigravity CLI 和 Node.js 24+。从同一地址安装或更新，再开启新的 AGy 会话。
 
 ```sh
 agy plugin install https://github.com/wildcrane-ai/wildcrane/tree/antigravity-plugin

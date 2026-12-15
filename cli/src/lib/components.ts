@@ -40,7 +40,7 @@ export function componentCapabilitiesText(): string {
     asset.name,
     ...assetCapabilities().map(([name, formats]) => `  ${name.padEnd(11)}${formats}`),
     ...Object.values(components).map(({ name, summary }) => `${name.padEnd(13)}${summary}`),
-    `Frames       ${Object.entries(responsive).map(([name, { summary }]) => `${name} (${summary})`).join(' · ')} — HTML/TSX on ${[asset.name, components.compare.name, components.storyboard.name].join(', ')}`,
+    `Frames       ${Object.entries(responsive).map(([name, { summary }]) => `${name} (${summary})`).join(' · ')} — HTML/TSX on ${[asset.name, components.compare.name].join(' or ')}`,
     `             motion (${motion.summary})`,
     `Text and CSV/TSV: up to ${TEXT_LIMIT.toLocaleString('en-US')} characters. Originals are downloadable. Other formats: download only.`,
   ].join('\n')

@@ -8,8 +8,8 @@
     "properties": { "a": { "type": "string" }, "b": { "type": "string" } }
   },
   "references": [
-    { "json": "/a", "types": ["storyboard", "compare"] },
-    { "json": "/b", "types": ["storyboard", "compare"] },
-    { "json": "/shots", "types": ["storyboard", "compare"] }
+    { "json": "/a", "types": ["asset"] },
+    { "json": "/b", "types": ["asset"] },
+    { "json": "/shots", "types": ["asset"] }
   ]
 }

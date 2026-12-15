@@ -2,14 +2,19 @@
 
 ## Task configuration
 
-Prefill `config` from the request. Confirm it before splitting captions.
+### Subtitle style sample
 
-| Field | Choices |
-| --- | --- |
-| Source and languages | Video path, original language, target languages |
-| Delivery | Subtitled source, dubbed, or both. If undecided, settle the mode when reviewing subtitles on the source video. |
-| Captions | Monolingual by default, or bilingual with an explicit line order. WebVTT sidecars by default, with styled burn-in on request. Record the maximum number of lines when specified. |
-| Glossary and speakers | Protected terms, speaker IDs, and any authorized per-speaker references for dubbed outputs |
+Use FFprobe and FFmpeg to extract a short video-only clip around a representative source frame at its square-pixel display size, accounting for rotation and pixel aspect ratio. Create a sample cue in the selected language layout that reaches the configured line limit. Use two displayed lines across languages unless the request specifies another limit. Generate the overlay with `to-overlay.mjs` and verify wrapping with `check-wrap.mjs` at that display size.
+
+Render the clip with `burn-in.mjs`, extract a frame while the cue is visible, and put `<Asset src="asset:subtitle-style.png" label="Subtitle style" alt="Sample subtitles on the source video" />` first in `config`. Review font, size, color, backdrop, placement, and wrapping. Reuse the same generator, CSS, and local fonts for timed review and final burn-in. Refresh the sample for approval when the style changes. WebVTT carries the approved text and timing. Its player controls the display style.
+
+### Checkbox groups
+
+Below the Asset, show only these three groups. Prefill each from the request and list every choice under its heading as a Markdown checkbox (`- [x]` selected, `- [ ]` available).
+
+- **Delivery mode**: Subtitled source, dubbed, or both. Check one. Recommend subtitled source when unspecified and settle any undecided mode during source review.
+- **Caption language layout**: Monolingual by default or bilingual with explicit language order. Check one.
+- **Caption delivery**: WebVTT sidecar by default, with burned-in MP4 on request. Check each selected output.
 
 ## Hosted audio
 
@@ -45,8 +50,8 @@ Times are seconds on the video timeline. A segment starts at `start`, plays from
 
 ## Final files
 
-In Land, use the confirmed caption source, selected audio, and per-language audio list. Save a WebVTT for each requested variant. Copy a WebVTT source as-is, or convert an SRT with `ffmpeg -i line.srt -c:s webvtt line.vtt`.
+In Land, use the confirmed caption source, selected audio, and per-language audio list. When selected, save a WebVTT for each requested variant. Copy a WebVTT source as-is, or convert an SRT with `ffmpeg -i line.srt -c:s webvtt line.vtt`.
 
 - **Subtitled source**: Keep the picture and selected original soundtrack. For burn-in, generate a fresh captions-only layer from the approved SRT/WebVTT and style in a scratch directory, and run `burn-in.mjs` on the source MP4. Use the saved review HTML only for preview playback.
 - **Dubbed**: Run the mixer on the picture, using the aligned background and the approved audio list. For burn-in, use the picture with freshly rendered captions. For soft captions, keep the original picture stream.
-- **Card**: Bind each final MP4 to its WebVTT in `video`. Use final file paths as the `variants` values and omit the live overlay so the final playback and the downloads use the same audio and picture.
+- **Card**: Bind WebVTT sidecars when selected in `video`. Use final file paths as the `variants` values and omit the live overlay so the final playback and the downloads use the same audio and picture.

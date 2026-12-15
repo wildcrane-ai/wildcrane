@@ -16,6 +16,7 @@ Read [contract and runtimes](references/contract.md) when writing sub-compositio
 - **Headless only**: never run `preview` or `open`, launch a system browser, or leave a preview server running in a WildCrane task. Put an optional manual `preview` command only in an exported template's README for human use outside WildCrane.
 - **No telemetry or remote services**: set `HYPERFRAMES_NO_TELEMETRY=1`, `HYPERFRAMES_NO_PREVIEW_DISCOVERY=1`, `HYPERFRAMES_SKIP_SKILLS=1`, `HYPERFRAMES_NO_UPDATE_CHECK=1`, and `CI=true` on every CLI invocation and project script. Never run `events`, `feedback`, `usage`, `share`, `publish`, or remote `cloud`, `lambda`, or `cloudrun` renders.
 - **Pinned toolchain**: require Node.js 22.19+, local headless Chromium, and FFmpeg with `ffprobe`. Default to `npx --yes hyperframes@0.10.21` for new projects, and preserve existing compatible pins and lockfiles. Pass `--skip-skills` to `init` so authoring stays on this bundled skill.
+- **Readable text**: show only key text legible at thumbnail size; omit decorative fine print, fake stamps or labels, and footnotes.
 
 ## Render contract
 

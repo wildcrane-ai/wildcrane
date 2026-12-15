@@ -1445,10 +1445,6 @@ async function versionBytes(held: { content: unknown; file: { url: string } | nu
 export const undrawnPreviews = (ws: TaskFolder): string[] =>
   Object.entries(assetsOf(readText(path.join(ws.board, assetsFile(ws.task))))).flatMap(([key, ref]) => ref.error ? [`${key}: ${ref.error}`] : [])
 
-function finishedPreviewWrite(problem: { code?: string; error: string }): boolean {
-  return problem.code === 'conflict' && /(?:^|: )This task has finished\.$/.test(problem.error)
-}
-
 async function pushPathAssets(ws: TaskFolder, file: string, body: string, manifest: TaskAssetManifest & { transferScope?: string }) {
   const started = performance.now()
   const result = await preparePathAssets(ws, file, body, manifest, api.pathAssetTransfers, manifest.transferScope ?? workspaceOf(ws) ?? ws.project, {
@@ -2177,7 +2173,7 @@ async function send(ws: TaskFolder, job: { id: string | null; machineId: string 
 
     let restoreRead: { board: { files: api.BoardFile[]; head_seq: number }; confirmations: Map<string, ArchiveVersion> } | undefined
     let closedTaskCheck: Awaited<ReturnType<typeof api.readTask>> | undefined
-    if (!assets.ok && finishedPreviewWrite(assets)) {
+    if (!assets.ok && assets.code === 'task_finished') {
       if (retryRestore) {
         const read = await readSyncedBoard(ws, assetJob.baseHeadSeq)
         if (read.ok) {
@@ -2211,7 +2207,7 @@ async function send(ws: TaskFolder, job: { id: string | null; machineId: string 
       if (missing) {
         selected?.add(assetJob.listPath)
         console.warn(`runner: paused board sync for missing task ${folder.task} at ${JSON.stringify(assetJob.card)} [readTaskAssetManifest: not_found]`)
-      } else if (finishedPreviewWrite(assets)) {
+      } else if (assets.code === 'task_finished') {
         if (assetJob.card.startsWith('.archive/')) {
           workRecord.assetsClosed = true
           writeRecord(assetJob.folder, workRecord)

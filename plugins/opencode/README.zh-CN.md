@@ -1,6 +1,6 @@
 # OpenCode 的 WildCrane 插件
 
-在 OpenCode 讨论目标，到 WildCrane 网页审阅、启动；也能查询、创建和管理任务。沿用已有登录、项目与计费。需要 OpenCode 2.2.7+ 和 Node.js 22+。首次使用时自动下载 Runner。
+在 OpenCode 讨论目标，到 WildCrane 网页审阅、启动；也能查询、创建和管理任务。沿用已有登录、项目与计费。需要 OpenCode 2.2.7+ 和 Node.js 24+。首次使用时自动下载 Runner。
 
 ## 安装
 

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "WildCrane slide storyboard",
-  "description": "Structure only. The studio's `shared/scripts/validate-storyboard.mjs` also checks unique slide IDs and that every preview is a same-card page, or a readable image at most 1280px wide. Array order is page order; `size` is the slide canvas in pixels.",
+  "title": "Slide deck source",
+  "description": "Source for preview generation and PowerPoint export. Array order is page order. The canvas uses pixels. The deck validator checks unique IDs, local files and the 1280px width limit for preview images.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "slides"],

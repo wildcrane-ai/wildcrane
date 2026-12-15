@@ -10,6 +10,7 @@ import { readCloudAccount, signOutOfCloud } from '../lib/cloud/account'
 import { cloudEndpoints } from '../lib/cloud/config'
 import { accessToken, CLOUD_ACCESS_HINTS } from '../lib/cloud/session'
 import { workspaceTask } from '../lib/cloud/tasks'
+import { voiceCatalog, voiceSample } from '../lib/cloud/voice-samples'
 import { die } from '../lib/paths'
 import { BoardError, say } from '../lib/io'
 import { cloudBytes, cloudError, cloudProblem, invalidResponse, readCloudJson, type CloudProblem } from '../lib/cloud/response'
@@ -141,15 +142,41 @@ export async function cloudImage(
   })
 }
 
-/** `akb tool tts --voice <name> [--tier <tier>] --out <file.wav> "<text>"` — never falls back to
- *  another voice or tier. */
 export async function cloudTts(
-  opts: { voice?: string; tier?: string; out?: string; text: string; ref?: string; refText?: string; language?: string; textFile?: string },
+  opts: {
+    voice?: string; tier?: string; out?: string; text?: string; ref?: string; refText?: string
+    language?: string; textFile?: string; listVoices?: boolean; sample?: boolean
+  },
   program: string,
   cwd = process.cwd(),
 ): Promise<MoveResult> {
-  if (opts.ref !== undefined) return cloudClonedTts(opts, program, cwd)
-  const line = `${program} tts --voice <name> [--tier standard|premium] --out <file.wav> "<text>"`
+  if (opts.listVoices || opts.sample) {
+    const line = opts.listVoices ? `${program} tts --list-voices`
+      : `${program} tts --sample --voice <id> [--tier standard|premium] --out <file.mp3>`
+    if (opts.listVoices && opts.sample) usage('Choose --list-voices or --sample.', line)
+    if ([opts.text, opts.ref, opts.refText, opts.language, opts.textFile].some(value => value !== undefined)) {
+      usage('Public voice commands do not accept synthesis text or cloning options.', line)
+    }
+    if (opts.listVoices) {
+      if ([opts.voice, opts.tier, opts.out].some(value => value !== undefined)) {
+        usage('--list-voices does not accept --voice, --tier or --out.', line)
+      }
+      const catalog = await voiceCatalog()
+      say(JSON.stringify(catalog, null, 2))
+      return catalog
+    }
+    if (!opts.voice?.trim()) usage('Missing --voice.', line)
+    if (!opts.out) usage('Missing --out.', line)
+    const tier = opts.tier ?? 'standard'
+    if (tier !== 'standard' && tier !== 'premium') usage(`--tier ${tier}: pick one of standard, premium.`, line)
+    const out = path.resolve(cwd, opts.out)
+    await voiceSample(opts.voice, tier, out)
+    say(out)
+    return { out }
+  }
+  const text = opts.text?.trim() ?? ''
+  if (opts.ref !== undefined) return cloudClonedTts({ ...opts, text }, program, cwd)
+  const line = `${program} tts --voice <id> [--tier standard|premium] --out <file> "<text>"`
   if (opts.refText !== undefined || opts.language !== undefined || opts.textFile !== undefined) {
     usage('--ref-text, --language and --text-file require --ref.', line)
   }
@@ -157,7 +184,6 @@ export async function cloudTts(
   const tier = opts.tier ?? 'standard'
   if (!SPEECH_TIERS.includes(tier)) usage(`--tier ${tier}: pick one of ${SPEECH_TIERS.join(', ')}.`, line)
   if (!opts.out) usage('Missing --out.', line)
-  const text = opts.text.trim()
   if (!text) usage('Missing the text to speak.', line)
   const voice = opts.voice
   return generate({
@@ -175,7 +201,7 @@ export async function cloudTts(
   })
 }
 
-async function cloudClonedTts(opts: Parameters<typeof cloudTts>[0], program: string, cwd: string): Promise<MoveResult> {
+async function cloudClonedTts(opts: Parameters<typeof cloudTts>[0] & { text: string }, program: string, cwd: string): Promise<MoveResult> {
   const line = `${program} tts --ref <audio> [--ref-text <text>] --language <code> (--text-file <file> | "<text>") --out <file>`
   if (opts.voice !== undefined || opts.tier !== undefined) usage('--ref cannot be combined with --voice or --tier.', line)
   if (!opts.ref) usage('Give a reference audio file with --ref.', line)

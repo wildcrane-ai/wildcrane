@@ -1,18 +1,8 @@
 #!/usr/bin/env node
-// Pack a slide storyboard's rendered pages into a .pptx: one full-slide image per slide.
-//
-//   node scripts/pack-pptx.mjs <card asset folder>/storyboard.json <out>.pptx
-//
-// Runtime: Node 18 or later, nothing else. Save it from the Studio with
-// `cp "$WILDCRANE_STUDIO_DIR/references/deck-builder/scripts/pack-pptx.mjs" pack-pptx.mjs`.
-// Each slide's image is `slides/<slide id>.png` beside the storyboard, else its preview when
-// that is itself an image. The slide is sized to the storyboard's `size` ratio (1920×1080 when
-// unset) and its `notes` become the speaker notes. Exits 1 naming every slide with no image;
-// exit 2 is a usage error.
-
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { parse } from 'yaml'
 
 const IMAGE_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }
 const LONG_SIDE = 12192000
@@ -116,16 +106,17 @@ const THEME = xml(`<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml
 const COLOR_MAP = 'bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"'
 const EMPTY_TREE = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
 
-function pack(storyboardFile) {
-  const dir = path.dirname(path.resolve(storyboardFile))
+function pack(deckFile) {
+  if (!/\.ya?ml$/i.test(deckFile)) fail(1, [`${deckFile}: expected a .yaml or .yml deck source.`])
+  const dir = path.dirname(path.resolve(deckFile))
   let data
   try {
-    data = JSON.parse(fs.readFileSync(storyboardFile, 'utf8').replace(/^﻿/, ''))
+    data = parse(fs.readFileSync(deckFile, 'utf8'))
   } catch (e) {
-    fail(1, [`${storyboardFile}: cannot read the storyboard — ${e.message}. Run scripts/validate-storyboard.mjs on it first.`])
+    fail(1, [`${deckFile}: cannot read the deck source — ${e.message}. Run validate-storyboard.mjs first.`])
   }
   const slides = Array.isArray(data?.slides) ? data.slides : []
-  if (!slides.length) fail(1, [`${storyboardFile}: no slides to pack.`])
+  if (!slides.length) fail(1, [`${deckFile}: no slides to pack.`])
   const size = Number.isInteger(data.size?.width) && Number.isInteger(data.size?.height) && data.size.width > 0 && data.size.height > 0 ? data.size : { width: 1920, height: 1080 }
   const scale = LONG_SIDE / Math.max(size.width, size.height)
   const cx = Math.round(size.width * scale)
@@ -134,7 +125,7 @@ function pack(storyboardFile) {
   const root = assetRoot(dir)
   const images = slides.map(slide => imageFor(dir, root, slide))
   const missing = slides.map((s, i) => (images[i] ? null : `- slide ${i + 1} "${s.id}": no slides/${s.id}.png and no image preview`)).filter(Boolean)
-  if (missing.length) fail(1, [`${storyboardFile}: ${missing.length} slide(s) have no image. Render each page, then run this script again:`, ...missing])
+  if (missing.length) fail(1, [`${deckFile}: ${missing.length} slide(s) have no image. Render each page, then run this script again:`, ...missing])
 
   const entries = []
   const exts = new Set(images.map((im) => im.ext))
@@ -192,7 +183,7 @@ function pack(storyboardFile) {
 }
 
 const [file, out] = process.argv.slice(2).filter((a) => !a.startsWith('--'))
-if (!file || !out) fail(2, ['usage: node pack-pptx.mjs <storyboard.json> <out.pptx>'])
+if (!file || !out) fail(2, ['usage: node pack-pptx.mjs <deck.yaml|deck.yml> <out.pptx>'])
 const { archive, count } = pack(file)
 fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true })
 fs.writeFileSync(out, archive)

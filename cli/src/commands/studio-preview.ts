@@ -21,7 +21,7 @@ const readVersion = (files: StudioFiles) => {
 function readFolder(folder: string, baseline = false) {
   const files = readStudioFolder(folder)
   const version = readVersion(files)
-  const checked = checkStudioFiles(files, version?.id.startsWith('wf_builtin_') === true, { allowLegacySections: baseline, allowLegacyPreviewCopy: baseline, allowLegacyDescription: baseline })
+  const checked = checkStudioFiles(files, version?.id.startsWith('wf_builtin_') === true, { allowLegacySections: baseline, allowLegacyPreviewCopy: baseline, allowLegacyDescription: baseline, allowLegacyIcons: baseline })
   if (!checked.ok) die(`${folder}/${formatStudioProblem(checked)}`, 'studio-problems')
   delete files[VERSION_FILE]
   return { files, version }

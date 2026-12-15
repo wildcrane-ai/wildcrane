@@ -68,12 +68,34 @@ const utf8 = (bytes: Uint8Array | undefined) => bytes && Buffer.from(bytes).toSt
 
 // The conversation database stores protobuf step and generation records in append order.
 const RESPONSE = 15
-const CHECKPOINT = 17
+const ERROR_MESSAGE = 17
 const DONE = 3
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 
-type Baseline = { step: number; generation: number }
+type Baseline = { step: number; generation?: number }
 type Accounting = Pick<TurnEnd, 'usage' | 'context' | 'costUsd' | 'costIncomplete'>
+export type TerminalError = { message?: string; status?: number; details?: unknown[] }
+type Reading = Accounting & { terminalError?: TerminalError }
+
+function terminalError(payload: unknown): TerminalError {
+  try {
+    const error = bytesField(bytesField(payload, 24), 3)
+    const details = []
+    if (error) {
+      for (const [field, value] of fields(error)) {
+        if (field !== 10 || typeof value === 'number') continue
+        try { details.push(JSON.parse(utf8(value)!)) } catch { /* Older records can omit JSON details. */ }
+      }
+    }
+    return {
+      message: utf8(bytesField(error, 2))?.trim() || utf8(bytesField(error, 1))?.trim(),
+      status: varintField(error, 7),
+      details,
+    }
+  } catch {
+    return {}
+  }
+}
 
 function withConversation<T>(file: string, read: (db: import('node:sqlite').DatabaseSync) => T): T | undefined {
   try {
@@ -112,18 +134,29 @@ function usageOf(metadata: unknown): { usage: TokenUsage; invocation?: string } 
 export function antigravityAccounting(directory: string, sessionId: string) {
   const file = UUID.test(sessionId) ? path.join(directory, sessionId + '.db') : undefined
   const at = Date.now()
-  const before = file && withConversation(file, db => db.prepare(
-    'SELECT coalesce((SELECT max(idx) FROM steps), -1) AS step, coalesce((SELECT max(idx) FROM gen_metadata), -1) AS generation',
-  ).get() as Baseline)
-  return (reported?: TokenUsage): Accounting => {
-    const recorded = before && file ? withConversation(file, db => readTurn(db, before, at)) : undefined
-    if (!recorded) return { usage: reported, costIncomplete: true }
-    const { usage, context, costUsd, costIncomplete } = recorded
+  const before = file && withConversation(file, (db): Baseline => {
+    const { step } = db.prepare('SELECT coalesce(max(idx), -1) AS step FROM steps').get()!
+    let generation: number | undefined
+    try { generation = Number(db.prepare('SELECT coalesce(max(idx), -1) AS idx FROM gen_metadata').get()!.idx) }
+    catch { /* The step boundary is still usable. */ }
+    return { step: Number(step), generation }
+  })
+  return (reported?: TokenUsage, finish = false): Reading => {
+    const reading = before && file ? withConversation(file, (db): Reading => {
+      const last = finish && db.prepare('SELECT * FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1').get(before.step)
+      const error = last && last.step_type === ERROR_MESSAGE ? terminalError(last.step_payload) : undefined
+      let accounting: Accounting
+      try { accounting = readTurn(db, before, at) }
+      catch { accounting = { costIncomplete: true } }
+      return { ...accounting, terminalError: error, costIncomplete: accounting.costIncomplete || !!(error && last && last.status !== DONE) }
+    }) : undefined
+    if (!reading) return { usage: reported, costIncomplete: true }
+    const { usage, context, costUsd, costIncomplete } = reading
     const unmatched = reported && (!usage || reported.input !== usage.input || reported.output !== usage.output || reported.cacheRead !== usage.cacheRead)
     const missingUsage = reported && (!usage || reported.input > usage.input || reported.output > usage.output || reported.cacheRead > usage.cacheRead)
     return {
       usage: missingUsage ? reported : usage,
-      context, costUsd,
+      context, costUsd, terminalError: reading.terminalError,
       costIncomplete: costIncomplete || !!unmatched || undefined,
     }
   }
@@ -131,51 +164,61 @@ export function antigravityAccounting(directory: string, sessionId: string) {
 
 function readTurn(db: import('node:sqlite').DatabaseSync, before: Baseline, at: number): Accounting {
   const recorded = new Map<number, { id?: number; model?: string; limit?: number; invocation?: string }>()
-  for (const { idx, data } of db.prepare('SELECT idx, data FROM gen_metadata WHERE idx > ? ORDER BY idx').iterate(before.generation)) {
-    if (!(data instanceof Uint8Array)) continue
-    try {
-      const generation = {
-        id: Number(idx),
-        model: utf8(bytesField(bytesField(data, 1), 19)),
-        limit: recordedContextLimit(data),
-        invocation: utf8(bytesField(data, 4)),
-      }
-      for (const index of stepIndices(data)) {
-        if (index <= before.step) continue
-        const previous = recorded.get(index)
-        if (!previous) recorded.set(index, generation)
-        else if (previous.model !== generation.model || previous.limit !== generation.limit || previous.invocation !== generation.invocation) {
-          recorded.set(index, {})
+  let costIncomplete = before.generation === undefined
+  try {
+    const generations = before.generation === undefined ? [] :
+      db.prepare('SELECT idx, data FROM gen_metadata WHERE idx > ? ORDER BY idx').iterate(before.generation)
+    for (const { idx, data } of generations) {
+      if (!(data instanceof Uint8Array)) continue
+      try {
+        const generation = {
+          id: Number(idx),
+          model: utf8(bytesField(bytesField(data, 1), 19)),
+          limit: recordedContextLimit(data),
+          invocation: utf8(bytesField(data, 4)),
         }
+        for (const index of stepIndices(data)) {
+          if (index <= before.step) continue
+          const previous = recorded.get(index)
+          if (!previous) recorded.set(index, generation)
+          else if (previous.model !== generation.model || previous.limit !== generation.limit || previous.invocation !== generation.invocation) {
+            recorded.set(index, {})
+          }
+        }
+      } catch {
+        costIncomplete = true
       }
-    } catch {
-      // Missing generation metadata leaves this step unpriced.
     }
+  } catch {
+    costIncomplete = true
   }
 
-  const priced = new Set<number>()
+  const counted = new Map<number, TokenUsage>()
   let usage: TokenUsage | undefined
   let context: TurnEnd['context']
   let costUsd: number | undefined
-  let costIncomplete = false
   for (const step of db.prepare('SELECT idx, step_type, metadata FROM steps WHERE idx > ? AND status = ? AND step_type IN (?, ?) ORDER BY idx')
-    .iterate(before.step, DONE, RESPONSE, CHECKPOINT)) {
+    .iterate(before.step, DONE, RESPONSE, ERROR_MESSAGE)) {
     const found = usageOf(step.metadata)
     const counts = found?.usage
     const candidate = recorded.get(Number(step.idx))
     const generation = found?.invocation && found.invocation === candidate?.invocation ? candidate : undefined
-    if (generation?.id === undefined) costIncomplete = true
-    else if (!priced.has(generation.id)) {
+    if (step.step_type === RESPONSE) {
+      const used = counts && counts.input + counts.cacheRead
+      context = used && generation?.limit ? { used, limit: generation.limit } : undefined
+    }
+    if (!counts || generation?.id === undefined) costIncomplete = true
+    else {
+      const previous = counted.get(generation.id)
+      if (previous) {
+        if (counts.input !== previous.input || counts.output !== previous.output || counts.cacheRead !== previous.cacheRead) costIncomplete = true
+        continue
+      }
+      counted.set(generation.id, counts)
       const usd = priceUsd('antigravity', generation.model, counts, at)
       if (usd === undefined) costIncomplete = true
-      else {
-        priced.add(generation.id)
-        costUsd = (costUsd ?? 0) + usd
-      }
+      else costUsd = (costUsd ?? 0) + usd
     }
-    if (step.step_type !== RESPONSE) continue
-    const used = counts && counts.input + counts.cacheRead
-    context = used && generation?.limit ? { used, limit: generation.limit } : undefined
     if (!counts) continue
     usage = {
       input: (usage?.input ?? 0) + counts.input,

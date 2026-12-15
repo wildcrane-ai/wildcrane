@@ -69,6 +69,21 @@ One `STUDIO.md` defines the workflow and review checkpoints for an AI Studio. Th
 
 Explore more AI Studios in the [**Studio Gallery →**](https://wildcrane.ai/studios).
 
+## Make a desktop pet
+
+Desktop Pet Studio turns a description, photo, or character artwork into an animated pet. All four routes produce transparent frames for previews and validated packages.
+
+- **2D code-only pixel art** animates layered parts on a fixed pixel grid.
+- **2D generated strips** create illustrated poses from approved character art.
+- **2.5D Sprite Stacking** carves separate voxel parts from four views and animates them as stacks.
+- **3D sprite animation** uses a 3D pose proxy to guide repainting or renders frames directly from a model.
+
+**Lumen Mech** is a glowing 2.5D Sprite Stacking pet shown here turning through 16 directions.
+
+![Lumen Mech turning through 16 directions](brand/readme/desktop-pet-lumen-mech.webp)
+
+[Desktop Pet Studio guide and examples](official/studios/desktop-pet/README.md)
+
 ## Build an AI Studio with Studio Builder
 
 WildCrane includes **Studio Builder**, an AI Studio that turns a workflow you describe into a Studio you can try. [Open Studio Builder](https://app.wildcrane.ai/studios/wf_builtin_studio_builder)
@@ -127,7 +142,7 @@ Install the WildCrane plugin for your agent to get started. The plugin downloads
 
 ### Claude Code
 
-Requires Node.js 22+ ([requirements and setup](plugins/claude-code/README.md)):
+Requires Node.js 24+ ([requirements and setup](plugins/claude-code/README.md)):
 
 ```sh
 claude plugin marketplace add wildcrane-ai/wildcrane
@@ -136,7 +151,7 @@ claude plugin install wildcrane@wildcrane
 
 ### Codex
 
-Requires Node.js 22+ ([requirements and setup](plugins/codex/README.md)):
+Requires Node.js 24+ ([requirements and setup](plugins/codex/README.md)):
 
 ```sh
 codex plugin marketplace add wildcrane-ai/wildcrane --ref codex-plugin

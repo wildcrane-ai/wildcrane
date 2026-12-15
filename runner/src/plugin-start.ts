@@ -5,8 +5,8 @@ import './startup'
 import { pathToFileURL } from 'node:url'
 
 // Windows starts this with whatever node the PATH has (server/bin/wildcrane.cmd).
-if (Number(process.versions.node.split('.')[0]) < 22) {
-  process.stderr.write('WildCrane needs Node.js 22 or later. Install it from https://nodejs.org, then restart.\n')
+if (Number(process.versions.node.split('.')[0]) < 24) {
+  process.stderr.write('WildCrane needs Node.js 24 or later. Install it from https://nodejs.org, then restart.\n')
   process.exit(1)
 }
 const { useRunnerHome } = await import('./home')

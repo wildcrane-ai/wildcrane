@@ -25,7 +25,7 @@ export function checkHarnesses(harnesses: Harness[]): void {
     if (probe) {
       if (!probe.args.length) throw new Error(`harness "${harness.name}": its login probe runs no arguments`)
       if (!probe.login.trim()) throw new Error(`harness "${harness.name}": its login probe names no command that logs the user back in`)
-      if (probe.ready('') || probe.loggedOut('')) {
+      if (probe.status('', '') !== undefined) {
         throw new Error(`harness "${harness.name}": its login probe reads empty output as an answer — a probe that couldn't run has to say nothing`)
       }
     }

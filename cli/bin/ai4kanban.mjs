@@ -9,7 +9,7 @@
 //
 // 入口只使用 Node 内置模块；命令及依赖由 cli/src/ 打包到 dist/。
 //
-// Node 18+, same behaviour on macOS, Linux and Windows.
+// Node 24+, same behaviour on macOS, Linux and Windows.
 
 import fs from 'node:fs'
 import path from 'node:path'

@@ -1,11 +1,15 @@
 import { fileManifest, splitFileReference } from './file-references';
 import { manifestOf, referencesOf, typeOf, type Found } from './manifest';
-import { bodyReferences, kindOf, type Source } from './references';
+import { assetSources, bodyReferences, kindOf, type Source } from './references';
+import { readStoryboard, type ReadStoryboardYaml } from './storyboard';
+import { storyboardExtension } from './format/storyboard';
+import { taskAssetPath } from './task-assets';
 
 /** File diagnostics located by text line or JSON path. */
 export interface Problem {
   src: string;
   line?: number;
+  column?: number;
   at?: string;
   message: string;
   optional?: true;
@@ -20,6 +24,7 @@ export interface Collected {
   kind: string;
   /** Parsed JSON, or the text its references were read from. */
   data?: unknown;
+  storyboard?: ReturnType<typeof readStoryboard>['items'];
   /** Why this node, or a file it references, cannot be shown. */
   error?: string;
   /** This file's own problems, each where it stands. */
@@ -31,11 +36,12 @@ export interface Collected {
 }
 export interface CollectorHost {
   /** Throws MissingAssetFile for absent files and an Error for refused paths. */
-  resolve: (src: string, owner: string) => { key: string; file: string | null } | null;
+  resolve: (src: string, owner: string, bundle?: string) => { key: string; file: string | null } | null;
   /** The text a file's references are read from: a page as it will be drawn. */
   read: (file: string, kind: string) => string | Promise<string>;
   isolate?: boolean;
   nativeBundle?: (src: string, file: string) => boolean;
+  readYaml: ReadStoryboardYaml;
   retained: (key: string, types: string[]) => Source[];
 }
 
@@ -55,28 +61,35 @@ export async function collectSources(sources: Source[], card: string, host: Coll
   const active = new Set<string>();
   const out: Collected[] = [];
   const overlays = new Set<string>();
-  const roots = new Map<string, ReturnType<CollectorHost['resolve']>>();
-  const resolve = (src: string, owner: string) => {
-    const root = owner === card ? roots.get(src) : undefined;
-    return root === undefined ? host.resolve(src, owner) : root;
-  };
-  if (sources.some(source => source.overlay)) {
-    const pages = new Set<string>();
-    for (const source of sources) {
-      if (source.link) continue;
-      try {
-        const [path] = splitFileReference(source.src);
-        const ref = resolve(path, card);
-        roots.set(path, ref);
-        if (ref) (source.overlay ? overlays : pages).add(ref.key);
-      } catch { /* The visit below reports invalid references. */ }
+  const pages = new Set<string>();
+  const resolutions = new Map<string, ReturnType<CollectorHost['resolve']> | Error>();
+  const resolve = (ref: Source, owner: string) => {
+    const [path] = splitFileReference(ref.src);
+    const key = JSON.stringify([owner, path, ref.bundle]);
+    if (!resolutions.has(key)) {
+      try { resolutions.set(key, host.resolve(path, owner, ref.bundle)); }
+      catch (error) { resolutions.set(key, error instanceof Error ? error : new Error(why(error))); }
     }
-    for (const key of pages) overlays.delete(key);
-  }
-  const visit = async (src: string, types: string[], owner: string, optional = false): Promise<{ key: string | null; error?: string; optional?: true }> => {
+    const result = resolutions.get(key);
+    if (result instanceof Error) throw result;
+    return result ?? null;
+  };
+  const markPages = (refs: Source[], owner: string) => {
+    for (const ref of refs) {
+      if (ref.link) continue;
+      try {
+        const resolved = resolve(ref, owner);
+        if (resolved) (ref.overlay ? overlays : pages).add(resolved.key);
+      } catch { /* The visit reports invalid references. */ }
+    }
+  };
+  const visit = async (ref: Source, owner: string, optional = false): Promise<{ key: string | null; error?: string; optional?: true }> => {
+    const { src, types } = ref;
     const [path] = splitFileReference(src);
+    const storyboard = types.includes('storyboard');
+    if (storyboard && (!taskAssetPath(path) || path !== src || !storyboardExtension(path))) return { key: null };
     let resolved: ReturnType<CollectorHost['resolve']>;
-    try { resolved = resolve(path, owner); }
+    try { resolved = resolve(ref, owner); }
     catch (error) {
       if (owner !== card) return { key: null, error: why(error), ...(optional && error instanceof MissingAssetFile && { optional: true }) };
       if (!nodes.has(src)) {
@@ -97,28 +110,37 @@ export async function collectSources(sources: Source[], card: string, host: Coll
     const held = nodes.get(key);
     if (held) {
       if (owner === card) held.aliases.add(src);
-      if (held.error || !json || !types.length || held.kind !== 'asset') return { key, error: held.error };
-      // 同一个 JSON 可能先作为附件、再作为分镜被引用。
+      const promote = storyboard ? !held.storyboard && !!file : json && types.some(type => type !== 'asset') && held.kind === 'asset';
+      if (held.error || !promote) return { key, error: held.error };
       out.splice(out.indexOf(held), 1);
     }
-    const node: Collected = { key, file, kind: 'asset', problems: [], dependencies: new Map(), optionalDependencies: new Set(), aliases: held?.aliases ?? new Set([key]), ...(overlays.has(key) && { overlay: true }) };
+    const node: Collected = { key, file, kind: 'asset', problems: [], dependencies: new Map(), optionalDependencies: new Set(), aliases: held?.aliases ?? new Set([key]), ...(overlays.has(key) && !pages.has(key) && { overlay: true }) };
     if (owner === card) node.aliases.add(src);
     nodes.set(key, node);
     active.add(key);
-    const child = async (ref: Found | Source, from: string) => {
+    const child = async (ref: Source & Partial<Found> & { column?: number }, from: string) => {
       const optional = node.overlay === true && 'overlayAudio' in ref && ref.overlayAudio === true;
-      const found = await visit(ref.src, ref.types, from, optional);
+      const found = await visit(ref, from, optional);
       if (found.key) {
         if (optional && !node.dependencies.has(ref.src)) node.optionalDependencies.add(ref.src);
         if (!optional) node.optionalDependencies.delete(ref.src);
         node.dependencies.set(ref.src, found.key);
-      } else if (found.error) {
-        node.problems.push({ src: ref.src, ...('line' in ref ? { line: ref.line } : {}), ...('at' in ref ? { at: ref.at } : {}), message: found.error, ...(found.optional && { optional: true }) });
       }
-      if (!found.optional) node.error ??= found.error;
+      if (found.error && (!found.key || ref.column !== undefined)) {
+        const { src, line, column, at } = ref;
+        node.problems.push({ src, line, column, at, message: found.error, ...(found.optional && { optional: true }) });
+      }
+      if (!found.optional && found.error) node.error ??= ref.column === undefined ? found.error
+        : problemText({ ...ref, src: from, message: `${ref.src}: ${found.error}` });
     };
     if (file) {
-      if (json) {
+      if (storyboard) {
+        try {
+          const parsed = readStoryboard(await host.read(file, 'asset'), host.readYaml);
+          node.storyboard = parsed.items;
+          node.problems.push(...parsed.problems.map(problem => ({ src: file, ...problem })));
+        } catch (error) { node.problems.push({ src: file, message: why(error) }); }
+      } else if (json) {
         try {
           node.data = JSON.parse(await host.read(file, node.kind)) as unknown;
           const typed = typeOf(node.data, types);
@@ -132,8 +154,15 @@ export async function collectSources(sources: Source[], card: string, host: Coll
         try { if (fileManifest(node.kind, file)?.references) node.data = await host.read(file, node.kind); }
         catch (error) { node.problems.push({ src: file, message: why(error) }); }
       }
-      node.error = node.problems[0]?.message;
-      if (!node.error && !host.nativeBundle?.(src, file)) for (const ref of referencesOf(fileManifest(node.kind, file), node.data)) await child(ref, file);
+      const first = node.problems[0];
+      node.error = first && (storyboard ? problemText(first) : first.message);
+      if (!node.error && !host.nativeBundle?.(src, file)) {
+        const refs = node.storyboard
+          ? node.storyboard.flatMap(({ attrs, location }) => assetSources(attrs).map(ref => ({ ...ref, ...location })))
+          : referencesOf(fileManifest(node.kind, file), node.data);
+        if (node.storyboard) markPages(refs, file);
+        for (const ref of refs) await child(ref, file);
+      }
     } else {
       for (const ref of host.retained(key, types)) await child(ref, card);
     }
@@ -141,7 +170,8 @@ export async function collectSources(sources: Source[], card: string, host: Coll
     out.push(node);
     return { key, error: node.error };
   };
-  for (const ref of sources) await visit(ref.src, ref.types, card);
+  markPages(sources, card);
+  for (const ref of sources) await visit(ref, card);
   const sorted: Collected[] = [];
   const done = new Set<string>();
   const order = (node: Collected) => {
@@ -154,4 +184,4 @@ export async function collectSources(sources: Source[], card: string, host: Coll
   return sorted;
 }
 
-export const problemText = (p: Problem): string => `${p.line ? `line ${p.line}: ` : p.at ? `${p.at}: ` : ''}${p.src}: ${p.message}`;
+export const problemText = (p: Problem): string => `${p.src}${p.line ? `:${p.line}${p.column ? `:${p.column}` : ''}` : ''}: ${p.at ? `${p.at}: ` : ''}${p.message}`;

@@ -25,18 +25,18 @@ Read `$WILDCRANE_DOCS_DIR/components/index.md` to see the current list of built-
 
 <Compare a="asset:hero/design.html" b="asset:hero/reference.html" label="Hero section" frame="responsive-full" />
 
-<Storyboard src="asset:storyboard.json" label="Page sequence" frame="responsive" />
+<Storyboard src="asset:storyboard.yaml" label="Page sequence" />
 
 <Asset src="asset:scene.html" label="Scene" frame="motion" />
 
 <Compare a="asset:original.mp4" b="asset:scene.htm" label="Original and scene" frame="motion" shots="asset:shots.yaml" />
 ```
 
-Hover or focus a device icon to see the viewport dimensions, or the width in full-height mode. The selected device carries across previews on the same task, including Set items, Compare sides, Storyboard pages, and fullscreen. Screenshots keep their original layout. Add `frame` on individual Assets inside a Set. Automated render checks use MacBook and iPhone, or the declared size for a fixed canvas.
+Hover or focus a device icon to see the viewport dimensions, or the width in full-height mode. The selected device carries across previews on the same task, including Set items, Compare sides, Storyboard items, and fullscreen. Screenshots keep their original layout. Set `frame` on each eligible Asset in a Set or Storyboard (e.g. `frame: responsive` in the YAML list). Automated render checks use MacBook and iPhone, or the declared size for a fixed canvas.
 
 In fullscreen, the preview starts fitted to the selected device and longer pages scroll inside it. MacBook shows the full viewport width. Pinch or double-tap to zoom, drag to pan, and use Reset to return to the fitted view. Use View landscape to rotate the preview on a phone.
 
-Responsive frames accept `.html`, `.htm`, or `.tsx`. Omit `frame` and canvas size for standalone components or fluid HTML/TSX so they render 1:1 at the container width and auto-fit height (explicit `window.wildcranePreview.resize()` overrides auto-measured height). Also omit `frame` with `bundle=` or a fixed preview canvas (`previewCanvas` / `wildcrane-preview-canvas`). A Storyboard's `size` still applies to unframed pages and images.
+Responsive frames accept `.html`, `.htm`, or `.tsx`. Omit `frame` and canvas size for standalone components or fluid HTML/TSX so they render 1:1 at the container width and auto-fit height (explicit `window.wildcranePreview.resize()` overrides auto-measured height). Also omit `frame` with `bundle=` or a fixed preview canvas (`previewCanvas` / `wildcrane-preview-canvas`).
 
 Use `motion` on an Asset or Compare containing HyperFrames `.html` or `.htm` with a `data-composition-id` root. A Compare may pair the composition with a video, a second composition, or ordinary HTML. The aspect options affect only the compositions. Read `context.sharedState["motion-aspect-ratio"]` and subscribe with `onContext` to adapt a composition's layout live. Fixed compositions fit inside the selected viewport. Use `setControls` for optional settings such as a theme.
 
@@ -79,7 +79,7 @@ To migrate an older `.hf.html` preview, add `frame="motion"` to its Asset or Com
 </script>
 ```
 
-`context` provides `locale` (`en` or `zh`), `mode` (`card`, `set`, `compare`, `storyboard`, or `fullscreen`), and `sharedState`. Controls support `segmented` (2–5 options), single-select `dropdown` (1–20 options), and `button` (`pressed`, `disabled`). Register up to 6 controls with unique IDs (`^[A-Za-z0-9_-]{1,64}$`), labels up to 80 chars, and option values up to 128 chars. Set `shared: true` on selectors to preserve choices across Set items and Storyboard pages or sync matching selectors in Compare. Supported icons: `desktop`, `mobile`, `tablet`, `laptop`, `tablet-landscape`, `foldable`, `code`, `eye`, `layers`, `grid`, `landscape`, `portrait`, `sun`, `moon`, `play`, `pause`, `refresh`, `sliders`, `zoom-in`, `zoom-out`.
+`context` provides `locale` (`en` or `zh`), `mode` (`card`, `set`, `compare`, `storyboard`, or `fullscreen`), and `sharedState`. Controls support `segmented` (2–5 options), single-select `dropdown` (1–20 options), and `button` (`pressed`, `disabled`). Register up to 6 controls with unique IDs (`^[A-Za-z0-9_-]{1,64}$`), labels up to 80 chars, and option values up to 128 chars. Set `shared: true` on selectors to preserve choices across Set items and Storyboard items or sync matching selectors in Compare. Supported icons: `desktop`, `mobile`, `tablet`, `laptop`, `tablet-landscape`, `foldable`, `code`, `eye`, `layers`, `grid`, `landscape`, `portrait`, `sun`, `moon`, `play`, `pause`, `refresh`, `sliders`, `zoom-in`, `zoom-out`.
 
 ### Playback
 

@@ -14,16 +14,16 @@ import { conflictInstructions } from '../../cli/src/lib/shared/board-conflicts'
 import { boardProtocolRefusal } from '../../cli/src/lib/shared/board-sync-refusals'
 import { idleStopConfirmed } from '../../cli/src/lib/agent/harnesses/shared/cleanup'
 import { createIdleWatchdog, idleFailure } from '../../cli/src/lib/agent/idle'
-import { clipDetail, clipSummary, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, mergeRetryHistory, pauseLine, planRetry, recoveryPrompt, retryBudget, retryContinuePrompt, retryRecord, syncRepairPrompt, waitForRetry, type ExecutionFailure, type FailureDetail, type RetryPause, type RetryRecord, type RetryRuntime, type SessionAction } from '../../cli/src/lib/agent/retry'
+import { antigravityProviderFailure, clipDetail, clipSummary, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, mergeRetryHistory, pauseLine, planRetry, recoveryPrompt, resumeBlocked, retryBudget, retryContinuePrompt, retryRecord, syncRepairPrompt, waitForRetry, type ExecutionFailure, type FailureDetail, type RetryPause, type RetryRecord, type RetryRuntime, type SessionAction } from '../../cli/src/lib/agent/retry'
 import { ExecutionError, executionFailure } from '../../cli/src/lib/agent/harnesses/shared/failures'
 import { applyPromptBlocks, type PromptBlock, type SentContext } from '../../cli/src/lib/agent/runtime-context'
-import { connectionIdentity, endConnection } from '../../cli/src/lib/agent/connection-process'
 import { conversationProgress } from './conversation-progress'
 import { readSession } from '../../cli/src/lib/cloud/session'
 import { accountGeneration } from './settings-control'
 import { CONVERSATION_MS } from '../../cli/src/lib/shared/conversation'
 import { isDigest } from '../../cli/src/lib/shared/studio-package'
 import { executeHarnessTurn, resolveForkStrategy, usesProtocolFork } from '../../cli/src/lib/agent/harnesses/launch'
+import { spawnOpenCode } from '../../cli/src/lib/agent/harnesses/opencode-startup'
 import { harnessByName, requiresOriginalSession } from '../../cli/src/lib/agent/harnesses'
 import type { HarnessTurnResult } from '../../cli/src/lib/agent/harnesses/transport'
 import { saveReplyImages } from './reply-images'
@@ -53,7 +53,7 @@ import { studioSnapshot } from './studio-catalog'
 import { replySpent, checkpointEvent, checkpointRecovery, clearCheckpoint, finishSyncRepair, readCheckpoint, recoveryBlocked, retryFileOf, saveCheckpoint, stopCheckpointProcess, stopReply, isReply, replyRecovery, replayable, usesBoardRun, type Checkpoint } from './recovery'
 import { runnerHome } from './home'
 import { logChildOutput, logRunner } from './runner-log'
-import { landArchiveRefusal, landLeaseLost, resumeArchive, retryableSync, staleArchiveReceipt, syncBackoff, syncRefusal, syncStopped, writeBlock, type SyncStep, type Sync } from './sync-retry'
+import { landArchiveRefusal, resumeArchive, retryableSync, syncBackoff, syncRefusal, syncStopped, writeBlock, type SyncStep, type Sync } from './sync-retry'
 import { logSync } from './sync-debug'
 import { trackSubagents } from './subagents'
 import { followProxy } from './proxy'
@@ -239,7 +239,6 @@ function streamOut(deps: Shared, { id, runtime }: Pick<Job, 'id' | 'runtime'>, l
   const stored = new Promise<void>((resolve) => (ended = resolve))
   const children = new Set<ChildProcess>()
   const groups = new Set<number>()
-  const connections = new Set<ChildProcess>()
   const cancelChildren = new WeakMap<ChildProcess, () => Promise<unknown> | undefined>()
   const childStops = new WeakMap<ChildProcess, Promise<void>>()
   let stopConfirmed = true
@@ -252,8 +251,7 @@ function streamOut(deps: Shared, { id, runtime }: Pick<Job, 'id' | 'runtime'>, l
     childStops.set(child, exited)
     killed.add(exited)
     void exited.then(() => killed.delete(exited))
-    const managed = connections.has(child)
-    stop(child, managed, managed ? undefined : cancelChildren.get(child)?.())
+    stop(child, cancelChildren.get(child)?.())
     return exited
   }
   let halt: (() => Promise<void>) | null = null
@@ -416,9 +414,8 @@ function streamOut(deps: Shared, { id, runtime }: Pick<Job, 'id' | 'runtime'>, l
     out: (text: string) => {
       if (text) event({ kind: 'log', data: { text } })
     },
-    adopt: (child: ChildProcess, managed = false, cancel?: () => Promise<unknown> | undefined) => {
-      if (managed) connections.add(child)
-      else if (child.pid) groups.add(child.pid)
+    adopt: (child: ChildProcess, cancel?: () => Promise<unknown> | undefined) => {
+      if (child.pid) groups.add(child.pid)
       if (cancel) cancelChildren.set(child, cancel)
       children.add(child)
       child.on('close', () => children.delete(child))
@@ -437,7 +434,7 @@ function streamOut(deps: Shared, { id, runtime }: Pick<Job, 'id' | 'runtime'>, l
       if (!stopConfirmed) return false
       const until = Date.now() + deps.stopMs
       if (process.platform === 'win32') return children.size === 0
-      while ([...groups].some(groupAlive) || [...connections].some(c => c.exitCode === null && c.signalCode === null)) {
+      while ([...groups].some(groupAlive)) {
         if (Date.now() >= until) return false
         await new Promise((resolve) => setTimeout(resolve, 50))
       }
@@ -808,8 +805,14 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     const recovery = replyRecovery(job, checkpoint, stopped)
     const safeToRetry = pause !== 'unsafe' && (recovery.safe || recovery.resumable)
     const sessionAction: SessionAction | undefined = pause === 'unsafe' ? 'pause_unsafe' : recovery.safe ? 'reset_replay' : recovery.resumable ? 'resume' : undefined
-    const failureDetail = buildFailureDetail(checkpoint.failure, pause, safeToRetry, sessionAction)
-    const reason = [checkpoint.failure?.summary, pauseLine(pause, cloudLanguage(job) === 'zh')].filter(Boolean).join('\n')
+    const zh = cloudLanguage(job) === 'zh'
+    const diagnostic = job.runtime === 'antigravity' && pause === 'unsafe' ? resumeBlocked({
+      stopped, session: checkpoint.session,
+      unconfirmedCleanup: checkpoint.pending.length > 0 || checkpoint.cleanup?.status === 'unconfirmed',
+    }, zh) : undefined
+    const note = diagnostic || pauseLine(pause, zh)
+    const failureDetail = buildFailureDetail(checkpoint.failure, pause, safeToRetry, sessionAction, note)
+    const reason = [checkpoint.failure?.summary, note].filter(Boolean).join('\n')
     return finishClaimed('failed', pause === 'unsafe' && reply ? 'recovery_unsafe' : reason, {
       ...(reply ? { recovery } : {}),
       failure: failureDetail,
@@ -904,7 +907,8 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
             if (!renewed.value.renewed) { await stream.stop(); return syncStopped }
             Object.assign(lease, requestedAt)
             if (renewed.value.stop) stream.requestStop()
-            if (flow && !stopped() && !verification && !writeBlock({ code: record?.code, error: record?.summary ?? '' })) {
+            const waitingForWrites = checkpoint.taskRecovery?.code === 'storage' || checkpoint.taskRecovery?.code === 'allowance'
+            if (flow && !stopped() && !verification && !waitingForWrites) {
               await recoveryState({ code: 'recovering', attempt: next - 1,
                 ...(step === 'publish' || step === 'prepare' ? { step: 'sync' as const } : {}) })
               showedRecovery = true
@@ -1005,7 +1009,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     let sent = ending.refreshArchive
       ? { ok: false as const, code: 'version_conflict', error: 'The saved archive versions need to be refreshed.' }
       : await sync('finish', reportFinish)
-    if (archive && ws && !sent.ok && staleArchiveReceipt(sent)) {
+    if (archive && ws && !sent.ok && sent.code === 'version_conflict') {
       const folder = ws
       const stream = watching()
       ending.refreshArchive = true
@@ -1034,7 +1038,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     if (watching().asked() && outcome !== 'stopped' && !report?.stopped) return settle('stopped', '', { ...report, stopped: true })
     if (archive && !sent.ok && held(deps, lease) && !watching().asked() && sent.code !== 'stopped') {
       const stream = watching()
-      if (landLeaseLost(sent)) { await stream.stop(); return false }
+      if (sent.code === 'runner_job_lost') { await stream.stop(); return false }
       const protocol = boardProtocolRefusal(sent, cloudLanguage(job) === 'zh')
       if (protocol) failBoardSync(protocol, 'sync_repair_failed')
       const action = checkpoint.boardSync?.terminal ?? landArchiveRefusal(job, sent)
@@ -1091,6 +1095,26 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     const hadRetryCount = !!checkpoint.retry
     const retry = checkpoint.retry ??= { since: Date.now(), attempt: 1 }
     if (!checkpoint.completed) {
+      if (job.runtime === 'antigravity') {
+        if (manual && (!previous || !checkpoint.session || job.resume && job.resume !== checkpoint.session)) {
+          const reason = cloudLanguage(job) === 'zh' ? '无法核实本任务的原 Antigravity 会话。'
+            : 'Could not verify the original Antigravity session for this task.'
+          checkpoint.failure = makeFailure('runtime', reason, { code: 'session_mismatch' })
+          return pauseRecovery('unsafe', !!previous)
+        }
+        if (retry.pending) {
+          const decision = planRetry(retry.pending.failure, budget.attempt(), Date.now(), deps.replyBackoff, false, job.runtime)
+          if ('pause' in decision) {
+            checkpoint.failure = retry.pending.failure
+            delete retry.pending
+            checkpoint.retryPause ??= decision.pause
+          }
+        }
+        if (!manual && !retry.pending && (checkpoint.retryPause || antigravityProviderFailure(checkpoint.failure))) {
+          const recovery = checkpointRecovery(job, checkpoint, true, checkpoint.failure)
+          return pauseRecovery(recovery === 'unsafe' ? 'unsafe' : checkpoint.retryPause ?? 'manual', true)
+        }
+      }
       if (!previous && recovering && !(manual && (job.retryReplay === true || !!checkpoint.session))) return pauseRecovery('unsafe', true)
       if (retry.at !== undefined || !Number.isSafeInteger(retry.attempt) || retry.attempt < 1) return pauseRecovery('unsafe', true)
       if (requiresOriginalSession(job.runtime) && recovering && checkpoint.started && !checkpoint.session) {
@@ -1104,7 +1128,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
         if (!updating || checkpoint.interrupted || checkpoint.failure) {
           const failure = checkpoint.failure ?? makeFailure('runner', 'The Runner was interrupted.', { code: 'runner_interrupted' })
           checkpoint.failure = failure
-          const decision = planRetry(failure, budget.attempt(), Date.now(), deps.replyBackoff)
+          const decision = planRetry(failure, budget.attempt(), Date.now(), deps.replyBackoff, false, job.runtime)
           checkpoint.retryHistory = [...(checkpoint.retryHistory ?? []), retryRecord(failure, budget.attempt(), runtimeInfo())]
           if ('pause' in decision) return pauseRecovery(decision.pause, true)
           retry.pending = decision.plan
@@ -1723,7 +1747,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     event = Object.assign({}, event, { data: { ...event.data, eventAt: at, ...(reply ? { attempt: replyAttempt } : {}) } })
     evidence.observe(event, at)
     subagents.event(event)
-    checkpointEvent(checkpoint, event)
+    checkpointEvent(checkpoint, event, job.runtime)
     if (replyInput && checkpoint.submitted) checkpoint.replyInitializing = false
     if (reply && event.kind === 'message' && event.data.text.trim()) {
       messages.push(event.data.text)
@@ -1754,9 +1778,10 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     const sessionAction: SessionAction = recovery === 'unsafe' ? 'pause_unsafe' : recovery === 'replay' ? 'reset_replay' : 'resume'
     const record = retryRecord(failure, currentAttempt, runtimeInfo(), sessionAction)
     checkpoint.retryHistory = [...(checkpoint.retryHistory ?? []), record]
-    const decision = recovery === 'unsafe' ? { pause: 'unsafe' as const } : planRetry(failure, currentAttempt, Date.now(), deps.replyBackoff)
+    const decision = recovery === 'unsafe' ? { pause: 'unsafe' as const } : planRetry(failure, currentAttempt, Date.now(), deps.replyBackoff, false, job.runtime)
     if ('pause' in decision) {
       checkpoint.retryPause = decision.pause
+      if (checkpoint.retry) delete checkpoint.retry.pending
       persist()
       retryEvent(stream, record, 'paused', currentAttempt - 1)
       return false
@@ -1951,7 +1976,6 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     const env = plan.transport.prepareEnv ? await plan.transport.prepareEnv(plan.env, cwd, stream.out) : plan.env
     if (stream.asked() || stream.lost()) throw Error('Run preparation was cancelled.')
     const wasStarted = checkpoint.started
-    checkpoint.managedProcess = plan.managedProcess
     checkpoint.mark = stopMark()
     checkpoint.started = true
     checkpoint.opaque = !plan.transport.structured && plan.transport.promptInput !== 'protocol'
@@ -1967,7 +1991,10 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     starting()
     let child: ChildProcessWithoutNullStreams
     try {
-      child = launch(job, plan, { cwd, env: markEnv(env, checkpoint.mark), detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
+      const startup = new AbortController()
+      void stream.whenAsked.then(() => startup.abort())
+      const launched = launch(job, plan, { cwd, env: markEnv(env, checkpoint.mark), detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] }, startup.signal)
+      child = launched instanceof Promise ? await launched : launched
     } catch (error) {
       delete checkpoint.launching
       checkpoint.started = wasStarted
@@ -1976,7 +2003,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     }
     let endTiming = () => {}
     if (child.pid) {
-      checkpoint.process = { pid: child.pid, since: Date.now(), ...(plan.managedProcess ? { identity: connectionIdentity(child.pid) } : {}) }
+      checkpoint.process = { pid: child.pid, since: Date.now() }
       if (job.task && claim) {
         const timing = { id: randomUUID(), startedAt: checkpoint.process.since }
         recordTiming(timing)
@@ -1998,9 +2025,9 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
   }
   const runAttempt = async (plan: Plan, { child, endTiming }: Awaited<ReturnType<typeof launchAttempt>>) => {
     const cancellation = new AbortController()
-    const cancelBeforeSignal = plan.transport.cancelOnAbort && !plan.managedProcess
+    const cancelBeforeSignal = plan.transport.cancelOnAbort
     let turn: Promise<HarnessTurnResult> | undefined
-    stream.adopt(child, plan.managedProcess, cancelBeforeSignal ? () => {
+    stream.adopt(child, cancelBeforeSignal ? () => {
       cancellation.abort()
       return turn
     } : undefined)
@@ -2027,7 +2054,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       stream.idleTimeout()
       uncertainAtIdle = checkpoint.pending.length > 0
       checkpoint.failure = timeoutFailure
-      if (plan.managedProcess || uncertainAtIdle) checkpoint.cleanup = { status: 'unconfirmed', execution: id, kept: [] }
+      if (job.runtime === 'codex' || uncertainAtIdle) checkpoint.cleanup = { status: 'unconfirmed' }
       persist()
       idle.abort(timeoutFailure)
       if (plan.idleRecovery) return
@@ -2077,9 +2104,9 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     clearTimeout(stopExit)
     if (idle.signal.aborted) {
       const unconfirmed = uncertainAtIdle || checkpoint.pending.length
-        || plan.managedProcess && !idleStopConfirmed(end.cleanup, checkpoint.session)
+        || job.runtime === 'codex' && !idleStopConfirmed(end.cleanup, checkpoint.session)
       checkpoint.cleanup = unconfirmed
-        ? { ...end.cleanup, status: 'unconfirmed', execution: end.cleanup?.execution ?? id, kept: end.cleanup?.kept ?? [] }
+        ? { ...end.cleanup, status: 'unconfirmed' }
         : end.cleanup
       persist()
       return { child, end: { ...end, ok: false, canFallback: false, error: timeoutFailure.summary, failure: timeoutFailure }, endTiming }
@@ -2129,12 +2156,16 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     return finishClaimed('failed', failure.summary)
   }
   const { child, end, endTiming } = attemptResult
+  const rawFailure = end.ok ? undefined : end.failure ?? makeFailure('runtime',
+    end.error ?? 'The agent did not complete the reply.', { code: 'execution_failed', detail: end.error })
+  if (!stream.asked() && antigravityProviderFailure(rawFailure)) {
+    checkpoint.failure = rawFailure
+    delete checkpoint.partialReply
+  }
   const measured = measure(report(job, end))
   if (reply && (end.replyParts || harnessByName(job.runtime)?.capabilities.replyImages)) {
     checkpoint.replyParts = { cwd, parts: end.replyParts ?? [{ type: 'text', text: measured.reply ?? '' }] }
   }
-  const rawFailure = end.ok ? undefined : end.failure ?? makeFailure('runtime',
-    end.error ?? 'The agent did not complete the reply.', { code: 'execution_failed', detail: end.error })
   if (!rawFailure && !stream.lost()) recordContext(measured.session)
   if (await retry(rawFailure, endTiming)) return
   const stopped = await stopReply(id, deps.stopMs)
@@ -2144,7 +2175,16 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
   const recovery = replyRecovery(job, checkpoint, stopped)
   const unsafe = reply && !!rawFailure && !recovery.safe && !recovery.resumable
   const failure = stream.asked() ? undefined : replyReason(rawFailure, checkpoint.retryPause, job, unsafe)
-  if (rawFailure && unsafe) stream.event({ kind: 'error', data: { text: rawFailure.summary } })
+  if (rawFailure && unsafe) {
+    stream.event({ kind: 'error', data: { text: rawFailure.summary } })
+    if (job.runtime === 'antigravity') {
+      const diagnostic = resumeBlocked({
+        stopped, session: checkpoint.session,
+        unconfirmedCleanup: checkpoint.pending.length > 0 || checkpoint.cleanup?.status === 'unconfirmed',
+      }, cloudLanguage(job) === 'zh')
+      if (diagnostic) stream.out(`[recovery] ${diagnostic}\n`)
+    }
+  }
   const retries = !failure && !stream.asked() && checkpoint.retryHistory?.length ? checkpoint.retryHistory : undefined
   if (retries) {
     const last = retries[retries.length - 1]!
@@ -2227,7 +2267,6 @@ async function runSyncRepairTurn(job: Job, deps: StepDeps, ws: TaskFolder, strea
   timing: (row: ExecutionTiming) => void) {
   const cancellation = new AbortController()
   let child: ChildProcessWithoutNullStreams | undefined
-  let managed = false
   let timer: ReturnType<typeof setInterval> | undefined
   let closeIdle: (() => void) | undefined
   let error: string | undefined
@@ -2258,13 +2297,12 @@ async function runSyncRepairTurn(job: Job, deps: StepDeps, ws: TaskFolder, strea
       ? await Promise.race([plan.transport.prepareEnv(base, ws.cwd, stream.out, cancellation.signal), cancelled]) : base
     if (!env || stream.asked() || stream.lost()) return { stopped: true }
     openSyncRepair(repair.dir, ws.board, ws.cloudTask!, ws.number)
-    managed = !!plan.managedProcess
-    repair.managedProcess = managed
     persist()
-    child = launch(job, plan, { cwd: ws.cwd, env: markEnv({ ...env, [SYNC_REPAIR_ENV]: repair.dir }, repair.mark),
-      detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
+    const launched = launch(job, plan, { cwd: ws.cwd, env: markEnv({ ...env, [SYNC_REPAIR_ENV]: repair.dir }, repair.mark),
+      detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] }, cancellation.signal)
+    child = launched instanceof Promise ? await launched : launched
     if (child.pid) {
-      repair.process = { pid: child.pid, since: Date.now(), ...(managed ? { identity: connectionIdentity(child.pid) } : {}) }
+      repair.process = { pid: child.pid, since: Date.now() }
       persist()
       const row = { id: randomUUID(), startedAt: repair.process.since }
       timing(row)
@@ -2274,7 +2312,7 @@ async function runSyncRepairTurn(job: Job, deps: StepDeps, ws: TaskFolder, strea
     closeIdle = idle.close
     let began = false
     let turn: Promise<HarnessTurnResult> | undefined
-    stream.adopt(child, managed, plan.transport.cancelOnAbort && !managed ? () => {
+    stream.adopt(child, plan.transport.cancelOnAbort ? () => {
       cancellation.abort()
       return turn
     } : undefined)
@@ -2302,7 +2340,7 @@ async function runSyncRepairTurn(job: Job, deps: StepDeps, ws: TaskFolder, strea
 
 function replyReason(failure: ExecutionFailure | undefined, pause: RetryPause | undefined, job: Job, unsafe: boolean): string | undefined {
   if (!failure) return
-  if (failure.code === 'codex_ownership_unconfirmed' || failure.code === 'completed_operation_failed') return failure.summary
+  if (failure.code === 'completed_operation_failed') return failure.summary
   if (requiresOriginalSession(job.runtime) && isSessionMissingFailure(failure)) return failure.summary
   if (unsafe || pause === 'unsafe') return isReply(job) ? 'recovery_unsafe' : failure.summary
   if (isSessionMissingFailure(failure) && job.sessionFallback) return 'session_unavailable'
@@ -2310,10 +2348,15 @@ function replyReason(failure: ExecutionFailure | undefined, pause: RetryPause | 
 }
 
 /** A runtime's process, started the way Windows needs (agent/spawnable.ts). */
-function launch(job: Job, plan: Plan, options: SpawnOptions): ChildProcessWithoutNullStreams {
-  const child = spawnPrepared(plan.command, plan.args, options, plan.prepare) as ChildProcessWithoutNullStreams
-  logChildOutput(child, 'task', { job: job.id, source: job.runtime })
-  return child
+function launch(job: Job, plan: Plan, options: SpawnOptions, signal?: AbortSignal) {
+  const start = () => {
+    const child = spawnPrepared(plan.command, plan.args, options, plan.prepare) as ChildProcessWithoutNullStreams
+    logChildOutput(child, 'task', { job: job.id, source: job.runtime })
+    return child
+  }
+  return plan.harness === 'opencode'
+    ? spawnOpenCode(start, options.env ?? process.env, String(options.cwd ?? process.cwd()), signal)
+    : start()
 }
 
 function signalTree(child: ChildProcess, signal: NodeJS.Signals): void {
@@ -2332,8 +2375,7 @@ function groupAlive(pid: number): boolean {
 }
 
 /** A child that never spawned has no pid: killing it would signal this whole process group. */
-const stop = (child: ChildProcess, managed = false, drain?: Promise<unknown>) => {
-  if (managed) { endConnection(child); return }
+const stop = (child: ChildProcess, drain?: Promise<unknown>) => {
   const pid = child.pid
   if (!pid) return
   let terminating = false
@@ -2463,7 +2505,8 @@ async function runTest(job: Job, deps: Shared, lease: Lease): Promise<void> {
     run = deps.plan(job.runtime, job.prompt, cwd, null, job.model, settingsOf(job))
     startedAt = Date.now()
     const env = run.transport.prepareEnv ? await run.transport.prepareEnv(run.env, cwd, text => console.info(text.trimEnd())) : run.env
-    child = launch(job, run, { cwd, env, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
+    const launched = launch(job, run, { cwd, env, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
+    child = launched instanceof Promise ? await launched : launched
   } catch (error) {
     return finish('failed', error instanceof Error ? error.message : String(error))
   }
@@ -2479,7 +2522,7 @@ async function runTest(job: Job, deps: Shared, lease: Lease): Promise<void> {
   ])
   clearTimeout(timer)
   cancellation.abort()
-  stop(child, run.managedProcess)
+  stop(child)
   const ms = Date.now() - startedAt
   if (end === 'timeout') return finish('failed', 'timeout', ms)
   if (end instanceof Error) return end.code === 'ENOENT' ? finish('failed', 'not_installed') : finish('failed', end.message.slice(0, 300), ms)

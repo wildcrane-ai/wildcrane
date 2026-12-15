@@ -44,7 +44,6 @@ export interface HarnessTurnResult extends TurnEnd {
 export interface HarnessTransport {
   readonly argv: string[]
   readonly structured: boolean
-  readonly managedProcess?: boolean
   readonly idleRecovery?: boolean
   readonly cancelOnAbort?: boolean
   readonly promptInput: 'argument' | 'stdin' | 'protocol'
@@ -62,7 +61,6 @@ export function protocolTransport(argv: string[], client: RunClient): HarnessTra
   return {
     argv,
     structured: !!client.structured,
-    managedProcess: client.managedProcess,
     idleRecovery: client.idleRecovery,
     cancelOnAbort: client.cancelOnAbort,
     promptInput: 'protocol',

@@ -38,7 +38,7 @@ await esbuild.build({
   bundle: true,
   platform: 'node',
   format: 'esm',
-  target: 'node18',
+  target: 'node24',
   // The board's flows are markdown under src/guide/, inlined as strings so the one built
   // file still carries everything an agent needs (see src/lib/guide.ts).
   loader: { '.md': 'text', '.tsx': 'text', '.json': 'text', '.css': 'text' },

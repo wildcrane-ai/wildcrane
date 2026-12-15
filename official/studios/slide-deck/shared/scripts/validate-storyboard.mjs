@@ -1,15 +1,7 @@
 #!/usr/bin/env node
-// Check a slide storyboard against references/slides.schema.json.
-//
-//   node scripts/validate-storyboard.mjs <card asset folder>/storyboard.json [--json]
-//
-// Runtime: Node 18 or later, nothing else. Save it with
-// `cp "$WILDCRANE_STUDIO_DIR/shared/scripts/validate-storyboard.mjs" validate-storyboard.mjs`.
-// Paths are relative to the storyboard JSON. Exit 0 for a valid file, 1 for
-// diagnostics, and 2 for a usage error.
-
 import fs from 'node:fs'
 import path from 'node:path'
+import { parseDocument, stringify } from 'yaml'
 
 const VERSION = 1
 const ROOT_FIELDS = ['version', 'size', 'slides']
@@ -28,12 +20,10 @@ function assetRoot(dir) {
 }
 
 function assetFile(src, dir, root) {
-  const legacy = /^\.assets\/([1-9]\d*)\/(.*)$/.exec(src)
-  if (legacy && legacy[1] !== path.basename(root)) return null
-  const name = legacy ? legacy[2] : src
+  let name
+  try { name = decodeURIComponent(src) } catch { return null }
   if (!name || name.startsWith('/') || /[:\\\x00-\x1f]/.test(name)) return null
-  if (legacy && (name.split('/').some(part => !part || part.startsWith('.')))) return null
-  const file = path.resolve(legacy ? root : dir, name)
+  const file = path.resolve(dir, name)
   return file.startsWith(root + path.sep) ? file : null
 }
 
@@ -72,48 +62,6 @@ function describe(value) {
   return `${typeof value} ${JSON.stringify(value)}`
 }
 
-/** Where JSON text first goes wrong: a strict read that stops at the first bad character. */
-function syntaxOffset(src) {
-  let i = 0
-  const ws = () => { while (/\s/.test(src[i] ?? '')) i++ }
-  const fail = () => { throw i }
-  const string = () => {
-    i++
-    while (i < src.length && src[i] !== '"') {
-      if (src[i] < ' ') fail()
-      i += src[i] === '\\' ? 2 : 1
-    }
-    if (i >= src.length) fail()
-    i++
-  }
-  const value = () => {
-    ws()
-    const c = src[i]
-    if (c === '{' || c === '[') {
-      const close = c === '{' ? '}' : ']'
-      i++; ws()
-      if (src[i] === close) { i++; return }
-      for (;;) {
-        if (c === '{') { ws(); if (src[i] !== '"') fail(); string(); ws(); if (src[i] !== ':') fail(); i++ }
-        value(); ws()
-        if (src[i] === ',') { i++; continue }
-        if (src[i] === close) { i++; return }
-        fail()
-      }
-    }
-    if (c === '"') return string()
-    const m = /^(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/.exec(src.slice(i))
-    if (!m) fail()
-    i += m[0].length
-  }
-  try {
-    value(); ws()
-    return i < src.length ? i : src.length
-  } catch (at) {
-    return typeof at === 'number' ? at : src.length
-  }
-}
-
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
 const text = (v) => typeof v === 'string' && v.trim() !== ''
 
@@ -128,23 +76,28 @@ function inside(dir, name) {
   }
 }
 
-/** Every problem with one storyboard file, as `{ file, code, pointer, expected, actual }`. */
-function validate(file) {
+function validate(file, receive) {
   const diagnostics = []
   const add = (code, pointer, expected, actual) => diagnostics.push({ file, code, pointer, expected, actual })
+  if (!/\.ya?ml$/i.test(file)) {
+    add('extension', '', 'a .yaml or .yml deck source', path.extname(file))
+    return diagnostics
+  }
   if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
-    add('file-missing', '', 'the storyboard JSON file', 'no such file')
+    add('file-missing', '', 'the YAML deck source', 'no such file')
     return diagnostics
   }
   const dir = path.dirname(path.resolve(file))
   const root = assetRoot(dir)
-  const source = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
+  const source = fs.readFileSync(file, 'utf8')
+  const document = parseDocument(source, { prettyErrors: false })
   let data
   try {
-    data = JSON.parse(source)
-  } catch (e) {
-    const before = source.slice(0, syntaxOffset(source)).split('\n')
-    diagnostics.push({ file, code: 'syntax', pointer: '', expected: 'valid JSON with no comments or code fences', actual: e.message, line: before.length, column: before[before.length - 1].length + 1 })
+    if (document.errors.length) throw document.errors[0]
+    data = document.toJS()
+  } catch (error) {
+    const before = source.slice(0, error.pos?.[0] ?? 0).split('\n')
+    diagnostics.push({ file, code: 'syntax', pointer: '', expected: 'valid YAML', actual: error.message, line: before.length, column: before.at(-1).length + 1 })
     return diagnostics
   }
 
@@ -185,7 +138,7 @@ function validate(file) {
     const target = assetFile(frame.src, dir, root)
     const ext = path.extname(frame.src).slice(1).toLowerCase()
     if (!target || ![...FRAME_TYPES, ...PAGE_TYPES].includes(ext)) {
-      add('frame-path', `${at}/src`, 'a supported file relative to this storyboard within the task asset folder', JSON.stringify(frame.src))
+      add('frame-path', `${at}/src`, 'a supported file relative to this deck within the task asset folder', JSON.stringify(frame.src))
       return
     }
     const real = inside(root, target)
@@ -224,11 +177,12 @@ function validate(file) {
       if (!text(source)) return
       const target = assetFile(source, dir, root)
       const pointer = `${at}/assets/${index}`
-      if (!target) add('asset-path', pointer, 'a file relative to this storyboard within the task asset folder', JSON.stringify(source))
+      if (!target) add('asset-path', pointer, 'a file relative to this deck within the task asset folder', JSON.stringify(source))
       else if (!inside(root, target)) add('asset-missing', pointer, 'a file in the task asset folder', 'no such file')
     })
     if (required(slide, at, 'preview', 'an object with src and alt', isObject)) frameAt(slide.preview, `${at}/preview`)
   })
+  if (!diagnostics.length) receive(data)
   return diagnostics
 }
 
@@ -238,15 +192,33 @@ function formatDiagnostic(d) {
 }
 
 const args = process.argv.slice(2)
-const file = args.find((a) => !a.startsWith('--'))
-if (!file) {
-  process.stderr.write('usage: node validate-storyboard.mjs <storyboard.json> [--json]\n')
+const files = args.filter(arg => !arg.startsWith('--'))
+if (files.length !== 1 || args.some(arg => arg.startsWith('--') && !['--json', '--write-preview'].includes(arg))) {
+  process.stderr.write('usage: node validate-storyboard.mjs <deck.yaml|deck.yml> [--write-preview] [--json]\n')
   process.exit(2)
 }
-const diagnostics = validate(file)
+const [file] = files
+let deck
+const diagnostics = validate(file, data => { deck = data })
+if (deck && args.includes('--write-preview')) {
+  const dir = fs.realpathSync(path.dirname(path.resolve(file)))
+  const list = path.join(dir, 'storyboard.yaml')
+  const notes = path.join(dir, 'notes.md')
+  try {
+    if ([list, notes].some(output => fs.lstatSync(output, { throwIfNoEntry: false })?.isSymbolicLink()) ||
+        fs.realpathSync(file) === list) {
+      throw new Error('Preview outputs must be regular files separate from the deck source.')
+    }
+    const speakerNotes = deck.slides.flatMap((slide, index) => slide.notes?.trim()
+      ? [`## ${index + 1}. ${slide.title.replace(/\s+/g, ' ')}\n\n${slide.notes.trim()}`] : [])
+    fs.writeFileSync(list, stringify(deck.slides.map(({ title, preview }) => ({ src: preview.src, label: title, alt: preview.alt }))))
+    if (speakerNotes.length) fs.writeFileSync(notes, speakerNotes.join('\n\n') + '\n')
+    else fs.rmSync(notes, { force: true })
+  } catch (error) {
+    diagnostics.push({ file, code: 'preview-output', pointer: '', expected: 'writable preview files', actual: error.message })
+  }
+}
 if (args.includes('--json')) process.stdout.write(`${JSON.stringify(diagnostics, null, 2)}\n`)
-else if (diagnostics.length) {
-  process.stderr.write(`${file} failed validation. Fix every item in that same file, then run this script again:\n`)
-  process.stderr.write(diagnostics.map((d) => `- ${formatDiagnostic(d)}\n`).join(''))
-} else process.stdout.write(`${file}: valid\n`)
-process.exit(diagnostics.length ? 1 : 0)
+else if (diagnostics.length) process.stderr.write(diagnostics.map(formatDiagnostic).join('\n') + '\n')
+else process.stdout.write(`${file}: valid\n`)
+process.exitCode = diagnostics.length ? 1 : 0

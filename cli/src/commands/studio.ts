@@ -17,7 +17,8 @@ import {
 } from '../lib/agent/studios'
 import type { MoveResult } from '../lib/types'
 import { readStudioFolder } from '../lib/agent/studio-folder'
-import { checkStudioFiles, cloneFiles, isAboutFile, PUBLICATION_FILE, VERSION_FILE, versionText, studioFilesProblems, studioSkills, hashInput, formatStudioProblem, studioDefinitionFiles, studioPublicationFiles } from '../lib/shared/studio-files'
+import { checkStudioFiles, cloneFiles, safeStudioPath, studioFileBody, PUBLICATION_FILE, VERSION_FILE, versionText, studioFilesProblems, studioSkills, hashInput, formatStudioProblem, studioDefinitionFiles, studioPublicationFiles } from '../lib/shared/studio-files'
+import { readStudioImages } from '../lib/shared/studio-images'
 import { studioName } from '../lib/shared/board-files'
 import { call, workspaceTask, type CloudCall } from '../lib/cloud/tasks'
 import { cloudError, hasText, requireResponse, temporaryCloudFailure } from '../lib/cloud/response'
@@ -48,8 +49,8 @@ export function cmdStudioList(): MoveResult {
   if (!studiosReachable().ok) die(NEEDS_CLOUD, 'needs-cloud')
   const rows = installedStudioFlows().map(({ cloudId, version, files, def, builtIn }) =>
     ({ ...def, builtIn, folder: materializeStudio({ id: cloudId, version, files }) }))
-  const result = { studios: rows.map(({ id, name, names, icon, needsArtifact, previews, description, builtIn, category, maturity = 'stable', featuredPreviews, folder }) =>
-    ({ id, name, names, icon, needsArtifact, previews, description, builtIn, category, maturity, featuredPreviews, folder })), problems: studioFileProblems() }
+  const result = { studios: rows.map(({ id, name, names, needsArtifact, previews, description, builtIn, category, maturity = 'stable', featuredPreviews, folder }) =>
+    ({ id, name, names, needsArtifact, previews, description, builtIn, category, maturity, featuredPreviews, folder })), problems: studioFileProblems() }
   const { cached, problem } = studioVerification()
   if (!problem || cached) showStudioCatalog(rows)
   if (problem) throw cloudError({ ...problem, message: `Cloud Studio verification failed. ${cached ? 'Showing cached Studios.' : 'No cached Studio list is available.'} ${problem.message}` },
@@ -64,7 +65,7 @@ export function cmdStudioValidate(folder: string): MoveResult {
   let files: StudioFiles
   try { files = readStudioFolder(dir) } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    const problem = { file: folder, reason, hint: 'Use a Studio folder with regular UTF-8 files within the size limits.' }
+    const problem = { file: folder, reason, hint: 'Use regular Studio files within the package limits.' }
     die(formatStudioProblem(problem), { kind: 'studio-problems', bare: true, problems: [problem] })
   }
   let builtin = false
@@ -101,11 +102,11 @@ function emptyStudioFolder(dir: string): boolean {
 }
 
 function writeStudioFiles(dir: string, files: StudioFiles): void {
+  const { bitmaps } = readStudioImages(files, safeStudioPath)
   for (const [file, text] of Object.entries(files)) {
     const full = path.join(dir, ...file.split('/'))
     fs.mkdirSync(path.dirname(full), { recursive: true })
-    const data = isAboutFile(file) && !file.endsWith('.md') && /^data:[^;]+;base64,/.exec(text)
-    fs.writeFileSync(full, data ? Buffer.from(text.slice(data[0].length), 'base64') : text, { flag: 'wx' })
+    fs.writeFileSync(full, bitmaps.get(file)?.bytes ?? studioFileBody(file, text).bytes, { flag: 'wx' })
   }
 }
 

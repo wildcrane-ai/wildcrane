@@ -1,5 +1,8 @@
 {
   "scripts": {
     "prepack": "node ../../scripts/pack-skills.mjs ui-mockup"
+  },
+  "wildcrane": {
+    "cover": "art/cover.webp"
   }
 }

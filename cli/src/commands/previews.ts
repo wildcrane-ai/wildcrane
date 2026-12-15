@@ -9,8 +9,8 @@ export function showPreviews(catalog: readonly StudioPreview[]): StudioPreview[]
   const english = (copy?: Record<string, string>) => copy
     ? studioDescriptionFor(Object.values(copy)[0] ?? '', copy, 'en')
     : ''
-  const previews = catalog.map(({ id, title, description, icon }) => ({
-    id, ...(title ? { title } : {}), ...(description ? { description } : {}), ...(icon ? { icon } : {}),
+  const previews = catalog.map(({ id, title, description }) => ({
+    id, ...(title ? { title } : {}), ...(description ? { description } : {}),
   }))
   say(previews.map(({ id, title, description }) =>
     [[id, english(title)].filter(Boolean).join(' · '), english(description)].filter(Boolean).join('\n  ')).join('\n'))
