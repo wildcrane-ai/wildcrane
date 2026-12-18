@@ -6,7 +6,7 @@ import { isCodingStudio } from '../lib/shared/board-files'
 import { lockDeliveryProject } from '../lib/agent/delivery-workspace'
 import { DELIVERY_ID_ENV, deliveryPhase, insideRun, SAVED_PREVIEW_FILE_ENV } from '../lib/agent/env'
 import { activeStudioPin, materializeStudio, pinTaskStudio, readVersion } from '../lib/agent/cloud-studios'
-import { approvedReadCommand, buildTaskContext, localTaskRecord, readableFile, readTaskSnapshot, taskDiscussionFile, savedTaskRequirements, type ApprovedContextAction, type ContextAction } from '../lib/agent/context'
+import { buildTaskContext, localTaskRecord, readableFile, readTaskSnapshot, taskDiscussionFile, type ContextAction } from '../lib/agent/context'
 import { promptCommand } from '../lib/agent/command'
 import { runAgent } from '../lib/agent/project-agent'
 import { activeDelivery, completedImplementationSession, findDelivery, IMPLEMENT_BEFORE_LAND, taskBuild } from '../lib/agent/deliveries'
@@ -214,7 +214,7 @@ function taskFiles(task: Pick<Task, 'id' | 'project' | 'studio'>, board: string 
     chat_file,
     discussion_file: taskDiscussionFile(local.board, local.task),
     approved_inputs_file: current ? readableFile(process.env[SAVED_PREVIEW_FILE_ENV]) : null,
-    delivery: delivery ? buildSummary(delivery, local.board, local.number, location.cwd) : null,
+    delivery: delivery ? buildSummary(delivery) : null,
     config_files,
   }
 }
@@ -301,7 +301,7 @@ export async function taskContext(id: string, action: ContextAction, location: T
       selectBoard(selected, !!location.dir)
       const snapshot = readTaskSnapshot({ action, board: selected.board, number: Number(number), current: true, notes })
       if (!snapshot.card) return refuse(`No card #${number} on this board.`, 'local_card_unavailable')
-      return buildTaskContext(snapshot, false, promptCommand(selected.board, location.cwd))
+      return buildTaskContext(snapshot, promptCommand(selected.board, location.cwd))
     }
   }
 
@@ -324,22 +324,11 @@ export async function taskContext(id: string, action: ContextAction, location: T
     snapshot.studio = loaded.value
   }
   if (!snapshot.card && task) snapshot.body = (await readTaskCard(task))?.body ?? ''
-  return buildTaskContext(snapshot, false, promptCommand(board, location.cwd))
+  return buildTaskContext(snapshot, promptCommand(board, location.cwd))
 }
 
-export function taskApprovedRequirements(number: number, action: ApprovedContextAction, location: TaskLocation): string {
-  const selected = resolveBoard('task context', { board: location.board, dir: location.dir ?? null,
-    cwd: location.cwd ?? process.cwd(), installHint: BOARD_LINK_HINT })
-  selectBoard(selected, !!location.dir)
-  return savedTaskRequirements(selected.board, number, action)
-}
-
-function buildSummary(delivery: NonNullable<ReturnType<typeof taskBuild>>, board: string, number: number, cwd?: string) {
-  return {
-    status: delivery.status, landing: delivery.landing ?? null,
-    ...(delivery.approved.trim() && ['active', 'finished'].includes(delivery.status)
-      ? { requirements: approvedReadCommand(number, promptCommand(board, cwd), delivery.status === 'finished' ? 'land' : 'implement') } : {}),
-  }
+function buildSummary(delivery: NonNullable<ReturnType<typeof taskBuild>>) {
+  return { status: delivery.status, landing: delivery.landing ?? null }
 }
 
 function localTaskBoard(id: string, location: TaskLocation) {
@@ -358,7 +347,7 @@ export async function taskShow(id: string, location: TaskLocation = {}): Promise
     const file = found.kind === 'group' ? path.join(found.target, 'root.md') : found.target
     const body = fs.readFileSync(file, 'utf8')
     const build = taskBuild(number)
-    const delivery = build && buildSummary(build, local.board, number, location.cwd)
+    const delivery = build && buildSummary(build)
     say(`Task #${number}
 Card file: ${file}
 
@@ -366,7 +355,6 @@ ${body.trimEnd()}`)
     if (delivery) {
       say(`Build: ${delivery.status}`)
       if (delivery.landing) say(`Landing: ${delivery.landing.commit ?? delivery.landing.status}`)
-      if (delivery.requirements) say(`Approved requirements: \`${delivery.requirements}\`.`)
     }
     return { cardId: number, card: { body }, delivery }
   }
@@ -403,7 +391,6 @@ ${body.trimEnd()}`)
     if (files.delivery) {
       say(`- Status: ${files.delivery.status}`)
       if (files.delivery.landing) say(`- Landing: ${files.delivery.landing.commit ?? files.delivery.landing.status}`)
-      if (files.delivery.requirements) say(`- Approved requirements: \`${files.delivery.requirements}\``)
     }
     say(`- Approved inputs: ${files.approved_inputs_file ?? 'no local manifest available'}`)
     if (task.review?.stages.some(stage => stage.snapshot)) say(`- Review snapshots: \`akb task review ${task.key}\``)

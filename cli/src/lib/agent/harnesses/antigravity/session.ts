@@ -69,8 +69,14 @@ const utf8 = (bytes: Uint8Array | undefined) => bytes && Buffer.from(bytes).toSt
 // The conversation database stores protobuf step and generation records in append order.
 const RESPONSE = 15
 const ERROR_MESSAGE = 17
+const TOOL_CALL = 132
 const DONE = 3
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+const INVOKE_SUBAGENT_TYPE = 'type.googleapis.com/exa.cortex.core.tools.InvokeSubagent'
+const SEND_MESSAGE_TYPE = 'type.googleapis.com/exa.cortex.core.tools.SendMessage'
+const CONVERSATION_ID_JSON = /"conversationId"\s*:\s*"([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})"/i
+const MAX_TRACKED_SUBAGENTS = 64
+const MAX_SUBAGENT_DEPTH = 8
 
 type Baseline = { step: number; generation?: number }
 type Accounting = Pick<TurnEnd, 'usage' | 'context' | 'costUsd' | 'costIncomplete'>
@@ -228,4 +234,136 @@ function readTurn(db: import('node:sqlite').DatabaseSync, before: Baseline, at: 
     }
   }
   return { usage, context, costUsd, costIncomplete }
+}
+
+type ChildRef = { id: string; spawned: boolean }
+type TrackedSession = {
+  id: string
+  depth: number
+  root: boolean
+  spawned: boolean
+  scanCursor?: number
+  signature?: string
+}
+
+function conversationFile(directory: string, sessionId: string): string | undefined {
+  return UUID.test(sessionId) ? path.join(directory, sessionId + '.db') : undefined
+}
+
+function extractSubagentRef(payload: unknown, metadata: unknown): ChildRef | undefined {
+  try {
+    const tool = bytesField(payload, 140)
+    const result = bytesField(tool, 2)
+    const detail = bytesField(result, 6)
+    const typeUrl = utf8(bytesField(detail, 1))
+    if (typeUrl === INVOKE_SUBAGENT_TYPE) {
+      const id = utf8(bytesField(bytesField(bytesField(detail, 2), 2), 1))
+      if (id && UUID.test(id)) return { id, spawned: true }
+    } else if (typeUrl === SEND_MESSAGE_TYPE) {
+      const id = utf8(bytesField(bytesField(detail, 2), 1))
+      if (id && UUID.test(id)) return { id, spawned: false }
+    }
+    const call = bytesField(metadata, 4) ?? bytesField(bytesField(payload, 5), 4)
+    const name = utf8(bytesField(call, 2))
+    if (name === 'invoke_subagent') {
+      const id = utf8(bytesField(bytesField(bytesField(bytesField(result, 3), 9), 5), 1))
+        ?? CONVERSATION_ID_JSON.exec(utf8(bytesField(result, 1)) ?? '')?.[1]
+      if (id && UUID.test(id)) return { id, spawned: true }
+    } else if (name === 'send_message') {
+      if (tool) {
+        for (const [field, value] of fields(tool)) {
+          if (field !== 1 || !(value instanceof Uint8Array)) continue
+          if (utf8(bytesField(value, 1)) !== 'Recipient') continue
+          const id = utf8(bytesField(value, 2))
+          if (id && UUID.test(id)) return { id, spawned: false }
+        }
+      }
+      const rawArgs = utf8(bytesField(call, 3))
+      if (rawArgs) {
+        const recipient = (JSON.parse(rawArgs) as { Recipient?: unknown }).Recipient
+        if (typeof recipient === 'string' && UUID.test(recipient)) return { id: recipient, spawned: false }
+      }
+    }
+  } catch {
+    return
+  }
+}
+
+export function antigravitySubagentTracker(
+  directory: string,
+  sessionId: string,
+  options?: { existingSession?: boolean },
+) {
+  const rootFile = conversationFile(directory, sessionId)
+  if (!rootFile) return { poll: () => false }
+  const baseline = withConversation(rootFile, db =>
+    Number(db.prepare('SELECT coalesce(max(idx), -1) AS step FROM steps').get()!.step))
+  const rootCursor = baseline ?? (options?.existingSession ? undefined : -1)
+  const tracked = new Map<string, TrackedSession>([[sessionId.toLowerCase(), {
+    id: sessionId,
+    depth: 0,
+    root: true,
+    spawned: false,
+    scanCursor: rootCursor,
+  }]])
+
+  return {
+    poll(): boolean {
+      const root = tracked.get(sessionId.toLowerCase())
+      if (!root || root.scanCursor === undefined) return false
+      const queue = [...tracked.values()]
+      let progressed = false
+      for (let i = 0; i < queue.length; i++) {
+        const entry = queue[i]!
+        const file = conversationFile(directory, entry.id)
+        if (!file) continue
+        withConversation(file, db => {
+          const initialRead = !entry.root && entry.signature === undefined
+          if (!entry.root) {
+            const row = db.prepare(
+              'SELECT count(*) AS total, coalesce(max(idx), -1) AS maxIdx, coalesce(sum(status), 0) AS statusSum FROM steps',
+            ).get() as { total: number; maxIdx: number; statusSum: number }
+            const total = Number(row.total)
+            const maxIdx = Number(row.maxIdx)
+            const sig = `${total}:${maxIdx}:${Number(row.statusSum)}`
+            if (initialRead) {
+              entry.signature = sig
+              if (entry.spawned && (total > 1 || maxIdx > 0)) progressed = true
+            } else if (sig !== entry.signature) {
+              entry.signature = sig
+              progressed = true
+            }
+          }
+          if (entry.depth >= MAX_SUBAGENT_DEPTH || entry.scanCursor === undefined) return
+          const descendantsSpawned = entry.root || entry.spawned || !initialRead
+          let nextCursor = entry.scanCursor
+          let blocked = false
+          const rows = db.prepare(
+            'SELECT idx, status, step_payload, metadata FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx',
+          ).iterate(entry.scanCursor, TOOL_CALL)
+          for (const row of rows) {
+            const ref = extractSubagentRef(row.step_payload, row.metadata)
+            if (ref) {
+              const key = ref.id.toLowerCase()
+              if (!tracked.has(key) && tracked.size <= MAX_TRACKED_SUBAGENTS) {
+                const child: TrackedSession = {
+                  id: ref.id,
+                  depth: entry.depth + 1,
+                  root: false,
+                  spawned: ref.spawned && descendantsSpawned,
+                  scanCursor: -1,
+                }
+                tracked.set(key, child)
+                queue.push(child)
+              }
+            }
+            if (Number(row.status) < DONE) blocked = true
+            else if (!blocked) nextCursor = Number(row.idx)
+          }
+          entry.scanCursor = nextCursor
+        })
+      }
+      return progressed
+    },
+  }
 }

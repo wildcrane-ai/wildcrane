@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { withLock } from '../lock'
 import recoverTurn from '../../prompts/recover-turn.md'
+import recoverUnconfirmed from '../../prompts/recover-unconfirmed.md'
 import syncRepair from '../../prompts/sync-repair.md'
 
 export type RetrySource = 'runtime' | 'runner' | 'sync' | 'validation'
@@ -194,15 +195,21 @@ export function agentRecovery(evidence: RecoveryEvidence): Recovery {
 }
 
 export const recoveryPrompt = recoverTurn.trim()
+export const unconfirmedRecoveryPrompt = recoverUnconfirmed.trim()
 
-export function retryContinuePrompt(failure: ExecutionFailure, attempt?: number, maxAttempts = MAX_RETRY_ATTEMPTS): string {
-  if (antigravityProviderFailure(failure)) return recoveryPrompt
+export function recoveryTurnPrompt(unconfirmed = false): string {
+  return unconfirmed ? unconfirmedRecoveryPrompt : recoveryPrompt
+}
+
+export function retryContinuePrompt(failure: ExecutionFailure, attempt?: number, maxAttempts = MAX_RETRY_ATTEMPTS, unconfirmed = false): string {
+  const prompt = recoveryTurnPrompt(unconfirmed)
+  if (antigravityProviderFailure(failure)) return prompt
   const head = attempt
     ? `Previous attempt (${attempt}/${maxAttempts + 1}) failed [${failure.source}${failure.code ? `:${failure.code}` : ''}]: ${failure.summary}`
     : `Previous execution failed [${failure.source}${failure.code ? `:${failure.code}` : ''}]: ${failure.summary}`
   const parts = [head]
   if (failure.detail && failure.detail !== failure.summary) parts.push(`Diagnostics:\n${failure.detail}`)
-  parts.push(recoveryPrompt)
+  parts.push(prompt)
   return parts.join('\n\n')
 }
 

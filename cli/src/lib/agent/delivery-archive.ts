@@ -58,14 +58,14 @@ export function landingOf(delivery: DeliveryRecord) {
   if (commit) return { branch, commit }
 }
 
-export function recordDeliveryArchive(card: number | null, session = insideRun(), expected?: string) {
-  const id = expected ?? (card === null ? undefined : activeDelivery(card)?.deliveryId)
+export function recordDeliveryArchive(card: number, session = insideRun(), expected?: string) {
+  const id = expected ?? activeDelivery(card)?.deliveryId
   if (!id && !session) return
   const saved = withStore(store => {
     const run = session ? store.runs.find(row => row.sessionId === session) : undefined
     const delivery = store.deliveries.find(row => row.deliveryId === (id ?? run?.deliveryId)
       && row.status === 'active' && row.cardId === card)
-    if (!delivery || card !== null && !taskBuild(card, delivery.deliveryId, store)) return
+    if (!delivery || !taskBuild(card, delivery.deliveryId, store)) return
     const result = landingOf(delivery)
     const now = Date.now()
     if (result) {

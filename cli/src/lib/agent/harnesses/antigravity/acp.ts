@@ -2,18 +2,35 @@ import { translating } from '../../language'
 import { compareVersions } from '../../locate'
 import { antigravityProviderFailure, makeFailure, type ExecutionFailure } from '../../retry'
 import { bounded } from '../../../shared/conversation'
-import { ACP_STOP_REASONS, acpToolOutput, acpUsage, createAcpClient } from '../shared/acp'
+import { ACP_STOP_REASONS, acpToolOutput, acpUsage, advertisedFork, createAcpClient } from '../shared/acp'
 import { isPollingTool } from '../shared/events'
 import { ExecutionError, sessionMissingMessage } from '../shared/failures'
 import { num, obj, str } from '../shared/json'
 import { RpcError } from '../shared/rpc'
 import { ANTIGRAVITY_ACP_VERSION, antigravityCancelled, antigravityFailure, antigravityImageReads, antigravityQuotaNotice, antigravityResumeFailure, permissionDenied } from './diagnostics'
-import { antigravityAccounting, type TerminalError } from './session'
+import { antigravityAccounting, antigravitySubagentTracker, type TerminalError } from './session'
 import type { TurnEnd } from '../shared/client'
 
 const MAX_PROMPT_BYTES = 185_000
+const SUBAGENT_POLL_MS = 5_000
 
-export function antigravityAcpClient(conversations: string, wanted?: string, effort?: string, systemPrompt?: string) {
+function isAntigravityMissingSession(error: RpcError): boolean {
+  const { code, status, statusCode, httpStatus, error: nested } = obj(error.data)
+  return code === 'session_not_found' || status === undefined && statusCode === undefined && httpStatus === undefined
+    && code === undefined && nested === undefined && (error.code === undefined || error.code < 0)
+    && (error.code === -32002 || /^(?:failed to read session|invalid session id)\b/i.test(error.message) || sessionMissingMessage(error.message))
+}
+
+const openFork = advertisedFork('Antigravity', { isMissingSource: isAntigravityMissingSession })
+
+export function antigravityAcpClient(
+  conversations: string,
+  wanted?: string,
+  effort?: string,
+  systemPrompt?: string,
+  forkSource?: string,
+  pollMs = SUBAGENT_POLL_MS,
+) {
   const variant = wanted && /^(.*)-(low|medium|high|xhigh|max)$/i.exec(wanted)
   const client = createAcpClient({
     model: variant ? variant[1] : wanted,
@@ -23,6 +40,7 @@ export function antigravityAcpClient(conversations: string, wanted?: string, eff
     cancelOnAbort: true,
     progressFromToolsAndThought: true,
     usageUpdatesReportContext: false,
+    fork: forkSource ? { source: forkSource, open: openFork } : undefined,
     imageReadError(file, error) {
       const summary = translating() ? `无法打开 Antigravity 图片附件 ${file}。` : `Could not open Antigravity image attachment ${file}.`
       return new ExecutionError(makeFailure('runtime', summary, { code: 'execution_blocked', detail: String(error) }))
@@ -37,6 +55,8 @@ export function antigravityAcpClient(conversations: string, wanted?: string, eff
       let denied: string | undefined
       let context: TurnEnd['context']
       const calls = new Set<string>()
+      let parentActivitySeq = 0
+      let stopSubagentWatch = () => {}
       return {
         validate(initialized, capabilities) {
           const resume = obj(capabilities.sessionCapabilities).resume
@@ -65,20 +85,43 @@ export function antigravityAcpClient(conversations: string, wanted?: string, eff
             if (opened.sessionId !== undefined && opened.sessionId !== sessionId) throw antigravityResumeFailure(true)
             return opened
           } catch (error) {
-            if (error instanceof RpcError) {
-              const { code, status, statusCode, httpStatus, error: nested } = obj(error.data)
-              if (code === 'session_not_found' || status === undefined && statusCode === undefined && httpStatus === undefined
-                && code === undefined && nested === undefined && (error.code === undefined || error.code < 0)
-                && (/^(?:failed to read session|invalid session id)\b/i.test(error.message) || sessionMissingMessage(error.message))) {
-                throw antigravityResumeFailure()
-              }
-            }
+            if (error instanceof RpcError && isAntigravityMissingSession(error)) throw antigravityResumeFailure()
             throw error
           }
         },
         preparingPrompt(id, files) {
+          stopSubagentWatch()
+          parentActivitySeq = 0
           account = antigravityAccounting(conversations, id)
           imageReads = antigravityImageReads(io.cwd, files)
+          if (!io.activity || pollMs <= 0) return
+          const tracker = antigravitySubagentTracker(conversations, id, {
+            existingSession: id === io.resumeId || !!forkSource,
+          })
+          let lastSeenSeq = 0
+          let stopped = false
+          const stop = () => {
+            if (stopped) return
+            stopped = true
+            clearInterval(timer)
+            io.signal?.removeEventListener('abort', stop)
+            io.idleSignal?.removeEventListener('abort', stop)
+          }
+          const timer = setInterval(() => {
+            if (stopped || io.signal?.aborted || io.idleSignal?.aborted) return stop()
+            if (parentActivitySeq !== lastSeenSeq) {
+              lastSeenSeq = parentActivitySeq
+              return
+            }
+            if (tracker.poll()) io.activity?.()
+          }, pollMs)
+          timer.unref?.()
+          io.signal?.addEventListener('abort', stop, { once: true })
+          io.idleSignal?.addEventListener('abort', stop, { once: true })
+          stopSubagentWatch = stop
+        },
+        promptEnded() {
+          stopSubagentWatch()
         },
         validatePromptText(text) {
           const bytes = Buffer.byteLength(text, 'utf8')
@@ -91,6 +134,9 @@ export function antigravityAcpClient(conversations: string, wanted?: string, eff
         update(change, events) {
           quota.update(change)
           const kind = change.sessionUpdate
+          if ((kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') && str(obj(change.content).text)) {
+            parentActivitySeq++
+          }
           if (kind === 'usage_update' && num(change.used) > 0) {
             const reading = account?.().context
             if (reading && (reading.used !== context?.used || reading.limit !== context?.limit)) {
@@ -99,6 +145,7 @@ export function antigravityAcpClient(conversations: string, wanted?: string, eff
             }
           }
           if (kind !== 'tool_call' && kind !== 'tool_call_update') return
+          parentActivitySeq++
           const reason = acpToolOutput(change) || str(change.rawOutput)
           if (change.status === 'failed' && permissionDenied(reason)) denied ??= reason
           imageReads?.update(change, reason)

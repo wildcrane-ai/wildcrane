@@ -24,17 +24,29 @@ A Preview shows a real output for review. In a task, write the result inside the
 | 3D | Self-contained GLB. |
 | Diffs and source | DIFF/PATCH, plain text, and code such as JSON and YAML. |
 
-Studios can provide custom HTML previews for specialized formats. Use an `Asset` with a `bundle` to include the viewer and its files.
-
 ## Add a webpage Preview
 
-Save the page with the task's assets and reference it in an Asset. Use a built-in `frame` for responsive review or build a custom HTML viewer with the Preview Frame SDK — see [Preview frames](/docs/preview-frames) (`$WILDCRANE_DOCS_DIR/preview-frames.md`) and `$WILDCRANE_DOCS_DIR/components/index.md`.
+Save the page with the task's assets and reference it in an Asset. Use a built-in `frame` for responsive review — see [Preview frames](/docs/preview-frames) (`$WILDCRANE_DOCS_DIR/preview-frames.md`) and `$WILDCRANE_DOCS_DIR/components/index.md`.
 
 ```markdown
 <Preview id="layout">
 <Asset src="asset:page.html" label="Page" frame="responsive" />
 </Preview>
 ```
+
+## Customize a Preview Frame
+
+When built-in `Asset` renderers and preset frames (`responsive`, `responsive-full`, `motion`) cannot express how a reviewer evaluates a domain-specific output — such as toggling layers in a CAD drawing, auditioning timed narration beside per-shot media, or reading an article inside a target platform's mobile shell — build a custom Preview Frame.
+
+A custom Preview Frame is a self-contained HTML viewer (one `.html` file or a `bundle` folder with local scripts, styles, and data) that runs inside a sandboxed `iframe`. Omit `frame` on `Asset` so your viewer owns the stage while WildCrane connects it to toolbar controls, sizing, shared state, and playback through the Preview Frame SDK (`window.wildcranePreview`), and keeps `Set`, `Compare`, `Storyboard`, fullscreen, and downloads working automatically.
+
+```markdown
+<Preview id="media">
+<Asset bundle="asset:media/" label="Shot media" />
+</Preview>
+```
+
+See [Build a custom frame](/docs/preview-frames#build-a-custom-frame) (`$WILDCRANE_DOCS_DIR/preview-frames.md`) for real Studio examples, sandboxed `iframe` constraints, SDK controls, and Studio packaging with `buildPreviews`.
 
 > [!NOTE]
 > Use a `bundle` for a page that loads files dynamically. Keep dependencies at their relative paths. Video can include captions and timed overlays. Read `$WILDCRANE_DOCS_DIR/components/index.md` for the current format list, or the files in `$WILDCRANE_DOCS_DIR/components` for complete usage.

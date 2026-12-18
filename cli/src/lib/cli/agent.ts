@@ -7,12 +7,13 @@ import { BoardError, say } from '../io'
 import { die, KANBAN } from '../paths'
 import { resolveBoard, useBoard } from '../board-cli'
 import { studioVerification, syncStudios } from '../agent/cloud-studios'
-import { approvedContextAction, CONTEXT_ACTIONS, contextMarkdown, type ContextReceipt } from '../agent/context'
+import { CONTEXT_ACTIONS, contextMarkdown, type ContextReceipt } from '../agent/context'
 import { FLOWS, flowVerb, type Flow, type FlowGroup, type FlowOption } from '../agent/flows'
 import { executionOf, WRONG_TASK } from '../cloud/execution'
 import { cloudError } from '../cloud/response'
 import { PRINT_FLOW_HELP } from '../agent/manual'
 import { cmdAgent } from '../../commands/agent'
+import { cmdCapture } from '../../commands/capture'
 import { cloudImage, cloudMusic, cloudTts, cmdCloud } from '../../commands/cloud'
 import { cmdStemSeparate } from '../../commands/stem-separate'
 import { cmdTranscribe } from '../../commands/transcribe'
@@ -38,7 +39,6 @@ import {
   taskUpdateQuestions,
   taskChat,
   taskContext,
-  taskApprovedRequirements,
   taskComment,
   taskCreate,
   taskList,
@@ -73,7 +73,7 @@ import { cmdAgentCheck } from '../../commands/agent-check'
 import { HARNESSES } from '../agent/harnesses'
 import { createBoardCard, declareBoardMoves, withCreateOptions } from './board'
 import { withQuestionOptions } from './question-options'
-import { cardId, ctxOf, intInRange, InvalidArgumentError, oneOf, runAction, withShared, type Command, type Typed } from './shared'
+import { cardId, collect, ctxOf, intInRange, InvalidArgumentError, oneOf, runAction, withShared, type Command, type Typed } from './shared'
 import type { AkbCliOptions } from './akb'
 
 /** What the door hands in — see `runAgent`. */
@@ -289,21 +289,8 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     .summary('print the first-turn task context as Markdown')
     .requiredOption('--action <action>', 'choose the workflow: ' + CONTEXT_ACTIONS.join(', '), oneOf(CONTEXT_ACTIONS))
     .option('--notes <text>', 'include the request, answers, or extra notes for this turn')
-    .addOption(new Option('--approved-only', 'read saved approved Markdown from the local board by task number (implement or land)').conflicts('notes'))
     .action(async function (this: Command, id: string) {
-      const { action, notes, approvedOnly } = this.opts()
-      if (approvedOnly) {
-        if (!approvedContextAction(action)) die('--approved-only requires --action implement or land.', 'bad-args')
-        const number = Number(id)
-        if (!/^\d+$/.test(id) || !Number.isSafeInteger(number) || number < 1) {
-          die('--approved-only requires a task number, e.g. 12.', 'bad-args')
-        }
-        return boardless(this, cli, (_, location) => {
-          const approved = taskApprovedRequirements(number, action, location)
-          if (!cli.runnerReceipt) say(approved.replace(/\n$/, ''))
-          return { approved }
-        })
-      }
+      const { action, notes } = this.opts()
       if (action === 'card-chat' && notes !== undefined) die('--notes is only available for task flow actions.', 'bad-args')
       await boardless(this, cli, async (_, location) => contextAnswer(cli, await taskContext(id, action, location, notes)))
     })
@@ -494,7 +481,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     .summary('the account this MACHINE acts as')
     .description(
       'Open WildCrane Local Settings and sign in, then confirm the connection on the website. ' +
-        `Every \`${cli.program}\` command on this machine uses the saved account. Cloud is an invite-only preview.`,
+        `Every \`${cli.program}\` command on this machine uses the saved account.`,
     )
     .allowExcessArguments()
     .action(async function (this: Command) {
@@ -509,7 +496,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     })
 
   const tool = withShared(program.command('tool'))
-    .summary('WildCrane hosted tools')
+    .summary('WildCrane hosted and local tools')
     .action(function (this: Command) { this.help() })
 
   for (const parent of [tool, program]) {
@@ -583,6 +570,19 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
       await boardless(this, cli, () => cmdStemSeparate(media, options, cli.cwd))
     })
 
+  withShared(tool.command('capture'))
+    .usage('<paths...> -o, --out <dir> [--viewport <spec>] [--full-page]')
+    .argument('[paths...]', 'local .tsx, .html, or .htm files or directories to capture')
+    .summary('render static .tsx or .html previews to PNG offline')
+    .description('Render local static .tsx, .html, or .htm files or directories to PNG offline using the shared preview renderer and cache. Pages declaring previewCanvas always render a single PNG at that fixed canvas; other pages use --viewport (default: desktop,mobile).')
+    .option('-o, --out <dir>', 'output directory for PNG files (required)')
+    .option('--viewport <spec>', 'viewport preset (desktop, ipad, foldable, mobile) or <width>x<height> (1-8192); comma-separated or repeatable', collect, [])
+    .option('--full-page', 'capture the full scrollable page height')
+    .action(async function (this: Command, paths: string[]) {
+      const options = this.opts() as { out?: string; viewport: string[]; fullPage?: boolean }
+      await boardless(this, cli, (p) => cmdCapture(paths, options, cli.cwd, `${p} tool`, cli.runnerReceipt))
+    })
+
   // The shared template catalog (#1708). Options are read in the handlers, so a missing one exits 2.
   const template = withShared(program.command('template'))
     .summary('the shared template catalog')
@@ -592,7 +592,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
 
   withShared(template.command('list-tags'))
     .summary("a category's tags, with how many templates carry each")
-    .option('--category <category>', 'ui, video-style, …')
+    .option('--category <category>', 'ui, video-style, carousel-style, …')
     .action(async function (this: Command) {
       await boardless(this, cli, (p) => templateTags(this.opts() as { category?: string }, p))
     })
@@ -600,7 +600,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
   withShared(template.command('search'))
     .argument('[words...]', 'keywords in template metadata')
     .summary('find templates by category, tag, access or keyword')
-    .option('--category <categories>', 'comma-separated categories, for example ui,video-style')
+    .option('--category <categories>', 'comma-separated categories, for example ui,video-style,carousel-style')
     .option('--tags <tags>', 'match any of these comma-separated tags')
     .option('--access <access>', 'free or pro')
     .option('--limit <n>', '1–20 results (default 10)')
@@ -636,7 +636,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
   withShared(template.command('publish'))
     .argument('<dir>', "the template's folder, holding template.md")
     .summary('publish a template (maintainers only)')
-    .option('--poster <file>', 'gallery cover outside the folder (PNG, JPEG, WebP or GIF). Required when first entering og (up to 200 KiB). Other categories allow 2 MiB. Omit on replacement to keep the existing poster.', (file: string, previous?: string) => {
+    .option('--poster <file>', 'gallery cover outside the folder (PNG, JPEG, WebP or GIF; compressed to WebP and capped at 200 KiB). Required when first entering og. Omit on replacement to keep the existing poster.', (file: string, previous?: string) => {
       if (previous !== undefined) throw new InvalidArgumentError('use --poster once.')
       return file
     })

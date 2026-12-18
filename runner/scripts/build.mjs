@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 
 import * as esbuild from 'esbuild'
 
+import { buildMockupPayload } from '../../cli/scripts/build-mockup-check.mjs'
 import { REQUIRE_SHIM } from '../../cli/scripts/shim.mjs'
 import { packageJsonPlugin } from './package-json.mjs'
 import { copySkills, SKILLS } from './plugin-skills.mjs'
@@ -72,6 +73,7 @@ await Promise.all([
 
 async function buildAkb(dir) {
   fs.rmSync(dir, { recursive: true, force: true })
+  const mockupPayload = await buildMockupPayload()
   await esbuild.build({
     entryPoints: [path.join(CLI_DIR, 'src', 'kanban.ts')],
     outfile: path.join(dir, 'dist', 'kanban.mjs'),
@@ -79,10 +81,10 @@ async function buildAkb(dir) {
     platform: 'node',
     format: 'esm',
     target: 'node24',
-    loader: { '.html': 'text', '.txt': 'text', '.md': 'text', '.svg': 'text', '.tsx': 'text', '.json': 'text' },
+    loader: { '.html': 'text', '.txt': 'text', '.md': 'text', '.svg': 'text', '.tsx': 'text', '.json': 'text', '.css': 'text' },
     // 保持 CLI 构建标记格式。
     banner: { js: `#!/usr/bin/env node\n// ai4kanban ${CLI_VERSION} — built by runner/scripts/build.mjs. Do not edit.\n${REQUIRE_SHIM}` },
-    define: { __AKB_BUILT__: 'true' },
+    define: { __AKB_BUILT__: 'true', __MOCKUP_PAYLOAD__: JSON.stringify(mockupPayload) },
     legalComments: 'none',
   })
   fs.mkdirSync(path.join(dir, 'bin'), { recursive: true })

@@ -16,11 +16,10 @@ import { findGuide } from '../guide'
 import { PLANNING_PATH } from '../planning-memory'
 import { die, rel, ARCHIVE, BOARD_STATE, KANBAN, MEMORY, REPO_ROOT } from '../paths'
 import type { MoveResult } from '../types'
-import { deliveryCwd } from './commit-mode'
 import { deliveryPhase } from './env'
 import { boardCommand, promptCommand } from './command'
 import { buildTaskContext, contextMarkdown, localTaskRecord, readTaskSnapshot, taskAction, taskGuide } from './context'
-import { deliveryFor, withStudio } from './deliveries'
+import { withStudio } from './deliveries'
 import { field, numbered } from './facts'
 import { taskChatsToReview, type ChatToReview } from './memory-review'
 import { rejectionsToReview } from './dismissal-review'
@@ -61,16 +60,6 @@ const indent = (line: string): string =>
     .map((l) => (l.trim() ? `  ${l}` : ''))
     .join('\n')
 
-function approvedField(delivery: DeliveryRecord | undefined): string[] {
-  if (!delivery) return []
-  const approved = delivery.approved.trim()
-  return [
-    ...field('approved', approved
-      ? ['build exactly this — it is the whole of what was asked for, and there is no card:', '', ...approved.split('\n')]
-      : 'no approved requirements were saved for this build'),
-  ]
-}
-
 function deliveryClose(delivery: DeliveryRecord | undefined): string[] {
   if (!delivery) return []
   return [
@@ -95,7 +84,6 @@ interface Flow {
 
 /** Guides supplied upfront, general rules before the action's own flow. */
 const GUIDES_FOR: Partial<Record<AgentAction, string[]>> = {
-  implement: ['implement'],
   sub: [],
   // A prune gets the memory set's own definition and the rules for squeezing it, and NOT
   // the rest of `board`: it rewrites memory files and writes no card at all.
@@ -126,28 +114,10 @@ function conversationBlock(chat: ChatToReview): string[] {
 /** Build the flow for one action. A `board` command spelled out here is spelled with the
  *  program the caller was typed as, so what is printed can be pasted back. */
 function buildFlow(req: AgentRequest, program: string): Flow {
-  // Keep the board command usable from the saved delivery workspace.
-  const delivery = deliveryFor(req)
   const self = boardCommand()
   const facts: string[] = []
   const close: string[] = []
-  const phase = deliveryPhase()
   switch (req.action) {
-    case 'implement': {
-      facts.push(...approvedField(delivery), ...field('workspace', [
-        `authorized project: ${REPO_ROOT}; board: ${self}.`,
-        ...(delivery ? [
-          `Saved workspace: ${deliveryCwd(delivery)}.`,
-          'Inspect existing files before continuing and preserve completed work.',
-        ] : []),
-      ]))
-      close.push(
-        ...deliveryClose(delivery),
-        'build exactly the sentence above and nothing more — no card was written, so nothing else records what this was for',
-        'Write no card or checklist.',
-      )
-      break
-    }
     // Squeezing the memory back down (#514). The facts are the files, because the files
     // ARE the job: there is no card to read and nothing on the board to tick afterwards.
     case 'prune-memory': {
@@ -205,8 +175,7 @@ function buildFlow(req: AgentRequest, program: string): Flow {
     }
   }
 
-  return { lead: leadLine(req, program), facts,
-    guides: req.action === 'implement' && phase === 'land' ? ['archive'] : GUIDES_FOR[req.action] ?? [], close }
+  return { lead: leadLine(req, program), facts, guides: GUIDES_FOR[req.action] ?? [], close }
 }
 
 // What the flow opens with: the action, what it is on, and — plainly — that nothing started.
@@ -254,7 +223,7 @@ function printTaskFlow(req: AgentRequest, action: NonNullable<ReturnType<typeof 
     if (action === 'revise') close.push(`${self} task update --help — see the available card fields and edit the body separately`)
   }
 
-  const { blocks } = buildTaskContext(snapshot, snapshot.action === 'implement' || snapshot.action === 'land', self)
+  const { blocks } = buildTaskContext(snapshot, self)
   const prompt = contextMarkdown(blocks)
   say(prompt)
   printClosing(close, next)
@@ -295,8 +264,7 @@ export function printFlow(rawReq: AgentRequest, program = 'akb'): MoveResult {
   const pin = task ? activeStudioPin(task) : null
   const studio = pin && (!studioId || studioName(pin.studio) === studioName(studioId))
     ? readVersion(pin.studio, pin.version) ?? undefined
-    : deliveryFor(req)?.studio ? undefined
-      : listedStudioVersion(studioId ?? (req.action === 'implement' ? 'coding' : undefined))
+    : listedStudioVersion(studioId)
   say(flow.lead)
   say('')
   say(cachePathsText(cachePaths({ board: KANBAN, project, studio }), KANBAN, BOARD_STATE))

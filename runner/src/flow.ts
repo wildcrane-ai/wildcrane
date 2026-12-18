@@ -3,11 +3,10 @@ import { jobImagePath, writeJobImages } from './attachments'
 import verifyDelivery from '../../cli/src/prompts/verify-delivery.md'
 
 import { assetRef } from '../../preview-components/src/internal/task-assets'
-import { STUDIO_SNAPSHOT_ENV } from '../../cli/src/lib/agent/cloud-studios'
+import { STUDIO_SNAPSHOT_ENV, studioSessionOwnedByTask } from '../../cli/src/lib/agent/cloud-studios'
 import { readCheckpoint, type BoardRunSpend } from './recovery'
-import { agentRecovery, antigravityProviderFailure, clipDetail, clipSummary, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, mergeRetryHistory, planRetry, RETRY_FILE_ENV, readRetryPause, resumeBlocked, type ExecutionFailure, type FailureDetail, type RetryPause, type RetryRecord } from '../../cli/src/lib/agent/retry'
-import { idleStopConfirmed, stoppedCleanupConfirmed } from '../../cli/src/lib/agent/harnesses/shared/cleanup'
-import { verifyCodexStopState, type CodexStopVerification } from '../../cli/src/lib/agent/harnesses/codex/verify'
+import { agentRecovery, antigravityProviderFailure, clipDetail, clipSummary, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, mergeRetryHistory, planRetry, RETRY_FILE_ENV, readRetryPause, resumeBlocked, unconfirmedRecoveryPrompt, type ExecutionFailure, type FailureDetail, type RetryPause, type RetryRecord } from '../../cli/src/lib/agent/retry'
+import { stoppedCleanupConfirmed } from '../../cli/src/lib/agent/harnesses/shared/cleanup'
 import { flowSessionKind, type CloudExecution, type FlowSessionKind } from '../../cli/src/lib/cloud/execution'
 // A flow job (#2020): one board verb, run with the akb the Runner carries on the task's board
 // and followed to its end — for `implement`, until the delivery has landed. A periodic agent's
@@ -312,7 +311,7 @@ function boardAkb(job: Job, ws: TaskFolder, deps: FlowDeps, io: FlowIo, task?: s
         [DELIVERY_ID_ENV]: env?.[DELIVERY_ID_ENV] ?? job.flow?.delivery_id,
         [RETRY_FILE_ENV]: io.retryFile,
         [EXECUTION_RUNTIMES_ENV]: io.executionRuntimes,
-        AI4KANBAN_SYNC_DIAGNOSTIC: io.diagnostic,
+        AI4KANBAN_SYNC_DIAGNOSTIC: env?.AI4KANBAN_SYNC_DIAGNOSTIC ?? io.diagnostic,
         AI4KANBAN_REVIEW_STAGES: job.flow?.review_stages ? JSON.stringify(job.flow.review_stages) : undefined,
         AI4KANBAN_TASK_REVIEW: job.taskReview ? JSON.stringify(agentReview(job.taskReview)) : undefined,
         [REVIEW_FINGERPRINT_ENV]: job.taskReview ? reviewFingerprint(job.taskReview) : undefined,
@@ -389,39 +388,19 @@ function sessionOfRun(run: Run | undefined, retryOriginal = false): string | und
     ?? (run.canResume ? run.sessionId : undefined)
 }
 
-function isCodexRun(run: Run | undefined, job: Pick<Job, 'runtime'>): boolean {
-  return (run?.harness ?? job.runtime) === 'codex'
-}
-
 function runStopped(run: Run): boolean {
   if (!run.status || run.status === 'running') return false
   const root = run.agentPid ? { pid: run.agentPid, since: run.agentStartedAt ?? run.startedAt ?? 0 } : undefined
   return processesStopped(runMark(run.sessionId, run.agentStartedAt ?? run.startedAt), root)
 }
 
-function verifyFlowCodexRun(
-  ws: TaskFolder,
-  job: Pick<Job, 'runtime'>,
-  run: Run | undefined,
-  runs?: readonly Run[],
-): CodexStopVerification | undefined {
-  if (!run || !isCodexRun(run, job)) return undefined
-  const session = sessionOfRun(run)
-  if (!session) return undefined
-  const deliveryWorktree = !run.cwd && run.deliveryId && fs.existsSync(path.join(ws.cwd, '.akb', 'worktrees', run.deliveryId, 'work'))
-    ? path.join(ws.cwd, '.akb', 'worktrees', run.deliveryId, 'work')
-    : undefined
-  return verifyCodexStopState({
-    session,
-    cwd: run.cwd ?? deliveryWorktree,
-    deliveryId: run.deliveryId,
-    cleanup: run.cleanup,
-    eventsPath: path.join(projectStateDir(ws.board), 'sessions', `${run.sessionId}.events.jsonl`),
-    cardId: ws.number ?? run.cardId,
-    taskId: ws.task,
-    runs,
-    selfSessionId: run.sessionId,
-  })
+function runHasUnconfirmedCleanup(run: Pick<Run, 'status' | 'pendingWrites' | 'cleanup'> | undefined): boolean {
+  if (!run) return false
+  const cleanupUnconfirmed = run.cleanup
+    ? (run.status === 'stopped' ? !stoppedCleanupConfirmed(run.cleanup) : run.cleanup.status === 'unconfirmed')
+      || !!run.cleanup.kept?.length
+    : false
+  return !!run.pendingWrites || cleanupUnconfirmed
 }
 
 function failedRunResumeDiagnostic(
@@ -429,21 +408,15 @@ function failedRunResumeDiagnostic(
   stopped: boolean,
   zh: boolean,
   manual = false,
-  codex?: CodexStopVerification,
 ): string | undefined {
   const session = sessionOfRun(run, manual)
   const exited = stopped && !!run?.endedAt
     && (run.status === 'error' || run.status === 'stopped' || run.status === 'interrupted')
-  if (exited && codex && !codex.ownershipOk) {
-    return zh ? '原会话归属无法核实。' : 'Could not verify that the session belongs to this task.'
+  const unconfirmedCleanup = !!run?.blocker || runHasUnconfirmedCleanup(run)
+  if (manual && exited && run?.failure?.code !== 'session_mismatch') {
+    if (session) return
+    if (!unconfirmedCleanup && !requiresOriginalSession(run?.harness)) return
   }
-  const cleanupUnconfirmed = run?.cleanup ? !stoppedCleanupConfirmed(run.cleanup) : false
-  const legacyIdle = manual && run?.harness !== 'antigravity' && run?.harness !== 'codex' && !codex
-    && run?.failure?.code === 'idle_timeout' && !run.cleanup?.kept?.length
-  const staticUnconfirmed = !legacyIdle && (!!run?.pendingWrites || cleanupUnconfirmed
-    || (run?.harness === 'codex' || !!codex) && run?.failure?.code === 'idle_timeout' && !idleStopConfirmed(run.cleanup, session))
-  const unconfirmedCleanup = !!run?.blocker || (codex?.found ? !codex.settled : staticUnconfirmed)
-  if (manual && exited && !unconfirmedCleanup && run?.failure?.code !== 'session_mismatch' && (session || run?.harness !== 'antigravity')) return
   return resumeBlocked({
     stopped: exited,
     session,
@@ -1145,12 +1118,8 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
           if (session && !await taskSessionMatches(ws, deps, session)) {
             return unverifiedResume(zh ? '原会话归属无法核实。' : 'Could not verify that the session belongs to this task.')
           }
-          const codex = verifyFlowCodexRun(ws, job, latest, runs)
-          if (codex && !codex.ownershipOk) {
-            return unverifiedResume(zh ? '原会话归属无法核实。' : 'Could not verify that the session belongs to this task.')
-          }
-          const diagnostic = failedRunResumeDiagnostic(latest, true, zh, true, codex)
-          if (diagnostic && (session || latest.harness === 'antigravity' || latest.pendingWrites || latest.cleanup?.status === 'unconfirmed')) {
+          const diagnostic = failedRunResumeDiagnostic(latest, true, zh, true)
+          if (diagnostic && (session || requiresOriginalSession(latest.harness) || runHasUnconfirmedCleanup(latest))) {
             return unverifiedResume(diagnostic)
           }
           if (requiresOriginalSession(latest.harness) && isSessionMissingFailure(latest.failure)) {
@@ -1314,6 +1283,8 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
       const env = {
         ...deliveryEnv(),
         ...sessionSpend(carry, recovered?.run.sessionCostUsd),
+        ...(recovered && !fromTranscript && runHasUnconfirmedCleanup(recovered.run) && !io.diagnostic
+          ? { AI4KANBAN_SYNC_DIAGNOSTIC: unconfirmedRecoveryPrompt } : {}),
         [TASK_IMAGES_ENV]: imageFiles.length ? JSON.stringify(imageFiles) : undefined,
         [TASK_REQUEST_ENV]: newRequest ?? (effectiveVerb === 'refine' ? text || undefined : undefined),
       }
@@ -1437,8 +1408,13 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
       const pause = readRetryPause(recent?.retryPause) ?? 'unsafe'
       const stopped = recent?.cloudExecution?.job === job.id && recent.cloudExecution.machine === deps.machineId && runs
         .filter(run => run.cloudExecution?.job === job.id).every(runStopped)
-      const codex = stopped ? verifyFlowCodexRun(ws, job, recent, runs) : undefined
-      const diagnostic = failedRunResumeDiagnostic(recent, stopped, cloudLanguage(job) === 'zh', false, codex)
+      const session = sessionOfRun(recent, true)
+      const owned = !session || await taskSessionMatches(ws, deps, session)
+      const zh = cloudLanguage(job) === 'zh'
+      const diagnostic = !owned
+        ? (zh ? '原会话归属无法核实。' : 'Could not verify that the session belongs to this task.')
+        : failedRunResumeDiagnostic(recent, stopped, zh, true)
+      const effectivePause: RetryPause = pause === 'unsafe' && !diagnostic && !!session ? 'manual' : pause
       const detail = [diagnostic, failure?.detail ?? (rawReason.length > 300 ? rawReason : undefined)].filter(Boolean).join('\n')
       if (diagnostic) io.show(`[recovery] ${diagnostic}\n`)
       const failureDetail: FailureDetail = {
@@ -1449,7 +1425,7 @@ export async function runFlow(job: Job & { flow: Flow }, ws: TaskFolder, deps: F
         runtime: { connector: job.runtime, name: null, model: job.model ?? null },
         attempt: Math.max(1, (recent?.retry?.attempt ?? history.length) - 1),
         maxAttempts: recent?.retry?.of ?? MAX_RETRY_ATTEMPTS,
-        pauseReason: pause,
+        pauseReason: effectivePause,
         safeToRetry: !diagnostic,
         sessionAction: diagnostic ? 'pause_unsafe' : 'resume',
         history,
@@ -1534,7 +1510,7 @@ async function verifiedImplementation(ws: TaskFolder, job: Job, deps: FlowDeps, 
   if (!runs?.every(runStopped)) return unverified
   const implementations = runs.filter(run => onTask(run, card) && !run.parentId && run.action === 'implement' &&
     run.deliveryId === delivery.deliveryId && run.deliveryPhase !== 'land')
-  const candidates = implementations.filter(run => !run.blocker && (resume || run.status === 'done' && !run.failure &&
+  const candidates = implementations.filter(run => (resume || !run.blocker) && (resume || run.status === 'done' && !run.failure &&
     (delivery.implementationSessionId === undefined || run.sessionId === delivery.implementationSessionId)) &&
     (!run.cloudExecution || run.cloudExecution.machine === deps.machineId) &&
     (run.cloudExecution?.sessionKind ?? run.sessionKind ?? 'implement') === 'implement')
@@ -1543,22 +1519,20 @@ async function verifiedImplementation(ws: TaskFolder, job: Job, deps: FlowDeps, 
   const recorded = implementations.find(run => run.sessionId ===
     (delivery.implementationSessionId ?? delivery.sessionId))
   if (recorded && !candidates.includes(recorded)) return unverified
-  const sessions = new Set(candidates.map(run => sessionOfRun(run)).filter(Boolean))
+  const sessions = new Set(candidates.map(run => sessionOfRun(run, resume)).filter(Boolean))
   const resumeSession = resume ? job.resume : undefined
   const run = recorded ?? candidates.find(candidate => {
-    const session = sessionOfRun(candidate)
+    const session = sessionOfRun(candidate, resume)
     return !!session && (resumeSession ? session === resumeSession : sessions.size === 1)
   })
   if (!run) return sessions.size ? unverified : 'The original Implement session is unavailable.'
   if (run.harness && run.harness !== job.runtime) {
     return resume ? 'The saved implementation runtime does not match this execution.' : 'The original Implement runtime does not match this Land job.'
   }
-  const session = sessionOfRun(run)
+  const session = sessionOfRun(run, resume)
   if (!session) return 'The original Implement session is unavailable.'
   if (!await taskSessionMatches(ws, deps, session)) return unverified
-  const codex = verifyFlowCodexRun(ws, job, run, runs)
-  const unconfirmed = run.pendingWrites || run.retryPause || (run.cleanup && !stoppedCleanupConfirmed(run.cleanup))
-  if ((codex && !codex.ownershipOk) || (codex?.found ? !codex.settled : unconfirmed)) return unverified
+  if (!resume && (run.retryPause || runHasUnconfirmedCleanup(run))) return unverified
   return { run, session }
 }
 
@@ -1599,6 +1573,7 @@ export async function deliverySession(ws: TaskFolder, job: Job, deps: FlowDeps, 
 export async function taskSessionMatches(ws: TaskFolder, deps: FlowDeps, session: string, readOnly = false): Promise<boolean> {
   const card = ws.number
   if (!card) return false
+  if (!studioSessionOwnedByTask(ws.cloudTask ?? ws.task, session)) return false
   // The conversation can originate outside the board. Reject a known foreign card,
   // while leaving an unrecorded discussion or reply session eligible for normal resume.
   const foreign = (r: Pick<Run, 'cardId' | 'cloudExecution'>) =>
@@ -1625,7 +1600,7 @@ export async function confirmFlowStopped(ws: TaskFolder, job: Job, deps: FlowDep
 export async function flowRunEvidence(ws: TaskFolder, job: Job, deps: FlowDeps, execution = job.id,
   prior?: FlowIo['flowRun']): Promise<{ stopped: boolean; run?: FlowIo['flowRun']; cwd?: string; harness?: string; diagnostic?: string; mismatched?: boolean }> {
   const slotSource = job.flow?.session_from === execution && !!job.sessionKind
-  const manual = slotSource || job.flow?.resume_execution === execution
+  const manual = slotSource || job.flow?.resume_execution === execution || (job.manualRecovery === true && execution !== job.id)
   const zh = cloudLanguage(job) === 'zh'
   const id = job.flow && ws.number
   if (job.flow && !id) return { stopped: false }
@@ -1669,21 +1644,17 @@ export async function flowRunEvidence(ws: TaskFolder, job: Job, deps: FlowDeps, 
   if (slotSource && job.resume && !job.fork && !job.flow?.session_reset && session && session !== job.resume) {
     return { stopped: true, mismatched: true }
   }
-  if (session && id && !await taskSessionMatches(ws, deps, session)) {
+  if (session && (id ? !await taskSessionMatches(ws, deps, session) : !studioSessionOwnedByTask(ws.cloudTask ?? ws.task, session))) {
     return { stopped: true, mismatched: true, diagnostic: zh ? '原会话归属无法核实。' : 'Could not verify that the session belongs to this task.' }
   }
-  const codex = verifyFlowCodexRun(ws, job, previous, allProbes)
-  if (codex && !codex.ownershipOk) {
-    return { stopped: true, mismatched: true, diagnostic: zh ? '原会话归属无法核实。' : 'Could not verify that the session belongs to this task.' }
-  }
-  const resumeDiagnostic = failedRunResumeDiagnostic(previous, true, zh, manual, codex)
+  const resumeDiagnostic = failedRunResumeDiagnostic(previous, true, zh, manual)
   if (manual) {
-    if (slotSource && previous.status === 'done' && !previous.pendingWrites && (!codex || codex.settled)) {
+    if (slotSource && previous.status === 'done' && !runHasUnconfirmedCleanup(previous)) {
       return { stopped: true, mismatched, cwd: previous.cwd, harness: previous.harness, run: { id: previous.sessionId, finished: true, from: execution,
         agentSession: session, deliveryId: previous.deliveryId, card: id || undefined } }
     }
-    if (!session && previous.harness !== 'antigravity' && previous.unspawned === true
-        && !previous.pendingWrites && (!isCodexRun(previous, job) || !previous.cleanup || stoppedCleanupConfirmed(previous.cleanup))) {
+    if (!session && !requiresOriginalSession(previous.harness) && previous.unspawned === true
+        && !runHasUnconfirmedCleanup(previous)) {
       return { stopped: true, mismatched }
     }
     if (resumeDiagnostic || requiresOriginalSession(previous.harness) && isSessionMissingFailure(previous.failure) && !session) {
@@ -1693,7 +1664,7 @@ export async function flowRunEvidence(ws: TaskFolder, job: Job, deps: FlowDeps, 
       id: previous.sessionId, finished: false, freshSession: !session, from: execution, agentSession: session, card: id || undefined, deliveryId: previous.deliveryId,
     } }
   }
-  const retryableUnsafe = previous.harness !== 'antigravity' && previous.retryPause === 'unsafe' && !resumeDiagnostic && !!session && !!previous.failure
+  const retryableUnsafe = !requiresOriginalSession(previous.harness) && previous.retryPause === 'unsafe' && !resumeDiagnostic && !!session && !!previous.failure
     && 'plan' in planRetry(previous.failure, previous.retry?.attempt ?? 1, Date.now(), undefined, true)
   const pause = retryableUnsafe ? undefined : previous.retryPause
   const interruptedAntigravity = previous.harness === 'antigravity' && previous.status === 'interrupted'
@@ -1702,11 +1673,7 @@ export async function flowRunEvidence(ws: TaskFolder, job: Job, deps: FlowDeps, 
       ? 'Antigravity 已中断，无法确认本轮结果。' : 'Antigravity was interrupted before the turn result could be confirmed.') : undefined)
     : undefined
   const failure = terminal && pause === 'limit' ? { ...terminal, code: terminal.code ?? 'retry_exhausted' } : terminal
-  const cleanupUnconfirmed = previous.cleanup ? !stoppedCleanupConfirmed(previous.cleanup) : false
-  const staticUnconfirmed = (!!previous.retryPause && !retryableUnsafe) || !!previous.pendingWrites || cleanupUnconfirmed
-  const unconfirmedCleanup = codex?.found
-    ? (!codex.settled || (!!previous.retryPause && !retryableUnsafe))
-    : staticUnconfirmed
+  const unconfirmedCleanup = (!!previous.retryPause && !retryableUnsafe) || runHasUnconfirmedCleanup(previous)
   const recovery = agentRecovery({
     stopped: true,
     completed: previous.status === 'done' || !!failure,
@@ -1714,12 +1681,14 @@ export async function flowRunEvidence(ws: TaskFolder, job: Job, deps: FlowDeps, 
     unconfirmedCleanup,
   })
   if (recovery === 'unsafe') return { stopped: true, mismatched }
+  const manualDiagnostic = failure ? failedRunResumeDiagnostic(previous, true, zh, true) : undefined
+  const effectivePause = pause === 'unsafe' && !manualDiagnostic && !!session ? 'manual' : pause
   const { sessionId, runtime, startedAt, usage, costUsd, costIncomplete, context } = previous
   const priorSpend = new Map((!id || prior?.card === id ? prior?.priorSpend : undefined)?.map(spend => [spend.sessionId, spend]))
   priorSpend.set(sessionId, { sessionId, runtime, startedAt, usage, costUsd, costIncomplete, context })
   return { stopped: true, mismatched, cwd: previous.cwd, harness: previous.harness, run: { id: sessionId, finished: recovery === 'report', from: previous.cloudExecution?.job, card: id || undefined,
     ...(session ? { agentSession: session } : {}),
     ...(previous.deliveryId ? { deliveryId: previous.deliveryId } : {}),
-    ...(failure ? { failure, resumeDiagnostic: resumeDiagnostic ?? null } : {}),
-    retryPause: pause ?? (interruptedAntigravity ? 'manual' : undefined), priorSpend: [...priorSpend.values()] } }
+    ...(failure ? { failure, resumeDiagnostic: manualDiagnostic ?? null } : {}),
+    retryPause: effectivePause ?? (interruptedAntigravity ? 'manual' : undefined), priorSpend: [...priorSpend.values()] } }
 }

@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { it } from 'node:test'
 
+import { saveStudioSession } from '../../cli/src/lib/agent/cloud-studios'
 import { readDeliveryState } from '../../cli/src/lib/machine/run-state'
 import { kept } from '../src/cache'
 import { taskSessionMatches, type FlowDeps } from '../src/flow'
@@ -22,6 +23,8 @@ it('keeps paused projects and rejects foreign conversations in both execution st
   fs.writeFileSync(legacy, JSON.stringify({ runs: [run], deliveries: [delivery] }))
   const ws = { cwd, board, number: 1, task: 'task', cloudTask: 'task', project: 'project' }
   const matches = () => taskSessionMatches(ws, {} as FlowDeps, run.resumeId, true)
+  saveStudioSession('other-task', 'studio-foreign', { studio: 'wf_builtin_coding', version: 1 })
+  assert.equal(await taskSessionMatches(ws, {} as FlowDeps, 'studio-foreign', true), false)
   for (const split of [false, true]) {
     if (split) {
       fs.mkdirSync(path.join(state, 'runs'))

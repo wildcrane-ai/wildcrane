@@ -5,12 +5,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { killMarked, processesStopped, type Mark } from '../../cli/src/lib/agent/stop'
-import { agentRecovery, antigravityProviderFailure, isSessionMissingFailure, readFailure, readRetryHistory, readRetryPause, readRetryPlan, type ExecutionFailure, type RetryPause, type RetryPlan, type RetryRecord } from '../../cli/src/lib/agent/retry'
+import { agentRecovery, antigravityProviderFailure, isSessionMissingFailure, MAX_RETRY_ATTEMPTS, pauseLine, readFailure, readRetryHistory, readRetryPause, readRetryPlan, type ExecutionFailure, type RetryPause, type RetryPlan, type RetryRecord } from '../../cli/src/lib/agent/retry'
 import type { LocalReplyPart } from '../../cli/src/lib/shared/reply-parts'
 import { isPollingTool, turnSubmitted, type RunEvent } from '../../cli/src/lib/agent/harnesses/shared/events'
 import { cloudLanguage } from '../../cli/src/lib/agent/language'
-import { idleStopConfirmed, type Cleanup } from '../../cli/src/lib/agent/harnesses/shared/cleanup'
-import { verifyCodexStopState } from '../../cli/src/lib/agent/harnesses/codex/verify'
+import type { Cleanup } from '../../cli/src/lib/agent/harnesses/shared/cleanup'
+import { studioSessionOwnedByTask } from '../../cli/src/lib/agent/cloud-studios'
 import * as api from './api'
 import type { Job, JobReport, ReplyContext } from './api'
 import { runnerHome } from './home'
@@ -36,6 +36,7 @@ export interface Checkpoint {
     rounds: number
     active?: { dir: string; mark: Mark; process?: Checkpoint['process'] }
     terminal?: string
+    terminalCode?: string
   }
   syncFailure?: { failure: ExecutionFailure; pause: RetryPause; safe: boolean }
   ending?: { outcome: 'done' | 'failed' | 'conflict' | 'stopped'; reason: string; report?: JobReport; unconfirmed?: boolean; refreshArchive?: boolean }
@@ -194,8 +195,14 @@ export function finishSyncRepair(id: string, checkpoint: Checkpoint) {
   return held.terminal
 }
 
+export function checkpointHasUnconfirmedCleanup(checkpoint: Pick<Checkpoint, 'pending' | 'cleanup'>): boolean {
+  return checkpoint.pending.length > 0 || checkpoint.cleanup?.status === 'unconfirmed' || !!checkpoint.cleanup?.kept?.length
+}
+
 export function replayable(checkpoint: Checkpoint): boolean {
-  return !checkpoint.submissionUnknown && checkpoint.submitted !== true && checkpoint.effects !== true && (checkpoint.effects === false || checkpoint.started === false) && !checkpoint.pending.length && !checkpoint.opaque && !checkpoint.launching
+  return !checkpoint.submissionUnknown && checkpoint.submitted !== true && checkpoint.effects !== true
+    && (checkpoint.effects === false || checkpoint.started === false)
+    && !checkpointHasUnconfirmedCleanup(checkpoint) && !checkpoint.opaque && !checkpoint.launching
 }
 
 export const isReply = (job: Job) => !job.flow && !!(job.chat || job.discussion)
@@ -207,27 +214,17 @@ export function checkpointRecovery(
   checkpoint: Checkpoint,
   stopped: boolean,
   failure?: ExecutionFailure,
+  manual = false,
 ) {
   const board = usesBoardRun(job, checkpoint)
-  const pendingOperations = (!!checkpoint.boardContinuation || job.runtime === 'antigravity') && checkpoint.pending.length > 0
-  const staticUnconfirmed = pendingOperations
-    || checkpoint.cleanup?.status === 'unconfirmed'
-    || failure?.code === 'idle_timeout' && (checkpoint.pending.length > 0
-      || job.runtime === 'codex' && !idleStopConfirmed(checkpoint.cleanup, checkpoint.session))
-  const verified = !board && !checkpoint.boardContinuation && stopped && job.runtime === 'codex' && checkpoint.session && !isSessionMissingFailure(failure)
-    ? verifyCodexStopState({
-        session: checkpoint.session,
-        cwd: job.projectDir ?? undefined,
-        cleanup: checkpoint.cleanup,
-        pendingIds: checkpoint.pending,
-        taskId: job.task,
-      })
-    : undefined
-  if (verified && !verified.ownershipOk) return 'unsafe'
-  const unconfirmedCleanup = pendingOperations || (verified?.found ? !verified.settled : staticUnconfirmed)
+  if (!board && checkpoint.session && !isSessionMissingFailure(failure) && !studioSessionOwnedByTask(job.task, checkpoint.session)) {
+    return 'unsafe'
+  }
+  const unconfirmedCleanup = checkpointHasUnconfirmedCleanup(checkpoint)
   const canReplay = failure?.code !== 'idle_timeout' && replayable(checkpoint) && (!board || checkpoint.started === false)
-    && job.runtime !== 'antigravity' && (!requiresOriginalSession(job.runtime) || checkpoint.started === false)
+    && (!requiresOriginalSession(job.runtime) || checkpoint.started === false)
     && !(usesProtocolFork(job.runtime) && job.fork && failure && !checkpoint.session)
+  const session = board ? checkpoint.flowRun?.id : checkpoint.opaque && !checkpoint.boardContinuation ? undefined : checkpoint.session
   if (isSessionMissingFailure(failure)) {
     if (!stopped || unconfirmedCleanup) return 'unsafe'
     return canReplay ? 'replay' : 'unsafe'
@@ -235,9 +232,9 @@ export function checkpointRecovery(
   return agentRecovery({
     stopped,
     completed: !!checkpoint.ending || !!checkpoint.completed || board && checkpoint.flowRun?.finished,
-    session: board ? checkpoint.flowRun?.id : checkpoint.opaque && !checkpoint.boardContinuation ? undefined : checkpoint.session,
+    session,
     replayable: canReplay,
-    unconfirmedCleanup,
+    unconfirmedCleanup: manual && !!session ? false : unconfirmedCleanup,
   })
 }
 
@@ -246,8 +243,9 @@ export function replyRecovery(
   checkpoint: Checkpoint,
   stopped: boolean,
 ): NonNullable<JobReport['recovery']> {
-  const recovery = checkpointRecovery(job, checkpoint, stopped, checkpoint.failure)
-  return { safe: recovery === 'replay', stopped, resumable: recovery === 'resume' }
+  const safe = checkpointRecovery(job, checkpoint, stopped, checkpoint.failure, false) === 'replay'
+  const resumable = checkpointRecovery(job, checkpoint, stopped, checkpoint.failure, true) === 'resume'
+  return { safe, stopped, resumable }
 }
 
 /** Both the Runner and a detached worker sweep use the same handoff after checking ownership and process exit. */
@@ -270,7 +268,7 @@ export async function recoverInterruptedJob(machine: string, job: Job, checkpoin
   const recovery = checkpoint ? checkpointRecovery(job, checkpoint, stopped, effectiveFailure) : 'unsafe'
   const proof = stopped ? { processesStopped: true } : undefined
   const reply = isReply(job)
-  const report = reply && checkpoint ? {
+  const report: JobReport | undefined = reply && checkpoint ? {
     ...proof, session: checkpoint.session,
     reply: antigravityProviderFailure(effectiveFailure) ? undefined : checkpoint.partialReply, ...replySpent(checkpoint, job.runtime),
     recovery: replyRecovery(job, checkpoint, stopped),
@@ -298,13 +296,32 @@ export async function recoverInterruptedJob(machine: string, job: Job, checkpoin
   if (!valid() || !renewed.ok) return
   const requestedStop = renewed.value.stop
   if (requestedStop && !stopped) return
-  const message = reason ?? (reply ? 'recovery_unsafe' : recoveryBlocked(job))
-  const result = await api.finishJob(machine, job.id, requestedStop ? 'stopped' : 'failed', requestedStop ? '' : message, report)
+  const manualResumable = reply && report?.recovery?.resumable === true
+  const message = reason ?? (manualResumable
+    ? effectiveFailure?.summary ?? pauseLine('manual', cloudLanguage(job) === 'zh')
+    : reply ? 'recovery_unsafe' : recoveryBlocked(job))
+  const finalReport: JobReport | undefined = manualResumable && report ? {
+    ...report,
+    failure: {
+      summary: message,
+      ...(effectiveFailure?.detail && effectiveFailure.detail !== message ? { detail: effectiveFailure.detail } : {}),
+      ...(effectiveFailure?.code ? { code: effectiveFailure.code } : {}),
+      source: effectiveFailure?.source ?? 'runner',
+      runtime: { connector: job.runtime, name: null, model: job.model ?? null },
+      attempt: Math.max(1, checkpoint?.retry?.attempt ?? 1),
+      maxAttempts: MAX_RETRY_ATTEMPTS,
+      pauseReason: 'manual',
+      safeToRetry: true,
+      sessionAction: 'resume',
+      history: checkpoint?.retryHistory ?? [],
+    },
+  } : report
+  const result = await api.finishJob(machine, job.id, requestedStop ? 'stopped' : 'failed', requestedStop ? '' : message, finalReport)
   if (!valid() || !result.ok) return
   if (result.value.finished && checkpoint) {
     if (requestedStop) clearCheckpoint(job.id)
-    else if (reply && report && !checkpoint.completed) {
-      checkpoint.completed = { outcome: 'failed', reason: message, report }
+    else if (reply && finalReport && !checkpoint.completed) {
+      checkpoint.completed = { outcome: 'failed', reason: message, report: finalReport }
       saveCheckpoint(job.id, checkpoint)
     }
   }

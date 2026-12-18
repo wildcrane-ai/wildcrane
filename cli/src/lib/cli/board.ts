@@ -1,6 +1,6 @@
 import { insideRun } from '../agent/env'
 import { executionOf } from '../cloud/execution'
-import { recordCards } from '../agent/created-cards'
+import { recordCreatedCards } from '../agent/store'
 import { runAgent } from '../agent/project-agent'
 import { BOARD_MOVES, runLocalMove } from '../board/local'
 import { BoardError, say } from '../io'
@@ -122,7 +122,7 @@ async function dispatch(
     }
     const data = await runLocalMove(move, input)
     const created = move === 'create' && Array.isArray(data.ids) ? data.ids.filter((id): id is number => Number.isInteger(id)) : []
-    if (inRun) await recordCards(insideRun()!, created)
+    if (inRun) recordCreatedCards(insideRun()!, created)
     return { board: KANBAN, ...data }
   })
   cli.onAnswer?.(data)

@@ -20,11 +20,11 @@ import { activeStudioPin, missingStudioVersion, readPin, readVersion, type HeldV
 import { cachePaths, cachePathsText, type CachePaths } from './cache-context'
 import { commandNote, promptCommand } from './command'
 import { verifiedDeliveryWorkspace } from './delivery-workspace'
-import { executionOf, WRONG_TASK } from '../cloud/execution'
+import { executionOf } from '../cloud/execution'
 import { finishedTaskBuild, taskBuild } from './deliveries'
 import { CONTEXT_HISTORY_FILE_ENV, DELIVERY_ID_ENV, deliveryPhase, SAVED_PREVIEW_FILE_ENV, taskReviewContext } from './env'
 import { projectStateDir, realPathOf } from '../machine/project'
-import { compactReview, contextFingerprint, reviewFingerprint, type PromptBlock } from './runtime-context'
+import { compactReview, reviewFingerprint, type PromptBlock } from './runtime-context'
 import { readStore } from './store'
 import { listedStudioVersion } from './studio-shared'
 import { studioConfigContext } from './studio-config'
@@ -35,9 +35,6 @@ import type { AgentAction, DeliveryRecord, FrozenStudio } from './types'
 export const CONTEXT_ACTIONS = ['card-chat', 'refine', 'revise', 'resolve', 'implement', 'land'] as const
 export type ContextAction = typeof CONTEXT_ACTIONS[number]
 type TaskAction = Exclude<ContextAction, 'card-chat'>
-export type ApprovedContextAction = 'implement' | 'land'
-export const approvedContextAction = (action: ContextAction): action is ApprovedContextAction =>
-  action === 'implement' || action === 'land'
 
 const taskActions: Partial<Record<AgentAction, TaskAction>> = {
   clarify: 'refine', edit: 'revise', resolve: 'resolve', implement: 'implement',
@@ -95,7 +92,6 @@ interface TaskContext {
   transcript?: string | null
   approvedInputs?: string | null
   delivery?: DeliveryRecord
-  buildProblem?: string
   workspace?: string
   projectFolder?: string
   notes?: string
@@ -167,8 +163,8 @@ export function readTaskSnapshot(input: {
   card = readableFile(card ?? undefined)
   const body = card ? fs.readFileSync(card, 'utf8') : ''
   const bound = input.deliveryId ?? (current ? process.env[DELIVERY_ID_ENV] : undefined)
-  const { delivery, problem: buildProblem } = board && number !== undefined && (approvedContextAction(action) || action === 'resolve')
-    ? contextBuild(board, number, action, bound, current) : {}
+  const delivery = board && number !== undefined && (action === 'implement' || action === 'land' || action === 'resolve')
+    ? contextBuild(board, number, action, bound, current) : undefined
   const workspace = delivery && verifiedDeliveryWorkspace(REPO_ROOT, delivery)
   const studioId = input.studioId ?? parseFrontmatter(body).meta?.studio
   const deliveryPin = delivery && readStore().runs.slice().reverse().find(run =>
@@ -202,7 +198,7 @@ export function readTaskSnapshot(input: {
     history, transcript: readableFile(input.transcript) ?? (board && task && /^task_[\w-]+$/.test(task) ? taskDiscussionFile(board, task) : null),
     approvedInputs: current && (action === 'card-chat' || action === 'implement' || action === 'land' || action === 'resolve' && delivery)
       ? readableFile(process.env[SAVED_PREVIEW_FILE_ENV]) : null,
-    delivery, buildProblem, workspace, projectFolder: board && action === 'land' ? REPO_ROOT : undefined,
+    delivery, workspace, projectFolder: board && action === 'land' ? REPO_ROOT : undefined,
     notes: input.notes,
   }
 }
@@ -231,69 +227,30 @@ function studioContext(studio: HeldVersion, studioDir: string) {
   return { text: `<studio name="${attribute(def.name)}">\n${studioText}\n</studio>`, previews: def.previews }
 }
 
-const BUILD_MISMATCH = 'The saved build does not match this task and board.'
-const NO_BUILD = 'No saved build for this task and action.'
-const NO_APPROVED = 'No approved requirements were saved for this task.'
-
 function contextBuild(
-  board: string, number: number, action: ApprovedContextAction | 'resolve', bound?: string, current?: boolean,
-): { delivery?: DeliveryRecord; problem?: string } {
-  const check = current && approvedContextAction(action)
+  board: string, number: number, action: 'implement' | 'land' | 'resolve', bound?: string, current?: boolean,
+): DeliveryRecord | undefined {
+  const check = current && (action === 'implement' || action === 'land')
   const task = check ? workspaceTask() : null
   const execution = check ? executionOf() : undefined
   const runnerBoard = (task || execution) && process.env.AI4KANBAN_BOARD?.trim()
-  if (runnerBoard && realPathOf(board) !== realPathOf(runnerBoard)) return { problem: BUILD_MISMATCH }
+  if (runnerBoard && realPathOf(board) !== realPathOf(runnerBoard)) return undefined
   if (execution?.card !== undefined && execution.card !== number || task && localTaskRecord(board, task)?.number !== number) {
-    return { problem: WRONG_TASK }
+    return undefined
   }
 
   const saved = action === 'land' && bound === undefined ? finishedTaskBuild(number) : taskBuild(number)
   if (bound !== undefined && saved?.deliveryId !== bound ||
       execution && saved?.cloudExecution && execution.machine !== saved.cloudExecution.machine) {
-    return { problem: BUILD_MISMATCH }
+    return undefined
   }
   if (!saved || saved.status !== 'active' && !(action === 'land' && saved.status === 'finished')) {
-    return { problem: bound === undefined ? undefined : NO_BUILD }
+    return undefined
   }
-  return { delivery: saved }
+  return saved
 }
 
-export function savedTaskRequirements(board: string, number: number, action: ApprovedContextAction): string {
-  if (action === 'implement' && deliveryPhase() === 'land') action = 'land'
-  const { delivery, problem } = contextBuild(board, number, action, process.env[DELIVERY_ID_ENV], true)
-  if (!delivery) throw new BoardError(problem ?? NO_BUILD)
-  if (!delivery.approved.trim()) throw new BoardError(NO_APPROVED)
-  return delivery.approved
-}
-
-export const approvedReadCommand = (number: number, command: string, action: ApprovedContextAction) =>
-  `${command} task context ${number} --action ${action} --approved-only`
-
-function approvedBlock(ctx: TaskContext, action: ApprovedContextAction, full: boolean, command: string): PromptBlock {
-  const { delivery, number, board } = ctx
-  let text = ctx.buildProblem ?? ''
-  let identity: string | undefined
-  if (delivery) {
-    const { approved } = delivery
-    if (!approved.trim()) {
-      text = NO_APPROVED
-    } else {
-      identity = contextFingerprint(JSON.stringify([delivery.deliveryId, approved]))
-      if (full) text = `## Approved requirements\n\n${approved}`
-      else if (Buffer.byteLength(approved) <= 4096) text = block('approved-requirements', approved)
-      else if (number !== undefined && board) {
-        text = `Approved requirements are saved for this task.\nRead them with \`${approvedReadCommand(number, command, action)}\`.`
-        identity = contextFingerprint(JSON.stringify([identity, text]))
-      }
-    }
-  }
-  return {
-    key: 'approved-requirements', text, updated: text, identity,
-    cleared: 'The previously supplied approved requirements are no longer available for this task.',
-  }
-}
-
-export function buildTaskContext(ctx: TaskContext, fullApproved = false, command = promptCommand(ctx.board)) {
+export function buildTaskContext(ctx: TaskContext, command = promptCommand(ctx.board)) {
   const { ref, card, body, studio, frozenStudio, review, assigned, action } = ctx
   const chat = action === 'card-chat'
   const { meta, body: cardBody } = parseFrontmatter(body)
@@ -333,17 +290,24 @@ export function buildTaskContext(ctx: TaskContext, fullApproved = false, command
     ctx.projectFolder && `Project folder: ${ctx.projectFolder}`,
     ctx.workspace && `Saved workspace: ${ctx.workspace}`,
   ].filter(Boolean).join('\n')
+  const cardContent = normalizeCardFrontmatter(body).trim()
+  const cardUpdated = card
+    ? chat
+      ? `Task card updated on disk (${card}). Re-read the card file before continuing.`
+      : `Task card updated on disk (${card}). Re-read the latest card and adjust your current work to match the updated requirements.`
+    : chat
+      ? `Task card updated. Run \`akb task show ${ref}\` to read the latest card before continuing.`
+      : `Task card updated. Run \`akb task show ${ref}\` to read the latest card and adjust your current work to match the updated requirements.`
   const blocks: PromptBlock[] = [
     guideBlock(action),
     cachePathBlock(env, ctx.board),
     commandBlock(command),
     { key: 'card-path', text: card ? `<task path="${attribute(card)}">\nRe-read the card file on disk before editing.` : `<task>\n${cardPath}`,
       updated: card ? `Task card path updated: ${card}\nRe-read the card file on disk before editing.` : cardPath, identity: cardPath },
-    { key: 'card-body', text: `${normalizeCardFrontmatter(body).trim()}\n</task>${chat ? `\n${files}` : ''}`, identity: 'card-body' },
+    { key: 'card-body', text: `${cardContent}\n</task>${chat ? `\n${files}` : ''}`, updated: cardUpdated, identity: cardContent },
     { key: 'project', text: project, updated: project, cleared: 'Project context cleared.' },
     { key: 'asset-folder', text: assetFolder, updated: assetFolder, cleared: 'Asset folder context cleared.' },
     ...(!chat ? [{ key: 'task-files', text: files }, { key: 'delivery', text: delivery }] : []),
-    ...(approvedContextAction(action) ? [approvedBlock(ctx, action, fullApproved, command)] : []),
     { key: 'review', text: block('review', reviewText), updated: block('review', reviewText.replace(chat ? /^Review(?= ·)/ : /^Review\b/, 'Review updated')),
       cleared: 'Review context cleared. Read the current task.', identity: JSON.stringify([reviewText, ctx.reviewFingerprint]) },
     { key: 'custom-previews', text: customPreviews, updated: customPreviews, cleared: 'Custom Preview definitions cleared.' },

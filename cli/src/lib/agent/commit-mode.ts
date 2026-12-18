@@ -52,8 +52,8 @@ export interface DeliveryStart {
 export const deliveryCwd = (delivery: { worktree?: string }): string =>
   delivery.worktree ? worktreeDir(delivery.worktree) : REPO_ROOT
 
-export function prepareDelivery(cardId: number | null, studio: string | undefined): { start: DeliveryStart } | RunRefusal {
+export function prepareDelivery(cardId: number, studio: string | undefined): { start: DeliveryStart } | RunRefusal {
   if (deliveryPhase() === 'land') return { error: 'Land requires a saved implementation.' }
-  const start = { deliveryId: newDeliveryId(), planned: cardId === null ? [] : plannedTodos(cardId) }
+  const start = { deliveryId: newDeliveryId(), planned: plannedTodos(cardId) }
   return isCodingStudio(studio) ? prepareCodingWorkspace(start, deliveryPhase() === 'implement') : { start }
 }

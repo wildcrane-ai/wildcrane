@@ -1,37 +1,28 @@
 # Style Skill
 
-Follow the [Agent Skills specification](https://agentskills.io/specification). Package the whole reference style as one Skill under `style-skill/<style-name>/` (not separate motion skills) with a lowercase hyphenated name and relative links that resolve after extraction.
+Follow the [Agent Skills specification](https://agentskills.io/specification). Package one self-contained Skill under `style-skill/<style-name>/` (lowercase hyphenated name, offline relative links, original or redistributable files) with transferable style rules separated from subject choices. Keep reference media, source timecodes, logs, and workspace paths (`reference/`, `verification/`) out of every file in the Skill.
 
-Separate recognizable style rules from choices driven by subject or product. Keep the reference footage in the comparison and bundle only original or reusable assets.
+## Package
 
-- **SKILL.md** Name the style and its intended use (narration-led, software demo, or mixed). State the core visual, motion and audio rules, and link to the references and coverage record.
-- **references/visuals.md** Define palette roles and expansion rules, typography, surfaces, lighting, depth, and framing. Provide a repertoire of staging moves for new content.
-- **references/assets.md** Document the routes the style uses and mark any that the pilot did not exercise. Include a reusable aesthetic prompt and original style board when illustration is part of the style. For product UI, describe source, fixture, and capture requirements that a new product can satisfy with its own components.
-- **references/motion-audio.md** Organize moves by density (calm baseline, local accents, and high-density hooks or transitions) and state when to switch. Relate movement, easing and holds to the voice, effects, music or silence. Let the new story determine shot order.
-
-## Record coverage
-
-Use `references/coverage.md` to show what the comparisons support.
-
-- **Verified move families** For each family, cite the reference and pilot time ranges that passed comparison, say when to use the move, and link to a reusable technique example in the package with any assets it needs.
-- **Observed, unverified move families** List families seen in the source with source timecodes. Mark which were outside the pilot and which failed comparison. State the inspected ranges if only part of the source was available.
+- **SKILL.md**: Put style scope and triggers in YAML frontmatter `description` only; state core visual, motion, and audio rules and link bundled files in the body.
+- **references/visuals.md**: Define palette roles and expansion, typography, surfaces, lighting, depth, framing (with vertical balance), and staging moves.
+- **references/motion-audio.md**: Group moves by density (calm baseline, local accents, high-density hooks or transitions), state when to switch, and tie motion, easing, and holds to voice, SFX, music, or silence. Let the new story govern shot order.
+- **references/assets.md**: Document asset routes (code, permitted footage, [real product UI](product-ui.md), and AI-generated layers) and mark unexercised routes; generate `assets/style-board.<ext>` only when the style uses `akb tool image --ref`.
+- **examples/**: Copy the approved `verification/` video here at Land (`index.html`, `shots.yaml`, and relative assets)—not a separate synthetic sampler.
+- **references/coverage.md**: Map verified move families to real scene IDs in `examples/` with when to use each, and list capability boundaries (optional modes, unexercised routes, and out-of-scope limits).
 
 ## Extend an existing Skill
 
-Work on a copy of the supplied Skill under its existing name. Use the [pilot comparison](pilot.md) to validate the new families. Merge passing moves, asset recipes and technique examples into the existing references, keeping prior verified moves, relative links and the Skill’s identity. Update the coverage record with the new evidence. Mark older moves without comparison evidence as unverified.
+Work on a copy under its existing name and merge new rules and asset recipes into `references/*.md`. Blind-test every added move family plus at least one existing move in `verification/`, and retain prior examples at Land only if `references/coverage.md` still indexes them.
 
-## Hand off and verify
+## Blind-test
 
-Supply the extracted Skill in task assets or a project folder the Runner can read. Include the Skill path with the new topic or product brief.
+- **Isolation**: Launch a fresh subagent with only the clean Skill, a story-only brief (new topic or product, language, aspect ratio, approximate length, and UI source if needed), output folder `verification/`, and tool paths—never share the reference or prescribe its shot order or timings.
+- **Build**: Build one complete editable HyperFrames video at `verification/index.html` with `shots.yaml` and relative assets (using a distinct product or workflow for software demos). Match the style's audio (supplied speech, local synthesis, or [segmented TTS]($WILDCRANE_STUDIO_DIR/skills/segmented-tts/SKILL.md) when narrated) and pass [HyperFrames]($WILDCRANE_STUDIO_DIR/skills/hyperframes/SKILL.md) `lint`, browser `check`, and keyframe checks.
+- **Hosted tools**: Confirm unapproved spend first. Use `akb tool tts --list-voices` and `akb tool tts --voice <id> --out <audio> "<text>"`, `akb tool image --ref <board> --aspect <ratio> --out <file> <prompt>` (clean layers without labels), `akb tool music --seconds <n> --out <file> <prompt>`, and `akb tool transcribe <media> --out <file>` (in Runner tasks, for captions or speech timing only).
+- **Iterate**: Compare `verification/index.html` with `reference/excerpt.mp4` at normal speed with sound. Fix the Skill and re-test—never hand-patch `verification/`—if defining cues drop, mistime, flatten, lose vertical balance, or mimic the reference's layout.
 
-> Use the Style Skill at `<path>/SKILL.md`. Apply its visual, motion, and audio rules to the new story and follow this Studio's Preview and delivery checks.
+## Show the review
 
-- **Narration-led → Faceless Talking-Head** Apply the visual rules to `config`, asset rules to `media`, and motion and audio rules to `video`. From a clean Skill copy, pick a new topic with fresh staging, build a multi-beat HyperFrames video from the media manifest, and run HyperFrames checks.
-- **Software demo → Software Promo** Apply the Skill to the product brief, its real UI sources, and its own interaction beats. From a clean Skill copy, use another product, a different user goal, and a newly ordered sequence of meaningful actions and results. Follow its native capture and playback checks. Where the downstream Studio has yet to expose a Skill entry, apply the handoff to its editable video project.
-- **Mixed → Match the new brief** Use Faceless Talking-Head for a narration-led outcome or Software Promo for a product-led one. Exercise both the narration and the interaction rules in the demo; use a new product whenever the Skill claims its UI workflow transfers.
-
-Play the verification video with sound against the reference and pilot. Match the pilot's visual layering, scene or scale shifts, and motion density; if it loses a defining cue, copies the pilot's staging, or simplifies to a flat diagram, revise the Skill and retry. For an extension, test every added family plus one existing move, then deliver the merged package under its original name (updating the supplied directory if requested).
-
-## Show the Skill
-
-Show `SKILL.md`, the coverage record, reusable references, an original style frame when it helps, and the playable portability verification video (labeled with role and topic). For a software demo, show enough of the new sequence to see the action and its result.
+- **Comparison (`video`)**: Pair `reference/excerpt.mp4` and `verification/index.html` in one `<Compare frame="motion" shots="asset:verification/shots.yaml">`. Put source time ranges and the source link in Preview text outside the video and Skill.
+- **Skill package (`style-skill`)**: Group `SKILL.md`, `references/*.md`, and `assets/style-board.<ext>` (if generated) in a `<Set>`.

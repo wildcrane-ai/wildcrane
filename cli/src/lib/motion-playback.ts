@@ -14,7 +14,13 @@ export function mountMotion(aspect: string) {
   const view = document.documentElement.dataset.motionThumbnail;
   const thumbnail = view !== undefined;
   const loopThumbnail = view === "loop";
-  const frame = window as Window & { wildcranePreview?: PreviewFrameApi; __player?: MotionPlayer };
+  const frame = window as Window & {
+    wildcranePreview?: PreviewFrameApi;
+    __player?: MotionPlayer;
+    __hf?: object;
+    __renderReady?: boolean;
+    __hfStartupError?: string;
+  };
   const sdk = frame.wildcranePreview;
   if (!sdk) return;
   let player: MotionPlayer | undefined;
@@ -22,14 +28,56 @@ export function mountMotion(aspect: string) {
   let rate = 1;
   let fps = 30;
   let heldAtEnd = false;
+  let failed = false;
+  let timer: ReturnType<typeof setInterval> | undefined;
   let last: PreviewPlayback | undefined;
   sdk.setPlayback({ duration: 0, time: 0, paused: true, ready: false, loop: true, muted, hasAudio: false });
+  const fail = () => {
+    if (failed) return;
+    failed = true;
+    if (timer !== undefined) clearInterval(timer);
+    try { player?.pause(); } catch { /* ignore teardown errors */ }
+    try { frame.__player?.pause(); } catch { /* ignore teardown errors */ }
+    last = { duration: 0, time: 0, paused: true, ready: false, failed: true, loop: true, muted, hasAudio: false };
+    sdk.setPlayback(last);
+  };
+  const isBenignError = (message: unknown) =>
+    typeof message === "string" && /^ResizeObserver loop\b/.test(message);
+  addEventListener("error", (event) => {
+    const target = event.target;
+    if (target instanceof Element && target.tagName === "SCRIPT") {
+      fail();
+      return;
+    }
+    if (target === window || event instanceof ErrorEvent) {
+      if (!isBenignError((event as ErrorEvent).message)) fail();
+    }
+  }, true);
+  addEventListener("unhandledrejection", (event) => {
+    const reason = event.reason as { name?: unknown } | undefined;
+    if (reason?.name === "NotAllowedError") return;
+    fail();
+  });
+  addEventListener("securitypolicyviolation", (event) => {
+    const directive = event.effectiveDirective || event.violatedDirective || "";
+    if (/^script-src\b/i.test(directive)) fail();
+  });
+  const originalConsoleError = console.error;
+  console.error = function (...args: unknown[]) {
+    originalConsoleError.apply(this, args);
+    const first = args[0];
+    if (typeof first === "string" &&
+      (first.startsWith("[HyperFrames] composition script error:") ||
+       first.startsWith("[hyperframes] scene timeline callback threw:"))) {
+      fail();
+    }
+  };
   const mute = (value: boolean) => {
     muted = value;
     window.postMessage({ source: "hf-parent", type: "control", action: "set-muted", muted }, "*");
   };
   sdk.onPlayback((action) => {
-    if (!player) return;
+    if (failed || !player) return;
     switch (action.type) {
       case "play": heldAtEnd = false; player.play(); break;
       case "pause": player.pause(); break;
@@ -91,6 +139,12 @@ export function mountMotion(aspect: string) {
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const audioSelector = 'audio[data-start]:not([muted]), video[data-start]:not([muted]):is(:not([data-has-audio]), [data-has-audio="true"])';
   const report = () => {
+    if (failed) return;
+    if (frame.__hfStartupError) {
+      fail();
+      return;
+    }
+    if (frame.__hf && frame.__renderReady !== true) return;
     const runtime = frame.__player;
     const duration = runtime?.getDuration();
     if (!runtime || !duration || !Number.isFinite(duration) || duration < 0) return;
@@ -121,6 +175,9 @@ export function mountMotion(aspect: string) {
     last = { duration, time, paused, rate, muted, ready: true, loop: true, hasAudio };
     sdk.setPlayback(last);
   };
-  const timer = setInterval(report, 80);
-  addEventListener("pagehide", () => clearInterval(timer), { once: true });
+  if (!failed) timer = setInterval(report, 80);
+  addEventListener("pagehide", () => {
+    if (timer !== undefined) clearInterval(timer);
+    console.error = originalConsoleError;
+  }, { once: true });
 }

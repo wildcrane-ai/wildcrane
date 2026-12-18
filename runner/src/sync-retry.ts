@@ -1,6 +1,7 @@
 import type { Call, Job } from './api'
 import { temporaryCloudFailure } from './api'
 import { cloudLanguage } from '../../cli/src/lib/agent/language'
+import { boardProtocolRefusal } from '../../cli/src/lib/shared/board-sync-refusals'
 
 export const syncBackoff = (attempt: number) => 1_000 * 2 ** (attempt - 1)
 
@@ -31,7 +32,7 @@ export function landArchiveRefusal(job: Job, failure: SyncRefusal): string {
       : 'The saved archive could not be verified. Check the archived card and attachments on this computer, then resume the task.'
   }
   if (failure.failure?.source === 'validation') return failure.failure.summary
-  if (['unauthenticated', 'machine_offline', 'quota_exceeded', 'storage_limit_reached', 'daily_write_budget_reached', 'bad_request'].includes(failure.code ?? '')) {
+  if (['unauthenticated', 'machine_offline', 'quota_exceeded', 'storage_limit_reached', 'daily_write_budget_reached', 'bad_request', 'task_finished'].includes(failure.code ?? '')) {
     return syncRefusal(job, failure)
   }
   return resumeArchive(job)
@@ -60,6 +61,8 @@ export function syncRefusal(job: Job, failure: Extract<Call<unknown>, { ok: fals
       return job.chat
         ? zh ? '保存期间预览已被再次修订。请开启一轮新回复。' : 'The Preview was revised while this reply was saving. Start a new reply.'
         : failure.error
+    case 'task_finished':
+      return boardProtocolRefusal(failure, zh) ?? failure.error
     case 'board_content_conflict':
     case 'version_conflict':
       return zh ? '请处理看板同步冲突。' : 'Resolve the board sync conflict.'

@@ -33,7 +33,7 @@ Show the complete Markdown draft with links to the changes it describes.
 
 ## Add supporting files
 
-Link instructions or examples using relative paths inside the Studio folder. Put reusable skills in `skills/<name>/SKILL.md`. Keep the instructions for this kind of work in the Studio and use [Preview components](/docs/previews) to decide how the output appears in review. If the Studio needs no Previews, omit the YAML map and the guidance.
+Link instructions or examples using relative paths inside the Studio folder. Put reusable skills in `skills/<name>/SKILL.md`. Keep the instructions for this kind of work in the Studio and use [Preview components](/docs/previews) to decide how the output appears in review. When confirmed Preview feedback should carry across future tasks, add a short [Preview Memory](/docs/memory#preview-memory) policy under the relevant Preview heading (`$WILDCRANE_DOCS_DIR/memory.md`). If the Studio needs no Previews, omit the YAML map and the guidance.
 
 ## Add cover and OG images
 

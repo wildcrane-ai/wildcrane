@@ -19,13 +19,11 @@ import {
   retiredStudioRun,
   type AgentRequest,
   type DeliveryRecord,
-  type DirectBuild,
   type RunRecord,
   type RunRefusal,
 } from './types'
 import { worktreeExists } from './worktree'
 import { PROJECT_CHECKOUT } from './delivery-workspace'
-import { readApprovedRequirements } from './approved-requirements'
 
 // ---- the permanent record ---------------------------------------------------
 
@@ -126,7 +124,7 @@ export function syncAudit(deliveryId: string, just?: RunRecord): void {
 function wholeAudit(file: string): DeliveryAudit | null {
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf8')) as DeliveryAudit
-    if (typeof data?.deliveryId !== 'string' || !Array.isArray(data.sessions)) return null
+    if (typeof data?.deliveryId !== 'string' || !Number.isInteger(data.cardId) || !Array.isArray(data.sessions)) return null
     data.sessions = data.sessions.map(session => ({
       ...session,
       sessionKind: flowSessionKind(session.sessionKind) ??
@@ -190,7 +188,7 @@ export function landedDeliveries(filter: { since?: number } = {}): LandedDeliver
   const out: LandedDelivery[] = []
   for (const audit of allAudits()) {
     const landing = audit.landing
-    if (typeof audit.cardId !== 'number' || landing?.status !== 'landed' || !landing.commit) continue
+    if (landing?.status !== 'landed' || !landing.commit) continue
     if (filter.since !== undefined && !(landing.at > filter.since)) continue
     out.push({ cardId: audit.cardId, title: audit.title, studio: audit.studio?.id ?? null, at: landing.at, commit: landing.commit })
   }
@@ -256,7 +254,6 @@ function recoveredRow(audit: DeliveryAudit): DeliveryRecord | null {
 }
 
 function cardTakesItBack(store: Store, row: DeliveryRecord): boolean {
-  if (row.cardId === null) return true
   return !!locate(row.cardId) && !activeIn(store, row.cardId)
 }
 
@@ -305,14 +302,10 @@ export function endedDelivery(id: string): DeliveryRecord | undefined {
 export function resumeRefusal(delivery: DeliveryRecord, store?: Store): RunRefusal | undefined {
   if (delivery.scheduled) return retiredStudioRun('scheduled')
   const id = delivery.deliveryId
-  const what = delivery.cardId === null ? 'the build' : `#${delivery.cardId}`
-  const task = delivery.cardId === null ? '' : String(delivery.cardId)
-  if (delivery.status === 'cancelled') {
-    return refusal('deliveryCancelled', `The build was cancelled and its files were preserved. Start ${what} again.`, { id, task })
-  }
-  // A **Start now** delivery holds no card (#428), so there is nothing here to check.
-  if (delivery.cardId === null) return undefined
   const card = String(delivery.cardId)
+  if (delivery.status === 'cancelled') {
+    return refusal('deliveryCancelled', `The build was cancelled and its files were preserved. Start #${card} again.`, { id, task: card })
+  }
   const live = store ?? readStore()
   const holder = activeIn(live, delivery.cardId)
   if (holder && holder.deliveryId !== id) {
@@ -363,9 +356,9 @@ export function resumableDelivery(store: Store, id: string): DeliveryRecord | Ru
   const audit = live ? null : wholeAudit(auditPath(id))
   const row = live ?? (audit && auditRow(audit))
   if (!row) return unknownDelivery(id)
-  const file = row.cardId === null ? null : cardFile(row.cardId)
+  const file = cardFile(row.cardId)
   const restored = file && parseFrontmatter(fs.readFileSync(file, 'utf8')).meta?.restored
-  if (restored && Date.parse(restored) > row.startedAt || row.cardId !== null &&
+  if (restored && Date.parse(restored) > row.startedAt ||
       [...store.deliveries, ...cardAudits(row.cardId)].some(d =>
         d.cardId === row.cardId && d.deliveryId !== id && d.startedAt > row.startedAt)) return unknownDelivery(id)
   if (row.status === 'finished') return row
@@ -508,14 +501,12 @@ export function joinDelivery(
   title: string,
   step: string,
   start?: DeliveryStart,
-  direct?: DirectBuild,
 ): DeliveryRecord {
+  if (run.cardId === null) throw new Error('Delivery requires a task card.')
   const cardId = run.cardId
-  // A build with no card joins nothing (#428): there is no card to look one up by, and two
-  // Start now sends are two builds — each opens a delivery of its own.
   let delivery = run.deliveryId
     ? store.deliveries.find((d) => d.deliveryId === run.deliveryId && d.status === 'active')
-    : cardId === null ? undefined : activeIn(store, cardId)
+    : activeIn(store, cardId)
   if (!delivery) {
     delivery = {
       deliveryId: start?.deliveryId ?? newDeliveryId(store.deliveries),
@@ -525,22 +516,18 @@ export function joinDelivery(
       startedAt: run.startedAt,
       sessions: [],
       cloudExecution: executionOf(),
-      approved: cardId === null ? direct?.approved ?? '' : readApprovedRequirements(cardId),
-      // …and, where that was a plan, the file it was read from (#481) — the one way back to
-      // it once the panel has let the plan go.
-      plan: cardId === null ? direct?.plan : undefined,
-      initialQuestions: cardId === null ? 0 : openQuestions(cardId),
+      initialQuestions: openQuestions(cardId),
       steps: [],
       // And the one read of where the code stood before it started. Everything the
       // delivery writes is the difference from here.
       base: start ? start.base : (candidateBase() ?? undefined),
       // The stage to put back when the whole delivery ends. Read here, from the first
       // run, because every run after this one would read `implementing` — the
-      // stage this delivery itself put there. There is no stage to hold with no card.
-      priorStatus: cardId === null ? undefined : cardStatus(cardId),
+      // stage this delivery itself put there.
+      priorStatus: cardStatus(cardId),
       planned: start?.planned,
       rules: deliveryRules(),
-      studio: frozenStudio(run.studio ?? (cardId === null ? '' : cardStudioId(cardId))),
+      studio: frozenStudio(run.studio ?? cardStudioId(cardId)),
       targetBranch: start?.targetBranch,
       branch: start?.branch,
       worktree: start?.worktree,
@@ -558,24 +545,6 @@ export function joinDelivery(
   // ending: a delivery whose machine died in its first minute still left one behind.
   writeAudit(delivery, store.runs)
   return delivery
-}
-
-export function adoptDirectCard(sessionId: string, cardId: number): boolean {
-  return withStore((store) => {
-    const run = store.runs.find((r) => r.sessionId === sessionId && r.status === 'running')
-    if (!run || run.action !== 'implement' || run.cardId !== null) return false
-    const delivery = run.deliveryId
-      ? store.deliveries.find((d) => d.deliveryId === run.deliveryId && d.status === 'active')
-      : undefined
-    if (run.deliveryId && (!delivery || delivery.cardId !== null)) return false
-    run.cardId = cardId
-    run.priorStatus = 'todo'
-    if (!delivery) return true
-    delivery.cardId = cardId
-    delivery.priorStatus = 'todo'
-    writeAudit(delivery, store.runs)
-    return true
-  })
 }
 
 function joinFlow(run: RunRecord, delivery: DeliveryRecord): void {

@@ -18,5 +18,5 @@ Save downloaded files into the task's Asset folder (`<dir>`).
   ```bash
   curl -fL -o "<dir>/<file>" "<url>"
   ```
-- **Login required**: Retry with `--cookies-from-browser chrome` (or another signed-in browser).
-- **Fallback**: When asked to pick a reference, try another downloadable source if blocked. If a user-supplied link still fails, report the error and ask for the file or another link.
+- **Login / saved preference**: if Studio config specifies a browser (`--cookies-from-browser <browser>`) or local cookies file (`--cookies <path>`) for the site, apply it on the first run. Never store raw cookies or credentials in config or cards.
+- **Fail fast**: if a user-supplied link fails with a login, anti-bot, or browser-permission error, stop after that attempt—do not retry platform pages with `curl` or probe other browsers. Report the error in plain language and ask the user for a local file, an alternate direct link, or an authorized login/cookie path. When asked to pick a reference, try another downloadable source instead.

@@ -16,11 +16,54 @@ import { mountMotion } from './motion-playback'
 import { ASSET_FILE_LIMIT } from './shared/file-limits'
 
 const MOUNT = 'data-composition-src'
+const COLOR_GRADING = 'data-color-grading'
 const GSAP_FILE = /(?:^|\/)gsap(?:-\d+(?:\.\d+)*)?(?:\.min)?\.js$/i
+const INLINABLE_EXT = /\.(?:html?|css|[cm]?js|woff2?|ttf|otf|png|jpe?g|gif|webp|avif|svg|cube|json|txt|xml)$/i
+const RUNTIME_TEXT_EXT = /\.(?:html?|css|[cm]?js|json|svg)$/i
 const isRemote = (src: string) => /^(?:[a-z][\w+.-]*:|\/\/|#)/i.test(src)
 const lineOf = (text: string, offset: number) => text.slice(0, offset).split('\n').length
 const escapeAttribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 const inlineScript = (value: string) => `<script>${value.replace(/<\/script/gi, tag => '<\\/' + tag.slice(2))}</script>`
+
+function colorGradingLut(value: string): string | null {
+  const trimmed = value.trim()
+  if (!trimmed.startsWith('{')) return null
+  try {
+    const parsed = JSON.parse(trimmed) as { lut?: unknown }
+    if (typeof parsed?.lut === 'string') return parsed.lut
+    if (parsed?.lut && typeof parsed.lut === 'object' && typeof (parsed.lut as { src?: unknown }).src === 'string') {
+      return (parsed.lut as { src: string }).src
+    }
+  } catch { /* Invalid JSON is ignored by the compiler too. */ }
+  return null
+}
+
+function importMapTargets(text: string): string[] {
+  try {
+    const parsed = JSON.parse(text) as { imports?: unknown; scopes?: unknown }
+    const urls: string[] = []
+    const collect = (map: unknown) => {
+      if (!map || typeof map !== 'object' || Array.isArray(map)) return
+      for (const value of Object.values(map)) {
+        if (typeof value === 'string') urls.push(value)
+      }
+    }
+    collect(parsed?.imports)
+    if (parsed?.scopes && typeof parsed.scopes === 'object' && !Array.isArray(parsed.scopes)) {
+      for (const scope of Object.values(parsed.scopes)) collect(scope)
+    }
+    return urls
+  } catch {
+    return []
+  }
+}
+
+function mentionsFile(text: string, file: string) {
+  const base = path.basename(file)
+  if (text.includes(base)) return true
+  const encoded = encodeURIComponent(base)
+  return encoded !== base && text.includes(encoded)
+}
 
 export class MotionPreviewError extends Error {
   constructor(readonly file: string, readonly line: number, message: string) {
@@ -28,7 +71,11 @@ export class MotionPreviewError extends Error {
   }
 }
 
-export async function compileMotionPreview(entry: string, observe?: (file: string) => void) {
+export async function compileMotionPreview(
+  entry: string,
+  options: { assetRoot?: string; observe?: (file: string) => void } = {},
+) {
+  const { assetRoot, observe } = options
   const [
     { bundleToSingleHtml, checkSubCompositionUsability, parseHTMLContent, parsesAsScript, RUNTIME_BOOTSTRAP_ATTR, validateHyperframeHtmlContract },
     { getHyperframeRuntimeScript },
@@ -91,6 +138,11 @@ export async function compileMotionPreview(entry: string, observe?: (file: strin
     }
     for (const ref of html ? htmlDestinations(text) : cssDestinations(text)) dependency(ref.src, ref.start)
     if (html) for (const tag of htmlTags(text)) {
+      const grading = tag.attributes.get(COLOR_GRADING)
+      if (grading) {
+        const lut = colorGradingLut(htmlValue(grading.src))
+        if (lut) dependency(lut, tag.offset + grading.start)
+      }
       // Mounts resolve from the entry during assembly. The compiler rebases src and href on its own.
       for (const key of [MOUNT, ...(file === entry ? [] : ['poster', 'xlink:href'])]) {
         const attribute = tag.attributes.get(key)
@@ -132,36 +184,121 @@ export async function compileMotionPreview(entry: string, observe?: (file: strin
   }
 
   visit(entry)
-  const dependencies = [...files].filter(file => file !== entry)
-  const scope = nested ? [...bundleFiles(root, true).values()] : [...files]
+  const inSubfolder = !!assetRoot && realPathOf(root).startsWith(realPathOf(assetRoot) + path.sep)
+  const stagedScope = nested || inSubfolder ? [...bundleFiles(root, true).values()] : [...files]
+  const stagedSet = new Set(stagedScope)
   const guard = await validateHyperframeHtmlContract(prependToHead(sources.get(entry)!, inlineScript(gsap)))
   if (!guard.isValid) throw new MotionPreviewError(entry, 1, guard.missingKeys.join('; '))
 
   // Stage the same project scope used for validation and sync.
   const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'wildcrane-motion-'))
   try {
-    for (const file of scope) {
+    const realStaging = realPathOf(staging)
+    const stagingToSource = new Map<string, string>()
+    for (const file of stagedScope) {
       observe?.(file)
-      const target = path.join(staging, relative(file))
+      const rel = relative(file)
+      const target = path.join(staging, rel)
       fs.mkdirSync(path.dirname(target), { recursive: true })
       const source = sources.get(file)
       if (source === undefined) fs.copyFileSync(file, target, fs.constants.COPYFILE_FICLONE)
       else fs.writeFileSync(target, source)
+      stagingToSource.set(target, file)
+      stagingToSource.set(path.join(realStaging, rel), file)
     }
+    const readByBundler = new Set<string>()
     const output = await bundleToSingleHtml(staging, {
-      entryFile: path.basename(entry), inlineAssets: false, runtime: 'placeholder', staticGuard: false,
+      entryFile: path.basename(entry),
+      inlineAssets: true,
+      runtime: 'placeholder',
+      staticGuard: false,
+      onRead: (filePath) => {
+        const original = stagingToSource.get(filePath) ?? stagingToSource.get(realPathOf(filePath))
+        if (original) readByBundler.add(original)
+      },
     })
     let runtime: { start: number; end: number } | undefined
     let hasGsap = false
+    const stillReferenced = new Set<string>()
+    const resolveStaged = (raw: string) => {
+      if (!raw || isRemote(raw)) return null
+      const name = decodeFilePath(splitFileReference(raw)[0])
+      if (!name || path.isAbsolute(name)) return null
+      const resolved = path.resolve(root, name)
+      return stagedSet.has(resolved) ? resolved : null
+    }
+    const markRef = (raw: string) => {
+      const resolved = resolveStaged(raw)
+      if (resolved) stillReferenced.add(resolved)
+    }
+    for (const ref of htmlDestinations(output)) markRef(ref.src)
     for (const tag of htmlTags(output)) {
       if (tag.attributes.has(MOUNT)) throw new Error('The HyperFrames compiler left a sub-composition unmounted.')
+      const grading = tag.attributes.get(COLOR_GRADING)
+      if (grading) {
+        const lut = colorGradingLut(htmlValue(grading.src))
+        if (lut) markRef(lut)
+      }
+      if (tag.name === 'object') {
+        const data = tag.attributes.get('data')?.src.trim()
+        if (data) markRef(htmlValue(data))
+      }
       if (tag.name !== 'script') continue
       if (tag.attributes.has(RUNTIME_BOOTSTRAP_ATTR)) runtime = tag
+      const type = tag.attributes.get('type')?.src.trim().toLowerCase() ?? ''
+      if (type === 'importmap') {
+        for (const target of importMapTargets(output.slice(tag.contentStart, tag.contentEnd))) markRef(target)
+      }
       const src = tag.attributes.get('data-hf-inlined-src')?.src
       const header = /^\s*\/\*([\s\S]*?)\*\//.exec(output.slice(tag.contentStart, tag.contentEnd))?.[1]
       hasGsap ||= !!src && GSAP_FILE.test(splitFileReference(src)[0]) || !!header && /\b(?:GSAP\s+\d+|GreenSock)\b/.test(header)
     }
     if (!runtime) throw new Error('The HyperFrames compiler did not produce a runtime.')
+
+    // Omit files that were inlined into the compiled HTML and have no remaining runtime references.
+    const inlinedOnly = new Set(stagedScope.filter(file =>
+      file !== entry && readByBundler.has(file) && INLINABLE_EXT.test(file) && !stillReferenced.has(file)))
+    if (inlinedOnly.size) {
+      const authorTexts: { text: string; owner?: string }[] = []
+      for (const [file, html] of sources) {
+        if (!isHtmlFile(file)) continue
+        for (const tag of htmlTags(html)) {
+          if (tag.name !== 'script' || tag.attributes.has('src')) continue
+          const content = html.slice(tag.contentStart, tag.contentEnd)
+          if (content.trim()) authorTexts.push({ text: content })
+        }
+      }
+      for (const file of inlinedOnly) {
+        if (/\.[cm]?js$/i.test(file)) {
+          authorTexts.push({ text: fs.readFileSync(file, 'utf8'), owner: file })
+        }
+      }
+      const scannedExternal = new Set<string>()
+      const scanText = (text: string, owner?: string) => {
+        let changed = false
+        for (const candidate of [...inlinedOnly]) {
+          if (candidate === owner) continue
+          if (mentionsFile(text, candidate)) {
+            inlinedOnly.delete(candidate)
+            changed = true
+          }
+        }
+        return changed
+      }
+      for (const item of authorTexts) scanText(item.text, item.owner)
+      for (let changed = true; changed;) {
+        changed = false
+        for (const file of stagedScope) {
+          if (file === entry || inlinedOnly.has(file) || scannedExternal.has(file) || !RUNTIME_TEXT_EXT.test(file)) continue
+          scannedExternal.add(file)
+          const text = sources.get(file) ?? fs.readFileSync(file, 'utf8')
+          if (scanText(text, file)) changed = true
+        }
+      }
+    }
+
+    const scope = stagedScope.filter(file => !inlinedOnly.has(file))
+    const dependencies = scope.filter(file => file !== entry)
     const html = output.slice(0, runtime.start) + inlineScript(getHyperframeRuntimeScript()) + output.slice(runtime.end)
     const bridge = htmlPreviewBridge.replace('<script>', '<script data-motion-preview>')
     const playback = inlineScript(`(${mountMotion.toString()})(${JSON.stringify(MOTION_ASPECT)});`)

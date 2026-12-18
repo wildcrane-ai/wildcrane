@@ -137,6 +137,22 @@ export function saveStudioSession(task: string, session: string, pin: StudioPin)
   if (!fs.existsSync(file)) writeJson(file, pin)
 }
 
+export function studioSessionOwnedByTask(task: string | null | undefined, session: string | undefined): boolean {
+  const cleanTask = task?.trim()
+  if (!cleanTask || !session) return true
+  const safeTask = safe(cleanTask)
+  const hashFile = createHash('sha256').update(session).digest('hex') + '.json'
+  const sessionsDir = path.join(root(), 'sessions')
+  if (fs.existsSync(path.join(sessionsDir, safeTask, hashFile))) return true
+  let tasks: string[]
+  try {
+    tasks = fs.readdirSync(sessionsDir)
+  } catch {
+    return true
+  }
+  return !tasks.some(other => other !== safeTask && fs.existsSync(path.join(sessionsDir, other, hashFile)))
+}
+
 type RuntimeContextScope = string | { account: string; discussion: string }
 
 function runtimeContextFile(scope: RuntimeContextScope, runtime: string, session: string): string {

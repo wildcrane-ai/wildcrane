@@ -1,6 +1,6 @@
 # Preview frames
 
-Use a Preview Frame to review a website at desktop and phone sizes or to give a custom HTML viewer controls in the review toolbar.
+Use a Preview Frame to review websites and motion compositions in built-in stages, or run your own sandboxed HTML viewer with toolbar controls, shared state, and playback.
 
 The offline copy is `$WILDCRANE_DOCS_DIR/preview-frames.md`.
 
@@ -48,9 +48,39 @@ To migrate an older `.hf.html` preview, add `frame="motion"` to its Asset or Com
 
 ## Build a custom frame
 
-1. Write an HTML viewer and reference it from an `<Asset>` without `frame`, keeping the HTML and its relative media or scripts in the task Asset folder. For a reusable Studio frame, bundle the viewer in the Studio and instruct task agents to copy it into the task Asset folder alongside task data, or generate per-item viewers with `buildPreviews` in `STUDIO.md` (`$WILDCRANE_DOCS_DIR/studio-md.md`) during `akb task validate <id>`.
-2. Use `window.wildcranePreview` (injected before preview scripts run). Call `resize(height)` with the rendered height in CSS pixels whenever content height changes. For fixed canvases and fullscreen, the host manages sizing.
-3. Call `setControls(controls)` to register toolbar controls, `onControl((id, value) => ...)` to handle changes, and read `context` / `onContext(listener)` for host updates. Both subscriptions return an unsubscribe function.
+When built-in `Asset` renderers and preset frames (`responsive`, `responsive-full`, `motion`) cannot present a domain output the way a reviewer evaluates it, ship your own HTML viewer as a custom Preview Frame. Omit `frame` on `Asset` so your viewer owns the stage while WildCrane still handles `Set`, `Compare`, `Storyboard`, fullscreen, and original-file downloads.
+
+### When a custom frame helps
+
+Any output that needs interactive inspection, custom chrome, or coordinated multi-modal review is a fit for a custom frame:
+
+- **CAD, mechanical & architectural viewers**: inspect assemblies, schematics, or floor plans with layer toggles, cross-sections, measurement overlays, or exploded views.
+- **Sheet music & multi-track audio review**: render notation, waveforms, or stems with mute/solo controls and a playhead synced to the host playback bar.
+- **Mobile & social article shells**: check newsletters, social cards, or platform-specific posts inside an accurate mobile reader shell, dark-mode toggle, or feed crop.
+- **Interactive data & technical reports**: let reviewers filter tables, toggle chart series, or inspect annotations on papers and benchmarks directly in the review card.
+
+Real WildCrane Studio examples:
+
+- **Faceless Talking-Head (`media` shot panel)**: compiles `media/shots.yaml`, the locked narration audio, and per-shot images or clips via `buildPreviews` into one interactive bundle (`<Asset bundle="asset:media/" />`) where reviewers read the script, audition any shot inline, and zoom into candidate media.
+- **WeChat Official Account mobile article frame**: wraps formatted article HTML inside a phone reader shell with realistic header chrome, typography, and reading width so reviewers inspect mobile presentation before publishing.
+- **Spritesheet & 3D diorama inspectors**: Studio viewers built on HTML5 Canvas or Three.js that expose animation-clip dropdowns, playback speed, aspect-ratio switches, or camera presets in the review toolbar through `window.wildcranePreview`.
+
+### Sandboxed iframe architecture
+
+A custom Preview Frame is a client-side web app running inside an isolated `iframe` managed by WildCrane:
+
+- **Isolated sandbox**: single-file HTML previews run in a sandboxed `iframe` (`allow-scripts`), while `bundle` folders run on an isolated origin (`allow-scripts allow-same-origin`) so relative ES modules, stylesheets, JSON, fonts, and media load cleanly. Bring any frontend stack — vanilla HTML/JS, SVG, Canvas, WebGL/Three.js, WebAudio, or prebuilt framework output.
+- **Single HTML vs. `bundle` directory**: use `<Asset src="asset:viewer.html" />` when the viewer is self-contained in one file; use `<Asset bundle="asset:viewer/" />` (serving `index.html` by default, or pass `src` for another entry file) when the viewer loads local data, scripts, or media dynamically.
+- **Offline, local-only assets**: isolated previews enforce a strict Content Security Policy (`default-src 'self'`, `connect-src 'none'`, `base-uri 'none'`, `form-action 'none'`). External CDNs, remote fonts, and network fetches are blocked — keep every script, style, font, image, audio file, and dataset local with relative paths inside the preview folder (or inline `data:` / `blob:` URLs).
+- **Automatic bridge injection**: WildCrane injects `window.wildcranePreview` before preview scripts execute and relays host events over `postMessage`, so no external SDK package is needed.
+
+### Sizing, controls, and shared state
+
+Use `window.wildcranePreview` to coordinate sizing, native toolbar controls, and reviewer state with the host:
+
+- **Auto-fit height vs. fixed canvas**: fluid viewers render 1:1 at the container width and auto-measure height. Call `resize(height)` with the rendered height in CSS pixels whenever dynamic layout height changes to take explicit control (the host manages sizing in fullscreen). For fixed-aspect canvases that should scale proportionally, omit `frame` and declare `<meta name="wildcrane-preview-canvas" content="<width>x<height>">` in `<head>` (or `export const previewCanvas = { width, height }` in TSX).
+- **Toolbar controls**: call `setControls(controls)` to register up to 6 controls in the host review bar — `segmented` (2–5 options), single-select `dropdown` (1–20 options), and `button` (`pressed`, `disabled`) — and subscribe with `onControl((id, value) => ...)`. Use unique IDs (`^[A-Za-z0-9_-]{1,64}$`), labels up to 80 chars, and option values up to 128 chars.
+- **Host context & cross-item shared state**: read `context` (`locale`: `en` or `zh`; `mode`: `card`, `set`, `compare`, `storyboard`, or `fullscreen`; and `sharedState`) and subscribe with `onContext(listener)`. Set `shared: true` on selectors to preserve choices across `Set` and `Storyboard` items or sync matching selectors across both sides of `Compare`. Both `onControl` and `onContext` return an unsubscribe function.
 
 ```html
 <main id="preview"><p style="color: #2463a1">Preview output</p></main>
@@ -79,7 +109,7 @@ To migrate an older `.hf.html` preview, add `frame="motion"` to its Asset or Com
 </script>
 ```
 
-`context` provides `locale` (`en` or `zh`), `mode` (`card`, `set`, `compare`, `storyboard`, or `fullscreen`), and `sharedState`. Controls support `segmented` (2–5 options), single-select `dropdown` (1–20 options), and `button` (`pressed`, `disabled`). Register up to 6 controls with unique IDs (`^[A-Za-z0-9_-]{1,64}$`), labels up to 80 chars, and option values up to 128 chars. Set `shared: true` on selectors to preserve choices across Set items and Storyboard items or sync matching selectors in Compare. Supported icons: `desktop`, `mobile`, `tablet`, `laptop`, `tablet-landscape`, `foldable`, `code`, `eye`, `layers`, `grid`, `landscape`, `portrait`, `sun`, `moon`, `play`, `pause`, `refresh`, `sliders`, `zoom-in`, `zoom-out`.
+Supported control icons: `desktop`, `mobile`, `tablet`, `laptop`, `tablet-landscape`, `foldable`, `code`, `eye`, `layers`, `grid`, `landscape`, `portrait`, `sun`, `moon`, `play`, `pause`, `refresh`, `sliders`, `zoom-in`, `zoom-out`.
 
 ### Playback
 
@@ -91,6 +121,7 @@ type PreviewPlayback = {
   time: number;
   paused: boolean;
   ready?: boolean;
+  failed?: boolean;
   loop?: boolean;
   rate?: number;
   muted?: boolean;
@@ -110,6 +141,30 @@ interface PreviewFrameApi {
 }
 ```
 
-Register the initial state and report updates as the timeline plays or responds to a command. Report finite seconds for `time` and `duration`, and use `ready: false` while loading. Call `setPlayback(null)` to unregister. `onPlayback` returns an unsubscribe function. Handle seek and rate changes without starting a paused timeline. At the end, report the duration as the final time and set `paused: true` so the host can restart the shared loop. A viewer that provides audio should report both `muted` and `hasAudio` and support the `muted` action.
+Register the initial state and report updates as the timeline plays or responds to a command. Report finite seconds for `time` and `duration`, use `ready: false` while loading, and set `failed: true` if playback cannot initialize. Call `setPlayback(null)` to unregister. `onPlayback` returns an unsubscribe function. Handle seek and rate changes without starting a paused timeline. At the end, report the duration as the final time and set `paused: true` so the host can restart the shared loop. A viewer that provides audio should report both `muted` and `hasAudio` and support the `muted` action.
 
-Keep scripts, styles, and data local to the preview; isolated previews block network connections. Read `$WILDCRANE_DOCS_DIR/components/Asset.md` or `$WILDCRANE_DOCS_DIR/previews.md` for component and format usage.
+### Reuse and validate in a Studio
+
+To reuse a custom Preview Frame across every task in a Studio, bundle the viewer inside the Studio folder and teach task agents how to populate it:
+
+```text
+my-studio/
+├── STUDIO.md                   # declares buildPreviews (optional) and card tag rules
+├── frames/viewer/              # reusable HTML viewer using window.wildcranePreview
+│   ├── index.html
+│   └── viewer.js
+└── scripts/build-previews.mjs  # optional compiler & validator run during akb task validate
+
+<AKB_ASSET_DIR>/previews/<item>/  # task output mounted with <Asset bundle="asset:previews/<item>/" />
+├── index.html
+├── viewer.js
+└── data.json
+```
+
+1. **Author the viewer in the Studio**: keep the reusable HTML frame (and any local helper libraries) inside the Studio folder with relative paths only.
+2. **Choose direct copy or `buildPreviews`**:
+   - **Direct copy**: instruct task agents in `STUDIO.md` (or a bundled skill) to copy the viewer folder into the task Asset folder alongside task outputs (such as `data.json` or media) and reference `<Asset bundle="asset:previews/<item>/" />` without `frame`.
+   - **Compile with `buildPreviews`**: set `buildPreviews: node scripts/build-previews.mjs` (or another local command) in `STUDIO.md` frontmatter. Task agents write only structured source files (such as YAML manifests and local media), and the hook compiles the HTML bundle automatically.
+3. **Validate with `akb task validate <id>`**: when `buildPreviews` is set, `akb task validate <id>` runs the command from the Studio root before validating the card, passing `AKB_TASK_ID`, `AKB_CARD_FILE`, `AKB_ASSET_DIR`, and `AKB_STUDIO_DIR`. Read only from `AKB_STUDIO_DIR`, `AKB_CARD_FILE`, and `AKB_ASSET_DIR`, write generated files into `AKB_ASSET_DIR`, run offline without external credentials, keep repeat runs safe without mutating source files, and exit nonzero with an actionable error on `stderr` when inputs or referenced local files are invalid.
+
+See [Write a Studio](/docs/studio-md) (`$WILDCRANE_DOCS_DIR/studio-md.md`), [Preview formats](/docs/previews) (`$WILDCRANE_DOCS_DIR/previews.md`), and `$WILDCRANE_DOCS_DIR/components/Asset.md` for complete Studio and component usage.

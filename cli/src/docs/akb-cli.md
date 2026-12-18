@@ -34,7 +34,7 @@ Agent sessions provide read-only Markdown files. Open these paths using the cach
 
 | Path | Contents |
 | --- | --- |
-| `$WILDCRANE_DOCS_DIR/index.md` | Product documentation, including `studio-md.md`. |
+| `$WILDCRANE_DOCS_DIR/index.md` | Product documentation, including `studio-md.md` and `memory.md`. |
 | `$WILDCRANE_DOCS_DIR/components/index.md` | Preview formats and component usage, including `Asset.md` in the same directory. |
 | `$WILDCRANE_GUIDES_DIR/<topic>.md` | Workflow guides such as `board.md` and `add-task.md`. |
 | `$WILDCRANE_STUDIO_DIR/STUDIO.md` | The current task's Studio instructions and links to its files. |
@@ -46,8 +46,10 @@ Run these commands in a terminal.
 | `akb studio list` | Find available Studios and their IDs. |
 | `akb studio file <studio> STUDIO.md` | Read the definition of an available Studio. |
 | `akb studio validate <folder>` | Check a local Studio definition and its references. |
+| `akb tool capture <paths...> -o <dir>` | Render static `.tsx` or `.html` previews to PNG offline and report diagnostics. |
 | `akb components` / `akb components Asset` | List formats or open a component's usage guide. |
 | `akb guide board` / `akb guide add-task` | Read the board conventions or task-creation guide. |
+| `akb memory --help` | Run [memory maintenance](/docs/memory#commands) (`review`, `describe-project`, `prune`) or read global memory rules. |
 | `akb project list` / `akb workspace list` | Find projects or workspaces visible to your account. |
 
 The top-level commands are grouped by what they work on.

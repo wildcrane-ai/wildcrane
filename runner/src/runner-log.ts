@@ -33,7 +33,7 @@ const CODES = new Set([
   'connection_closed', 'crashed', 'daily_write_budget_reached', 'forbidden', 'heartbeat_error', 'heartbeat_timeout',
   'idempotency_in_progress', 'integrity', 'invalid_response', 'join_timeout', 'local_changed', 'machine_offline',
   'node', 'not_found', 'open_timeout', 'ph_close', 'ph_error', 'quota_exceeded', 'refused', 'runner_elsewhere',
-  'runner_outdated', 'send_failed', 'service_unavailable', 'signed_out', 'storage_limit_reached', 'system',
+  'runner_outdated', 'send_failed', 'service_unavailable', 'signed_out', 'storage_limit_reached', 'system', 'task_finished',
   'timeout', 'unauthenticated', 'unavailable', 'unreachable', 'version_conflict',
   'asset_transfer_failed', 'derivation_failed', 'legacy_derivation_retired', 'not_yours', 'payload_too_large', 'upload_failed', 'upload_pending',
   'EACCES', 'EADDRINUSE', 'EIO', 'EMFILE', 'ENOENT', 'ENOSPC', 'ENOTDIR', 'EPERM', 'EROFS',

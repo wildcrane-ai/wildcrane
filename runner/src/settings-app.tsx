@@ -29,7 +29,7 @@ type Words = (typeof words)[Lang]
 
 const runnerErrors: Record<Lang, Record<string, string>> = {
   zh: {
-    daily_write_budget_reached: '云端已达到每日写入上限，将自动重试。',
+    daily_write_budget_reached: '当前账号已达到每日写入上限，将自动重试。',
     runner_elsewhere: 'Runner 已连接到另一台电脑。',
     runner_outdated: '需要更新 Runner。',
     unreachable: '无法访问 WildCrane 云端。',
@@ -39,7 +39,7 @@ const runnerErrors: Record<Lang, Record<string, string>> = {
     refused: '云端拒绝了 Runner 连接。',
   },
   en: {
-    daily_write_budget_reached: 'Cloud reached its daily write limit. The Runner will retry.',
+    daily_write_budget_reached: 'This account reached its daily write limit. The Runner will retry.',
     runner_elsewhere: 'The Runner is connected on another computer.',
     runner_outdated: 'Update the Runner to connect.',
     unreachable: 'WildCrane Cloud could not be reached.',

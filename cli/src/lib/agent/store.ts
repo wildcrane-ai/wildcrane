@@ -351,21 +351,18 @@ export const cardCreation = (cardId: number, strict = false): CardCreation | und
 
 export function readDeliveryRow(raw: unknown): DeliveryRecord | null {
   const entry = raw as Partial<DeliveryRecord>
-  if (!entry || typeof entry.deliveryId !== 'string' || !entry.deliveryId) return null
+  if (!entry || typeof entry.deliveryId !== 'string' || !entry.deliveryId || !Number.isInteger(entry.cardId)) return null
   return {
     deliveryId: entry.deliveryId,
-    cardId: Number.isInteger(entry.cardId) ? (entry.cardId as number) : null,
+    cardId: entry.cardId as number,
     title: typeof entry.title === 'string' ? entry.title : '',
     status: asDeliveryStatus(entry.status),
     startedAt: typeof entry.startedAt === 'number' ? entry.startedAt : Date.now(),
     endedAt: typeof entry.endedAt === 'number' ? entry.endedAt : undefined,
     sessions: Array.isArray(entry.sessions) ? entry.sessions.filter((s) => typeof s === 'string') : [],
     cloudExecution: executionOf(entry.cloudExecution ?? null),
-    approved: typeof entry.approved === 'string' ? entry.approved : '',
     implementation: typeof entry.implementation?.sessionId === 'string' && entry.implementation.sessionId
       ? { sessionId: entry.implementation.sessionId } : undefined,
-    // The plan a card-less build was started from (#481), where it was one.
-    plan: text(entry.plan),
     initialQuestions:
       typeof entry.initialQuestions === 'number' && entry.initialQuestions >= 0
         ? Math.floor(entry.initialQuestions)

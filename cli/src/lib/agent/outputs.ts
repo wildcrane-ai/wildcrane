@@ -38,7 +38,6 @@ const looksLikePath = (token: string): boolean =>
 
 /** The files this delivery's card records, in the order it names them. */
 export function recordedOutputs(delivery: Pick<DeliveryRecord, 'cardId' | 'planned'>): string[] {
-  if (delivery.cardId === null) return []
   const planned = new Set(delivery.planned ?? [])
   const out: string[] = []
   for (const todo of todos(delivery.cardId)) {

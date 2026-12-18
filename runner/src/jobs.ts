@@ -12,9 +12,8 @@ import { attachmentPaths } from '../../cli/src/lib/agent/pictures'
 import type { ChatTextFile } from '../../cli/src/lib/shared/chat-content'
 import { conflictInstructions } from '../../cli/src/lib/shared/board-conflicts'
 import { boardProtocolRefusal } from '../../cli/src/lib/shared/board-sync-refusals'
-import { idleStopConfirmed } from '../../cli/src/lib/agent/harnesses/shared/cleanup'
 import { createIdleWatchdog, idleFailure } from '../../cli/src/lib/agent/idle'
-import { antigravityProviderFailure, clipDetail, clipSummary, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, mergeRetryHistory, pauseLine, planRetry, recoveryPrompt, resumeBlocked, retryBudget, retryContinuePrompt, retryRecord, syncRepairPrompt, waitForRetry, type ExecutionFailure, type FailureDetail, type RetryPause, type RetryRecord, type RetryRuntime, type SessionAction } from '../../cli/src/lib/agent/retry'
+import { antigravityProviderFailure, clipDetail, clipSummary, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, mergeRetryHistory, pauseLine, planRetry, recoveryTurnPrompt, resumeBlocked, retryBudget, retryContinuePrompt, retryRecord, syncRepairPrompt, waitForRetry, type ExecutionFailure, type FailureDetail, type RetryPause, type RetryRecord, type RetryRuntime, type SessionAction } from '../../cli/src/lib/agent/retry'
 import { ExecutionError, executionFailure } from '../../cli/src/lib/agent/harnesses/shared/failures'
 import { applyPromptBlocks, type PromptBlock, type SentContext } from '../../cli/src/lib/agent/runtime-context'
 import { conversationProgress } from './conversation-progress'
@@ -50,7 +49,7 @@ import { confirmFlowStopped, flowRunEvidence, recoveredImplementationSession, ru
 import { hold } from './cache'
 import { allowedProjects } from './folders'
 import { studioSnapshot } from './studio-catalog'
-import { replySpent, checkpointEvent, checkpointRecovery, clearCheckpoint, finishSyncRepair, readCheckpoint, recoveryBlocked, retryFileOf, saveCheckpoint, stopCheckpointProcess, stopReply, isReply, replyRecovery, replayable, usesBoardRun, type Checkpoint } from './recovery'
+import { replySpent, checkpointEvent, checkpointHasUnconfirmedCleanup, checkpointRecovery, clearCheckpoint, finishSyncRepair, readCheckpoint, recoveryBlocked, retryFileOf, saveCheckpoint, stopCheckpointProcess, stopReply, isReply, replyRecovery, replayable, usesBoardRun, type Checkpoint } from './recovery'
 import { runnerHome } from './home'
 import { logChildOutput, logRunner } from './runner-log'
 import { landArchiveRefusal, resumeArchive, retryableSync, syncBackoff, syncRefusal, syncStopped, writeBlock, type SyncStep, type Sync } from './sync-retry'
@@ -610,7 +609,13 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
   const finishClaimed: FinishJob = async (outcome, reason = '', said, landed) => {
     if (outcome === 'failed' && checkpoint.boardSync?.terminal) {
       reason = checkpoint.boardSync.terminal
-      if (!flow || flow.phase !== 'land') said = { ...said, processesStopped: true }
+      const taskFinished = checkpoint.boardSync.terminalCode === 'task_finished'
+      const base = taskFinished && said ? (({ recovery: _, ...rest }) => rest)(said) : said
+      said = {
+        ...base,
+        ...(!flow || flow.phase !== 'land' ? { processesStopped: true } : {}),
+        ...(taskFinished ? { failure: taskFinishedFailure(reason) } : {}),
+      }
     }
     const before = spent()
     let report = before ? { ...before, ...said } : said
@@ -665,7 +670,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     if (checkpoint.boardContinuation && (checkpoint.boardContinuation.report.deliveryCompleted || checkpoint.boardContinuation.freshSession) && !alreadyMerged) {
       report = continuationResult(report ?? {})
     }
-    if (reply && outcome === 'failed' && !report?.recovery && checkpoint.started === false
+    if (reply && outcome === 'failed' && !report?.recovery && report?.failure?.safeToRetry !== false && checkpoint.started === false
         && (!(job.recoveryOf || job.manualRecovery) || previous || job.retryReplay === true)
         && checkpointRecovery(job, checkpoint, true) === 'replay') {
       report = { ...report, recovery: replyRecovery(job, checkpoint, true) }
@@ -695,8 +700,9 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
   const failBoardSync = (reason: string, code: string) => {
     const state = checkpoint.boardSync ??= { rounds: 0 }
     state.terminal ??= reason
+    state.terminalCode ??= code
     persist()
-    return { ok: false as const, code, error: state.terminal }
+    return { ok: false as const, code: state.terminalCode, error: state.terminal }
   }
   const claim = job.claim
   if (checkpoint.executionTimingClaim !== claim) {
@@ -799,21 +805,22 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
   }
 
   const pauseRecovery = (pause: RetryPause, stopped: boolean) => {
-    checkpoint.retryPause = pause
+    const recovery = replyRecovery(job, checkpoint, stopped)
+    const effectivePause: RetryPause = pause === 'unsafe' && recovery.resumable ? 'manual' : pause
+    checkpoint.retryPause = effectivePause
     if (checkpoint.retry) delete checkpoint.retry.pending
     persist()
-    const recovery = replyRecovery(job, checkpoint, stopped)
-    const safeToRetry = pause !== 'unsafe' && (recovery.safe || recovery.resumable)
-    const sessionAction: SessionAction | undefined = pause === 'unsafe' ? 'pause_unsafe' : recovery.safe ? 'reset_replay' : recovery.resumable ? 'resume' : undefined
+    const safeToRetry = effectivePause !== 'unsafe' && (recovery.safe || recovery.resumable)
+    const sessionAction: SessionAction | undefined = effectivePause === 'unsafe' ? 'pause_unsafe' : recovery.safe ? 'reset_replay' : recovery.resumable ? 'resume' : undefined
     const zh = cloudLanguage(job) === 'zh'
-    const diagnostic = job.runtime === 'antigravity' && pause === 'unsafe' ? resumeBlocked({
+    const diagnostic = effectivePause === 'unsafe' ? resumeBlocked({
       stopped, session: checkpoint.session,
-      unconfirmedCleanup: checkpoint.pending.length > 0 || checkpoint.cleanup?.status === 'unconfirmed',
+      unconfirmedCleanup: checkpointHasUnconfirmedCleanup(checkpoint),
     }, zh) : undefined
-    const note = diagnostic || pauseLine(pause, zh)
-    const failureDetail = buildFailureDetail(checkpoint.failure, pause, safeToRetry, sessionAction, note)
+    const note = diagnostic || pauseLine(effectivePause, zh)
+    const failureDetail = buildFailureDetail(checkpoint.failure, effectivePause, safeToRetry, sessionAction, note)
     const reason = [checkpoint.failure?.summary, note].filter(Boolean).join('\n')
-    return finishClaimed('failed', pause === 'unsafe' && reply ? 'recovery_unsafe' : reason, {
+    return finishClaimed('failed', effectivePause === 'unsafe' && reply ? 'recovery_unsafe' : reason, {
       ...(reply ? { recovery } : {}),
       failure: failureDetail,
     })
@@ -954,7 +961,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     return syncStopped
   }
   const recover = <T>(failure: ExecutionFailure, operation: () => Promise<api.Call<T>>) => {
-    if (checkpoint.boardSync?.terminal) return Promise.resolve({ ok: false as const, code: 'sync_repair_failed', error: checkpoint.boardSync.terminal })
+    if (checkpoint.boardSync?.terminal) return Promise.resolve({ ok: false as const, code: checkpoint.boardSync.terminalCode ?? 'sync_repair_failed', error: checkpoint.boardSync.terminal })
     if (flow?.phase === 'land' && (failure.source === 'validation' || failure.source === 'sync')) {
       logSync('land.archive_repair', { job: id, task: job.task, failure })
       failure = makeFailure(failure.source, checkingArchive, { code: failure.code, retryAfterMs: failure.retryAfterMs })
@@ -1031,7 +1038,8 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       if (archive && ws) {
         await confirmLandArchive(ws, id)
       }
-      const savedWriteback = checkpoint.boardSync?.terminal && (checkpoint.completed?.outcome === 'done' || checkpoint.boardContinuation)
+      const savedWriteback = checkpoint.boardSync?.terminal && checkpoint.boardSync.terminalCode !== 'task_finished'
+        && (checkpoint.completed?.outcome === 'done' || checkpoint.boardContinuation)
       if (outcome !== 'failed' || !savedWriteback && !report?.recovery && (!job.task || !report?.failure?.safeToRetry)) clearCheckpoint(id)
       return true
     }
@@ -1040,11 +1048,16 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       const stream = watching()
       if (sent.code === 'runner_job_lost') { await stream.stop(); return false }
       const protocol = boardProtocolRefusal(sent, cloudLanguage(job) === 'zh')
-      if (protocol) failBoardSync(protocol, 'sync_repair_failed')
+      if (protocol) failBoardSync(protocol, sent.code === 'task_finished' ? 'task_finished' : 'sync_repair_failed')
       const action = checkpoint.boardSync?.terminal ?? landArchiveRefusal(job, sent)
       stream.event({ kind: 'error', data: { text: action } })
       if (!checkpoint.boardSync?.terminal) await stream.end()
-      if (!stream.lost()) await settle('failed', action, { ...report, archive: undefined })
+      if (!stream.lost()) {
+        const failedReport = checkpoint.boardSync?.terminalCode === 'task_finished'
+          ? { ...(report ? (({ recovery: _, ...rest }) => rest)(report) : {}), archive: undefined, failure: taskFinishedFailure(action) }
+          : { ...report, archive: undefined }
+        await settle('failed', action, failedReport)
+      }
       return false
     }
     if (!sent.ok && sent.code === 'retry_exhausted' && checkpoint.syncFailure && outcome !== 'failed' && outcome !== 'stopped') {
@@ -1140,7 +1153,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
   const pendingRetry = checkpoint.retry?.pending
   const recoveryFailure = pendingRetry?.failure ?? checkpoint.failure
   const directRecovery = (recovering || priorExecution) && !usesBoardRun(job, checkpoint)
-    ? checkpointRecovery(job, checkpoint, true, recoveryFailure) : undefined
+    ? checkpointRecovery(job, checkpoint, true, recoveryFailure, manual) : undefined
   if (directRecovery === 'unsafe') return reply ? pauseRecovery('unsafe', true) : finishClaimed('failed', recoveryBlocked(job), {
     failure: buildFailureDetail(checkpoint.failure, 'unsafe', false, 'pause_unsafe', recoveryBlocked(job)),
   })
@@ -1345,14 +1358,14 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     operation: () => Promise<api.Call<T>>, saved?: JobReport): Promise<api.Call<T>> {
     const stream = watching()
     const stopped = () => stream.asked() || stream.lost()
-    if (checkpoint.boardSync?.terminal) return failBoardSync(checkpoint.boardSync.terminal, 'sync_repair_failed')
+    if (checkpoint.boardSync?.terminal) return failBoardSync(checkpoint.boardSync.terminal, checkpoint.boardSync.terminalCode ?? 'sync_repair_failed')
     for (;;) {
       if (stopped()) return syncStopped
       const result = await boardOperation(operation)
       if (result.ok || stopped()) return stopped() ? syncStopped : result
       const terminal = boardProtocolRefusal(result, cloudLanguage(job) === 'zh')
         ?? (result.code === 'asset_manifest_conflict' ? result.error : undefined)
-      if (terminal) return failBoardSync(terminal, 'sync_repair_failed')
+      if (terminal) return failBoardSync(terminal, result.code === 'task_finished' ? 'task_finished' : 'sync_repair_failed')
       if (!folder.cloudTask) return result
       const state = checkpoint.boardSync ??= { rounds: 0 }
       const diagnostic = [`Board synchronization failed during ${phase} [${result.code ?? result.failure?.code ?? 'unknown_error'}]`,
@@ -1395,7 +1408,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       checkpoint.flowRun = evidence.run
     }
     if (!previous && !checkpoint.flowRun) return false
-    const decision = checkpointRecovery(job, checkpoint, true)
+    const decision = checkpointRecovery(job, checkpoint, true, undefined, manual)
     if (decision === 'unsafe') return false
     if (decision === 'resume' && !manual && !Object.keys(checkpoint.syncRetries ?? {}).length && (sourceId || checkpoint.interrupted)) {
       const failure = makeFailure('runner', 'The Runner was interrupted.', { code: 'runner_interrupted' })
@@ -1490,7 +1503,10 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
         ? conflictInstructions(syncConflicts(ws)) : ''
       const recoveringTurn = recovering && !checkpoint.boardContinuation && !replay
         && (!forkSource || checkpoint.submitted === true) && (checkpoint.started || job.recoveryOf)
-      const recovery = pendingRetry ? retryContinuePrompt(pendingRetry.failure, checkpoint.retry?.attempt, pendingRetry.of) : recoveryPrompt
+      const unconfirmedCleanup = checkpointHasUnconfirmedCleanup(checkpoint)
+      const recovery = pendingRetry
+        ? retryContinuePrompt(pendingRetry.failure, checkpoint.retry?.attempt, pendingRetry.of, unconfirmedCleanup)
+        : recoveryTurnPrompt(unconfirmedCleanup)
       const planned = async (resume: string | null | undefined, fork: boolean) => {
         let assemblePrompt: () => string
         let requiredImages = attachments.files
@@ -1775,10 +1791,13 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     const stopped = await stopReply(id, deps.stopMs) && await stream.confirmed()
     if (stopped) endTiming()
     const recovery = checkpointRecovery(job, checkpoint, stopped, failure)
+    const manualResume = recovery === 'unsafe' && checkpointRecovery(job, checkpoint, stopped, failure, true) === 'resume'
     const sessionAction: SessionAction = recovery === 'unsafe' ? 'pause_unsafe' : recovery === 'replay' ? 'reset_replay' : 'resume'
     const record = retryRecord(failure, currentAttempt, runtimeInfo(), sessionAction)
     checkpoint.retryHistory = [...(checkpoint.retryHistory ?? []), record]
-    const decision = recovery === 'unsafe' ? { pause: 'unsafe' as const } : planRetry(failure, currentAttempt, Date.now(), deps.replyBackoff, false, job.runtime)
+    const decision = recovery === 'unsafe'
+      ? { pause: (manualResume ? 'manual' : 'unsafe') as RetryPause }
+      : planRetry(failure, currentAttempt, Date.now(), deps.replyBackoff, false, job.runtime)
     if ('pause' in decision) {
       checkpoint.retryPause = decision.pause
       if (checkpoint.retry) delete checkpoint.retry.pending
@@ -1976,6 +1995,8 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     const env = plan.transport.prepareEnv ? await plan.transport.prepareEnv(plan.env, cwd, stream.out) : plan.env
     if (stream.asked() || stream.lost()) throw Error('Run preparation was cancelled.')
     const wasStarted = checkpoint.started
+    const priorPending = checkpoint.pending
+    const priorCleanup = checkpoint.cleanup
     checkpoint.mark = stopMark()
     checkpoint.started = true
     checkpoint.opaque = !plan.transport.structured && plan.transport.promptInput !== 'protocol'
@@ -1988,6 +2009,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     }
     delete checkpoint.process
     delete checkpoint.cleanup
+    checkpoint.pending = []
     starting()
     let child: ChildProcessWithoutNullStreams
     try {
@@ -1998,6 +2020,8 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     } catch (error) {
       delete checkpoint.launching
       checkpoint.started = wasStarted
+      checkpoint.pending = priorPending
+      checkpoint.cleanup = priorCleanup
       persist()
       throw error
     }
@@ -2054,7 +2078,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       stream.idleTimeout()
       uncertainAtIdle = checkpoint.pending.length > 0
       checkpoint.failure = timeoutFailure
-      if (job.runtime === 'codex' || uncertainAtIdle) checkpoint.cleanup = { status: 'unconfirmed' }
+      if (plan.idleRecovery || uncertainAtIdle) checkpoint.cleanup = { status: 'unconfirmed' }
       persist()
       idle.abort(timeoutFailure)
       if (plan.idleRecovery) return
@@ -2103,8 +2127,8 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     clearTimeout(idleExit)
     clearTimeout(stopExit)
     if (idle.signal.aborted) {
-      const unconfirmed = uncertainAtIdle || checkpoint.pending.length
-        || job.runtime === 'codex' && !idleStopConfirmed(end.cleanup, checkpoint.session)
+      const unconfirmed = uncertainAtIdle || checkpoint.pending.length > 0
+        || (plan.idleRecovery && end.cleanup?.status !== 'confirmed')
       checkpoint.cleanup = unconfirmed
         ? { ...end.cleanup, status: 'unconfirmed' }
         : end.cleanup
@@ -2177,13 +2201,11 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
   const failure = stream.asked() ? undefined : replyReason(rawFailure, checkpoint.retryPause, job, unsafe)
   if (rawFailure && unsafe) {
     stream.event({ kind: 'error', data: { text: rawFailure.summary } })
-    if (job.runtime === 'antigravity') {
-      const diagnostic = resumeBlocked({
-        stopped, session: checkpoint.session,
-        unconfirmedCleanup: checkpoint.pending.length > 0 || checkpoint.cleanup?.status === 'unconfirmed',
-      }, cloudLanguage(job) === 'zh')
-      if (diagnostic) stream.out(`[recovery] ${diagnostic}\n`)
-    }
+    const diagnostic = resumeBlocked({
+      stopped, session: checkpoint.session,
+      unconfirmedCleanup: checkpointHasUnconfirmedCleanup(checkpoint),
+    }, cloudLanguage(job) === 'zh')
+    if (diagnostic) stream.out(`[recovery] ${diagnostic}\n`)
   }
   const retries = !failure && !stream.asked() && checkpoint.retryHistory?.length ? checkpoint.retryHistory : undefined
   if (retries) {
@@ -2425,7 +2447,24 @@ async function finishOnCloud(job: Pick<Job, 'id' | 'runtime'>, deps: Shared, out
   }
 }
 
-function writebackRecovery(job: Job, report: JobReport): JobReport {
+function taskFinishedFailure(summary: string): FailureDetail {
+  return {
+    summary,
+    code: 'task_finished',
+    source: 'sync',
+    attempt: 1,
+    maxAttempts: MAX_RETRY_ATTEMPTS,
+    pauseReason: 'unsafe',
+    safeToRetry: false,
+    history: [],
+  }
+}
+
+function writebackRecovery(job: Job, report: JobReport, denied?: { code?: string; error: string }): JobReport {
+  if (denied?.code === 'task_finished') {
+    const { recovery: _, ...rest } = report
+    return { ...rest, failure: taskFinishedFailure(denied.error) }
+  }
   return job.chat && !job.flow ? { ...report, recovery: { safe: false, stopped: true, resumable: true, writeback: true } } : report
 }
 
@@ -2457,7 +2496,7 @@ async function sendBack(job: Job, deps: StepDeps, ws: TaskFolder, report: JobRep
   if ((!denied && !lands) || stopped()) await stream.end()
   if (stream.lost()) return
   if (stream.asked()) return finish('stopped', '', report)
-  if (denied) return finish('failed', denied.error, writebackRecovery(job, report))
+  if (denied) return finish('failed', denied.error, writebackRecovery(job, report, denied))
   return finish('done', '', {
     ...report,
     ...(taskReply ? { replyWriteSynced: true } : {}),

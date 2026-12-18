@@ -100,10 +100,8 @@ export interface AgentRequest {
    *  conclusion worth keeping. The reason may be empty under it, and nothing judges whether
    *  the idea earned a note. */
   discard?: boolean
-  /** implement with no `id`: the typed sentence a **Start now** is approved to build (#428) —
-   *  its requirements, its prompt and its delivery's title at once. */
+  /** sub: the task prompt handed off to a sub-run. */
   description?: string
-  plan?: string
   /** implement with no `id`: the pictures pasted into the create sheet (#517).
    *  `box` is the folder they were written to as they were pasted and `shots` their names in
    *  the order they went into the box. `startRun` renames that folder after the run and
@@ -237,7 +235,6 @@ export type RunRefusalKind =
   | 'deliveryTakenOver'
   | 'deliveryRunGoing'
   | 'deliveryNone'
-  | 'planEmpty'
   | 'cardBusy'
   | 'cardDiscarded'
   | 'cardCreating'
@@ -469,8 +466,8 @@ export type DeliveryEnding =
 
 /** Why a build ended with its delivery still active. The task page shows the first sentence. */
 export const NOT_COMPLETED = 'The delivery has not recorded completion.'
-export const notCompletedWhy = (cardId: number | null, command = 'akb'): string =>
-  cardId === null ? NOT_COMPLETED : `${NOT_COMPLETED} Finish the delivery and run ${command} task archive ${cardId}.`
+export const notCompletedWhy = (cardId: number, command = 'akb'): string =>
+  `${NOT_COMPLETED} Finish the delivery and run ${command} task archive ${cardId}.`
 
 /** One step a delivery entered, as history. Resuming never trusts it — a stored position
  *  goes stale in exactly the crash it exists for — so it is read, not acted on. */
@@ -610,27 +607,16 @@ export interface DeliveryRecord {
 
   cloudExecution?: import('../cloud/execution').CloudExecution
   deliveryId: string
-  /** The card it builds, or null for a build with no card at all (#428) — **Start now**
-   *  sends a typed sentence straight to an implementation run. A card-less delivery is found
-   *  by its own id everywhere a carded one is found by its card, and its worktree, branch and
-   *  commit message are named by the delivery id. */
-  cardId: number | null
+  cardId: number
   /** The card's title when the delivery started, so a record still names its card after
-   *  the card has been archived — and the typed sentence itself on a card-less one, which is
-   *  the only account of what it was asked to build. */
+   *  the card has been archived. */
   title: string
   status: DeliveryStatus
   startedAt: number
   endedAt?: number
   /** Every run in this delivery, oldest first. */
   sessions: string[]
-  /** Approved requirements captured for the agent prompt when Implement starts. */
-  approved: string
   implementation?: { sessionId: string }
-  /** The plan this build was started from (#481), as a path from the project root. Set only
-   *  on a card-less build under the plan handoff, where `approved` is that file's text as it
-   *  read when the run was written down. */
-  plan?: string
   /** Questions already open when implementation began. Review waits only on a new decision
    *  it appends; these pre-existing questions continue to hold at landing. */
   initialQuestions?: number
@@ -722,18 +708,6 @@ export interface AgentSession {
   runtime?: string
   resumeId: string
   cwd?: string
-}
-
-/** What a build with no card was handed, and everything its delivery is opened from: the
- *  sentence **Start now** typed (#428), or the plan the handoff was answered on (#481). */
-export interface DirectBuild {
-  /** The delivery's title — the sentence itself, or the plan's own title. */
-  title: string
-  /** And its frozen `approved` requirements — the same sentence, or the plan's words. */
-  approved: string
-  /** The plan those words were read from, as a path from the project root. Absent on a
-   *  build started from a typed sentence. */
-  plan?: string
 }
 
 /** One choice on a `select` setting's list. An empty `value` means the agent's own

@@ -250,11 +250,133 @@ async function pageFor(entry: string, inputs?: MockupInputs) {
   return { html, files: filesToDraw, prefix, code: isHtml ? [] : [...files], root }
 }
 
+export interface CaptureViewport {
+  name: string
+  width: number
+  height: number
+}
+
+export interface CaptureTarget {
+  entry: string
+  outBase: string
+}
+
+export interface CaptureOptions {
+  viewports: CaptureViewport[]
+  fullPage?: boolean
+  signal?: AbortSignal
+}
+
+export interface CapturedPng {
+  path: string
+  width: number
+  height: number
+  viewport: string
+}
+
+export interface BrokenImagesByViewport {
+  viewport: string
+  images: string[]
+}
+
+export interface CaptureEntryResult {
+  entry: string
+  ok: boolean
+  pngs: CapturedPng[]
+  brokenImages: BrokenImagesByViewport[]
+  errors: string[]
+  missingTailwindClasses: string[]
+}
+
+export interface CaptureSummary {
+  ok: boolean
+  results: CaptureEntryResult[]
+}
+
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+
+function pngDimensions(file: string, fallback: { width: number; height: number }): { width: number; height: number } {
+  try {
+    const fd = fs.openSync(file, 'r')
+    try {
+      const header = Buffer.alloc(24)
+      if (fs.readSync(fd, header, 0, 24, 0) === 24 && header.subarray(0, 8).equals(PNG_SIGNATURE)) {
+        return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) }
+      }
+    } finally { fs.closeSync(fd) }
+  } catch { /* Fall back to the viewport size if reading PNG metadata fails. */ }
+  return fallback
+}
+
+type TailwindSystem = Awaited<ReturnType<typeof __unstable__loadDesignSystem>>
+
+interface ViewportPage {
+  goto(url: string): Promise<unknown>
+  setViewportSize(size: { width: number; height: number }): Promise<void>
+  evaluate<R, A = undefined>(pageFunction: string | ((arg: A) => R), arg?: A): Promise<R>
+  setContent(html: string, options: { waitUntil: 'load'; timeout: number }): Promise<void>
+  screenshot(options: { path?: string; fullPage?: boolean; timeout: number }): Promise<Buffer>
+}
+
+async function renderViewport(
+  page: ViewportPage,
+  html: string,
+  files: MockupFile[],
+  prefix: string,
+  viewport: { width: number; height: number },
+  getTailwind: () => Promise<TailwindSystem>,
+  options: { screenshotPath?: string; fullPage?: boolean; stopOnBroken?: boolean },
+): Promise<{ broken: string[]; missingUtilities: string[] }> {
+  await page.goto('about:blank')
+  await page.setViewportSize({ width: viewport.width, height: viewport.height })
+  const urls = await page.evaluate<string[], { files: MockupFile[]; prefix: string }>(({ files, prefix }) => {
+    const pattern = new RegExp(prefix + '(\\d+)_', 'g')
+    const urls: string[] = []
+    for (const file of files) {
+      const data = file.css !== undefined ? file.css.replace(pattern, (_, id) => urls[Number(id) - 1]!)
+        : Uint8Array.from(atob(file.bytes!), char => char.charCodeAt(0))
+      urls.push(URL.createObjectURL(new Blob([data], { type: file.type })))
+    }
+    return urls
+  }, { files, prefix })
+  const doc = html.replace(new RegExp(prefix + '(\\d+)_', 'g'), (_, id) => urls[Number(id) - 1]!)
+  await page.setContent(doc, { waitUntil: 'load', timeout: 10000 })
+  await page.evaluate('document.fonts.ready')
+  if (options.screenshotPath) {
+    fs.mkdirSync(path.dirname(options.screenshotPath), { recursive: true })
+    await page.screenshot({ path: options.screenshotPath, fullPage: Boolean(options.fullPage), timeout: 10000 })
+  } else {
+    await page.screenshot({ timeout: 10000 })
+  }
+  const broken = await page.evaluate<string[]>('Array.from(document.images).filter(image => !image.complete || !image.naturalWidth).map(image => image.alt || image.src.slice(0, 80))')
+  if (options.stopOnBroken && broken.length) throw new Error(`images failed to render: ${broken.join(', ')}`)
+  const missingUtilities: string[] = []
+  const styles = await page.evaluate<ReturnType<typeof previewStyles>>(previewStyles)
+  const styled = new Set(styles.selectors.flatMap(selectorClasses))
+  const unstyled = styles.classes.filter(name => !styled.has(name))
+  if (unstyled.length) {
+    const utilities = new Set(styles.utilitySelectors.flatMap(selectorClasses))
+    for (const name of styled) {
+      if (/[:\[]/.test(name)) utilities.add(name)
+    }
+    if (styles.hasTailwindRules || utilities.size) {
+      const tailwind = await getTailwind()
+      if (styles.hasTailwindRules || tailwind.candidatesToCss([...utilities]).some(Boolean)) {
+        tailwind.candidatesToCss(unstyled).forEach((css, index) => {
+          if (css) missingUtilities.push(unstyled[index]!)
+        })
+      }
+    }
+  }
+  return { broken, missingUtilities }
+}
+
 export async function checkMockups(entries: string[], work: string, signal?: AbortSignal, studio?: { tool: string }): Promise<boolean> {
   const playwright = 'playwright'
   const { chromium } = await import(playwright)
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
-  let tailwind: Awaited<ReturnType<typeof __unstable__loadDesignSystem>> | undefined
+  let tailwind: TailwindSystem | undefined
+  const getTailwind = async () => (tailwind ??= await __unstable__loadDesignSystem(TAILWIND, { base: work }))
   let passed = true
   const stop = () => { void browser?.close() }
   signal?.addEventListener('abort', stop, {once: true})
@@ -282,38 +404,8 @@ export async function checkMockups(entries: string[], work: string, signal?: Abo
         await page.route('**/*', (route: {abort(): Promise<void>}) => route.abort())
         const canvas = previewCanvasSize(html)
         for (const viewport of canvas ? [canvas] : [SCREENS.desktop, SCREENS.mobile]) {
-          await page.goto('about:blank')
-          await page.setViewportSize(viewport)
-          const urls: string[] = await page.evaluate(({ files, prefix }: { files: MockupFile[]; prefix: string }) => {
-            const pattern = new RegExp(prefix + '(\\d+)_', 'g')
-            const urls: string[] = []
-            for (const file of files) {
-              const data = file.css !== undefined ? file.css.replace(pattern, (_, id) => urls[Number(id) - 1]!)
-                : Uint8Array.from(atob(file.bytes!), char => char.charCodeAt(0))
-              urls.push(URL.createObjectURL(new Blob([data], { type: file.type })))
-            }
-            return urls
-          }, { files, prefix })
-          const doc = html.replace(new RegExp(prefix + '(\\d+)_', 'g'), (_, id) => urls[Number(id) - 1]!)
-          await page.setContent(doc, { waitUntil: 'load', timeout: 10000 })
-          await page.evaluate('document.fonts.ready')
-          await page.screenshot({ timeout: 10000 })
-          const broken = await page.evaluate('Array.from(document.images).filter(image => !image.complete || !image.naturalWidth).map(image => image.alt || image.src.slice(0, 80))')
-          if (broken.length) throw new Error(`images failed to render: ${broken.join(', ')}`)
-          const styles: ReturnType<typeof previewStyles> = await page.evaluate(previewStyles)
-          const styled = new Set(styles.selectors.flatMap(selectorClasses))
-          const unstyled = styles.classes.filter(name => !styled.has(name))
-          if (!unstyled.length) continue
-          const utilities = new Set(styles.utilitySelectors.flatMap(selectorClasses))
-          for (const name of styled) {
-            if (/[:\[]/.test(name)) utilities.add(name)
-          }
-          if (!styles.hasTailwindRules && !utilities.size) continue
-          tailwind ??= await __unstable__loadDesignSystem(TAILWIND, { base: work })
-          if (!styles.hasTailwindRules && !tailwind.candidatesToCss([...utilities]).some(Boolean)) continue
-          tailwind.candidatesToCss(unstyled).forEach((css, index) => {
-            if (css) missingUtilities.add(unstyled[index]!)
-          })
+          const { missingUtilities: missing } = await renderViewport(page, html, files, prefix, viewport, getTailwind, { stopOnBroken: true })
+          for (const cls of missing) missingUtilities.add(cls)
         }
         if (missingUtilities.size) errors.push(`Missing Tailwind utility classes: ${[...missingUtilities].join(', ')}`)
         if (errors.length) {
@@ -330,4 +422,63 @@ export async function checkMockups(entries: string[], work: string, signal?: Abo
     }
   } finally { signal?.removeEventListener('abort', stop); await browser?.close() }
   return passed
+}
+
+export async function captureMockups(targets: CaptureTarget[], work: string, options: CaptureOptions): Promise<CaptureSummary> {
+  const playwright = 'playwright'
+  const { chromium } = await import(playwright)
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
+  let tailwind: TailwindSystem | undefined
+  const getTailwind = async () => (tailwind ??= await __unstable__loadDesignSystem(TAILWIND, { base: work }))
+  const results: CaptureEntryResult[] = []
+  const stop = () => { void browser?.close() }
+  options.signal?.addEventListener('abort', stop, { once: true })
+  try {
+    for (const target of targets) {
+      if (options.signal?.aborted) break
+      const entry = path.resolve(target.entry)
+      const pngs: CapturedPng[] = []
+      const brokenImages: BrokenImagesByViewport[] = []
+      const errors: string[] = []
+      const missingUtilities = new Set<string>()
+      let page
+      try {
+        const { html, files, prefix, code, root } = await pageFor(entry)
+        if (code.length) checkMockupTypes(code, root, work)
+        browser ??= await chromium.launch({ headless: true })
+        page = await browser.newPage()
+        page.on('pageerror', (error: Error) => errors.push(error.stack || error.message || String(error)))
+        page.on('console', (message: { type(): string; text(): string }) => { if (message.type() === 'error') errors.push(message.text()) })
+        await page.route('**/*', (route: { abort(): Promise<void> }) => route.abort())
+        const canvas = previewCanvasSize(html)
+        const viewports: CaptureViewport[] = canvas ? [{ name: 'canvas', ...canvas }] : options.viewports
+        const multi = viewports.length > 1
+        for (const viewport of viewports) {
+          if (options.signal?.aborted) break
+          const pngPath = multi ? `${target.outBase}.${viewport.name}.png` : `${target.outBase}.png`
+          const { broken, missingUtilities: missing } = await renderViewport(page, html, files, prefix, viewport, getTailwind, {
+            screenshotPath: pngPath,
+            fullPage: options.fullPage,
+          })
+          const size = pngDimensions(pngPath, viewport)
+          pngs.push({ path: pngPath, width: size.width, height: size.height, viewport: viewport.name })
+          if (broken.length) brokenImages.push({ viewport: viewport.name, images: broken })
+          for (const cls of missing) missingUtilities.add(cls)
+        }
+      } catch (error) {
+        errors.push(renderError(error))
+      } finally { await page?.close() }
+      const uniqueErrors = [...new Set(errors)]
+      const missingTailwindClasses = [...missingUtilities]
+      const ok = !options.signal?.aborted && uniqueErrors.length === 0 && brokenImages.length === 0 && missingTailwindClasses.length === 0 && pngs.length > 0
+      results.push({ entry, ok, pngs, brokenImages, errors: uniqueErrors, missingTailwindClasses })
+    }
+  } finally {
+    options.signal?.removeEventListener('abort', stop)
+    await browser?.close()
+  }
+  return {
+    ok: !options.signal?.aborted && results.length === targets.length && results.length > 0 && results.every(r => r.ok),
+    results,
+  }
 }

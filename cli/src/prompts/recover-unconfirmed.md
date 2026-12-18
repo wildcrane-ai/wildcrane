@@ -1,0 +1,1 @@
+Continue the interrupted turn in this session. The previous interruption left operations whose completion or cleanup could not be confirmed. Before continuing or wrapping up, verify the current state, any residual effects, and the actual results of prior operations. Preserve completed work and user decisions, and do not repeat operations that already took effect.

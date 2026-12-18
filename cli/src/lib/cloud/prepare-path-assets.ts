@@ -196,8 +196,20 @@ export async function preparePathAssets(
     })
     const byPath = new Map(graph.map(node => [node.key, node]))
     const { files: framed, motionFiles } = frameDeclarations(body, graph)
+    const rootRefs = new Set(sources.map(ref => ref.src))
+    const keepNodes = new Set<string>()
+    const markKeep = (node: (typeof graph)[number] | undefined) => {
+      if (!node || keepNodes.has(node.key)) return
+      keepNodes.add(node.key)
+      if (motionFiles.has(node.key)) return
+      for (const dep of node.dependencies.values()) markKeep(byPath.get(dep))
+    }
+    for (const node of graph) {
+      if ([...node.aliases].some(alias => rootRefs.has(alias))) markKeep(node)
+    }
     const unchangedSources = new Set<string>()
     for (const node of graph) {
+      if (!keepNodes.has(node.key)) continue
       if (!isTaskAssetPath(node.key)) {
         const fallback = cardAssetPath(node.key, path.relative(ws.board, card).split(path.sep).join('/'), ws.number ?? undefined)
         if (fallback && node.error) entries[fallback] = { error: undrawn(ws, node.error) }
@@ -223,11 +235,14 @@ export async function preparePathAssets(
         }
         const snapshot = htmlSnapshots.get(node.file)
         if (snapshot) assertUnchanged(snapshot)
-        const motion = motionFiles.has(node.key) ? await compileMotionPreview(node.file, file => {
-          canonical(file)
-          const before = htmlSnapshots.get(file)
-          if (before) assertUnchanged(before)
-          else htmlSnapshots.set(file, snapshotOf(file))
+        const motion = motionFiles.has(node.key) ? await compileMotionPreview(node.file, {
+          assetRoot: folder,
+          observe: file => {
+            canonical(file)
+            const before = htmlSnapshots.get(file)
+            if (before) assertUnchanged(before)
+            else htmlSnapshots.set(file, snapshotOf(file))
+          },
         }).catch(error => {
           if (error instanceof AssetChanged) throw error
           const problem = motionPreviewError(error, node.file!)
@@ -277,7 +292,9 @@ export async function preparePathAssets(
           for (const [key, file] of members) {
             const before = htmlSnapshots.get(file)
             if (before) assertUnchanged(before)
-            if (key !== node.key && !entries[key]?.source) await add(key, file, kindOf(path.extname(file).toLowerCase()), false, before)
+            if (key !== node.key && !entries[key]?.source) {
+              await add(key, file, kindOf(path.extname(file).toLowerCase()), !!motion && byPath.has(key), before)
+            }
           }
           entry.preview_scope = { prefix, paths: members.map(([key]) => key).sort() }
         }

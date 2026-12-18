@@ -8,7 +8,7 @@ export function nextDeliveryRun(deliveryId?: string): AgentRequest | undefined {
   const store = readStore()
   for (const delivery of store.deliveries) {
     if (deliveryId && delivery.deliveryId !== deliveryId) continue
-    if (delivery.status !== 'active' || delivery.cardId === null) continue
+    if (delivery.status !== 'active') continue
     if (openQuestions(delivery.cardId) > 0) continue
     if (store.runs.some((r) => r.deliveryId === delivery.deliveryId && r.status === 'running')) continue
     const last = store.runs.filter((r) => r.deliveryId === delivery.deliveryId && r.action === 'implement').pop()

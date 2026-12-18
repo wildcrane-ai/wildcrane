@@ -37,7 +37,7 @@ const run = (sessionId: string, startedAt: number, extra: Partial<RunRecord> = {
   ({ sessionId, cardId: startedAt, startedAt, action: 'implement', status: 'done', harness: 'codex',
     code: 0, logPath: logPathOf(sessionId), ...extra })
 const delivery = (deliveryId: string, startedAt: number, extra: Partial<DeliveryRecord> = {}): DeliveryRecord =>
-  ({ deliveryId, cardId: startedAt, title: 'Build', startedAt, status: 'active', steps: [], sessions: [], approved: '', ...extra })
+  ({ deliveryId, cardId: startedAt, title: 'Build', startedAt, status: 'active', steps: [], sessions: [], ...extra })
 
 it('resumes legacy migration from a partial split and preserves raw history and refine state', () => {
   const historical = { ...run('historical', 10), future: { receipt: true } }
@@ -102,12 +102,17 @@ it('writes only changed files and preserves unknown and unrecognized values in a
   save('runs/changing.json', { ...run('changing', 1, { status: 'running' }), costSource: 'future_rate', future: 42 })
   save('runs/other.json', { ...run('other', 2, { status: 'running' }), future: 43 })
   save('deliveries/changing.json', { ...delivery('changing', 1),
+    approved: 'legacy approved text', plan: 'plans/1-demo.md',
     implementation: { sessionId: 'before', future: 'receipt' }, steps: [{ step: 'start', at: 1, future: 'detail' }],
   })
   save('deliveries/other.json', { ...delivery('other', 2), implementation: { newFormat: 123 } })
+  save('deliveries/cardless.json', { ...delivery('cardless', 3), cardId: null, approved: 'legacy typed build' })
   save('refine-state.json', { marks: {}, future: 'board' })
-  const untouched = ['runs/other.json', 'deliveries/other.json', 'refine-state.json'].map(file => [file, stamp(file)] as const)
+  const untouched = ['runs/other.json', 'deliveries/other.json', 'deliveries/cardless.json', 'refine-state.json'].map(file => [file, stamp(file)] as const)
   withStore(store => {
+    assert.deepEqual(store.deliveries.map(d => d.deliveryId), ['changing', 'other'])
+    assert.equal('approved' in store.deliveries[0], false)
+    assert.equal('plan' in store.deliveries[0], false)
     store.runs[0].submitted = true
     store.deliveries[0].implementation!.sessionId = 'after'
     store.deliveries[0].steps.push({ step: 'resume', at: 2 })
@@ -117,6 +122,8 @@ it('writes only changed files and preserves unknown and unrecognized values in a
   assert.equal(savedRun.future, 42)
   assert.equal(savedRun.costSource, 'future_rate')
   const savedDelivery = load('deliveries/changing.json')
+  assert.equal(savedDelivery.approved, 'legacy approved text')
+  assert.equal(savedDelivery.plan, 'plans/1-demo.md')
   assert.deepEqual(savedDelivery.implementation, { sessionId: 'after', future: 'receipt' })
   assert.deepEqual(savedDelivery.steps, [{ step: 'start', at: 1, future: 'detail' }, { step: 'resume', at: 2 }])
   for (const [file, before] of untouched) assert.deepEqual(stamp(file), before)

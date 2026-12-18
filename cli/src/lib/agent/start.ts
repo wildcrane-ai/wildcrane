@@ -18,8 +18,7 @@ import { completedImplementationSession, deliveryFor, pendingDeliveryRun } from 
 import { readRuns } from './store'
 import { NEEDS_CLOUD, NOT_DOWNLOADED, pinMissing, studiosReachable } from './cloud-studios'
 import { cardStudioId, noStudioMessage, studioFor } from './studios'
-import { carriedSession, closeRun, markSpawned, openResume, openRun, peekRun, preparePlanningCarry, type ResumeOptions } from './sessions'
-import type { CodexStopVerification } from './harnesses/codex/verify'
+import { carriedSession, closeRun, markSpawned, openResume, openRun, peekRun, type ResumeOptions } from './sessions'
 import { runRuntimeById } from './runtimes'
 import { ExecutionError } from './harnesses/shared/failures'
 import { executionOf } from '../cloud/execution'
@@ -38,8 +37,7 @@ export async function startRun(req: AgentRequest): Promise<{ run: RunRecord; spa
     if (previous) return startResume(previous.sessionId, { deliveryId: delivery.deliveryId, notes: req.notes, exact: true,
       requireSession: previous.status === 'done' && !completedImplementationSession(delivery) })
   }
-  const verifiedPlanning = await preparePlanningCarry(req)
-  return open(req, randomUUID(), verifiedPlanning)
+  return open(req, randomUUID())
 }
 
 export function studioRefusal(req: AgentRequest): RunRefusal | null {
@@ -97,7 +95,6 @@ export function runAsk(req: AgentRequest, sessionId: string): AgentRequest {
 function open(
   req: AgentRequest,
   sessionId: string,
-  verifiedPlanning?: ReadonlyMap<string, CodexStopVerification>,
 ): { run: RunRecord; spawned: boolean } | RunRefusal {
   // A run refused below gives its pictures back — the sheet is still up with its words.
   const ask = runAsk(req, sessionId)
@@ -105,7 +102,7 @@ function open(
   // its log opens by saying which it was (#1309).
   let planning: ReturnType<typeof carriedSession>
   try {
-    planning = carriedSession(ask, verifiedPlanning)
+    planning = carriedSession(ask)
   } catch (error) {
     returnRunPictures(sessionId, req.box)
     if (error instanceof ExecutionError && isSessionMissingFailure(error.failure)) {

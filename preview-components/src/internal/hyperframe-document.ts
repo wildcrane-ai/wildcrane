@@ -34,7 +34,7 @@ export function bundleBaseTag(url: URL) {
 
 function policy(origin: string | undefined) {
   const host = origin ? ' ' + origin : '';
-  return `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'${host}; style-src 'unsafe-inline' blob:${host}; img-src data: blob:${host}; media-src data: blob:${host}; font-src data: blob:${host}; connect-src ${origin ?? "'none'"}; base-uri ${origin ?? "'none'"}; form-action 'none'">`;
+  return `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'${host}; style-src 'unsafe-inline' blob:${host}; img-src data: blob:${host}; media-src data: blob:${host}; font-src data: blob:${host}; connect-src data:${host}; base-uri ${origin ?? "'none'"}; form-action 'none'">`;
 }
 export function motionPreviewDocument(html: string, bundleBase: string | undefined, thumbnail: boolean, loop: boolean): string {
   const base = previewBundleUrl(bundleBase);

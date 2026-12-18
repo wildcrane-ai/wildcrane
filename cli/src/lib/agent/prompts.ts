@@ -32,9 +32,6 @@ import { isRetired, notCompletedWhy } from './types'
 // terminal, not the whole action prompt again.
 export const RESUME_PROMPT = 'Continue work.'
 
-// What a build resumed in its own session says, then why the delivery is still open.
-const DELIVERY_RESUME = `Continue the saved implementation. %r`
-
 const firstLine = (text?: string) => (text ?? '').split('\n').map((l) => l.trim()).find(Boolean)
 
 /** Why the delivery is still open, as the task page says it: its stop, an ended build that
@@ -63,31 +60,12 @@ export function resumePrompt(deliveryId: string | undefined, action: AgentAction
     }
     return `Continue task #${cardId}.`
   }
-  if (!deliveryId || action !== 'implement') return RESUME_PROMPT
-  return DELIVERY_RESUME.replace('%r', stopReason(deliveryId) ?? '').trim()
+  return RESUME_PROMPT
 }
 
-/** Where a delivery's approved requirements are, for a build that starts a new session. */
-function deliveryRequirements(deliveryId: string): string {
-  const delivery = findDelivery(deliveryId)
-  const approved = delivery?.approved.trim()
-  if (!approved) return ''
-  // A plan's approved copy is a whole document (#481), set out in full.
-  if (delivery?.plan) {
-    return `Build exactly the approved plan below following \`$WILDCRANE_GUIDES_DIR/implement.md\`; create no card. It came from \`${delivery.plan}\`, and this is the copy to build:\n\n${approved}`
-  }
-  return `Follow \`$WILDCRANE_GUIDES_DIR/implement.md\`: create no card and build exactly this approved requirement and nothing more — "${approved}".`
-}
-
-/** Task runs rebuild their context in the watcher. Cardless builds recover their saved requirements here. */
-export function restartPrompt(req: Pick<AgentRequest, 'id' | 'action'>, deliveryId?: string, cwd?: string): string | undefined {
-  if (compactTaskPrompt(req)) return resumePrompt(deliveryId, req.action, req.id)
-  if (!deliveryId || req.action !== 'implement') return undefined
-  return [
-    RESUME_PROMPT,
-    `Continue the saved implementation. ${deliveryRequirements(deliveryId)}`.trim(),
-    commandNote(promptCommand(KANBAN, cwd)),
-  ].join('\n\n')
+/** Task runs rebuild their context in the watcher. */
+export function restartPrompt(req: Pick<AgentRequest, 'id' | 'action'>, deliveryId?: string): string | undefined {
+  return compactTaskPrompt(req) ? resumePrompt(deliveryId, req.action, req.id) : undefined
 }
 
 /** The ask and the board command to use, without the flow's rules.
@@ -233,12 +211,6 @@ function actionPrompt(req: AgentRequest, command: string): string {
   // Retired (#438, #1203): nothing starts these any more, so there is no ask left to write.
   if (isRetired(req.action)) return ''
   switch (req.action) {
-    // A cardless build takes its requirement from the sentence or approved plan.
-    case 'implement':
-      return [
-        req.plan ? `Build the approved plan at \`${req.plan}\`.` : `Build this: "${req.description?.trim() ?? ''}".`,
-        `Follow \`$WILDCRANE_GUIDES_DIR/implement.md\` — build exactly the approved requirement; create no card.`,
-      ].join(' ')
     // Squeeze the memory back down to what helps planning (#514). It names nothing: the
     // memory set IS the whole job, so the run reads the folders off the board itself. It
     // raises nothing for a human either — a prune has no card to leave a question on, so

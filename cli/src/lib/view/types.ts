@@ -141,7 +141,7 @@ export interface CardDeliveryState {
 }
 
 /** The sentences a delivery's line can be (`agent/pause.ts`), spelled again like the stages. */
-export type CardDeliveryLineKind = 'landed' | 'landed-nothing' | 'uncommitted' | 'stopped' | 'questions' | 'building' | 'building-typed'
+export type CardDeliveryLineKind = 'landed' | 'landed-nothing' | 'uncommitted' | 'stopped' | 'questions' | 'building'
 
 /** A delivery's landing, as the card page reads it (#304). The states are the delivery
  *  record's own (`agent/types.ts`); this file imports nothing, so they are spelled again

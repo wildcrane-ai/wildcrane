@@ -13,6 +13,7 @@ export const OFFICIAL = path.dirname(fileURLToPath(import.meta.url))
 
 export interface OfficialStudio {
   id: string
+  slug: string
   name: string
   names: Record<string, string>
   description: string
@@ -46,6 +47,7 @@ export function packOfficial(root = OFFICIAL, loose = false): OfficialStudio[] {
     if (!def.names?.zh && !loose) throw new Error(`${label}/${STUDIO_FILE}: add its Chinese name under \`names: zh\``)
     return {
       id: officialId(folder),
+      slug: folder,
       name: def.name,
       names: { en: def.name, ...def.names },
       description: def.description,

@@ -1,11 +1,9 @@
 import { numberOfCard } from '../shared/board-files'
 import { activeDelivery, completedImplementationSession, IMPLEMENT_BEFORE_LAND, taskBuild } from './deliveries'
 import { cacheEnv, cachePaths, cachePathsText, type CachePaths } from './cache-context'
-import recoverManual from '../../prompts/recover-manual.md'
 import { reviewBoundary } from '../shared/review-plan'
-import { inPlaceLanding, recordDeliveryArchive, recordImplementationCommit } from './delivery-archive'
+import { inPlaceLanding, recordImplementationCommit } from './delivery-archive'
 import { DELIVERY_ID_ENV, DELIVERY_PHASE_ENV, deliveryPhase, taskReviewContext } from './env'
-import { verifyCodexStopState } from './harnesses/codex/verify'
 import { deliveryFor, findDelivery, openQuestions } from './deliveries'
 import { lockDeliveryProject, PROJECT_CHECKOUT, verifiedDeliveryWorkspace } from './delivery-workspace'
 import { deliveryCwd } from './commit-mode'
@@ -58,7 +56,6 @@ import { executeHarnessTurn, promptInput, type HarnessPlan } from './harnesses/l
 import { spawnOpenCode } from './harnesses/opencode-startup'
 import type { HarnessTurnResult } from './harnesses/transport'
 import { createIdleWatchdog, idleFailure } from './idle'
-import { idleStopConfirmed } from './harnesses/shared/cleanup'
 import { agentRecovery, antigravityProviderFailure, backoffMs, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, pauseLine, planRetry, retryBudget, RETRY_FILE_ENV, retryContinuePrompt, retryLine, retryRecord, resumeBlocked, recoveryPrompt, waitForRetry, type ExecutionFailure, type RetryPause, type RetryRecord, type RetryRuntime, type SessionAction } from './retry'
 import { runtimeById } from './runtimes'
 import { executionFailure } from './harnesses/shared/failures'
@@ -327,7 +324,6 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
     ? readRuntimeContext(scope, record.harness, fromSession) : undefined
   const project = runnerProject(KANBAN)
   const savedWorkspaceDir = deliveryCwd(delivery ?? {})
-  const manualRecovery = requiresOriginalSession(record.harness) && record.resumedFrom ? recoverManual.trim() : ''
   const retryDiag = record.retry
     ? record.failure
       ? retryContinuePrompt(record.failure, record.retry.attempt, record.retry.of)
@@ -344,7 +340,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
         notes: !record.resumedFrom || spec.taskTurn ? record.input : undefined,
       })
       if (!snapshot.card) throw new Error(`Cannot read card #${record.cardId}. Restore the card before retrying.`)
-      taskContext = buildTaskContext(snapshot, false, promptCommand(KANBAN, workDir))
+      taskContext = buildTaskContext(snapshot, promptCommand(KANBAN, workDir))
     }
     paths = taskContext?.env ?? cachePaths({ board: KANBAN, project, studio })
   } catch (error) {
@@ -419,7 +415,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
         'Follow the card as it reads now and re-read it before editing.',
       ].join(' ')
     : ''
-  const rest = [manualRecovery, discardedCardsPrompt(record.discardedCards)]
+  const rest = [discardedCardsPrompt(record.discardedCards)]
   const assemble = (base: string, parts: string[], carry = carried) =>
     [...diagnostics, ...(taskFlow ? [base, carry, ...parts] : [...parts, base]), ...rest].filter(Boolean).join('\n\n')
   let prompt = assemble(basePrompt, context.parts)
@@ -620,7 +616,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
         try {
           const saved = recordImplementationCommit(delivery.deliveryId, sessionId, implementationHead)
           if (!saved && code === 0 && deliveryPhase() === 'implement' &&
-              (run.cardId === null || !openQuestions(run.cardId))) {
+              !openQuestions(delivery.cardId)) {
             spawnError = 'Commit the task changes on the saved target branch before finishing implementation.'
             spawnFailure = makeFailure('validation', spawnError, { code: 'implementation_commit_missing' })
             code = 1
@@ -658,26 +654,12 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
         while (!stopped() && Date.now() < until) await sleep(100)
         const isStopped = stopped()
         const session = plan.transport.structured && !spawnFailure && !missingSession ? resumeSessionId(held) : undefined
-        let unconfirmedCleanup = pendingOperations.size > 0 || !subRunsStopped || !!blocker
+        const subRunUnconfirmed = readRuns().some(r => r.parentId === sessionId && (r.pendingWrites || r.cleanup?.status === 'unconfirmed'))
+        const unconfirmedCleanup = pendingOperations.size > 0 || !subRunsStopped || subRunUnconfirmed || !!blocker
           || backgroundActive || turn?.cleanup?.status === 'unconfirmed'
-          || (silent && (uncertainAtIdle || record.harness === 'codex' && !idleStopConfirmed(turn?.cleanup, session)))
-        if (!silent && unconfirmedCleanup && isStopped && subRunsStopped && !blocker && session && record.harness === 'codex') {
-          const verified = verifyCodexStopState({
-            session,
-            cwd: held.cwd,
-            deliveryId: held.deliveryId,
-            cleanup: turn?.cleanup ?? held.cleanup,
-            pendingIds: pendingOperations,
-            eventsPath: eventsPathOf(sessionId),
-            cardId: held.cardId,
-            taskId: workspaceTask(),
-            runs: readRuns(),
-            selfSessionId: sessionId,
-          })
-          if (verified.ownershipOk && verified.found && verified.settled) unconfirmedCleanup = false
-        }
+          || (silent && (uncertainAtIdle || plan.idleRecovery && turn?.cleanup?.status !== 'confirmed'))
         const tracksSubmission = plan.transport.structured || plan.transport.promptInput === 'protocol'
-        const canResetReplay = record.harness !== 'antigravity' && !forkPending && !land && !silent && isStopped && !unconfirmedCleanup && !pendingOperations.size && !submitted
+        const canResetReplay = !requiresOriginalSession(record.harness) && !forkPending && !land && !silent && isStopped && !unconfirmedCleanup && !pendingOperations.size && !submitted
           && (held.unspawned === true || (tracksSubmission && !hadEffects && !record.resumedFrom))
         const recovery = missingSession
           ? (canResetReplay && !requiresOriginalSession(record.harness) ? 'replay' : 'unsafe')
@@ -825,7 +807,6 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
       //
       // Worked out BEFORE the record closes, so anything watching for the run to end sees
       // the note it ended with rather than catching the record a beat too early.
-      if (status === 'done' && !sub && record.cardId === null && record.deliveryId) recordDeliveryArchive(null, sessionId)
       const settled = status === 'done' && !sub ? settleBoard(record, changed, original) : null
       const note = status === 'done' ? settled?.stalled : undefined
       const noteWhy: RunReason[] = status === 'done' ? settled?.stalledWhy ?? [] : []
@@ -1087,7 +1068,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
           sawModel = false
           patch(sessionId, r => {
             r.resumeId = runtimeSession
-            if ((record.harness === 'grok' || record.harness === 'dsh') && spec.plan.forkSource) delete r.continues
+            if (spec.plan.forkSource) delete r.continues
             if (r.model !== record.model) r.model = record.model
           })
           if (plan.startNote) log.write(`[board] ${plan.startNote}\n`)

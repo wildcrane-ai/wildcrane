@@ -58,14 +58,8 @@ function report(account: Awaited<ReturnType<typeof readCloudAccount>>, program: 
       lines.push(`Sign out with \`${program} account sign-out\`.`)
       break
     case 'not-admitted':
-      lines.push(`Signed in as ${who}, and not admitted.`)
+      lines.push(`Signed in as ${who}, and cannot use Cloud.`)
       if (account.message) lines.push(account.message)
-      // Asking is a button in the app (#327). A terminal has none, so it says where it is.
-      lines.push(
-        account.inviteRequestedAt
-          ? `You asked for an invite on ${account.inviteRequestedAt.slice(0, 10)}. We answer by email.`
-          : 'Request an invite in the WildCrane app, under Configuration → Cloud.',
-      )
       lines.push(`Sign out with \`${program} account sign-out\`.`)
       break
     case 'expired':

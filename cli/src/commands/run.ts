@@ -310,15 +310,15 @@ export async function cmdResume(id: string | undefined, opts: { follow?: boolean
     die(WRONG_TASK, { kind: 'run-refused' })
   }
   if (completed?.status === 'finished') {
-    if (previous.deliveryPhase === 'land' && previous.cardId !== null && previous.cardId === completed.cardId &&
+    if (previous.deliveryPhase === 'land' && previous.cardId === completed.cardId &&
         isCodingStudio(completed.studio?.id) && !executionOf()) {
       const release = await lockDeliveryProject(REPO_ROOT, () => false)
       try {
-        const warning = cleanupCodingWorkspace(completed.deliveryId, previous.cardId)
+        const warning = cleanupCodingWorkspace(completed.deliveryId, completed.cardId)
         if (warning) warn(warning)
       } finally { release?.() }
     }
-    say(`Build${previous.cardId === null ? '' : ` for task #${previous.cardId}`} is complete.`)
+    say(`Build for task #${completed.cardId} is complete.`)
     return { sessionId: previous.sessionId, resumedFrom: previous.resumedFrom, cardId: previous.cardId, status: previous.status, delivery: deliveryOutcome(completed.deliveryId) }
   }
   const build = previous.action === 'implement' && previous.deliveryPhase !== 'land' && completed?.status === 'failed'
@@ -728,7 +728,7 @@ function deliveryOutcome(
       ...(commit ? { commit, ...(delivery.targetBranch ? { branch: delivery.targetBranch } : {}) } : {}),
     }
   }
-  const state = deliveryState(delivery, delivery.cardId === null ? 0 : openQuestions(delivery.cardId))
+  const state = deliveryState(delivery, openQuestions(delivery.cardId))
   const reason = delivery.review?.stopped?.why
   return {
     id: deliveryId,

@@ -138,14 +138,14 @@ function acpFailure(error: RpcError): ExecutionFailure {
 
 function acpSessionMissing(error: RpcError, failure = acpFailure(error)): boolean {
   return failure.code === 'session_not_found' || failure.code === 'provider_failed'
-    && (error.code === -32602 || error.code === -32603) && sessionMissingMessage(error.message)
+    && (error.code === -32002 || error.code === -32602 || error.code === -32603) && sessionMissingMessage(error.message)
 }
 
 export function advertisedFork(label: string, hooks?: {
   checkSource?(session: AcpSession, source: string): Promise<void>
   isMissingSource?(error: RpcError): boolean
 }) {
-  return async (session: AcpSession, source: string): Promise<AcpFork> => {
+  return async (session: AcpSession, source: string, meta?: Json): Promise<AcpFork> => {
     const { rpc, capabilities, cwd, until } = session
     if (!hasSessionCapability(capabilities, 'fork')) {
       throw new ExecutionError(makeFailure('runtime', `${label} did not advertise ACP session forking.`, { code: FORK_UNAVAILABLE }))
@@ -153,7 +153,7 @@ export function advertisedFork(label: string, hooks?: {
     await hooks?.checkSource?.(session, source)
     let opened: Json
     try {
-      opened = await bounded(rpc.call('session/fork', { sessionId: source, cwd, mcpServers: [] }),
+      opened = await bounded(rpc.call('session/fork', { sessionId: source, cwd, mcpServers: [], ...(meta ? { _meta: meta } : {}) }),
         until - Date.now(), 'ACP session/fork timed out.')
     } catch (error) {
       if (!(error instanceof RpcError)) throw error
@@ -194,6 +194,7 @@ interface AcpExtensions {
   /** Return a retry status when the provider is still working. */
   notification?(method: string, params: Json, sessionId: string): { code?: string } | void
   afterPrompt?(done: Json): Promise<void>
+  promptEnded?(): void
   retryImagesAsPaths?(error: RpcError): boolean
   permissionRequested?(params: Json): void
   spend?(done: Json, model: string | undefined, costUsd: number | undefined, hasTotal: boolean, log: (line: string) => void): AcpSpend
@@ -208,7 +209,7 @@ interface AcpOptions {
   costKey?: string
   /** A reported zero is attributable even when the previous total is absent. */
   allowZeroWithoutBaseline?: boolean
-  fork?: { source: string; open(session: AcpSession, source: string): Promise<AcpFork> }
+  fork?: { source: string; open(session: AcpSession, source: string, meta?: Json): Promise<AcpFork> }
   model?: string
   config?: Record<string, string | undefined>
   modelConfigOnly?: boolean
@@ -400,7 +401,7 @@ async function oneTurn(io: ClientTurn, options: AcpOptions): Promise<TurnEnd> {
     let publishForkAtSubmit = !!fork
     const meta = extensions?.sessionMeta?.(capabilities, log)
     if (fork) {
-      const forked = await fork.open(session, fork.source)
+      const forked = await fork.open(session, fork.source, meta)
       sessionId = forked.sessionId
       costBefore = forkCosts?.get(sessionId)
       forkCosts = undefined
@@ -516,6 +517,7 @@ async function oneTurn(io: ClientTurn, options: AcpOptions): Promise<TurnEnd> {
       }
     } finally {
       promptPending = false
+      extensions?.promptEnded?.()
     }
     promptCompleted = true
     tail.end()
@@ -557,6 +559,7 @@ async function oneTurn(io: ClientTurn, options: AcpOptions): Promise<TurnEnd> {
     const cost = extensions?.partialSpend ? extensions.partialSpend(live, usd) : { costUsd: usd }
     return { context, ...cost, ok: false, result, error, failure }
   } finally {
+    extensions?.promptEnded?.()
     io.signal?.removeEventListener('abort', cancelled)
     if (currentSession && session && extensions?.close && !io.idleSignal?.aborted
       && (!io.signal?.aborted || options.cancelOnAbort && promptCompleted)) {

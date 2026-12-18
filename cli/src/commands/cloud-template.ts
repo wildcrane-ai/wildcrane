@@ -9,7 +9,7 @@ import { accessToken, CLOUD_ACCESS_HINTS } from '../lib/cloud/session'
 import { BoardError, say } from '../lib/io'
 import { cloudBytes, cloudError, cloudProblem, hasText, invalidResponse, isRecord, readCloudJson, requireResponse, type CloudProblem } from '../lib/cloud/response'
 import { die } from '../lib/paths'
-import { OG_POSTER_BYTES, OG_POSTER_SIZE_ERROR, POSTER_BYTES } from '../lib/shared/template-poster'
+import { prepareTemplatePoster } from '../lib/template-poster-compress'
 import type { MoveResult } from '../lib/types'
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -152,7 +152,7 @@ async function downloadEntries(name: string, kind: 'previews' | 'evidence', file
 
 function category(value: string | undefined, line: string): string {
   if (!value) usage('Missing --category.', line)
-  if (!SLUG.test(value)) usage(`--category ${value}: use a lowercase word, like ui or video-style.`, line)
+  if (!SLUG.test(value)) usage(`--category ${value}: use a lowercase word, like ui, video-style or carousel-style.`, line)
   return value
 }
 
@@ -320,6 +320,7 @@ export async function templatePublish(
   const total = files.reduce((sum, f) => sum + fs.statSync(path.join(root, f)).size, 0)
   if (total > MAX_BYTES) refuse('The template’s files exceed 50 MB.')
   const poster = opts.poster
+  let preparedPoster: { bytes: Buffer; filename: string } | undefined
   if (poster !== undefined) {
     const stat = fs.statSync(poster, { throwIfNoEntry: false })
     if (!stat?.isFile()) refuse(`${poster} must be a file.`)
@@ -327,10 +328,9 @@ export async function templatePublish(
     if (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) {
       refuse(`${poster} is inside the template folder. Move the poster outside it.`)
     }
-    const og = meta.category === 'og'
-    if (!stat.size || stat.size > (og ? OG_POSTER_BYTES : POSTER_BYTES)) {
-      refuse(og ? OG_POSTER_SIZE_ERROR : 'The poster must be a non-empty image, at most 2 MiB.')
-    }
+    const prepared = prepareTemplatePoster(poster)
+    if (!prepared.ok) refuse(prepared.message)
+    preparedPoster = prepared
   }
   for (const extra of [...opts.preview, ...opts.evidence]) {
     if (!fs.existsSync(extra)) refuse(`${extra} does not exist.`)
@@ -346,7 +346,7 @@ export async function templatePublish(
   form.set('meta', JSON.stringify({ ...meta, replace: !!opts.replace }))
   const add = (kind: string, name: string, file: string) =>
     form.append(`${kind}:${name}`, new Blob([fs.readFileSync(file)]), path.basename(name))
-  if (poster !== undefined) form.set('poster', new Blob([fs.readFileSync(poster)]), path.basename(poster))
+  if (preparedPoster) form.set('poster', new Blob([new Uint8Array(preparedPoster.bytes)]), preparedPoster.filename)
   for (const f of files) add('files', f, path.join(root, f))
   for (const f of opts.preview) add('previews', path.basename(f), f)
   for (const f of opts.evidence) add('evidence', path.basename(f), f)
@@ -403,20 +403,85 @@ export async function templateShowcase(name: string, dir: string): Promise<MoveR
   )
   const named = new Set([meta.cover, ...pages, ...sides.flatMap((s) => [s.image, s.video]), ...coverFiles]
     .filter((p): p is string => typeof p === 'string'))
-  const form = new FormData()
-  form.set('meta', JSON.stringify(meta))
   for (const p of named) {
     if (!SHOWCASE_FILE.test(p)) refuse(`"${p}" must be a file name in ${dir}.`)
     const at = path.join(dir, p)
     if (!fs.existsSync(at)) refuse(`${at} does not exist.`)
-    const bytes = fs.readFileSync(at)
-    if (coverFiles.has(p) && bytes.length === 0) refuse(`${at} is empty.`)
-    form.append(`media:${p}`, new Blob([bytes]), p)
+  }
+
+  const nextMeta = structuredClone(meta)
+  const nonCoverFiles = new Set([
+    ...pages,
+    ...(isRecord(meta.original) ? [meta.original.image, meta.original.video] : []),
+    ...(isRecord(meta.recreation) ? [meta.recreation.video] : []),
+  ].filter((p): p is string => typeof p === 'string'))
+  const uploads = new Map<string, Buffer>()
+  for (const p of nonCoverFiles) uploads.set(p, fs.readFileSync(path.join(dir, p)))
+
+  const compressedCovers = new Map<string, string>()
+  const compressCover = (source: string): string => {
+    const existing = compressedCovers.get(source)
+    if (existing) return existing
+    const prepared = prepareTemplatePoster(path.join(dir, source), { name: source })
+    if (!prepared.ok) refuse(prepared.message)
+    const taken = new Set([...uploads.keys(), ...named])
+    let uploadName = prepared.filename
+    if (prepared.compressed && nonCoverFiles.has(uploadName)) {
+      const stem = uploadName.slice(0, -'.webp'.length)
+      uploadName = uniqueUploadName(`${stem}-cover.webp`, taken)
+    } else if (uploadName !== source && taken.has(uploadName)) {
+      uploadName = uniqueUploadName(uploadName, taken)
+    }
+    uploads.set(uploadName, prepared.bytes)
+    compressedCovers.set(source, uploadName)
+    return uploadName
+  }
+
+  if (typeof nextMeta.cover === 'string') nextMeta.cover = compressCover(nextMeta.cover)
+  if (isRecord(nextMeta.localizedCovers)) {
+    for (const [locale, file] of Object.entries(nextMeta.localizedCovers)) {
+      if (typeof file === 'string') nextMeta.localizedCovers[locale] = compressCover(file)
+    }
+  }
+  if (isRecord(nextMeta.recreation) && typeof nextMeta.recreation.image === 'string') {
+    nextMeta.recreation.image = compressCover(nextMeta.recreation.image)
+  }
+  if (nextMeta.cover === undefined && nextMeta.recreation === undefined && Array.isArray(nextMeta.pages) && nextMeta.pages.length > 0) {
+    const first = nextMeta.pages[0]
+    const firstImage = typeof first === 'string'
+      ? first
+      : isRecord(first) && typeof first.image === 'string'
+        ? first.image
+        : undefined
+    if (firstImage) {
+      const prepared = prepareTemplatePoster(path.join(dir, firstImage), { name: firstImage })
+      if (!prepared.ok) refuse(prepared.message)
+      if (prepared.compressed) {
+        const coverName = uniqueUploadName('cover.webp', new Set([...uploads.keys(), ...named]))
+        nextMeta.cover = coverName
+        uploads.set(coverName, prepared.bytes)
+      }
+    }
+  }
+
+  const form = new FormData()
+  form.set('meta', JSON.stringify(nextMeta))
+  for (const [p, bytes] of uploads) {
+    form.append(`media:${p}`, new Blob([new Uint8Array(bytes)]), p)
   }
   const done = requireResponse(await asJson<{ name: string; files: number }>(await ask(`/${encodeURIComponent(name)}/showcase`, { method: 'PUT', body: form })),
-    'a showcase publication receipt', value => value.name === name && value.files === named.size)
+    'a showcase publication receipt', value => value.name === name && value.files === uploads.size)
   say(`Updated ${name}'s showcase: ${done.files} files.`)
   return { name, files: done.files }
+}
+
+function uniqueUploadName(preferred: string, used: Set<string>): string {
+  if (!used.has(preferred)) return preferred
+  const ext = path.extname(preferred)
+  const stem = ext ? preferred.slice(0, -ext.length) : preferred
+  let i = 1
+  while (used.has(`${stem}-${i}${ext}`)) i++
+  return `${stem}-${i}${ext}`
 }
 
 /** Every file under the folder, as relative paths; dotfiles and `node_modules` stay home. */
@@ -456,7 +521,7 @@ export function readTemplateMeta(text: string): PublishMeta {
   const name = text_('name')
   if (!SLUG.test(name)) refuse('name must use lowercase letters, numbers, and hyphens, like hero-tilted-screen.')
   const cat = text_('category')
-  if (!SLUG.test(cat)) refuse('category is a lowercase word, like ui or video-style.')
+  if (!SLUG.test(cat)) refuse('category is a lowercase word, like ui, video-style or carousel-style.')
   const rawTags = fm.tags === undefined || fm.tags === '' ? [] : fm.tags
   if (!Array.isArray(rawTags)) return refuse('tags must be a list, like [hero, saas].')
   const tags = [...new Set((rawTags as Yaml[]).map(String))]

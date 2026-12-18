@@ -30,6 +30,7 @@ export type PreviewPlayback = {
   time: number;
   paused: boolean;
   ready?: boolean;
+  failed?: boolean;
   loop?: boolean;
   rate?: number;
   muted?: boolean;

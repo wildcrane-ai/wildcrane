@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url'
 
 import * as esbuild from 'esbuild'
 
+import { buildMockupPayload } from './build-mockup-check.mjs'
 import { REQUIRE_SHIM } from './shim.mjs'
 
 const PKG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -32,6 +33,7 @@ const BANNER = `#!/usr/bin/env node
 ${REQUIRE_SHIM}`
 
 fs.rmSync(path.dirname(OUT), { recursive: true, force: true })
+const mockupPayload = await buildMockupPayload()
 await esbuild.build({
   entryPoints: [ENTRY],
   outfile: OUT,
@@ -44,7 +46,7 @@ await esbuild.build({
   loader: { '.md': 'text', '.tsx': 'text', '.json': 'text', '.css': 'text' },
   banner: { js: BANNER },
   // What lets a run spawn its watcher: only this build is the command (src/lib/agent/launch.ts).
-  define: { __AKB_BUILT__: 'true' },
+  define: { __AKB_BUILT__: 'true', __MOCKUP_PAYLOAD__: JSON.stringify(mockupPayload) },
   legalComments: 'none',
 })
 

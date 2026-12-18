@@ -205,13 +205,11 @@ akb goal start --id <goal>
 
 ```sh
 akb task inspect <task>
-akb task context <task-number> --action implement --approved-only
 akb task resume <task>
 akb task cancel-build <task>
 ```
 
 `inspect` 显示保存的工作区和构建进度。Git 项目同时显示工作分支、目标分支和已保存的基准提交。
-`--approved-only` 从本机看板读取保存的获批 Markdown。Implement 读取活动构建，Land 复用执行绑定，手动读取时使用该任务最近完成的构建。
 Land 核对当前获批正文和 Implement 的成功记录，应用并验证保存的成果，再运行 `akb task archive <task>`。归档中断后在原执行重试。
 
 `cancel-build` 结束本机活动构建并保留卡片、文件和分支。暂停用 `task stop` 或 `run stop`，移除任务用 `task remove`。

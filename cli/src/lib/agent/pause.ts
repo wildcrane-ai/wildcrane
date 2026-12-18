@@ -12,7 +12,7 @@ import type { DeliveryRecord } from './types'
 
 /** Where a delivery stands. Three of these are pauses: nothing moves until the user acts. */
 export type DeliveryStage = 'working' | 'stopped' | 'held' | 'landed'
-export type DeliveryLineKind = 'landed' | 'landed-nothing' | 'uncommitted' | 'stopped' | 'questions' | 'building' | 'building-typed'
+export type DeliveryLineKind = 'landed' | 'landed-nothing' | 'uncommitted' | 'stopped' | 'questions' | 'building'
 
 /** One delivery's state, as every screen and every refusal words it. */
 export interface DeliveryState {
@@ -85,11 +85,7 @@ export function deliveryState(delivery: DeliveryRecord, questions: number): Deli
     return {
       stage: 'stopped',
       label: 'Waiting on you',
-      // With no card there is no page to build again from, so the line names the command
-      // that is the way out (#428).
-      line: delivery.cardId === null
-        ? `${upper(end(stopped.why))} Use the saved run ID to resume.`
-        : `${upper(end(stopped.why))} Fix it, then \`Build again\`.`,
+      line: `${upper(end(stopped.why))} Fix it, then \`Build again\`.`,
       paused: true,
       kind: stopped.reason === 'uncommitted' ? 'uncommitted' : 'stopped',
       raw: upper(end(stopped.why)),
@@ -104,14 +100,9 @@ export function deliveryState(delivery: DeliveryRecord, questions: number): Deli
   return {
     stage: 'working',
     label: 'In progress',
-    // A build with no card has no card to have been approved: what it is building is the
-    // sentence it was given, which cannot move under it (#428).
-    line:
-      delivery.cardId === null
-        ? `Building what you typed${where}.`
-        : `Building the approved requirements for this card${where}.`,
+    line: `Building the approved requirements for this card${where}.`,
     paused: false,
-    kind: delivery.cardId === null ? 'building-typed' : 'building',
+    kind: 'building',
     branch,
   }
 }

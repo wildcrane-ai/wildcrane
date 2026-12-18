@@ -4,11 +4,23 @@ import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { readStudioFolder } from '../lib/agent/studio-folder'
 import { checkStudioFiles, STUDIO_FILE, VERSION_FILE, formatStudioProblem, type StudioFiles } from '../lib/shared/studio-files'
+import { studioBase64Bytes } from '../lib/shared/studio-images'
 import { locate } from '../lib/cards'
 import { ASSETS, die } from '../lib/paths'
 import { translating } from '../lib/agent/language'
 import { say } from '../lib/io'
 import type { MoveResult } from '../lib/types'
+
+const BITMAP_EXT = /\.(png|jpe?g|webp|gif)$/i
+const BITMAP_DATA_URL = /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)$/
+
+function decodeStudioBitmap(file: string, content: string): Buffer | null {
+  if (!BITMAP_EXT.test(file)) return null
+  const match = BITMAP_DATA_URL.exec(content)
+  if (!match) return null
+  const bytes = studioBase64Bytes(match[2]!)
+  return bytes ? Buffer.from(bytes) : null
+}
 
 const readVersion = (files: StudioFiles) => {
   if (files[VERSION_FILE] === undefined) return null
@@ -43,16 +55,44 @@ export async function cmdStudioPreview(id: number, opts: { folder: string; base:
     const version = draft.version, baseVersion = base?.version
     if (base ? !version || !baseVersion || version.id !== baseVersion.id || version.version !== baseVersion.version : version !== null) throw Error('version.json: existing Studios need matching baseline and draft versions; use --base empty only for a new Studio without version.json')
     fs.mkdirSync(staging, { recursive: true })
-    const saveAsset = (file: string, source: string, label: string) => {
+    const writeFile = (file: string, content: string | Buffer) => {
       const target = path.join(staging, file)
       fs.mkdirSync(path.dirname(target), { recursive: true })
-      fs.writeFileSync(target, source)
-      return `<Asset src="asset:studio-review/${file}" label="${label}" />`
+      fs.writeFileSync(target, content)
     }
-    const assetsFor = (file: string, diff: string, source: string) => {
+    const saveAsset = (file: string, source: string | Buffer, label: string, extra = '') => {
+      writeFile(file, source)
+      return `<Asset src="asset:studio-review/${file}"${extra} label="${label}" />`
+    }
+    const assetsFor = (file: string, diff: string, source: string, index?: number) => {
       const before = base && Object.hasOwn(base.files, file) ? base.files[file]! : null
       const after = Object.hasOwn(draft.files, file) ? draft.files[file]! : null
       if (file !== STUDIO_FILE && before === after) return null
+
+      if (index !== undefined) {
+        const beforeBitmap = before === null ? null : decodeStudioBitmap(file, before)
+        const afterBitmap = after === null ? null : decodeStudioBitmap(file, after)
+        if ((before === null || beforeBitmap !== null) && (after === null || afterBitmap !== null) && (beforeBitmap !== null || afterBitmap !== null)) {
+          const rawBase = path.basename(file)
+          const ext = path.extname(rawBase).toLowerCase()
+          const safeBase = (rawBase.slice(0, rawBase.length - ext.length) + ext).replace(/'/g, '_')
+          if (beforeBitmap && afterBitmap) {
+            const beforeFile = `files/${index}/before/${safeBase}`
+            const afterFile = `files/${index}/after/${safeBase}`
+            writeFile(beforeFile, beforeBitmap)
+            const afterLabel = translating() ? '修改后' : 'After'
+            const beforeLabel = translating() ? '修改前' : 'Before'
+            const variants = JSON.stringify({
+              [afterLabel]: `asset:studio-review/${afterFile}`,
+              [beforeLabel]: `asset:studio-review/${beforeFile}`,
+            })
+            return saveAsset(afterFile, afterBitmap, file, ` variants='${variants}'`)
+          }
+          if (afterBitmap) return saveAsset(`files/${index}/${safeBase}`, afterBitmap, file)
+          const deletedLabel = translating() ? '已删除' : 'deleted'
+          return saveAsset(`files/${index}/before/${safeBase}`, beforeBitmap!, `${file} (${deletedLabel})`)
+        }
+      }
 
       const tags = []
       if (before !== after) tags.push(saveAsset(diff, unified(before, after, file, staging), file))
@@ -63,7 +103,7 @@ export async function cmdStudioPreview(id: number, opts: { folder: string; base:
     const tag = assetsFor(STUDIO_FILE, `${STUDIO_FILE}.diff`, source)!
     const paths = [...new Set([...Object.keys(base?.files ?? {}), ...Object.keys(draft.files)])].sort()
     const attachments = paths.filter(file => file !== STUDIO_FILE).flatMap((file, i) =>
-      assetsFor(file, `files/${i}/change.diff`, `files/${i}/after.txt`) ?? [])
+      assetsFor(file, `files/${i}/change.diff`, `files/${i}/after.txt`, i) ?? [])
     const items = attachments.join('\n\n')
     const files = attachments.length >= 3 ? `<Set label="${translating() ? '附属文件' : 'Files'}">\n\n${items}\n\n</Set>` : items
     for (const p of ['a', 'b']) fs.rmSync(path.join(staging, p), { force: true })

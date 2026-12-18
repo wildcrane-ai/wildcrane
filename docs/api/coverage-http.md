@@ -147,9 +147,8 @@ CLI handler sources are linked in [the command inventory](coverage-akb.md).
 | `GET /health` | Liveness, no authentication | — | — | Service | [index.ts](../../cloud/src/index.ts) |
 | `GET /pricing` | Public pricing HTML | — | External pricing page | Public page, no AKB | [index.ts](../../cloud/src/index.ts) |
 | `GET /v1/openapi.json` | Public API schema, no authentication | — | — | API discovery | [index.ts](../../cloud/src/v1/index.ts) |
-| `GET /v1/session` | Verified account and admission state | `account` | Web sign-in/account | Covered | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/invite-request` | Verified but unadmitted account requests admission | — | — | API only; not an active Web entry | [index.ts](../../cloud/src/index.ts) |
-| `POST /v1/self-check` | Admitted account; post-deploy write check | — | — | Operations only | [index.ts](../../cloud/src/index.ts) |
+| `GET /v1/session` | Verified account and session state | `account` | Web sign-in/account | Covered | [index.ts](../../cloud/src/index.ts) |
+| `POST /v1/self-check` | Signed-in account; post-deploy write check | — | — | Operations only | [index.ts](../../cloud/src/index.ts) |
 | `POST /v1/speech` | Generate hosted or cloned speech; WildCrane API balance | `tool tts` | — | Covered; no current Web generator | [index.ts](../../cloud/src/index.ts) |
 | `GET /v1/speech/voices` | List hosted voices with gender, style tags, bilingual descriptions and sample URLs (anonymous) | `tool tts --list-voices`, `tool tts --sample` | — | Covered | [speech-samples.ts](../../cloud/src/speech-samples.ts) |
 | `GET/HEAD /v1/speech/samples/{sha256}.mp3` | Read public sample MP3s by content hash; anonymous | `tool tts --sample` | — | Covered | [speech-samples.ts](../../cloud/src/speech-samples.ts) |
@@ -213,11 +212,11 @@ Service: Cloud Worker. Templates require a verified session; file access may req
 | Method and path | Purpose / access | AKB | UI entry | Coverage / classification | Source |
 | --- | --- | --- | --- | --- | --- |
 | `GET /v1/templates` | Search templates, with poster URLs when present | `template search [words...] --category <category> --tags <tags> [--limit <n>]` | — | Covered | [templates.ts](../../cloud/src/templates.ts) |
-| `POST /v1/templates` | Publish template files and metadata as multipart form data. First publication to `og` requires `poster`. Poster size is capped at 200 KiB for `og` and 2 MiB elsewhere. Invalid uploads return 400 `bad_request`. An omitted poster on replacement preserves the existing one. | `template publish <dir> [--poster <file>] [--preview <file>] [--evidence <file>] [--replace]` | — | Covered, publisher only | [templates.ts](../../cloud/src/templates.ts) |
+| `POST /v1/templates` | Publish template files and metadata as multipart form data. First publication to `og` requires `poster`. Poster size is capped at 200 KiB across all categories. Invalid uploads return 400 `bad_request`. An omitted poster on replacement preserves the existing one. | `template publish <dir> [--poster <file>] [--preview <file>] [--evidence <file>] [--replace]` | — | Covered, publisher only | [templates.ts](../../cloud/src/templates.ts) |
 | `GET /v1/templates/tags` | Read category tags | `template list-tags --category <category>` | — | Covered | [templates.ts](../../cloud/src/templates.ts) |
 | `GET /v1/templates/{name}` | Read metadata, poster URL and file manifest | `template get <name> --to <dir>` | — | Covered | [templates.ts](../../cloud/src/templates.ts) |
 | `DELETE /v1/templates/{name}` | Remove the template and clean up its files, including the poster | `template delete <name>` | — | Covered, publisher only | [templates.ts](../../cloud/src/templates.ts) |
-| `PUT /v1/templates/{name}/showcase` | Register showcase files | `template showcase <name> <dir>` | External catalog | Covered, publisher only | [templates.ts](../../cloud/src/templates.ts) |
+| `PUT /v1/templates/{name}/showcase` | Register showcase files; card cover images (`cover`, `localizedCovers.*`, `recreation.image`, and carousel `pages[0]` without `cover`/`poster`) are capped at 200 KiB | `template showcase <name> <dir>` | External catalog | Covered, publisher only | [templates.ts](../../cloud/src/templates.ts) |
 | `GET /v1/templates/{name}/source` | Source and evidence manifest | `template source <name> [--to <dir>]` | — | Covered | [templates.ts](../../cloud/src/templates.ts) |
 | `GET /v1/templates/{name}/previews` | Manifest of up to 8 page previews | `template preview <name> --to <dir>` | — | Covered | [templates.ts](../../cloud/src/templates.ts) |
 | `GET /v1/templates/{name}/files/{path...}` | Download template file | `template get <name> --to <dir>` | — | Covered, manifest checked | [templates.ts](../../cloud/src/templates.ts) |
@@ -227,7 +226,7 @@ Service: Cloud Worker. Templates require a verified session; file access may req
 | `HEAD /v1/catalog` | Public catalog headers | — | — | Public transport | [catalog.ts](../../cloud/src/catalog.ts) |
 | `GET /v1/catalog/{name}` | Public template detail with its poster URL | — | Website gallery | Public read | [catalog.ts](../../cloud/src/catalog.ts) |
 | `HEAD /v1/catalog/{name}` | Public detail headers | — | — | Public transport | [catalog.ts](../../cloud/src/catalog.ts) |
-| `GET /v1/catalog/{name}/media/{version}/{path}` | Public poster, preview or showcase media; one encoded path segment | — | Website gallery | Public media transport | [catalog.ts](../../cloud/src/catalog.ts) |
+| `GET /v1/catalog/{name}/media/{version}/{path}` | Public poster, preview or showcase media; one encoded path segment; non-range `200` edge-cached | — | Website gallery | Public media transport | [catalog.ts](../../cloud/src/catalog.ts) |
 | `HEAD /v1/catalog/{name}/media/{version}/{path}` | Media headers/ranges | — | — | Public transport | [catalog.ts](../../cloud/src/catalog.ts) |
 
 ## Cloud training and contact

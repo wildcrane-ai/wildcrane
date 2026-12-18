@@ -1,0 +1,8 @@
+{
+  "scripts": {
+    "prepack": "node ../../scripts/pack-skills.mjs reference-acquisition"
+  },
+  "wildcrane": {
+    "cover": "art/cover.webp"
+  }
+}

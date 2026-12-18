@@ -233,7 +233,6 @@ async function run(io: ClientTurn, options: Options, count: (value: number) => v
       if (uncertain || unknownWork() || list(turn.items).some(item => ['inProgress', 'interrupted'].includes(str(item.status)))) {
         throw Error('Codex has operations with unconfirmed results.')
       }
-      cleanup.idleStop = { threadId, turnId }
     } catch (error) {
       if (!ended) note(error instanceof Error ? error.message : String(error))
     } finally {

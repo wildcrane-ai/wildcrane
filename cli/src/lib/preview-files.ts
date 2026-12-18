@@ -13,7 +13,7 @@ import { bodyReferences } from '../../../preview-components/src/internal/referen
 import { referenceText } from './draw-mockup'
 import { resolveBoardAsset } from './machine/asset-path'
 import { compileMotionPreview, motionPreviewError } from './motion-preview'
-import { InvalidBoardStatePath } from './machine/project'
+import { InvalidBoardStatePath, realPathOf } from './machine/project'
 import { BOARD_STATE, KANBAN, rel } from './paths'
 import type { ContractError } from './spec-contract'
 
@@ -90,11 +90,12 @@ export async function validatePreviewFiles(card: string, id: number, text: strin
   for (const problem of frames.problems) {
     errors.push({ file: rel(problem.file ?? card), line: problem.line, rule: 'preview-frame', message: `${problem.column ? `Column ${problem.column}. ` : ''}${problem.at}: ${problem.message}` })
   }
+  const assetRoot = path.join(realPathOf(BOARD_STATE), 'assets', String(id))
   for (const node of graph) {
     const file = rel(node.file ?? card)
     if (node.file && frames.motionFiles.has(node.key)) {
       try {
-        await compileMotionPreview(node.file)
+        await compileMotionPreview(node.file, { assetRoot })
       } catch (error) {
         const problem = motionPreviewError(error, node.file)
         errors.push({ file: rel(problem.file), line: problem.line, rule: 'motion-preview', message: problem.message })

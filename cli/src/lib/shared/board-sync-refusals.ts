@@ -1,4 +1,8 @@
 export function boardProtocolRefusal({ code, error }: { code?: string; error: string }, zh = false): string | undefined {
+  if (code === 'task_finished') {
+    return zh ? '此任务已结束，无法回写卡片或附件。'
+      : 'This task has finished. Card and attachment changes cannot be written back.'
+  }
   if (code === 'runner_outdated') {
     return zh ? '请重启 Runner 完成更新，然后继续任务。' : 'Restart the Runner to update it, then resume the task.'
   }

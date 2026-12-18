@@ -86,6 +86,7 @@ function suppressAutoUpdate(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 export const ANTIGRAVITY: Harness = {
   name: 'antigravity',
+  protocolFork: true,
   requiresOriginalSession: true,
   contextFromResult: true,
   label: 'Antigravity CLI',
@@ -93,7 +94,7 @@ export const ANTIGRAVITY: Harness = {
   command: 'agy acp --dangerously-skip-permissions --disable-telemetry',
   idleTimeoutMs: 11 * 60_000,
   capabilities: {
-    resumes: true, forks: false, earlyResume: 'persists_at_open', loginProbe: true,
+    resumes: true, forks: 'acp_advertised', earlyResume: 'persists_at_open', loginProbe: true,
     stopsOnRateLimit: false, models: 'command', images: { mode: 'protocol', fallbackToPath: true },
     reports: ['cost', 'tokens', 'model', 'context'], contextRequires: 'local SQLite generation records',
     costAccounting: 'per_turn', replyImages: false,
@@ -105,7 +106,7 @@ export const ANTIGRAVITY: Harness = {
     const gemini = envValue(env, 'GEMINI_HOME')
     if (gemini && !namesFlag(args, GEMINI_FLAGS)) args.push('--gemini-dir', gemini)
   },
-  createTransport({ argv, cwd, values, localize }) {
+  createTransport({ argv, cwd, values, forkSource, localize }) {
     const { binary, entry, flags } = launchArgs(argv)
     let systemPrompt: string | undefined
     const command = localize([binary, ...entry, ...flags], text => {
@@ -117,8 +118,13 @@ export const ANTIGRAVITY: Harness = {
     const gemini = flagValue(flagsWithBinary, GEMINI_FLAGS)
     const data = flagValue(flagsWithBinary, ['--app-data-dir', '--app_data_dir']) ?? 'antigravity-cli'
     const conversations = path.join(gemini ? path.resolve(cwd, gemini) : home('.gemini'), data, 'conversations')
-    return protocolTransport(command, antigravityAcpClient(conversations,
-      flagValue(argv, ['--model']) ?? values.model, flagValue(argv, ['--effort']) ?? values.reasoning, systemPrompt))
+    const model = flagValue(argv, ['--model']) ?? values.model
+    const effort = flagValue(argv, ['--effort']) ?? values.reasoning
+    const transport = (source?: string) => protocolTransport(
+      command,
+      antigravityAcpClient(conversations, model, effort, systemPrompt, source),
+    )
+    return { ...transport(forkSource), ...(forkSource ? { fallback: () => transport() } : {}) }
   },
   settings: [{
     key: 'model', agentOwned: true, label: 'Model', kind: 'text', flags: ['--model'],

@@ -11,7 +11,6 @@ export interface Cleanup {
   status: 'confirmed' | 'unconfirmed'
   /** Retained terminal IDs in older run records. */
   kept?: string[]
-  idleStop?: { threadId: string; turnId: string }
   detail?: string
   items?: CleanupItem[]
 }
@@ -32,9 +31,4 @@ export function stoppedCleanupConfirmed(cleanup: { status: string; detail?: stri
     && cleanup.detail === STOPPED_CLEANUP_DETAIL
     && Array.isArray(cleanup.items)
     && cleanup.items.every(itemTerminal)
-}
-
-export function idleStopConfirmed(cleanup: Cleanup | undefined, session: string | undefined): boolean {
-  return !!session && cleanup?.status === 'confirmed' && !cleanup.kept?.length
-    && cleanup.idleStop?.threadId === session && typeof cleanup.idleStop.turnId === 'string' && !!cleanup.idleStop.turnId
 }

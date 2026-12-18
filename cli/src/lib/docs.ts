@@ -5,6 +5,7 @@ import studioMd from '../docs/studio-md.md'
 import akbCli from '../docs/akb-cli.md'
 import previews from '../docs/previews.md'
 import previewFrames from '../docs/preview-frames.md'
+import memory from '../docs/memory.md'
 import { componentCacheFiles } from './components'
 import { bundledCacheDirectory, materializeReadOnlyCache } from './machine/read-only-cache'
 import { DOC_TOPICS } from './shared/guide-topics'
@@ -16,6 +17,7 @@ export const documents = {
   'akb-cli': akbCli,
   previews,
   'preview-frames': previewFrames,
+  memory,
 } satisfies Record<typeof DOC_TOPICS[number], string>
 
 const sources = [...Object.entries(documents).map(([topic, text]) => [`${topic}.md`, text] as const),
