@@ -42,7 +42,7 @@ import { safeStudioPath } from '../../cli/src/lib/shared/studio-files'
 import * as api from './api'
 import type { Job } from './api'
 import { assetsOf, assetsText, bundleDigest, type AssetRecord, type Assets } from '../../cli/src/lib/cloud/task-assets-upload'
-import { kept as cacheKept, markUsed, markUnsent, unsent } from './cache'
+import { kept as cacheKept, localProject, markUsed, markUnsent, unsent, writeProjectMarker } from './cache'
 import { coordinateBoard } from './board-sync'
 import { allowedProjects } from './folders'
 import { runnerHome } from './home'
@@ -440,6 +440,8 @@ function writeBase(ws: TaskFolder, base: Base): void {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(base))
   fs.renameSync(`${file}.tmp`, file)
+  const project = base.project ?? ws.project
+  if (project) writeProjectMarker(ws.cwd, project)
 }
 
 const hashOf = (bytes: Uint8Array | string) => crypto.createHash('sha256').update(bytes).digest('hex')
@@ -1606,7 +1608,10 @@ type BoardWriteScope = { paths?: string[]; taskChat?: string }
 /** Never before the board was first read: everything here would go up as new. */
 async function sendBoard(ws: TaskFolder, machineId: string, scope: BoardWriteScope, stopped: Stopped): Promise<Pushed> {
   const ready = await inProject(ws, async () => {
+    const owner = localProject(ws.cwd)
+    if (owner && owner !== ws.project) return 'mismatch' as const
     const base = readBase(ws)
+    if (base.project && base.project !== ws.project) return 'mismatch' as const
     if (base.head_seq === null) return false
     if (!base.initialPullPending) return true
     if (ws.cloudTask !== ws.task) return false
@@ -1614,6 +1619,7 @@ async function sendBoard(ws: TaskFolder, machineId: string, scope: BoardWriteSco
     const root = rootOf(ws)
     return Object.keys(base.files).some(p => p.startsWith(root) && includes(p.slice(root.length)))
   })
+  if (ready === 'mismatch') return { ok: false, conflict: false, code: 'binding_mismatch', error: 'This folder is linked to another project.' }
   if (!ready) return { ok: true, changed: false }
   return sendMarked(ws, { id: null, machineId }, scope, stopped)
 }
@@ -1644,8 +1650,15 @@ async function sendWithRetries(ws: TaskFolder, job: WriteJob, scope: BoardWriteS
     await inProject(ws, async () => {
       const base = readBase(ws)
       const scoped = !!job.id || !!ws.cloudTask || !!scope.taskChat
-      markUnsent(ws.cwd, state.pendingLocalEdits || hadUnsent || scoped && unsent(ws.cwd) || !pushed.ok || !!base.pendingAssets?.length || !!base.pendingPreviews?.length
-        || !!Object.keys(base.pendingArchives ?? {}).length || !!base.pendingRemovals?.length || pendingLandArchives(ws, base).length > 0)
+      const bindingFailure = !pushed.ok && (
+        pushed.code === 'binding_changed'
+        || pushed.code === 'binding_mismatch'
+        || pushed.code === 'unauthenticated'
+      )
+      if (!bindingFailure) {
+        markUnsent(ws.cwd, state.pendingLocalEdits || hadUnsent || scoped && unsent(ws.cwd) || !pushed.ok || !!base.pendingAssets?.length || !!base.pendingPreviews?.length
+          || !!Object.keys(base.pendingArchives ?? {}).length || !!base.pendingRemovals?.length || pendingLandArchives(ws, base).length > 0)
+      }
     })
     return pushed
   } catch (error) {

@@ -25,7 +25,7 @@ export { temporaryCloudFailure } from '../../cli/src/lib/cloud/response'
 import { AKB_CONTRACT } from './protocol'
 import { removeSecrets, secretsSet } from './secrets'
 import type { ModelChoice } from '../../cli/src/lib/agent/harnesses/models'
-import { HARNESS_NAMES } from '../../cli/src/lib/agent/harnesses/names'
+import { HARNESS_NAMES, type HarnessName } from '../../cli/src/lib/agent/harnesses/names'
 import { logSync } from './sync-debug'
 
 import type { ExecutionFailure, FailureDetail, RetryRecord } from '../../cli/src/lib/agent/retry'
@@ -280,6 +280,7 @@ export interface Registration {
   machineName: string
   version: string
   runtimes: RuntimeReport[]
+  pluginHost?: HarnessName
   derivationProfiles?: string[]
   /** 兼容既有 Runner 的通知协议；当前客户端不发送。 */
   notify?: boolean
@@ -534,6 +535,7 @@ export interface Elsewhere {
   workspace: string
   workspace_name: string
   personal: boolean
+  external?: boolean
 }
 
 const q = encodeURIComponent

@@ -14,7 +14,7 @@ import { askDueAgents } from './agents'
 import { followAkb, sweepAkb } from './akb-version'
 import * as api from './api'
 import { startAssetDerivations } from './asset-derivations'
-import { SWEEP_MS, sweepCache, sweepStudios } from './cache'
+import { noteActiveAccount, SWEEP_MS, sweepCache, sweepStudios } from './cache'
 import { pruneChats, reviewChats } from './chats'
 import { watchBoards, type BoardWatch } from './board-watch'
 import { answerHint } from './diff'
@@ -571,6 +571,7 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
     releaseMachine = release
     if (closed) return
     adoptLegacy()
+    noteActiveAccount(account)
     releaseRecord = executorRecord()
     pruneChats()
     ownsExecution = true

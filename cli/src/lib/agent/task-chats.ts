@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { machineHome } from '../machine/home'
+import { scopedStateDir, signedOutStateDir } from '../machine/runner'
 
 export interface TaskChatLine {
   /** Cloud's id for the user's message or decision; the job's for the reply. */
@@ -21,7 +22,7 @@ export interface TaskChatLine {
 
 const TASK = /^[\w-]{1,100}$/
 
-export const taskChatsDir = (home = machineHome()) => path.join(home, 'chats')
+export const taskChatsDir = (home = machineHome()) => path.join(scopedStateDir(home) ?? signedOutStateDir(home), 'chats')
 
 export function taskChatFile(task: string, home?: string): string {
   if (!TASK.test(task)) throw new Error(`${task} is not a task id.`)

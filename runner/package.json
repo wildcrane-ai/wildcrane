@@ -1,7 +1,17 @@
 {
   "name": "wildcrane-runner",
   "version": "0.6.169",
-  "description": "WildCrane's Local Runner — connects this computer to WildCrane and runs its jobs on your local Claude Code, Codex, OpenCode or Cursor.",
+  "description": "WildCrane's Local Runner — connects your computer to WildCrane and runs Personal AI Studio tasks on your local Claude Code, Codex, DSH, OpenCode, and more.",
+  "keywords": [
+    "wildcrane",
+    "ai-studio",
+    "ai-agents",
+    "claude-code",
+    "codex",
+    "dsh",
+    "opencode",
+    "agent-orchestration"
+  ],
   "license": "Apache-2.0",
   "homepage": "https://wildcrane.ai/",
   "repository": {

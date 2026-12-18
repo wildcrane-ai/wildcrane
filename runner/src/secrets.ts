@@ -4,12 +4,16 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { readRuntimeCredentials } from '../../cli/src/lib/agent/runtimes'
+import { scopedStateDir, signedOutStateDir } from '../../cli/src/lib/machine/runner'
 
 import { runnerHome } from './home'
 
-export const runtimeCredentialsFile = () => path.join(runnerHome(), 'secrets.json')
+export const runtimeCredentialsFile = () => path.join(scopedStateDir(runnerHome()) ?? signedOutStateDir(runnerHome()), 'secrets.json')
 
-const readAll = () => readRuntimeCredentials(runtimeCredentialsFile())
+const readAll = () => {
+  const dir = scopedStateDir(runnerHome())
+  return dir ? readRuntimeCredentials(path.join(dir, 'secrets.json')) : {}
+}
 
 /** One runtime's keys, by setting key. */
 export const secretsOf = (runtime: string | null | undefined): Record<string, string> => (runtime ? readAll()[runtime] ?? {} : {})
@@ -36,8 +40,10 @@ export function removeSecrets(ids: readonly string[]): void {
 }
 
 function writeAll(all: ReturnType<typeof readAll>): void {
-  fs.mkdirSync(runnerHome(), { recursive: true, mode: 0o700 })
-  const file = runtimeCredentialsFile()
+  const dir = scopedStateDir(runnerHome())
+  if (!dir) throw new Error('signed_out')
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const file = path.join(dir, 'secrets.json')
   const temp = `${file}.${process.pid}.tmp`
   fs.writeFileSync(temp, `${JSON.stringify(all)}\n`, { mode: 0o600 })
   fs.renameSync(temp, file)

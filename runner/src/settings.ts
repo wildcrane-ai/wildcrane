@@ -2,9 +2,10 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { accessToken, clearSession, readSession } from '../../cli/src/lib/cloud/session'
+import { readRunnerMachineId } from '../../cli/src/lib/machine/runner'
 import * as api from './api'
-import { clearAkb, kept } from './cache'
-import { adoptLegacy, allow, disallow, refusal } from './folders'
+import { cleanAkbForSignOut, clearAkbForProject, dirtyAkb, forceClearAkb, inspectAkb, keptForProject, noteActiveAccount, writeProjectMarker } from './cache'
+import { adoptLegacy, allow, allowedProjects, disallow, refusal } from './folders'
 import { retireKanbanSkill } from './kanban-skill'
 import { runnerHome, machineId, machineName } from './home'
 import { LABELS, detectRuntimes, hints } from './runtimes'
@@ -15,6 +16,7 @@ import { acceptAlphaUpdates, saveAlphaUpdates } from './preferences'
 import { stopExecutors } from './settings-control'
 import { pickFolder } from './settings-browser'
 import { registrationFailure } from './runner-log'
+import { WEB_URL } from './urls'
 import type { SettingsContext } from './settings-server'
 
 const failure = (call: { error: string; code?: string }) => ({ error: call.code ?? 'offline', message: call.error })
@@ -54,7 +56,7 @@ export function startSignIn(): void {
     if (signing !== held) return
     signAbort = null
     if (error) held.failed = error.why
-    else { signing = null; adoptLegacy(); notify() }
+    else { signing = null; adoptLegacy(); noteActiveAccount(); notify() }
   })
 }
 
@@ -67,9 +69,11 @@ export function cancelSignIn(): void {
 export async function signOut() {
   stopping = true
   cancelSignIn()
+  const dirs = allowedProjects()
   clearSession()
   try {
     const stopped = await stopExecutors()
+    for (const dir of dirs) cleanAkbForSignOut(dir)
     notify()
     return stopped ? { signedIn: false } : { error: 'stopping' }
   } finally { stopping = false }
@@ -82,13 +86,20 @@ export async function folderOf(cwd: string) {
   return { folders: list.value.folders, folder: list.value.folders.find((f) => real(f.path) === real(cwd)) ?? null }
 }
 
-export async function addFolder(dir: string, bind?: string) {
+export async function addFolder(dir: string, bind?: string, options?: { reset?: boolean; confirmDirty?: boolean }) {
   if (!readSession()) return { error: 'signed_out' }
   adoptLegacy()
   const subject = readSession()!.subject
   const why = refusal(dir)
   if (why) return { error: why }
   const real = fs.realpathSync(dir)
+  const akb = inspectAkb(real)
+  const preNeedsReset = Boolean(akb.project && (!bind || akb.project !== bind))
+  if (preNeedsReset) {
+    if (akb.busy) return { error: 'busy' }
+    if (options?.reset !== true) return { error: 'folder_occupied', project: akb.project }
+    if (akb.dirty && options?.confirmDirty !== true) return { error: 'dirty_confirmation_required', dirty: true, busy: false }
+  }
   const found = await folderOf(real)
   if ('error' in found) return found
   let project = found.folder?.project
@@ -99,6 +110,13 @@ export async function addFolder(dir: string, bind?: string) {
     project = added.value.folder.project
   }
   if (readSession()?.subject !== subject) return { error: 'signed_out' }
+  const needsReset = Boolean(akb.project && akb.project !== project)
+  if (needsReset) {
+    if (options?.reset !== true) return { error: 'folder_occupied', project: akb.project }
+    if (!options.confirmDirty && dirtyAkb(real)) return { error: 'dirty_confirmation_required', dirty: true, busy: false, project }
+    if (!forceClearAkb(real)) return { error: 'busy', project }
+  }
+  writeProjectMarker(real, project)
   try { allow(real) } catch { return { error: 'authorization_write', project } }
   retireKanbanSkill(real)
   notify()
@@ -112,11 +130,11 @@ export async function removeFolder(project: string) {
   if ('error' in found) return found
   const held = found.folders.find((f) => f.project === project)
   if (!held) return { error: 'not_found' }
-  if (kept(held.path)) return { error: 'busy' }
+  if (keptForProject(held.path, project)) return { error: 'busy' }
   const removed = await api.removeFolder(machineId(), project)
   if (!removed.ok) return failure(removed)
   if (readSession()?.subject !== subject) return { error: 'signed_out' }
-  try { for (const dir of disallow(held.path)) clearAkb(dir) } catch { return { error: 'authorization_write' } }
+  try { for (const dir of disallow(held.path)) clearAkbForProject(dir, project) } catch { return { error: 'authorization_write' } }
   notify()
   return { removed: true }
 }
@@ -131,8 +149,12 @@ export async function connections(only?: unknown, reconnect = false) {
   }) }
 }
 
-interface Workspace { id: string; name: string; role: string; personal: boolean }
-interface Project { id: string; name: string; workspace: string; general?: boolean }
+interface Workspace { id: string; name: string; role: string | null; scope?: 'workspace' | 'project'; personal: boolean }
+interface Project { id: string; name: string; workspace: string; general?: boolean; external?: boolean }
+export type OccupiedInfo =
+  | { access: 'granted'; project: string; name: string; workspace: string; workspace_name: string; dirty: boolean; busy: boolean }
+  | { access: 'none'; dirty: boolean; busy: boolean }
+
 async function all<T>(route: string): Promise<api.Call<T[]>> {
   const list: T[] = []
   for (let after: string | null = null;;) {
@@ -144,11 +166,44 @@ async function all<T>(route: string): Promise<api.Call<T[]>> {
   }
 }
 
+async function accessibleProjects(): Promise<api.Call<{ workspaces: Workspace[]; projects: Project[] }>> {
+  const workspaces = await all<Workspace>('/v1/workspaces')
+  if (!workspaces.ok) return workspaces
+  const lists = await Promise.all(workspaces.value.map((ws) => all<Project>(`/v1/projects?workspace=${encodeURIComponent(ws.id)}`)))
+  const failed = lists.find((list) => !list.ok)
+  if (failed && !failed.ok) return failed
+  return { ok: true, value: { workspaces: workspaces.value, projects: lists.flatMap((list) => (list.ok ? list.value : [])) } }
+}
+
+async function inspectOccupied(dir: string): Promise<api.Call<OccupiedInfo | null>> {
+  const akb = inspectAkb(dir)
+  if (!akb.project) return { ok: true, value: null }
+  const accessible = await accessibleProjects()
+  if (!accessible.ok) return accessible
+  const match = accessible.value.projects.find((p) => !p.general && p.id === akb.project)
+  if (!match) return { ok: true, value: { access: 'none', dirty: akb.dirty, busy: akb.busy } }
+  const ws = accessible.value.workspaces.find((w) => w.id === match.workspace)
+  return {
+    ok: true,
+    value: {
+      access: 'granted',
+      project: match.id,
+      name: match.name,
+      workspace: match.workspace,
+      workspace_name: ws?.name ?? '',
+      dirty: akb.dirty,
+      busy: akb.busy,
+    },
+  }
+}
+
 export async function settingsState(context: SettingsContext, retryTransport = false) {
   adoptLegacy()
   const session = readSession()
-  const base = { machine: machineName(), machineId: machineId(), signedIn: !!session, signing, context, acceptAlphaUpdates: acceptAlphaUpdates() }
+  const currentMachineId = session ? machineId(session.subject) : (readRunnerMachineId() ?? '')
+  const base = { machine: machineName(), machineId: currentMachineId, signedIn: !!session, signing, context, acceptAlphaUpdates: acceptAlphaUpdates() }
   if (!session) return base
+  noteActiveAccount(session.subject)
   if (retryTransport) await accessToken({ retryTransport: true })
   const account = { id: session.subject, name: session.name ?? session.handle, email: session.email }
   const subject = session.subject
@@ -168,14 +223,17 @@ export async function settingsState(context: SettingsContext, retryTransport = f
   if (failed && !failed.ok) return { ...base, account, ...connection, ...failure(failed) }
   if (readSession()?.subject !== subject) return { ...base, signedIn: false }
   const projects = lists.flatMap((list) => list.ok ? list.value : [])
+  const projectUrl = (id: string, workspace?: string) =>
+    `${WEB_URL()}/projects/${encodeURIComponent(id)}${workspace ? `?workspace=${encodeURIComponent(workspace)}` : ''}`
   const metadata = (id: string) => {
     const project = projects.find((p) => p.id === id)
     const workspace = workspaces.value.find((w) => w.id === project?.workspace)
-    return { workspace: workspace?.id, workspace_name: workspace?.name }
+    const workspaceId = workspace?.id ?? project?.workspace
+    return { workspace: workspaceId, workspace_name: workspace?.name, url: projectUrl(id, workspaceId) }
   }
   return { ...base, account, ...connection,
     workspaces: workspaces.value,
-    projects: folders.value.folders.map((f) => ({ ...f, ...metadata(f.project), busy: kept(f.path), missing: !fs.existsSync(f.path) })),
+    projects: folders.value.folders.map((f) => ({ ...f, ...metadata(f.project), busy: keptForProject(f.path, f.project), missing: !fs.existsSync(f.path) })),
     elsewhere: projects.filter((p) => !p.general && !folders.value.folders.some((f) => f.project === p.id)).map((p) => ({ project: p.id, name: p.name, ...metadata(p.id) })),
     ...(context.project && !projects.some((p) => p.id === context.project) ? { error: 'not_found' } : {}),
   }
@@ -203,17 +261,21 @@ export async function settingsAction(action: string, body: Record<string, unknow
   if (action === 'connections') return connections(body.name, body.retry === true)
   if (!readSession()) return { error: 'signed_out' }
   if (action === 'pick') {
+    const subject = readSession()!.subject
+    let dir: string | null | undefined
     try {
-      const subject = readSession()!.subject
-      const dir = body.current === true ? context.path : await pickFolder()
+      dir = body.current === true ? context.path : await pickFolder()
       if (readSession()?.subject !== subject) return { error: 'signed_out' }
-      if (!dir) return { cancelled: true }
-      const why = refusal(dir)
-      if (why) return { error: why }
-      const real = fs.realpathSync(dir)
-      selected.set(context, { path: real, subject: readSession()!.subject })
-      return { path: real, name: path.basename(real) }
     } catch { return { error: 'picker_unavailable' } }
+    if (!dir) return { cancelled: true }
+    const why = refusal(dir)
+    if (why) return { error: why }
+    const real = fs.realpathSync(dir)
+    const occupied = await inspectOccupied(real)
+    if (readSession()?.subject !== subject) return { error: 'signed_out' }
+    if (!occupied.ok) return failure(occupied)
+    selected.set(context, { path: real, subject })
+    return { path: real, name: path.basename(real), occupied: occupied.value }
   }
   if (action === 'cancel') { selected.delete(context); return { cancelled: true } }
   if (action === 'remove') return typeof body.project === 'string' ? removeFolder(body.project) : { error: 'bad_request' }
@@ -222,20 +284,37 @@ export async function settingsAction(action: string, body: Record<string, unknow
     if (!choice) return { error: 'missing' }
     if (choice.subject !== readSession()?.subject) return { error: 'signed_out' }
     const dir = choice.path
-    let project = typeof body.project === 'string' ? body.project : undefined
+    const why = refusal(dir)
+    if (why) return { error: why }
+    let project = typeof body.project === 'string' && body.project ? body.project : undefined
+    const name = typeof body.name === 'string' ? body.name.trim() : ''
+    const workspace = typeof body.workspace === 'string' ? body.workspace : ''
+    if (!project && (!name || !workspace)) return { error: 'bad_request' }
+
+    const akb = inspectAkb(dir)
+    const needsReset = Boolean(akb.project && (!project || akb.project !== project))
+    const confirmDirty = body.confirmDirty === true
+    if (needsReset) {
+      if (akb.busy) return { error: 'busy' }
+      if (body.reset !== true) {
+        const occupied = await inspectOccupied(dir)
+        if (choice.subject !== readSession()?.subject) return { error: 'signed_out' }
+        if (!occupied.ok) return failure(occupied)
+        return { error: 'folder_occupied', occupied: occupied.value }
+      }
+      if (akb.dirty && !confirmDirty) return { error: 'dirty_confirmation_required', dirty: true, busy: false }
+    }
+
     if (!project) {
-      const name = typeof body.name === 'string' ? body.name.trim() : ''
-      if (!name || typeof body.workspace !== 'string') return { error: 'bad_request' }
-      if (refusal(dir)) return { error: 'missing' }
       const spaces = await all<Workspace>('/v1/workspaces')
       if (!spaces.ok) return failure(spaces)
-      if (!spaces.value.some((ws) => ws.id === body.workspace && ws.role !== 'viewer')) return { error: 'forbidden' }
+      if (!spaces.value.some((ws) => ws.id === workspace && ws.scope !== 'project' && ws.role != null && ws.role !== 'viewer')) return { error: 'forbidden' }
       const found = await folderOf(dir)
       if ('error' in found) return found
       if (found.folder) return { error: 'folder_taken' }
       if (choice.subject !== readSession()?.subject) return { error: 'signed_out' }
-      if (!choice.creation || choice.creation.name !== name || choice.creation.workspace !== body.workspace) choice.creation = { key: crypto.randomUUID(), name, workspace: body.workspace }
-      const created = choice.creation.project ? { ok: true as const, value: { id: choice.creation.project } } : await api.createProject(name, body.workspace, choice.creation.key)
+      if (!choice.creation || choice.creation.name !== name || choice.creation.workspace !== workspace) choice.creation = { key: crypto.randomUUID(), name, workspace }
+      const created = choice.creation.project ? { ok: true as const, value: { id: choice.creation.project } } : await api.createProject(name, workspace, choice.creation.key)
       if (!created.ok) return failure(created)
       project = created.value.id
       choice.creation.project = project
@@ -243,7 +322,7 @@ export async function settingsAction(action: string, body: Record<string, unknow
       body.project = project
       context.project = project
     }
-    const added = await addFolder(dir, project)
+    const added = await addFolder(dir, project, { reset: needsReset, confirmDirty })
     if (!('error' in added)) selected.delete(context)
     return { ...added, project }
   }

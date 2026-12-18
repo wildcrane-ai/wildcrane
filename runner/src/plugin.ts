@@ -9,9 +9,9 @@ import type { McpServer as Server } from '@modelcontextprotocol/sdk/server/mcp.j
 import { z } from 'zod'
 
 import { readSession } from '../../cli/src/lib/cloud/session'
-import { probeRunner, runnerSocketPath } from '../../cli/src/lib/machine/runner'
+import { probeRunner, runnerSocketPath, scopedStateDir } from '../../cli/src/lib/machine/runner'
 import * as api from './api'
-import { kept } from './cache'
+import { keptForProject } from './cache'
 import { launch, standaloneAkb } from './launcher'
 import { WEB_URL } from './urls'
 import { refusal } from './folders'
@@ -38,7 +38,10 @@ export function hostOf(arg: string | undefined, env: NodeJS.ProcessEnv): Host {
 
 /** Keep Claude Code's settings shortcut behind its panel key. */
 const panelKeyFile = () => path.join(runnerHome(), 'plugin', 'panel.key')
-const chatsFile = () => path.join(runnerHome(), 'plugin', 'chats.json')
+const chatsFile = () => {
+  const dir = scopedStateDir(runnerHome())
+  return dir ? path.join(dir, 'plugin', 'chats.json') : null
+}
 
 function panelKey(): string {
   try {
@@ -63,8 +66,10 @@ export interface Chat {
 }
 
 function readChats(): Chat[] {
+  const file = chatsFile()
+  if (!file) return []
   try {
-    const held = JSON.parse(fs.readFileSync(chatsFile(), 'utf8')) as { chats?: Chat[] }
+    const held = JSON.parse(fs.readFileSync(file, 'utf8')) as { chats?: Chat[] }
     return Array.isArray(held.chats) ? held.chats : []
   } catch {
     return []
@@ -72,9 +77,11 @@ function readChats(): Chat[] {
 }
 
 function keepChat(chat: Chat): void {
+  const file = chatsFile()
+  if (!file) return
   const chats = [chat, ...readChats().filter((c) => c.session !== chat.session)].slice(0, 200)
-  fs.mkdirSync(path.dirname(chatsFile()), { recursive: true, mode: 0o700 })
-  fs.writeFileSync(chatsFile(), `${JSON.stringify({ chats }, null, 2)}\n`)
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(file, `${JSON.stringify({ chats }, null, 2)}\n`, { mode: 0o600 })
 }
 
 const home = (dir: string) => (dir === os.homedir() || dir.startsWith(os.homedir() + path.sep) ? `~${dir.slice(os.homedir().length)}` : dir)
@@ -218,7 +225,7 @@ async function state(cwd: string) {
     account,
     folder: found.folder,
     refused,
-    projects: found.folders.map((f) => ({ ...f, dir: home(f.path), board: boardUrl(f.project), busy: kept(realpath(f.path)) })),
+    projects: found.folders.map((f) => ({ ...f, dir: home(f.path), board: boardUrl(f.project), busy: keptForProject(realpath(f.path), f.project) })),
     elsewhere: await elsewhere(),
   }
 }

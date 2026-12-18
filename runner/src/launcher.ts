@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { cloudEndpoints } from '../../cli/src/lib/cloud/config'
-import { machineId, runnerCwd } from './home'
+import { launcherMachineId, runnerCwd } from './home'
 import { status, t } from './i18n'
 import { acceptAlphaUpdates } from './preferences'
 import { EXIT_ALREADY_RUNNING, EXIT_REFUSED, EXIT_UPDATE, VERSION } from './protocol'
@@ -138,7 +138,7 @@ export function standaloneAkb(dist?: string): string | null {
 const cached = (candidate: Candidate): boolean => candidate.entry === entryOf(versionDir(candidate.version))
 
 async function findUpdate(own: Candidate, current: Candidate, source: string, online = false): Promise<Candidate | null> {
-  const desired = await askTarget(machineId())
+  const desired = await askTarget(launcherMachineId())
   if (!desired || online && !desired.restartable || waiting(desired, current.version)) return null
   const version = desired.version
   if (version === current.version) return { ...current, target: desired }
@@ -154,7 +154,7 @@ async function findUpdate(own: Candidate, current: Candidate, source: string, on
     }
     entry = entryOf(got.dir)
   }
-  const latest = await askTarget(machineId())
+  const latest = await askTarget(launcherMachineId())
   if (latest?.version !== version || online && !latest.restartable || waiting(latest, current.version)) return null
   logRunner('launcher', 'update_ready', { version, source, stage: 'download' })
   return { version, entry, target: latest }
@@ -173,7 +173,7 @@ export async function pluginEntry(source?: string, bundled?: string): Promise<st
   const current = installed.find((v) => !bundled || compare(v, bundled) >= 0)
   if (current) return pluginOf(versionDir(current))
 
-  const target = await askTarget(machineId())
+  const target = await askTarget(launcherMachineId())
   // The plugin's own release carries its launcher, even when Cloud targets an older Runner.
   const offered = target && (!bundled || compare(target.version, bundled) >= 0) && !cooling(target.version) ? target.version : undefined
   for (const version of new Set([offered, bundled])) {
@@ -340,7 +340,7 @@ async function supervise(own: Candidate, source: string, options: LaunchOptions)
     if ('exit' in outcome) return outcome.exit
     alpha = acceptAlphaUpdates()
     if ('update' in outcome) {
-      const latest = await askTarget(machineId())
+      const latest = await askTarget(launcherMachineId())
       if (!latest?.restartable || latest.version !== outcome.update.version || waiting(latest, candidate.version)) {
         previous = null
         continue

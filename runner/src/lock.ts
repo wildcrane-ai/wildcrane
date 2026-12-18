@@ -2,12 +2,13 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 
+import { type HarnessName } from '../../cli/src/lib/agent/harnesses/names'
 import { tryLock } from '../../cli/src/lib/lock'
 import { probeRunner, runnerSocketPath as lockPath } from '../../cli/src/lib/machine/runner'
 import { serveBoardSync } from './board-sync'
 import { drainBoardSync, runBoardRequest } from './task-folder'
 
-export type Holder = 'claude-code' | 'codex' | 'cursor' | 'dsh' | 'zcode' | 'kimi' | 'terminal'
+export type Holder = HarnessName | 'cursor' | 'terminal'
 export type MachineLock = () => Promise<void>
 export class RunnerAlreadyRunning extends Error {}
 

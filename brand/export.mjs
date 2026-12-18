@@ -42,10 +42,13 @@ function ico(pngs) {
 
 const out = {
   "favicon-96x96.png": () => render("favicon.svg", 96, 96),
-  // iOS fills a transparent home-screen icon with black, which would hide the ink crane.
+  // Solid white ground keeps the dark ink crane legible on dark wallpapers, docks, and iOS home screens.
   "apple-touch-icon.png": () => render("crane-glyph.svg", 180, 180, { pad: 20, bg: "#ffffff" }),
-  "web-app-manifest-192x192.png": () => render("crane-glyph.svg", 192, 192, { pad: 8 }),
-  "web-app-manifest-512x512.png": () => render("crane-glyph.svg", 512, 512, { pad: 20 }),
+  "web-app-manifest-192x192.png": () => render("crane-glyph.svg", 192, 192, { pad: 21, bg: "#ffffff" }),
+  "web-app-manifest-512x512.png": () => render("crane-glyph.svg", 512, 512, { pad: 56, bg: "#ffffff" }),
+  // Maskable icons keep the crane inside the inner 80% safe circle for Android adaptive masks.
+  "web-app-manifest-maskable-192x192.png": () => render("crane-glyph.svg", 192, 192, { pad: 40, bg: "#ffffff" }),
+  "web-app-manifest-maskable-512x512.png": () => render("crane-glyph.svg", 512, 512, { pad: 108, bg: "#ffffff" }),
   "newsletter-logo.png": () => render("logo.svg", 600, 142, { pad: 8 }),
   "favicon.ico": async () =>
     ico(await Promise.all([16, 32, 48].map(async (size) => ({ size, data: await render("favicon.svg", size, size) })))),

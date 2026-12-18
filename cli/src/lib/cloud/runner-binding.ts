@@ -26,12 +26,17 @@ function authorized(home: string, subject: string, root: string): boolean {
 }
 
 function projectOf(root: string): string | null {
-  const file = path.join(root, '.akb', 'base.json')
-  try {
-    const stat = fs.lstatSync(file, { throwIfNoEntry: false })
-    if (!stat) return null
-    if (!stat.isFile() && !(stat.isSymbolicLink() && fs.statSync(file).isFile())) refuse('runner-project-link-invalid')
-  } catch { refuse('runner-project-link-invalid') }
+  const files = [path.join(root, '.akb', 'base.json'), path.join(root, '.akb', 'project.json')]
+  let present = false
+  for (const file of files) {
+    try {
+      const stat = fs.lstatSync(file, { throwIfNoEntry: false })
+      if (!stat) continue
+      present = true
+      if (!stat.isFile() && !(stat.isSymbolicLink() && fs.statSync(file).isFile())) refuse('runner-project-link-invalid')
+    } catch { refuse('runner-project-link-invalid') }
+  }
+  if (!present) return null
   const link = linkedProject(root)
   if (!link.ok || !link.value) refuse('runner-project-link-invalid')
   return link.value
@@ -50,15 +55,15 @@ export async function confirmRunnerBinding(board: string): Promise<(() => void) 
   const home = runnerHome()
   const socket = runnerSocketPath(home)
   const subject = readSession(home)?.subject
-  const machine = readRunnerMachineId(home)
   if (await probeRunner(socket) !== true) refuse('runner-offline')
   if (!subject || readSession(home)?.subject !== subject) refuse('runner-signed-out')
+  const machine = readRunnerMachineId(home, subject)
   if (!authorized(home, subject, root)) refuse('runner-folder-not-authorized')
   if (!machine) refuse('runner-project-not-bound')
 
   const recheck = () => {
     if (readSession(home)?.subject !== subject) refuse('runner-signed-out')
-    if (runnerHome() !== home || readRunnerMachineId(home) !== machine) refuse('runner-project-not-bound')
+    if (runnerHome() !== home || readRunnerMachineId(home, subject) !== machine) refuse('runner-project-not-bound')
     if (realPathOf(board) !== realBoard || projectOf(root) !== project) refuse('runner-project-link-invalid')
     if (!authorized(home, subject, root)) refuse('runner-folder-not-authorized')
   }

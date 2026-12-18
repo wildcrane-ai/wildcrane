@@ -2,6 +2,7 @@
 // Started by the launcher (launcher.ts), which tells it apart from a crash by its exit code.
 
 import './startup'
+import { HARNESS_NAMES } from '../../cli/src/lib/agent/harnesses/names'
 import { readSession } from '../../cli/src/lib/cloud/session'
 import { machineId, machineName, useRunnerHome } from './home'
 import { status, t } from './i18n'
@@ -12,7 +13,7 @@ import { signIn } from './signin'
 import { settingsAction } from './settings'
 import { openSettings } from './settings-server'
 import { serveSettingsLink } from './settings-link'
-import { acquireMachine, RunnerAlreadyRunning } from './lock'
+import { acquireMachine, RunnerAlreadyRunning, type Holder } from './lock'
 import { captureRunnerOutput, errno, logRunner } from './runner-log'
 
 const tell = (message: unknown) => process.send?.(message)
@@ -22,7 +23,8 @@ const rejectDuplicate = () => {
 
 async function main(): Promise<void> {
   useRunnerHome()
-  const kind = (['claude-code', 'codex', 'cursor', 'dsh', 'zcode', 'kimi'] as const).find((k) => k === process.env.WILDCRANE_RUNNER_KIND) ?? 'terminal'
+  const kind: Holder = ([...HARNESS_NAMES, 'cursor'] as const).find((k) => k === process.env.WILDCRANE_RUNNER_KIND) ?? 'terminal'
+  const pluginHost = HARNESS_NAMES.find((h) => h === kind)
   const fields = { version: VERSION, source: process.env.WILDCRANE_RUNNER_KIND ?? kind }
   captureRunnerOutput('runner', fields)
   logRunner('runner', 'starting', fields)
@@ -50,7 +52,13 @@ async function main(): Promise<void> {
 
   const id = machineId()
   const runner = startRunner({
-    registration: async () => ({ machineId: id, machineName: machineName(), version: VERSION, runtimes: await detectRuntimes(true) }),
+    registration: async () => ({
+      machineId: id,
+      machineName: machineName(),
+      version: VERSION,
+      runtimes: await detectRuntimes(true),
+      ...(pluginHost ? { pluginHost } : {}),
+    }),
     kind,
     onConnected: () => tell({ type: 'connected' }),
     onReconnecting: () => tell({ type: 'reconnecting' }),

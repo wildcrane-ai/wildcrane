@@ -2,16 +2,15 @@
 // /settings-client.js. Its controls are the web app's shadcn components.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { FiChevronDown, FiFolder, FiInfo, FiMonitor, FiRefreshCw } from 'react-icons/fi'
+import { FiAlertTriangle, FiCheck, FiChevronDown, FiCopy, FiExternalLink, FiFolder, FiInfo, FiLock, FiMonitor, FiMoreHorizontal, FiRefreshCw, FiTrash2 } from 'react-icons/fi'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle, AlertDialogTrigger } from './ui/alert-dialog'
 import { Button, buttonVariants } from './ui/button'
-import { CopyButton } from './ui/copy'
+import { CopyButton, CopyFeedback, useCopyText } from './ui/copy'
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogTitle } from './ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu'
 import { Input } from './ui/input'
 import { Label } from './ui/label'
-import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from './ui/popover'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from './ui/select'
 import { Switch } from './ui/switch'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip'
 import { cn } from './ui/utils'
@@ -21,8 +20,28 @@ import installAgentEn from './prompts/install-agent.en.md'
 import installAgentZh from './prompts/install-agent.zh.md'
 
 const words = {
-  zh: { updates: '版本更新', alpha: '接受 Alpha 版本更新', hint: 'Alpha 版本风险较高，不建议日常使用。', saving: '保存中…', saved: '已保存', saveFailed: '未能保存，更改未生效。', title: '本机设置', projects: '项目目录', add: '添加项目', new: '＋ 新建项目…', tools: 'AI 工具', recheck: '重新检测', out: '退出登录', connected: '已连接', offline: '云端暂时不可用，请重试。', empty: '还没有项目目录', remove: '解除绑定', removeAsk: '解除后，该项目的新任务将不再使用此文件夹。项目、任务和源文件保留。', cancel: '取消', confirm: '确认解除', bindTitle: '绑定已有项目', newTitle: '新建项目', project: '项目', workspace: '所属空间', chooseWorkspace: '选择空间', name: '项目名称', folder: '项目文件夹', folderHint: '绑定仅指定任务目录，不限制 AI 工具访问其他文件。', choose: '选择文件夹', current: '使用当前会话文件夹', change: '更换', create: '创建项目', bind: '绑定文件夹', signIn: '登录 WildCrane', signing: '等待浏览器完成登录…', signFailed: '登录未完成，请重试。', outTitle: '退出账号？', outAsk: '退出后，这台运行电脑上的任务将停止。', closed: '设置已断开', reopen: '请从 Claude Code、ZCode、Codex、Cursor、Kimi Code、OpenCode、Grok Build、Antigravity CLI、dsh 或终端重新打开 WildCrane 设置。', ready: '可用', notInstalled: '未安装', signedOut: '未登录', copyPrompt: '复制安装提示词', copied: '已复制到剪贴板', detecting: '检测中…', retry: '重试', noComputer: '未连接', copy: '复制位置', close: '关闭', errors: { missing: '文件夹不存在，请重新选择。', home: '不能选择主目录或包含主目录的文件夹。', disk: '不能选择整盘。', system: '不能选择系统目录。', folder_taken: '该文件夹已绑定其他项目，请更换。', picker_unavailable: '无法打开系统文件夹选择窗口。可重试或使用当前会话文件夹。', busy: '任务、未同步内容或暂停交付正在占用目录，请稍后重试。', authorization_write: '本机授权保存失败，请重试。', authorization_busy: '其他会话正在保存授权，请重试。', not_found: '项目不可访问，请重新打开设置。', forbidden: '你没有此空间的创建权限。', offline: '云端暂时不可用，请重试。', signed_out: '账号已退出，请重新登录。', stopping: '任务仍在停止，请稍后重试。', failed: '操作失败，请重试。' } as Record<string, string> },
-  en: { updates: 'Updates', alpha: 'Receive Alpha updates', hint: 'Alpha versions carry higher risk. Not recommended for everyday use.', saving: 'Saving…', saved: 'Saved', saveFailed: 'Could not save. Your setting has not changed.', title: 'Local settings', projects: 'Project folders', add: 'Add project', new: '+ New project…', tools: 'AI tools', recheck: 'Check again', out: 'Sign out', connected: 'Connected', offline: 'Cloud unavailable. Try again.', empty: 'No project folders yet', remove: 'Unbind', removeAsk: 'New tasks will stop using this folder. The project, tasks and source files stay.', cancel: 'Cancel', confirm: 'Unbind folder', bindTitle: 'Bind existing project', newTitle: 'New project', project: 'Project', workspace: 'Workspace', chooseWorkspace: 'Choose workspace', name: 'Project name', folder: 'Project folder', folderHint: 'Binding selects a task folder; it does not restrict AI tools from accessing other files.', choose: 'Choose folder', current: 'Use current session folder', change: 'Change', create: 'Create project', bind: 'Bind folder', signIn: 'Sign in to WildCrane', signing: 'Waiting for browser sign-in…', signFailed: 'Sign-in did not finish. Try again.', outTitle: 'Sign out?', outAsk: 'Tasks on this computer will stop.', closed: 'Settings disconnected', reopen: 'Reopen WildCrane settings from Claude Code, ZCode, Codex, Cursor, Kimi Code, OpenCode, Grok Build, Antigravity CLI, dsh or the terminal.', ready: 'Ready', notInstalled: 'Not installed', signedOut: 'Signed out', copyPrompt: 'Copy install prompt', copied: 'Copied to clipboard', detecting: 'Checking…', retry: 'Try again', noComputer: 'Disconnected', copy: 'Copy path', close: 'Close', errors: { missing: 'Folder not found. Choose again.', home: 'Choose a folder outside your home directory root.', disk: 'A whole disk cannot be a project.', system: 'Choose a folder outside system directories.', folder_taken: 'This folder belongs to another project. Choose another.', picker_unavailable: 'The system folder picker is unavailable. Try again or use the current session folder.', busy: 'A task, unsent work or paused delivery holds this folder. Try again later.', authorization_write: 'Could not save local permission. Try again.', authorization_busy: 'Another session is saving permissions. Try again.', not_found: 'Project unavailable. Reopen settings.', forbidden: 'You cannot create projects in this workspace.', offline: 'Cloud unavailable. Try again.', signed_out: 'Signed out. Sign in again.', stopping: 'Tasks are still stopping. Try again shortly.', failed: 'Something went wrong. Try again.' } as Record<string, string> },
+  zh: {
+    updates: '版本更新', alpha: '接受 Alpha 版本更新', hint: 'Alpha 版本风险较高，不建议日常使用。', saving: '保存中…', saved: '已保存', saveFailed: '未能保存，更改未生效。',
+    title: '本机设置', projects: '项目目录', add: '添加项目', new: '＋ 新建项目…', open: '打开', more: '更多操作', copyUrl: '复制云端链接', tools: 'AI 工具', recheck: '重新检测', out: '退出登录', connected: '已连接', offline: '云端暂时不可用，请重试。', empty: '还没有项目目录', remove: '解除绑定', removeAsk: '解除后，该项目的新任务将不再使用此文件夹。项目、任务和源文件保留。', cancel: '取消', confirm: '确认解除',
+    target: '空间 / 项目', chooseTarget: '选择空间或项目', name: '项目名称', folder: '项目文件夹', noFolder: '尚未选择文件夹', folderHint: '绑定仅指定任务目录，不限制 AI 工具访问其他文件。', choose: '选择文件夹', current: '使用当前会话文件夹', change: '更换', create: '创建项目', bind: '绑定文件夹', clearAndCreate: '清空 .akb 并创建', clearAndBind: '清空 .akb 并绑定',
+    originalBadge: '原项目', originalWorkspace: '原工作空间', noAccess: '无权限', occupiedHint: '请联系管理员邀请你加入，或点上方下拉框切到你的空间。',
+    switchWorkspaceGroup: '切换到我的空间（提交时清空 .akb）', switchProjectGroup: '绑定其他已有项目（提交时清空 .akb）', workspaceGroup: '在以下空间新建项目', projectGroup: '绑定已有项目',
+    resetWarnTitle: '与目录原项目不同，请谨慎操作', resetWarnClean: '提交后将断开原项目并清空此目录的 .akb（不影响你的项目文件）。', resetWarnDirty: '提交后将断开原项目并清空此目录的 .akb（不影响你的项目文件）。检测到未合并改动或未同步记录，清空后无法恢复。', resetConfirmLabel: '确认断开原项目并永久清空 .akb 中的未完成数据',
+    resetBusyTitle: '有任务正在此目录运行，无法清空 .akb', resetBusyDetail: '请等待当前任务完成后再切换空间或项目，或取消操作。',
+    signIn: '登录 WildCrane', signing: '等待浏览器完成登录…', signFailed: '登录未完成，请重试。', outTitle: '退出账号？', outAsk: '退出后，这台运行电脑上的任务将停止。', closed: '设置已断开', reopen: '请从 Claude Code、ZCode、Codex、Cursor、Kimi Code、OpenCode、Grok Build、Antigravity CLI、dsh 或终端重新打开 WildCrane 设置。', ready: '可用', notInstalled: '未安装', signedOut: '未登录', copyPrompt: '复制安装提示词', copied: '已复制到剪贴板', detecting: '检测中…', retry: '重试', noComputer: '未连接', copy: '复制位置', close: '关闭',
+    errors: { missing: '文件夹不存在，请重新选择。', home: '不能选择主目录或包含主目录的文件夹。', disk: '不能选择整盘。', system: '不能选择系统目录。', folder_taken: '该文件夹已绑定其他项目，请更换。', folder_occupied: '该文件夹已被其他项目占用，请确认目标空间后重试。', dirty_confirmation_required: '目录存在未合并改动或未同步记录，请先勾选确认。', picker_unavailable: '无法打开系统文件夹选择窗口。可重试或使用当前会话文件夹。', busy: '任务、未同步内容或暂停交付正在占用目录，请稍后重试。', authorization_write: '本机授权保存失败，请重试。', authorization_busy: '其他会话正在保存授权，请重试。', not_found: '项目不可访问，请重新打开设置。', forbidden: '你没有此空间的创建权限。', offline: '云端暂时不可用，请重试。', signed_out: '账号已退出，请重新登录。', stopping: '任务仍在停止，请稍后重试。', failed: '操作失败，请重试。' } as Record<string, string>,
+  },
+  en: {
+    updates: 'Updates', alpha: 'Receive Alpha updates', hint: 'Alpha versions carry higher risk. Not recommended for everyday use.', saving: 'Saving…', saved: 'Saved', saveFailed: 'Could not save. Your setting has not changed.',
+    title: 'Local settings', projects: 'Project folders', add: 'Add project', new: '+ New project…', open: 'Open', more: 'More actions', copyUrl: 'Copy cloud link', tools: 'AI tools', recheck: 'Check again', out: 'Sign out', connected: 'Connected', offline: 'Cloud unavailable. Try again.', empty: 'No project folders yet', remove: 'Unbind', removeAsk: 'New tasks will stop using this folder. The project, tasks and source files stay.', cancel: 'Cancel', confirm: 'Unbind folder',
+    target: 'Workspace / Project', chooseTarget: 'Choose workspace or project', name: 'Project name', folder: 'Project folder', noFolder: 'No folder selected', folderHint: 'Binding selects a task folder; it does not restrict AI tools from accessing other files.', choose: 'Choose folder', current: 'Use current session folder', change: 'Change', create: 'Create project', bind: 'Bind folder', clearAndCreate: 'Clear .akb & create', clearAndBind: 'Clear .akb & bind',
+    originalBadge: 'Original', originalWorkspace: 'Original workspace', noAccess: 'No access', occupiedHint: 'Ask the admin to invite you, or pick your workspace above.',
+    switchWorkspaceGroup: 'Switch to your workspace (clears .akb)', switchProjectGroup: 'Bind another project (clears .akb)', workspaceGroup: 'Create project in workspace', projectGroup: 'Bind existing project',
+    resetWarnTitle: 'Different from the original project — proceed with care', resetWarnClean: 'Submitting disconnects the original project and clears .akb (your files stay safe).', resetWarnDirty: 'Submitting disconnects the original project and clears .akb (your files stay safe). Unmerged changes or unsynced records found and cannot be recovered.', resetConfirmLabel: 'Confirm disconnecting and permanently clearing unfinished .akb data',
+    resetBusyTitle: 'A task is running in this folder — cannot clear .akb', resetBusyDetail: 'Wait for the running task to finish before switching workspaces or projects, or cancel.',
+    signIn: 'Sign in to WildCrane', signing: 'Waiting for browser sign-in…', signFailed: 'Sign-in did not finish. Try again.', outTitle: 'Sign out?', outAsk: 'Tasks on this computer will stop.', closed: 'Settings disconnected', reopen: 'Reopen WildCrane settings from Claude Code, ZCode, Codex, Cursor, Kimi Code, OpenCode, Grok Build, Antigravity CLI, dsh or the terminal.', ready: 'Ready', notInstalled: 'Not installed', signedOut: 'Signed out', copyPrompt: 'Copy install prompt', copied: 'Copied to clipboard', detecting: 'Checking…', retry: 'Try again', noComputer: 'Disconnected', copy: 'Copy path', close: 'Close',
+    errors: { missing: 'Folder not found. Choose again.', home: 'Choose a folder outside your home directory root.', disk: 'A whole disk cannot be a project.', system: 'Choose a folder outside system directories.', folder_taken: 'This folder belongs to another project. Choose another.', folder_occupied: 'This folder belongs to another project. Confirm your target workspace and try again.', dirty_confirmation_required: 'Unmerged changes or unsynced records found. Check the confirmation box first.', picker_unavailable: 'The system folder picker is unavailable. Try again or use the current session folder.', busy: 'A task, unsent work or paused delivery holds this folder. Try again later.', authorization_write: 'Could not save local permission. Try again.', authorization_busy: 'Another session is saving permissions. Try again.', not_found: 'Project unavailable. Reopen settings.', forbidden: 'You cannot create projects in this workspace.', offline: 'Cloud unavailable. Try again.', signed_out: 'Signed out. Sign in again.', stopping: 'Tasks are still stopping. Try again shortly.', failed: 'Something went wrong. Try again.' } as Record<string, string>,
+  },
 }
 type Lang = keyof typeof words
 type Words = (typeof words)[Lang]
@@ -50,14 +69,18 @@ const runnerErrors: Record<Lang, Record<string, string>> = {
   },
 }
 
-interface Project { project: string; name: string; path?: string; workspace?: string; workspace_name?: string; missing?: boolean }
+interface Project { project: string; name: string; path?: string; workspace?: string; workspace_name?: string; url?: string; missing?: boolean }
+type OccupiedInfo =
+  | { access: 'granted'; project: string; name: string; workspace: string; workspace_name: string; dirty: boolean; busy: boolean }
+  | { access: 'none'; dirty: boolean; busy: boolean }
+interface PickedFolder { name: string; path: string; occupied: OccupiedInfo | null }
 interface State {
   machine?: string; signedIn?: boolean; signing?: { failed: string | null; url: string | null }
   account?: { id?: string; name?: string; email?: string }; connected?: boolean; connectionError?: string; error?: string
-  projects?: Project[]; elsewhere?: Project[]; workspaces?: { id: string; name: string; role?: string }[]
+  projects?: Project[]; elsewhere?: Project[]; workspaces?: { id: string; name: string; role?: string | null; scope?: 'workspace' | 'project' }[]
   context?: { project?: string; path?: string }; acceptAlphaUpdates?: boolean
 }
-interface Tool { name: string; label: string; state: string }
+interface Tool { name: string; label: string; state: string; version?: string | null }
 
 const ABOUT: Record<string, Record<Lang, string>> = { dsh: { zh: '（DeepSeek 的编程 Agent）', en: " (DeepSeek's coding agent)" } }
 /** What an AI tool on this computer is asked to do: which agent, and the check that proves it. */
@@ -367,11 +390,19 @@ function App() {
         {!tools && <p className="py-3 text-nb-ink-soft">{t.detecting}</p>}
         {tools?.map((tool, i) => (
           <div key={tool.name} className={cn('flex items-center gap-3 py-3', i > 0 && 'border-t border-nb-ink/10')}>
-            <span className="inline-flex size-5 [&>svg]:size-full" dangerouslySetInnerHTML={{ __html: MARKS[tool.name] ?? '' }} />
-            <span className="flex-1 text-[13px] font-[700]">{tool.label}</span>
+            <span className="inline-flex size-5 shrink-0 [&>svg]:size-full" dangerouslySetInnerHTML={{ __html: MARKS[tool.name] ?? '' }} />
+            <span className="min-w-0 flex-1 truncate text-[13px] font-[700]">{tool.label}</span>
+            {tool.version && (
+              <span
+                title={tool.version}
+                className="min-w-0 shrink truncate whitespace-nowrap text-right text-[12px] font-[500] tabular-nums text-nb-ink-soft/75"
+              >
+                {tool.version}
+              </span>
+            )}
             {tool.state !== 'notInstalled'
-              ? <span className={cn('text-[12px]', tool.state === 'ready' ? 'text-nb-mint-ink' : 'text-nb-ink-soft')}>{(t as Record<string, unknown>)[tool.state] as string ?? tool.state}</span>
-              : <CopyButton text={installPrompt(lang, tool, akb)} scope={state?.account?.id} lang={lang} label={t.copyPrompt} showLabel className={buttonVariants({ variant: 'link', size: 'inline', className: 'text-[12.5px]' })} onCopied={() => promptCopied(tool)} />}
+              ? <span className={cn('shrink-0 whitespace-nowrap text-right text-[12px]', lang === 'en' ? 'min-w-[66px]' : 'min-w-[40px]', tool.state === 'ready' ? 'text-nb-mint-ink' : 'text-nb-ink-soft')}>{(t as Record<string, unknown>)[tool.state] as string ?? tool.state}</span>
+              : <CopyButton text={installPrompt(lang, tool, akb)} scope={state?.account?.id} lang={lang} label={t.copyPrompt} showLabel className={buttonVariants({ variant: 'link', size: 'inline', className: 'shrink-0 whitespace-nowrap text-[12.5px]' })} onCopied={() => promptCopied(tool)} />}
           </div>
         ))}
       </div>
@@ -432,84 +463,271 @@ function SignOut({ t, state, message, onOpenChange, onDone }: { t: Words; state:
 }
 
 function ProjectRow({ p, t, lang, message, onOpenChange, onRemoved }: { p: Project; t: Words; lang: Lang; message: (c?: string) => string; onOpenChange: (open: boolean) => void; onRemoved: () => Promise<void> }) {
+  const [confirmRemove, setConfirmRemove] = useState(false)
+  const confirmRef = useRef(false)
+  const menuRef = useRef(false)
   const [error, setError] = useState('')
+  const moreRef = useRef<HTMLButtonElement>(null)
+  const urlCopy = useCopyText(p.url, p.project)
+
+  const setConfirm = (value: boolean) => {
+    if (confirmRef.current === value) return
+    confirmRef.current = value
+    setConfirmRemove(value)
+    setError('')
+    onOpenChange(value)
+  }
+  const setMenuOpen = (value: boolean) => {
+    if (menuRef.current === value) return
+    menuRef.current = value
+    onOpenChange(value)
+  }
+  useEffect(() => () => {
+    if (menuRef.current) { menuRef.current = false; onOpenChange(false) }
+    if (confirmRef.current) { confirmRef.current = false; onOpenChange(false) }
+  }, [])
+
   return (
-    <div className={cn(SECTION, 'flex items-center gap-3 p-4')}>
-      <FiFolder size={16} className="shrink-0 text-nb-ink-soft" />
+    <div className={cn(SECTION, 'flex items-center gap-3 px-4 py-3.5')}>
+      <FiFolder size={16} className="shrink-0 text-nb-ink-soft" aria-hidden />
       <div className="min-w-0 flex-1">
-        <div className="flex items-baseline gap-2"><span className="text-[13px] font-[700]">{p.name}</span><span className="text-[12.5px] text-nb-ink-soft">{p.workspace_name}</span></div>
-        <div className="mt-1 flex items-center gap-1.5 text-[12px] text-nb-ink-soft">
-          <span className="break-all">{p.path}</span>
-          <CopyButton text={p.path} scope={p.project} lang={lang} label={t.copy} className={buttonVariants({ variant: 'ghost', size: 'icon' })} />
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          {p.url ? (
+            <a href={p.url} target="_blank" rel="noreferrer" title={p.url} className="truncate text-[13px] font-[700] text-nb-ink hover:underline">
+              {p.name}
+            </a>
+          ) : (
+            <span className="truncate text-[13px] font-[700]">{p.name}</span>
+          )}
+          {p.workspace_name && <span className="truncate text-[12.5px] text-nb-ink-soft">{p.workspace_name}</span>}
+        </div>
+        <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[12px] text-nb-ink-soft">
+          <span className="truncate" title={p.path}>{p.path}</span>
+          <CopyButton text={p.path} scope={p.project} lang={lang} label={t.copy} className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'text-nb-ink-soft/80 hover:text-nb-ink')} />
         </div>
         {p.missing && <p className={cn(ERROR, 'mt-1')}>{message('missing')}</p>}
       </div>
-      <Popover onOpenChange={(v) => { setError(''); onOpenChange(v) }}>
-        <PopoverTrigger asChild><Button variant="ghost" size="sm" className="text-[12px] text-nb-ink-soft">{t.remove}</Button></PopoverTrigger>
-        <PopoverContent align="end" aria-label={t.remove}>
-          <p>{t.removeAsk}</p>
+      <div className="flex shrink-0 items-center gap-1">
+        {p.url && (
+          <a
+            href={p.url}
+            target="_blank"
+            rel="noreferrer"
+            title={p.url}
+            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] border border-nb-ink/15 bg-nb-paper px-2.5 text-[12px] font-[600] text-nb-ink transition-colors hover:border-nb-ink/30 hover:bg-nb-ink/[0.04]"
+          >
+            <span>{t.open}</span>
+            <FiExternalLink size={11.5} className="shrink-0 text-nb-ink-soft" aria-hidden />
+          </a>
+        )}
+        <DropdownMenu modal={false} onOpenChange={setMenuOpen}>
+          <DropdownMenuTrigger asChild>
+            <button
+              ref={moreRef}
+              type="button"
+              aria-label={t.more}
+              title={urlCopy.status === 'success' ? t.copied : t.more}
+              className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'size-7 text-nb-ink-soft hover:text-nb-ink')}
+            >
+              {urlCopy.status === 'success'
+                ? <FiCheck size={15} className="text-nb-mint-ink" aria-hidden />
+                : <FiMoreHorizontal size={15} aria-hidden />}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {p.url && (
+              <>
+                <DropdownMenuItem onSelect={() => { void urlCopy.copy() }}>
+                  <FiCopy size={13} className="shrink-0 text-nb-ink-soft" aria-hidden />
+                  <span>{t.copyUrl}</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
+            <DropdownMenuItem className="text-nb-accent-deep" onSelect={() => setConfirm(true)}>
+              <FiTrash2 size={13} className="shrink-0" aria-hidden />
+              <span>{t.remove}</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      <CopyFeedback status={urlCopy.status} anchor={moreRef} lang={lang} />
+      <AlertDialog open={confirmRemove} onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogTitle>{t.remove}</AlertDialogTitle>
+          <p className="mt-3 text-[13px]">{[p.name, p.workspace_name].filter(Boolean).join(' · ')}</p>
+          <AlertDialogDescription>{t.removeAsk}</AlertDialogDescription>
           {error && <p className={cn(ERROR, 'mt-3')}>{error}</p>}
-          <div className="mt-5 flex justify-end gap-2">
-            <PopoverClose asChild><Button>{t.cancel}</Button></PopoverClose>
-            <Button variant="accent" onClick={() => void once(async () => {
-              try {
-                const result = await api('remove', { project: p.project })
-                if (result.error) setError(message(result.error))
-                else await onRemoved()
-              } catch { setError(t.offline) }
-            })}>{t.confirm}</Button>
-          </div>
-        </PopoverContent>
-      </Popover>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t.cancel}</AlertDialogCancel>
+            <AlertDialogAction onClick={(e) => {
+              e.preventDefault()
+              void once(async () => {
+                try {
+                  const result = await api('remove', { project: p.project })
+                  if (result.error) setError(message(result.error))
+                  else { setConfirm(false); await onRemoved() }
+                } catch { setError(t.offline) }
+              })
+            }}>{t.confirm}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
 
+const OCCUPIED_NONE = '__occupied_none__'
+const projectLabel = (p: { name: string; workspace_name?: string }) => (p.workspace_name ? `${p.workspace_name} / ${p.name}` : p.name)
+
 function ProjectDialog({ project, state, t, message, onClose, onDone }: { project: Project | null; state: State; t: Words; message: (c?: string) => string; onClose: () => void; onDone: () => Promise<void> }) {
+  const writableWorkspaces = (state.workspaces ?? []).filter((ws) => ws.scope !== 'project' && ws.role != null && ws.role !== 'viewer')
   const context = [...(state.projects ?? []), ...(state.elsewhere ?? [])].find((p) => p.project === state.context?.project)
-  const [workspace, setWorkspace] = useState(context?.workspace ?? '')
+  const defaultWorkspace = writableWorkspaces.some((ws) => ws.id === context?.workspace)
+    ? `workspace:${context!.workspace}`
+    : writableWorkspaces.length === 1
+      ? `workspace:${writableWorkspaces[0].id}`
+      : ''
+  const defaultTarget = project ? `project:${project.project}` : defaultWorkspace
+
+  const [target, setTarget] = useState(defaultTarget)
   const [name, setName] = useState('')
   const [edited, setEdited] = useState(false)
-  const [picked, setPicked] = useState<{ name: string; path: string } | null>(null)
+  const [picked, setPicked] = useState<PickedFolder | null>(null)
+  const [confirmDirty, setConfirmDirty] = useState(false)
   const [error, setError] = useState('')
   const [working, setWorking] = useState(false)
-  const retry = useRef(project?.project)
+  const retry = useRef<string | undefined>(undefined)
+
+  const occupied = picked?.occupied ?? null
+  const originalProject = occupied?.access === 'granted' ? occupied : null
+  const allOtherProjects = [
+    ...(project && !(state.elsewhere ?? []).some((p) => p.project === project.project) ? [project] : []),
+    ...(state.elsewhere ?? []),
+  ]
+  const otherProjects = allOtherProjects.filter((p) => p.project !== originalProject?.project)
+
+  const isBlocked = target === OCCUPIED_NONE
+  const isWorkspace = target.startsWith('workspace:')
+  const targetProjectId = target.startsWith('project:') ? target.slice('project:'.length) : undefined
+  const targetWorkspaceId = isWorkspace ? target.slice('workspace:'.length) : undefined
+  const isOriginalSelected = Boolean(originalProject && targetProjectId === originalProject.project)
+  const needsReset = Boolean(occupied && target && !isBlocked && !isOriginalSelected)
+
+  const applyOccupied = (next: OccupiedInfo | null) => {
+    setConfirmDirty(false)
+    if (next?.access === 'granted') setTarget(`project:${next.project}`)
+    else if (next?.access === 'none') setTarget(OCCUPIED_NONE)
+    else if (target === OCCUPIED_NONE || (targetProjectId && !allOtherProjects.some((p) => p.project === targetProjectId))) {
+      setTarget(defaultTarget)
+    }
+  }
+
   const run = (work: () => Promise<void>) => once(async () => { setWorking(true); try { await work() } finally { setWorking(false) } })
   const pick = (current: boolean) => run(async () => {
     setError('')
     try {
       const result = await api('pick', { current })
       if (result.error) setError(message(result.error))
-      else if (!result.cancelled) { setPicked(result as { name: string; path: string }); if (!edited) setName(result.name) }
+      else if (!result.cancelled) {
+        const next: PickedFolder = { name: result.name, path: result.path, occupied: result.occupied ?? null }
+        setPicked(next)
+        retry.current = undefined
+        if (!edited) setName(result.name)
+        applyOccupied(next.occupied)
+      }
     } catch { setError(t.offline) }
   })
+
+  const selectTarget = (value: string) => {
+    setTarget(value)
+    setConfirmDirty(false)
+    setError('')
+    retry.current = undefined
+    if (value.startsWith('workspace:') && !edited && picked) setName(picked.name)
+  }
+
   const submit = () => run(async () => {
+    setError('')
     try {
-      const result = await api('bind', { project: retry.current, name, workspace })
-      if (result.project) retry.current = result.project
-      if (result.error) setError(message(result.error))
-      else await onDone()
+      const result = await api('bind', {
+        project: targetProjectId ?? retry.current,
+        name: isWorkspace ? name : undefined,
+        workspace: targetWorkspaceId,
+        ...(needsReset ? { reset: true, confirmDirty } : {}),
+      })
+      if (isWorkspace && result.project) retry.current = result.project
+      if (result.error) {
+        if (result.error === 'folder_occupied' && result.occupied !== undefined) {
+          const next = result.occupied as OccupiedInfo | null
+          setPicked((prev) => (prev ? { ...prev, occupied: next } : prev))
+          applyOccupied(next)
+        } else if (result.error === 'dirty_confirmation_required') {
+          setPicked((prev) => (prev?.occupied ? { ...prev, occupied: { ...prev.occupied, dirty: true, busy: false } } : prev))
+          setConfirmDirty(false)
+        } else if (result.error === 'busy' && needsReset) {
+          setPicked((prev) => (prev?.occupied ? { ...prev, occupied: { ...prev.occupied, busy: true } } : prev))
+        }
+        setError(message(result.error))
+      } else {
+        await onDone()
+      }
     } catch { setError(t.offline) }
   })
-  const label = 'mb-1.5 mt-5'
+
+  const triggerDisplay = () => {
+    if (!target) return <SelectValue placeholder={t.chooseTarget} />
+    if (isBlocked) {
+      return (
+        <>
+          <span className="flex min-w-0 items-center gap-1.5 text-nb-ink">
+            <FiLock size={12.5} className="shrink-0 text-nb-ink-soft" aria-hidden />
+            <span className="truncate font-[600]">{t.originalWorkspace}</span>
+          </span>
+          <span className="shrink-0 rounded-[5px] bg-nb-peach-soft px-1.5 py-0.5 text-[11px] font-[600] text-nb-peach-ink">
+            {t.noAccess}
+          </span>
+        </>
+      )
+    }
+    if (isOriginalSelected && originalProject) {
+      return (
+        <>
+          <span className="truncate font-[600]">{projectLabel(originalProject)}</span>
+          <span className="shrink-0 rounded-[5px] bg-nb-wash px-1.5 py-0.5 text-[11px] font-[600] text-nb-ink-soft">
+            {t.originalBadge}
+          </span>
+        </>
+      )
+    }
+    if (isWorkspace) {
+      const ws = writableWorkspaces.find((w) => w.id === targetWorkspaceId)
+      return <span className="truncate">{ws?.name ?? ''}</span>
+    }
+    const existing = otherProjects.find((p) => p.project === targetProjectId)
+    return <span className="truncate">{existing ? projectLabel(existing) : ''}</span>
+  }
+
+  const submitLabel = isBlocked
+    ? t.bind
+    : isWorkspace
+      ? needsReset ? t.clearAndCreate : t.create
+      : needsReset ? t.clearAndBind : t.bind
+
+  const submitDisabled =
+    !picked ||
+    working ||
+    !target ||
+    isBlocked ||
+    (isWorkspace && !name.trim()) ||
+    (needsReset && Boolean(occupied?.busy || (occupied?.dirty && !confirmDirty)))
+
+  const label = 'mb-1.5 mt-4'
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent closeLabel={t.close} aria-describedby={undefined}>
-        <DialogTitle>{project ? t.bindTitle : t.newTitle}</DialogTitle>
-        {project ? <>
-          <Label className={label}>{t.project}</Label>
-          <p>{(project.workspace_name ?? '') + ' / ' + project.name}</p>
-        </> : <>
-          <Label className={label} id="workspace-label">{t.workspace}</Label>
-          <Select value={workspace} onValueChange={setWorkspace}>
-            <SelectTrigger aria-labelledby="workspace-label"><SelectValue placeholder={t.chooseWorkspace} /></SelectTrigger>
-            <SelectContent>
-              {(state.workspaces ?? []).filter((ws) => ws.role !== 'viewer').map((ws) => <SelectItem key={ws.id} value={ws.id}>{ws.name}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          <Label className={label} htmlFor="project-name">{t.name}</Label>
-          <Input id="project-name" maxLength={200} value={name} onChange={(e) => { setEdited(true); setName(e.target.value) }} />
-        </>}
+        <DialogTitle>{t.add}</DialogTitle>
+
         <Label className={label}>
           {t.folder}
           <Tooltip>
@@ -519,15 +737,150 @@ function ProjectDialog({ project, state, t, message, onClose, onDone }: { projec
         </Label>
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
-            {picked && <><div className="truncate text-[13px] font-[700]">{picked.name}</div><div className="break-all text-[12px] text-nb-ink-soft">{picked.path}</div></>}
+            {picked ? (
+              <>
+                <div className="truncate text-[13px] font-[700]">{picked.name}</div>
+                <div className="break-all text-[12px] text-nb-ink-soft">{picked.path}</div>
+              </>
+            ) : (
+              <span className="text-[12.5px] text-nb-ink-soft">{t.noFolder}</span>
+            )}
           </div>
-          <Button disabled={working} onClick={() => void pick(false)}>{picked ? t.change : t.choose}</Button>
+          <Button size="sm" className="h-8 px-2.5 text-[12.5px]" disabled={working} onClick={() => void pick(false)}>
+            {picked ? t.change : t.choose}
+          </Button>
         </div>
-        {state.context?.path && <Button variant="link" size="inline" className="mt-3" disabled={working} onClick={() => void pick(true)}>{t.current}</Button>}
+        {state.context?.path && (
+          <Button variant="link" size="inline" className="mt-2.5" disabled={working} onClick={() => void pick(true)}>
+            {t.current}
+          </Button>
+        )}
+
+        <Label className={label} id="target-label">{t.target}</Label>
+        <Select value={target} onValueChange={selectTarget}>
+          <SelectTrigger aria-labelledby="target-label">
+            {triggerDisplay()}
+          </SelectTrigger>
+          <SelectContent>
+            {occupied?.access === 'none' && (
+              <SelectItem
+                value={OCCUPIED_NONE}
+                disabled
+                leading={<FiLock size={11.5} className="shrink-0" aria-hidden />}
+                aside={t.noAccess}
+              >
+                {t.originalWorkspace}
+              </SelectItem>
+            )}
+            {originalProject && (
+              <SelectItem value={`project:${originalProject.project}`} aside={t.originalBadge}>
+                {projectLabel(originalProject)}
+              </SelectItem>
+            )}
+            {occupied && (writableWorkspaces.length > 0 || otherProjects.length > 0) && <SelectSeparator />}
+            {writableWorkspaces.length > 0 && (
+              <SelectGroup>
+                <SelectLabel>{occupied ? t.switchWorkspaceGroup : t.workspaceGroup}</SelectLabel>
+                {writableWorkspaces.map((ws) => (
+                  <SelectItem key={ws.id} value={`workspace:${ws.id}`}>{ws.name}</SelectItem>
+                ))}
+              </SelectGroup>
+            )}
+            {writableWorkspaces.length > 0 && otherProjects.length > 0 && <SelectSeparator />}
+            {otherProjects.length > 0 && (
+              <SelectGroup>
+                <SelectLabel>{occupied ? t.switchProjectGroup : t.projectGroup}</SelectLabel>
+                {otherProjects.map((p) => (
+                  <SelectItem key={p.project} value={`project:${p.project}`}>{projectLabel(p)}</SelectItem>
+                ))}
+              </SelectGroup>
+            )}
+          </SelectContent>
+        </Select>
+        {isBlocked && <p className="mt-1.5 text-[12px] leading-relaxed text-nb-ink-soft">{t.occupiedHint}</p>}
+
+        {isWorkspace && (
+          <>
+            <Label className={label} htmlFor="project-name">{t.name}</Label>
+            <Input
+              id="project-name"
+              maxLength={200}
+              value={name}
+              onChange={(e) => { setEdited(true); setName(e.target.value); retry.current = undefined }}
+            />
+          </>
+        )}
+
+        {needsReset && occupied && (
+          occupied.busy ? (
+            <div className="mt-4 rounded-[10px] border border-nb-crimson/30 bg-nb-crimson/[0.05] px-3 py-2.5">
+              <div className="flex items-start gap-2">
+                <span className="inline-flex h-[18px] w-4 shrink-0 items-center justify-center text-nb-crimson">
+                  <FiAlertTriangle size={14} aria-hidden />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[12px] font-[700] leading-[18px] text-nb-ink">{t.resetBusyTitle}</p>
+                  <p className="mt-1 text-[12px] leading-relaxed text-nb-ink-soft">{t.resetBusyDetail}</p>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div
+              className={cn(
+                'mt-4 rounded-[10px] border px-3 py-2.5',
+                occupied.dirty
+                  ? 'border-nb-crimson/30 bg-nb-crimson/[0.05]'
+                  : 'border-nb-peach/45 bg-nb-peach-soft/60',
+              )}
+            >
+              <div className="flex items-start gap-2">
+                <span
+                  className={cn(
+                    'inline-flex h-[18px] w-4 shrink-0 items-center justify-center',
+                    occupied.dirty ? 'text-nb-crimson' : 'text-nb-peach-ink',
+                  )}
+                >
+                  <FiAlertTriangle size={14} aria-hidden />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[12px] font-[700] leading-[18px] text-nb-ink">{t.resetWarnTitle}</p>
+                  <p className="mt-1 text-[12px] leading-relaxed text-nb-ink-soft">
+                    {occupied.dirty ? t.resetWarnDirty : t.resetWarnClean}
+                  </p>
+                </div>
+              </div>
+              {occupied.dirty && (
+                <label className="mt-2.5 flex cursor-pointer items-start gap-2 text-[12px] font-[600] leading-[18px] text-nb-crimson">
+                  <span className="inline-flex h-[18px] w-4 shrink-0 items-center justify-center">
+                    <input
+                      type="checkbox"
+                      checked={confirmDirty}
+                      onChange={(e) => setConfirmDirty(e.target.checked)}
+                      className="peer sr-only"
+                    />
+                    <span
+                      aria-hidden
+                      className={cn(
+                        'inline-flex size-4 items-center justify-center rounded-[4px] border-[1.5px] border-nb-crimson transition-colors peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-nb-accent',
+                        confirmDirty ? 'bg-nb-crimson text-white' : 'bg-nb-paper text-transparent',
+                      )}
+                    >
+                      <FiCheck size={11} strokeWidth={3} />
+                    </span>
+                  </span>
+                  <span>{t.resetConfirmLabel}</span>
+                </label>
+              )}
+            </div>
+          )
+        )}
+
         {error && <p className={cn(ERROR, 'mt-3')}>{error}</p>}
         <DialogFooter>
           <DialogClose asChild><Button>{t.cancel}</Button></DialogClose>
-          <Button variant="accent" disabled={!picked || working || (!project && (!name.trim() || !workspace))} onClick={() => void submit()}>{project ? t.bind : t.create}</Button>
+          <Button variant="accent" disabled={submitDisabled} onClick={() => void submit()}>
+            {submitLabel}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

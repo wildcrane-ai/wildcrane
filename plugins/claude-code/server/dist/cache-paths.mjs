@@ -19875,6 +19875,7 @@ function spawnable(command, args, options = {}, platform = process.platform) {
 import os from "node:os";
 import path2 from "node:path";
 var runnerHome = () => process.env.WILDCRANE_HOME || path2.join(os.homedir(), ".wildcrane");
+var LEGACY_ENTRIES = ["machine.json", "secrets.json", "cache", "chats", "studios", path2.join("plugin", "chats.json")];
 
 // src/external-cache.ts
 var run = promisify(execFile);

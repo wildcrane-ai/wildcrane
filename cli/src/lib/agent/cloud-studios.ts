@@ -23,7 +23,8 @@ import { cloudConfigured } from '../cloud/config'
 import { readSession, sessionFile } from '../cloud/session'
 import { memoByFiles } from '../file-memo'
 import { machineHome } from '../machine/home'
-import { bundledCacheDirectory, materializeReadOnlyCache } from '../machine/read-only-cache'
+import { scopedStateDir, signedOutStateDir } from '../machine/runner'
+import { materializeReadOnlyCache } from '../machine/read-only-cache'
 import { KANBAN } from '../paths'
 import { contextFingerprint, type SentContext } from './runtime-context'
 import { parseStudioFile, type StudioDef } from './studio-def'
@@ -68,7 +69,7 @@ export interface StudioPin {
 const DEV = 'AI4KANBAN_STUDIOS'
 const FRESH_MS = 60_000
 
-const root = () => path.join(machineHome(), 'studios')
+const root = () => path.join(scopedStateDir(machineHome()) ?? signedOutStateDir(machineHome()), 'studios')
 const safe = (name: string) => name.replace(/[^\w.@-]/g, '_')
 const versionFile = (id: string, version: number) => path.join(root(), 'versions', `${safe(id)}@${version}.json`)
 const listFile = (project: string) => path.join(root(), 'lists', `${safe(project)}.json`)
@@ -187,7 +188,7 @@ export function cachedStudioSkillBlock(held: HeldVersion): string {
   return studioSkillBlock(skills, materializeStudio(held))
 }
 
-const studioCache = () => bundledCacheDirectory('studios')
+const studioCache = () => root()
 
 export function materializeStudio(held: Pick<HeldVersion, 'id' | 'version' | 'files'>): string {
   const { bitmaps } = readStudioImages(held.files, safeStudioPath)

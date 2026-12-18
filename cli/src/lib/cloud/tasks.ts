@@ -165,19 +165,42 @@ export function runnerWorkspace(board: string, project: string): string | undefi
 }
 
 function linkedBoard(root: string): CloudCall<{ project: string; workspace?: string } | null> {
-  const file = path.join(root, '.akb', 'base.json')
-  if (!fs.existsSync(file)) return { ok: true, value: null }
-  try {
-    const base = JSON.parse(fs.readFileSync(file, 'utf8')) as { project?: unknown; workspace?: unknown; files?: unknown }
-    if (!base || typeof base !== 'object' || (base.project !== undefined && (typeof base.project !== 'string' || !base.project.trim()))
-      || (base.files !== undefined && (!base.files || typeof base.files !== 'object' || Array.isArray(base.files)))) throw new Error()
-    const projects = new Set(Object.keys(base.files ?? {}).flatMap((p) => /^projects\/([^/]+)\//.exec(p)?.[1] ?? []))
-    if (typeof base.project === 'string') projects.add(base.project)
-    if (projects.size !== 1) throw new Error()
-    return { ok: true, value: { project: [...projects][0]!, workspace: typeof base.workspace === 'string' && base.workspace.trim() ? base.workspace : undefined } }
-  } catch {
+  const baseFile = path.join(root, '.akb', 'base.json')
+  const markerFile = path.join(root, '.akb', 'project.json')
+  const hasBase = fs.existsSync(baseFile)
+  const hasMarker = fs.existsSync(markerFile)
+  if (!hasBase && !hasMarker) return { ok: true, value: null }
+  let baseProject: string | undefined
+  let workspace: string | undefined
+  if (hasBase) {
+    try {
+      const base = JSON.parse(fs.readFileSync(baseFile, 'utf8')) as { project?: unknown; workspace?: unknown; files?: unknown }
+      if (!base || typeof base !== 'object' || (base.project !== undefined && (typeof base.project !== 'string' || !base.project.trim()))
+        || (base.files !== undefined && (!base.files || typeof base.files !== 'object' || Array.isArray(base.files)))) throw new Error()
+      const projects = new Set(Object.keys(base.files ?? {}).flatMap((p) => /^projects\/([^/]+)\//.exec(p)?.[1] ?? []))
+      if (typeof base.project === 'string') projects.add(base.project)
+      if (projects.size !== 1) throw new Error()
+      baseProject = [...projects][0]!
+      workspace = typeof base.workspace === 'string' && base.workspace.trim() ? base.workspace : undefined
+    } catch {
+      return { ok: false, error: 'The project link is invalid or names multiple projects.', code: 'invalid-link' }
+    }
+  }
+  let markerProject: string | undefined
+  if (hasMarker) {
+    try {
+      const marker = JSON.parse(fs.readFileSync(markerFile, 'utf8')) as { project?: unknown }
+      const id = typeof marker?.project === 'string' ? marker.project.trim() : ''
+      if (!id || !/^[\w-]{1,100}$/.test(id)) throw new Error()
+      markerProject = id
+    } catch {
+      return { ok: false, error: 'The project link is invalid or names multiple projects.', code: 'invalid-link' }
+    }
+  }
+  if (baseProject && markerProject && baseProject !== markerProject) {
     return { ok: false, error: 'The project link is invalid or names multiple projects.', code: 'invalid-link' }
   }
+  return { ok: true, value: { project: (baseProject ?? markerProject)!, workspace } }
 }
 
 export async function creationProject(root: string, task = workspaceTask()): Promise<CloudCall<string>> {

@@ -4,7 +4,9 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
-import { readRunnerMachineId, runnerHome, runnerMachineFile } from '../../cli/src/lib/machine/runner'
+import path from 'node:path'
+import { readSession } from '../../cli/src/lib/cloud/session'
+import { readRunnerMachineId, runnerHome, runnerMachineFile, scopedStateDir } from '../../cli/src/lib/machine/runner'
 import { followProxy } from './proxy'
 
 export { runnerHome }
@@ -23,13 +25,37 @@ export function useRunnerHome(): void {
   setInterval(followProxy, 60_000).unref()
 }
 
-/** This computer's id, minted once. Opaque to Cloud: only equality is read. */
-export function machineId(): string {
-  const held = readRunnerMachineId()
+function writeMachineFile(file: string, id: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+  const tmp = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, `${JSON.stringify({ id })}\n`, { mode: 0o600 })
+  fs.renameSync(tmp, file)
+}
+
+/** This computer's id for the signed-in account, minted once per account. */
+export function machineId(subject = readSession(runnerHome())?.subject): string {
+  const home = runnerHome()
+  const held = readRunnerMachineId(home, subject)
   if (held) return held
+  const dir = scopedStateDir(home, subject)
+  if (!dir) throw new Error('signed_out')
   const id = crypto.randomUUID()
-  fs.mkdirSync(runnerHome(), { recursive: true, mode: 0o700 })
-  fs.writeFileSync(runnerMachineFile(), `${JSON.stringify({ id })}\n`)
+  writeMachineFile(runnerMachineFile(home, subject), id)
+  return id
+}
+
+/** Anonymous machine id for pre-sign-in launcher update bucketing; never touches account state. */
+export function launcherMachineId(): string {
+  const home = runnerHome()
+  const subject = readSession(home)?.subject
+  if (subject) return machineId(subject)
+  const file = path.join(home, 'launcher-machine.json')
+  try {
+    const { id } = JSON.parse(fs.readFileSync(file, 'utf8'))
+    if (typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)) return id
+  } catch { /* Not minted yet. */ }
+  const id = crypto.randomUUID()
+  writeMachineFile(file, id)
   return id
 }
 
