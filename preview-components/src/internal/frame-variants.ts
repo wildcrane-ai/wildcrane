@@ -19,6 +19,13 @@ export const MOTION_SIZES = {
   '16:9': { width: 1920, height: 1080 },
   '9:16': { width: 1080, height: 1920 },
 } satisfies Record<string, CanvasSize>
+export type MotionAspect = keyof typeof MOTION_SIZES
+export const isMotionAspect = (value: unknown): value is MotionAspect =>
+  value === '16:9' || value === '9:16'
+export const motionAspectForSize = (size?: CanvasSize): MotionAspect | undefined =>
+  size && Number.isFinite(size.width) && size.width > 0 && Number.isFinite(size.height) && size.height > 0
+    ? (size.height > size.width ? '9:16' : '16:9')
+    : undefined
 export const FRAME_VARIANTS = {
   motion: { fullHeight: false, summary: '16:9 / 9:16 HyperFrames HTML on Asset or Compare' },
   responsive: { fullHeight: false, summary: Object.values(SCREENS).map(({ width, height }) => `${width}×${height}`).join(' / ') },

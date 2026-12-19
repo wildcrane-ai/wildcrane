@@ -47,7 +47,7 @@ During conversation review, retain only explicitly confirmed lasting feedback in
 ```
 
 > [!TIP]
-> To apply one Preview Memory policy across all Previews in a Studio, place the path pattern `previews/<studio-id>/<preview-id>/{project,workspace}/` directly under `## Previews`. See [Write a Studio](/docs/studio-md) (`$WILDCRANE_DOCS_DIR/studio-md.md`) for full `STUDIO.md` structure.
+> To apply one Preview Memory policy across all Previews in a Studio, place the path pattern `previews/<studio-id>/<preview-id>/{project,workspace}/` directly under `## Previews`. See [STUDIO.md](/docs/studio-md) (`$WILDCRANE_DOCS_DIR/studio-md.md`) for full `STUDIO.md` structure.
 
 ## Project and planning memory
 

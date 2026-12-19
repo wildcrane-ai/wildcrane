@@ -6,6 +6,7 @@ import path from 'node:path'
 import { collectSources, MissingAssetFile, problemText } from '../../../../preview-components/src/internal/collect'
 import { bodyReferences, kindOf } from '../../../../preview-components/src/internal/references'
 import { encodeFileReferencePath } from '../../../../preview-components/src/internal/file-references'
+import { hyperframeSize } from '../../../../preview-components/src/internal/hyperframe-document'
 import { previewCanvasSize } from '../../../../preview-components/src/internal/preview-canvas'
 import {
   assetRef, cardAssetPath, isPathAssetManifest, isTaskAssetPath, type PathAssetEntry, type PathEntryInfo, type PathEntryInput, type TaskAssetManifest, type TaskAssetWrite,
@@ -276,8 +277,9 @@ export async function preparePathAssets(
             blobs.set(sha256, { sha256, size: bytes.byteLength, bytes })
             const preview = entry.variants.preview
             const meta = preview && 'meta' in preview ? preview.meta : undefined
+            const motionSize = motion ? hyperframeSize(motion.html) ?? hyperframeSize(node.data) : undefined
             entry.variants.preview = { sha256, content_type: 'text/html', meta: {
-              ...meta, rendered_page: true, ...(motion && { motion_preview: true }), ...(size && { canvas_size: size }),
+              ...meta, rendered_page: true, ...(motion && { motion_preview: true }), ...(motionSize && { motion_size: motionSize }), ...(size && { canvas_size: size }),
             } }
             entry.default_variant = 'preview'
           } else if (size) {

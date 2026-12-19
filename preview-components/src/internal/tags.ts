@@ -6,6 +6,7 @@ const { asset, set } = previewComponents;
 /** A mockup as a card body points at it. */
 export type MockupTag = {
   src: string;
+  bundle?: string;
   /** The name on the frame. Empty when the tag carries none. */
   label: string;
   alt: string;
@@ -26,13 +27,15 @@ const ATTR = /(\w+)\s*=\s*"([^"]*)"|(\w+)\s*=\s*'([^']*)'/g;
 const LOOP = /(?:^|\s)loop(?=\s|$)/;
 
 export function assetTag(attrs: Record<string, unknown>): MockupTag | null {
-  const src = attrs.src || attrs.bundle;
+  const bundle = typeof attrs.bundle === 'string' && attrs.bundle ? attrs.bundle : undefined;
+  const src = attrs.src || bundle;
   if (typeof src !== 'string' || !src) return null;
   const variants = variantsOf(attrs.variants, src);
   const frame = parsePreviewFrame(attrs.frame);
   return {
     src,
-    frame: !attrs.bundle && [src, ...variants.map(v => v.src)].every(src => frameWeb(src, frame)) ? frame : undefined,
+    ...(bundle && { bundle }),
+    frame: !bundle && [src, ...variants.map(v => v.src)].every(src => frameWeb(src, frame)) ? frame : undefined,
     label: typeof attrs.label === 'string' ? attrs.label : '',
     alt: typeof attrs.alt === 'string' ? attrs.alt : '',
     loop: attrs.loop === true,

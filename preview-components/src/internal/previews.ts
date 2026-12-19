@@ -1,4 +1,4 @@
-import { frameScreenshot, frameVideo, frameWeb, parsePreviewFrame, type PreviewFrame } from './frame-variants';
+import { frameScreenshot, frameVideo, frameWeb, motionAspectForSize, parsePreviewFrame, type MotionAspect, type PreviewFrame } from './frame-variants';
 import { legacyDevicePreview } from './legacy-device-preview';
 import type { AccessCandidate, AccessRequest, AssetAccess, AssetInfo, EntryInfo } from './asset-store';
 import type { BridgeContext } from './bridge-context';
@@ -6,7 +6,7 @@ import { delimitedOf, documentExtension, modelOf, textLang, TEXT_LIMIT, workbook
 import { OFFICE_TYPES, PDF } from './document';
 import { fileNameOf, relativeFileReference, splitFileReference } from './file-references';
 import { manifestOf, referencesOf, type Manifest } from './manifest';
-import { bundleBaseTag, hasHyperframeRoot, prependToHead, previewBundleUrl } from './hyperframe-document';
+import { bundleBaseTag, hasHyperframeRoot, hyperframeMetaSize, hyperframeSize, prependToHead, previewBundleUrl } from './hyperframe-document';
 import { canvasSize, previewCanvasSize } from './preview-canvas';
 import { parseCues } from './format/captions';
 import { schemaProblem } from './schema';
@@ -49,6 +49,13 @@ export type OverlayAudioRead = (signal: AbortSignal) => Promise<ArrayBuffer>;
 export type VideoOverlayFile = { html: string; audioOfSrc: (src: string) => OverlayAudioRead | undefined };
 export type LoadVideoOverlay = () => Promise<VideoOverlayFile | null>;
 export type LoadVideoShots = () => Promise<VideoShot[] | null>;
+export type ArchiveEntry = { path: string; blob: Blob };
+export type ArchiveResult = { files: ArchiveEntry[]; missing: string[]; preparing: string[] };
+export type ArchiveOptions = {
+  bundles?: readonly string[];
+  exclude?: readonly string[];
+  onProgress?: (done: number, total: number) => void;
+};
 
 const urls = new WeakMap<Blob, string>();
 const urlOf = (blob: Blob) => {
@@ -469,6 +476,189 @@ export class Previews {
     return v;
   }
 
+  private pathKeyOf(src: string): string | undefined {
+    const [source] = splitFileReference(src);
+    if (this.paths.has(source)) return source;
+    if (!this.paths.size) return undefined;
+    const raw = source.endsWith('/') ? source.slice(0, -1) : source;
+    const file = taskAssetPath(raw);
+    if (file !== null) {
+      const key = 'files/' + file;
+      if (!source.endsWith('/')) return this.paths.has(key) ? key : undefined;
+      return [key + '/index.html', key + '/index.htm'].find(candidate => this.paths.has(candidate));
+    }
+    if (!/^(?:[a-z][\w+.-]*:|\/|#)/i.test(source)) {
+      const key = cardAssetPath(source, this.shared.card?.path ?? '');
+      if (key && this.paths.has(key)) return key;
+    }
+  }
+
+  private bundlePrefixOf(src: string): string | undefined {
+    const [source] = splitFileReference(src);
+    const trimmed = source.replace(/\/+$/, '');
+    if (!trimmed) return undefined;
+    const file = taskAssetPath(trimmed);
+    if (file !== null) return 'files/' + file;
+    if (/^(?:files|board|tools)\//.test(trimmed) && isTaskAssetPath(trimmed)) return trimmed;
+    if (!/^(?:[a-z][\w+.-]*:|\/|#)/i.test(trimmed)) {
+      const key = cardAssetPath(trimmed, this.shared.card?.path ?? '');
+      if (key) return key;
+    }
+  }
+
+  async archiveFiles(sources: readonly string[], options: ArchiveOptions = {}): Promise<ArchiveResult> {
+    const uniqueSources = [...new Set(sources.filter(Boolean))];
+    const uniqueBundles = [...new Set((options.bundles ?? []).filter(Boolean))];
+    const manifestEntries = this.shared.card?.pathAssets?.entries;
+    const excludedKeys = new Set<string>();
+    const excludedRefs = new Set<string>();
+    for (const raw of options.exclude ?? []) {
+      if (!raw) continue;
+      const key = this.pathKeyOf(raw);
+      if (key) excludedKeys.add(key);
+      const ref = this.refOfSrc(raw);
+      if (ref) excludedRefs.add(`${ref.art.id}@${ref.version.version}`);
+    }
+    if (this.host.loadArtifact) {
+      await Promise.all([...new Set([...uniqueSources, ...uniqueBundles])].map(src => this.prepareReference(src)));
+    }
+
+    const targets: { key: string; path: string; isPathAsset: boolean; ref: Ref }[] = [];
+    const visitedKeys = new Set<string>();
+    const visitedRefs = new Set<string>();
+    const missingSet = new Set<string>();
+
+    const visitPathKey = (key: string) => {
+      if (excludedKeys.has(key) || visitedKeys.has(key)) return;
+      visitedKeys.add(key);
+      const entry = manifestEntries?.[key];
+      if (!entry?.source) {
+        missingSet.add(key);
+        return;
+      }
+      const ref = this.ref(key);
+      if (!ref) {
+        missingSet.add(key);
+        return;
+      }
+      const refKey = `${ref.art.id}@${ref.version.version}`;
+      if (excludedRefs.has(refKey) || visitedRefs.has(refKey)) return;
+      visitedRefs.add(refKey);
+      targets.push({ key, path: key, isPathAsset: true, ref });
+      for (const child of entry.preview_scope?.paths ?? []) visitPathKey(child);
+      for (const dep of entry.dependencies ?? []) visitPathKey(dep);
+    };
+
+    const visitSource = (src: string) => {
+      const [clean] = splitFileReference(src);
+      if (!clean) return;
+      if (this.paths.size && manifestEntries) {
+        const key = this.pathKeyOf(clean);
+        if (key) {
+          visitPathKey(key);
+          return;
+        }
+        if (clean.endsWith('/')) {
+          const prefix = this.bundlePrefixOf(clean);
+          if (prefix) {
+            const matched = Object.keys(manifestEntries).filter(path => path.startsWith(prefix + '/')).sort();
+            if (matched.length) {
+              for (const path of matched) visitPathKey(path);
+              return;
+            }
+          }
+        }
+      }
+      const ref = this.refOfSrc(clean);
+      if (!ref) {
+        if (!excludedKeys.has(clean)) missingSet.add(clean);
+        return;
+      }
+      const refKey = `${ref.art.id}@${ref.version.version}`;
+      if (excludedRefs.has(refKey) || visitedRefs.has(refKey)) return;
+      visitedRefs.add(refKey);
+      const pathRef = ref.version.pathRef?.path;
+      const entry = entryOf(ref.version.asset);
+      const contentType = entry?.variants.original?.state === 'ready'
+        ? entry.source.content_type
+        : ref.version.file?.content_type ?? 'application/json';
+      const fallbackPath = taskAssetPath(clean)
+        ?? withExt(isTaskAssetRef(ref.art.name) ? fileNameOf(ref.art.name) : ref.art.name, contentType);
+      targets.push({ key: refKey, path: pathRef ?? fallbackPath, isPathAsset: !!pathRef, ref });
+      const pin = this.pinOfSrc(clean);
+      for (const dep of pin?.dependencies ?? []) visitSource(dep);
+    };
+
+    for (const src of uniqueSources) visitSource(src);
+    if (manifestEntries) {
+      for (const bundle of uniqueBundles) {
+        const prefix = this.bundlePrefixOf(bundle);
+        if (!prefix) continue;
+        const hasIndex = [prefix + '/index.html', prefix + '/index.htm'].some(path => visitedKeys.has(path));
+        const matched = Object.keys(manifestEntries).filter(path => path.startsWith(prefix + '/')).sort();
+        if (matched.length) {
+          for (const path of matched) visitPathKey(path);
+        } else if (!hasIndex) {
+          missingSet.add(bundle);
+        }
+      }
+    }
+
+    // Strip the deepest shared directory prefix across path assets while preserving bundle-relative paths.
+    const pathDirs = targets.filter(t => t.isPathAsset).map(t => t.path.split('/').slice(0, -1));
+    let commonPrefix: string[] = [];
+    if (pathDirs.length) {
+      commonPrefix = [...pathDirs[0]!];
+      for (const dirs of pathDirs.slice(1)) {
+        let len = 0;
+        while (len < commonPrefix.length && len < dirs.length && commonPrefix[len] === dirs[len]) len++;
+        commonPrefix.length = len;
+      }
+    }
+
+    const total = targets.length;
+    let done = 0;
+    const files: (ArchiveEntry | null)[] = new Array(total).fill(null);
+    const preparing: string[] = [];
+    const missing = [...missingSet];
+    const readOne = async (target: (typeof targets)[number]) => {
+      const { ref } = target;
+      const entry = entryOf(ref.version.asset);
+      const original = entry?.default_variant && entry.default_variant !== 'original' && entry.variants.original?.state === 'ready'
+        ? entry : undefined;
+      const bytes = original && this.originalBlob(ref.version, original);
+      const blob = await (bytes ?? this.resource(ref.art, ref.version).blob());
+      const rel = target.isPathAsset && commonPrefix.length
+        ? target.path.split('/').slice(commonPrefix.length).join('/')
+        : target.path;
+      return { path: rel || fileNameOf(target.path), blob };
+    };
+
+    const concurrency = Math.min(4, Math.max(1, total));
+    let next = 0;
+    const worker = async () => {
+      while (next < total) {
+        const index = next++;
+        const target = targets[index]!;
+        try {
+          files[index] = await readOne(target);
+        } catch (error) {
+          if (error instanceof AssetPreparing) preparing.push(target.path);
+          else missing.push(target.path);
+        } finally {
+          done++;
+          options.onProgress?.(done, total);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: concurrency }, worker));
+    return {
+      files: files.filter((item): item is ArchiveEntry => item !== null),
+      missing,
+      preparing,
+    };
+  }
+
   /** What a body path draws as. */
   viewOfSrc(src: string, label?: string, frame?: PreviewFrame): MockupView {
     frame = parsePreviewFrame(frame);
@@ -489,6 +679,7 @@ export class Previews {
       if (ordinary.error !== undefined) return ordinary;
       return {
         ...ordinary,
+        download: undefined,
         deferred: undefined,
         storyboard: async () => {
           await this.prepareReference(src);
@@ -624,11 +815,15 @@ export class Previews {
           ?? (variant === 'original' && /^text\/html\b/i.test(entry?.source.content_type ?? '') ? canvasSize(entry?.source.meta?.canvas_size) : undefined);
         const frame = !size && frameWeb(src, requestedFrame) && !entry?.source.meta?.native_bundle ? requestedFrame : undefined;
         const motion = frame === 'motion';
+        const hasMotionPreview = entry?.variants[variant]?.meta?.motion_preview === true;
+        const initialFrame = motion && entry && !hasMotionPreview ? undefined : frame;
+        const motionSize = motion && hasMotionPreview ? hyperframeMetaSize(entry?.variants[variant]?.meta?.motion_size) : undefined;
         const canHaveLegacy = variant === 'preview' && !entry?.variants[variant]?.meta?.rendered_page;
         return {
           src,
           canvasSize: size,
-          frame,
+          frame: initialFrame,
+          motionSize,
           deferred: {
             screen: true,
             pageKey: JSON.stringify([this.pageKey(art, v), frame]),
@@ -644,7 +839,9 @@ export class Previews {
               if (text === null) return failed();
               const canvas = size ?? previewCanvasSize(text);
               if (motion && !canvas) {
-                if (entry?.variants[variant]?.meta?.motion_preview === true) return { src, doc: text, scripts: true, frame, bundleBase: page };
+                if (hasMotionPreview) {
+                  return { src, doc: text, scripts: true, frame, bundleBase: page, motionSize: motionSize ?? hyperframeSize(text) };
+                }
                 if (hasHyperframeRoot(text)) return failed();
               }
               return page ? asPage() : { src, doc: text, scripts: true, canvasSize: canvas, frame: canvas || motion ? undefined : frame };
@@ -855,21 +1052,36 @@ export class Previews {
     t: { a: string; b: string; shots: unknown; label: string; aLabel: string; bLabel: string; frame?: PreviewFrame },
     srcOf: (x: string) => string,
   ): CompareSpec {
+    const aSrc = srcOf(t.a);
+    const bSrc = srcOf(t.b);
+    const names = [aSrc, bSrc];
+    const requested = parsePreviewFrame(t.frame);
+    const frame = (!t.shots || requested === 'motion') && names.some(src => frameWeb(src, requested)) && names.every(src =>
+      frameWeb(src, requested) || (requested === 'motion' ? frameVideo(src) : frameScreenshot(src)))
+      ? requested : undefined;
+    const motion = frame === 'motion';
+    let motionAspect: MotionAspect | undefined;
+    if (motion) {
+      for (const src of names) {
+        const entry = entryOf(this.refOfSrc(src)?.version.asset);
+        const variant = entry?.default_variant ?? 'original';
+        if (entry?.variants[variant]?.meta?.motion_preview !== true) continue;
+        const aspect = motionAspectForSize(hyperframeMetaSize(entry.variants[variant]?.meta?.motion_size));
+        if (aspect) {
+          motionAspect = aspect;
+          break;
+        }
+      }
+    }
     return {
       label: t.label,
       aLabel: t.aLabel,
       bLabel: t.bLabel,
+      ...(motion && { motion: true }),
+      ...(motionAspect && { motionAspect }),
       load: async () => {
         // Matching images and videos have a specialized layout; web previews register playback after loading.
-        const aSrc = srcOf(t.a);
-        const bSrc = srcOf(t.b);
-        if (this.host.loadArtifact) await Promise.all([aSrc, bSrc].map(src => this.prepareReference(src)));
-        const names = [aSrc, bSrc];
-        const requested = parsePreviewFrame(t.frame);
-        const frame = (!t.shots || requested === 'motion') && names.some(src => frameWeb(src, requested)) && names.every(src =>
-          frameWeb(src, requested) || (requested === 'motion' ? frameVideo(src) : frameScreenshot(src)))
-          ? requested : undefined;
-        const motion = frame === 'motion';
+        if (this.host.loadArtifact) await Promise.all(names.map(src => this.prepareReference(src)));
         const readShots = async () => {
           if (Array.isArray(t.shots)) return { shots: compareShotList(t.shots, motion) ?? undefined };
           if (typeof t.shots !== "string" || !t.shots) return {};
@@ -948,10 +1160,12 @@ export class Previews {
       );
     const list = items.map(({ attrs, tag }) => {
       const reference = relative(tag.src);
+      const rawBundle = typeof attrs.bundle === 'string' && attrs.bundle ? relative(attrs.bundle) : '';
+      const bundle = rawBundle ? rawBundle.replace(/\/?$/, '/') : undefined;
       const src = attrs.src ? reference : [relative(tag.src + 'index.html'), relative(tag.src + 'index.htm')]
         .find(src => !!this.pinOfSrc(src) || !!this.refOfSrc(src)) ?? reference;
       return {
-        ...tag, src, variants: tag.variants.map(variant => ({ ...variant, src: relative(variant.src) })),
+        ...tag, src, ...(bundle && { bundle }), variants: tag.variants.map(variant => ({ ...variant, src: relative(variant.src) })),
         captions: map(tag.captions), overlay: map(tag.overlay), shots: map(tag.shots),
       };
     });

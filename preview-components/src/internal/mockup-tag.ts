@@ -1,4 +1,4 @@
-import type { PreviewFrame } from './frame-variants';
+import type { MotionAspect, PreviewFrame } from './frame-variants';
 import type { LegacyDevicePreview } from './legacy-device-preview';
 import type { AssetAccess } from './asset-store';
 // Asset 与旧 Mockup 标签共用卡片资源清单和延迟加载视图。
@@ -26,6 +26,7 @@ export type Drawn = {
   frame?: PreviewFrame;
   legacyDevice?: LegacyDevicePreview;
   canvasSize?: CanvasSize;
+  motionSize?: CanvasSize;
   bundleBase?: string;
   image?: string;
   imageAccess?: () => Promise<AssetAccess>;
@@ -55,6 +56,8 @@ export type CompareSpec = {
   label: string;
   aLabel: string;
   bLabel: string;
+  motion?: boolean;
+  motionAspect?: MotionAspect;
   load: () => Promise<CompareSides | { sides: [MockupView, MockupView]; shots?: Shot[] }>;
 };
 

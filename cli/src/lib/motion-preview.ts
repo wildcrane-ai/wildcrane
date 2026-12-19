@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import gsap from 'gsap/dist/gsap.min.js' with { type: 'text' }
 
-import { MOTION_ASPECT } from '../../../preview-components/src/internal/frame-variants'
+import { MOTION_ASPECT, MOTION_SIZES } from '../../../preview-components/src/internal/frame-variants'
 import { encodeFileReferencePath, splitFileReference } from '../../../preview-components/src/internal/file-references'
 import { prependToHead } from '../../../preview-components/src/internal/hyperframe-document'
 import { decodeFilePath } from '../../../preview-components/src/internal/task-assets'
@@ -301,7 +301,7 @@ export async function compileMotionPreview(
     const dependencies = scope.filter(file => file !== entry)
     const html = output.slice(0, runtime.start) + inlineScript(getHyperframeRuntimeScript()) + output.slice(runtime.end)
     const bridge = htmlPreviewBridge.replace('<script>', '<script data-motion-preview>')
-    const playback = inlineScript(`(${mountMotion.toString()})(${JSON.stringify(MOTION_ASPECT)});`)
+    const playback = inlineScript(`(${mountMotion.toString()})(${JSON.stringify(MOTION_ASPECT)},${JSON.stringify(MOTION_SIZES)});`)
     const preview = prependToHead(html, bridge + (hasGsap ? '' : inlineScript(gsap)) + playback)
     if (Buffer.byteLength(preview) > ASSET_FILE_LIMIT) throw new Error('A preview variant is over 100 MiB.')
     return { html: preview, dependencies, scope }

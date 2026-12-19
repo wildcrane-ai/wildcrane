@@ -5,24 +5,156 @@
   </picture>
 </h1>
 
-<h3 align="center">The Studio of Studios — Turn any recurring work into a Personal AI Studio.</h3>
+<h3 align="center">Turn any recurring deliverable into a Personal AI Studio — defined in Markdown.</h3>
 
 <p align="center">
-  Stop paying for single-purpose AI SaaS tools—or rebuilding chat UIs, task boards, and mobile sync from scratch.<br>
-  Define an <strong>AI Studio</strong> in ~50 lines of <code>STUDIO.md</code>, customize its visual Previews with HTML, and run it on your local agents.
+  Define visual review Previews for each kind of work, run the whole task on the local coding agents you already use,<br>
+  and inspect results, iterate in chat, and ship from desktop, tablet, or phone.
+</p>
+
+<p align="center">
+  Looking for a ready-to-use personal AI workspace? Visit <a href="https://wildcrane.ai"><strong>wildcrane.ai</strong></a> and the <a href="https://wildcrane.ai/studios"><strong>Studio Gallery</strong></a>.
 </p>
 
 <p align="center">English · <a href="README.zh.md">简体中文</a></p>
 
 <p align="center">
-  <a href="#why-wildcrane">Why WildCrane</a> ·
-  <a href="#build-an-ai-studio-with-studio-builder">Build a Studio</a> ·
-  <a href="#install">Install</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#faq">FAQ</a> ·
-  <a href="https://wildcrane.ai/studios">Studio Gallery</a> ·
-  <a href="https://wildcrane.ai/docs">Docs</a>
+  <a href="#why-ai-studios">Why AI Studios</a> ·
+  <a href="#how-a-studio-works">How a Studio Works</a> ·
+  <a href="#built-in-previews-and-custom-preview-frames">Custom Previews</a> ·
+  <a href="#full-architecture-and-multi-device-sync">Architecture</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#open-source-scope-and-repository-layout">Open Source</a> ·
+  <a href="#faq">FAQ</a>
 </p>
+
+---
+
+## Why AI Studios
+
+### 1. The bottleneck with plain Skills: show, don't ask
+
+An **Agent Skill** defines *how to automate* — a reusable procedure an agent can execute. Real deliverables rarely run straight to completion without human judgment: visual polish, subtitle pacing, and editorial tradeoffs still need a person in the loop.
+
+When a plain Skill needs human input, it can only fall back to the coding agent's terminal Q&A. Abstract questions break down quickly: **people often cannot even parse the question, let alone pick the right option in the dark.** Modern agents are fast enough that instead of pausing to interrogate you, it is far better to **surface an intermediate result you can actually inspect** — point to what is off, refine it, and move forward.
+
+### 2. Why not bundle a local web server inside a Skill?
+
+Another common approach is packaging a local web server inside a Skill and having the agent spin it up whenever a visual check is needed. In practice, that creates friction fast:
+
+- **Operational drag**: port conflicts, dangling background processes, and iframe/origin isolation become every Skill's problem.
+- **Trapped on `localhost`**: once you step away from your desk, you cannot review from a tablet or phone.
+- **Reinventing the shell**: every workflow rebuilds its own viewer chrome, version comparison, review chat, and task state.
+
+### 3. WildCrane's approach: a shared runtime + declarative Studios
+
+WildCrane extracts that shared **Studio Runtime & Agent Harness**: local agent orchestration, Preview hosting and rendering, review chat, and multi-device sync. Instead of building a custom web app for each workflow, write one `STUDIO.md` declaring the workflow and review checkpoints (plus a lightweight HTML Preview Frame when a domain needs one) to spin up a dedicated **Personal AI Studio**.
+
+| | Agent Skill | Skill + Local Web Server | **WildCrane AI Studio** |
+| --- | --- | --- | --- |
+| **Definition** | `SKILL.md` (automation steps) | `SKILL.md` + self-maintained server & UI | **`STUDIO.md` + scoped Skills (optional HTML preview)** |
+| **Human review** | Terminal text & Q&A | Ephemeral `localhost` page | **Intermediate Previews + result-bound review chat** |
+| **Domain-specific UI** | None | Rebuilt per workflow | **Built-in format renderers + custom HTML Preview Frames** |
+| **Task lifecycle & sync** | None (single session) | Build your own board & sync | **Full task lifecycle + live sync across desktop, tablet & phone** |
+| **Code & subscriptions** | Local | Local | **Local (runs through your existing coding agents)** |
+
+---
+
+## How a Studio works
+
+A **Studio** is a shared environment where an agent and a human collaborate on one kind of work. Using WildCrane comes down to three concepts: start a **Task**, let its **Studio** drive your local agent, and inspect or refine the output in **Previews**.
+
+- **Visual review checkpoints inside a Skill workflow**: Plain Skills run straight through — either a black box or a wall of terminal tool logs. `STUDIO.md` composes those Skills into an end-to-end workflow and specifies **which checkpoints must surface a visual Preview before proceeding** — for example, confirming subtitle styling and task settings first, then reviewing the dubbed video with a subtitle timeline, and only exporting after approval.
+- **Scoped Skill sets per Studio**: Keep task-specific `SKILL.md` files inside each Studio directory. Video work loads video Skills; coding loads coding Skills — instead of stuffing dozens of unrelated Skills into one flat global context.
+
+<p align="center">
+  <img src="brand/readme/studio-layers.png" alt="Four-layer WildCrane Studio architecture: Local Execution, Studio Definition, Preview Runtime, and Human Review" width="880">
+</p>
+
+Take the official Video Localization & Dubbing Studio: `STUDIO.md` defines the workflow and review checkpoints (left), which automatically map to a dubbed video player, subtitle timeline, and live review chat (right) ([Studio source and guide](official/studios/video-localization/README.md)):
+
+<p align="center">
+  <a href="brand/readme/studio-md.png"><img src="brand/readme/studio-md.png" alt="Video Localization STUDIO.md definition and Preview settings" width="48%"></a>
+  <a href="brand/readme/preview-chat.png"><img src="brand/readme/preview-chat.png" alt="Dubbed video Preview beside live review chat asking for subtitle and voice tweaks" width="48%"></a>
+</p>
+
+<details>
+<summary><strong>What a real <code>STUDIO.md</code> looks like (official Faceless Talking-Head Studio excerpt)</strong></summary>
+
+Full source: [`official/studios/faceless-talking-head/STUDIO.md`](official/studios/faceless-talking-head/STUDIO.md). It declares three progressive review checkpoints (`config`, `media`, `video`) and uses `buildPreviews` to compile talking-head data into a dedicated preview bundle:
+
+```markdown
+---
+name: Faceless Talking-Head
+names: { zh: 无脸口播 }
+buildPreviews: node scripts/build-previews.mjs
+previews:
+  config:
+    title: { en: Narration and style, zh: 口播与基调 }
+    description: { en: Review the script, short voice auditions, one visual sample, and cost estimate., zh: 审阅口播稿、短音色试听、一张基调样帧和费用估算。 }
+  media:
+    title: { en: Shot media, zh: 逐镜素材 }
+    description: { en: Review the continuous shot-by-shot script and media panel with per-shot audio playback., zh: 在连续口播分镜面板中逐镜审阅选定素材与对应文字稿，并支持单句试听。 }
+  video:
+    title: { en: Video, zh: 成片 }
+    description: { en: Review the live HyperFrames composition with approved audio and shot media., zh: 基于已确认的音频和素材审阅实时 HyperFrames 成片。 }
+---
+
+## Work
+- Once `config` is confirmed, lock the full narration track and timings, split into contiguous shots, and write `media/shots.yaml`.
+- During task validation, `buildPreviews` compiles the `media/index.html` review bundle automatically.
+- After `media` is approved, compose the live animated video using the Studio's bundled HyperFrames Skill.
+
+## Land
+After `video` is approved, render and verify the MP4 locally, export it to the target folder, and record the delivery path.
+
+## Previews
+### media
+Mount the compiled shot-by-shot script and media panel with `<Asset bundle="asset:media/" label="Shot media" />`.
+
+### video
+Use a HyperFrames `<Asset frame="motion">` with shot markers to review layout, transitions, and caption sync.
+```
+
+</details>
+
+---
+
+## Built-in Previews and custom Preview Frames
+
+Different deliverables demand different ways of reviewing. WildCrane's Preview layer combines out-of-the-box viewers with domain-specific customization:
+
+### Built-in Previews out of the box
+
+Common deliverables require zero frontend code: built-in viewers handle images, audio, video, diffs, Markdown, PDFs, PowerPoint decks (with LibreOffice on the Runner), 3D `.glb` models, multi-viewport web stages (`responsive` / `responsive-full`), and HyperFrames motion timelines (`motion`). Combined with four built-in Preview Components — `Asset`, `Set`, `Compare`, and `Storyboard` — Studios get multi-file switching, side-by-side comparison, and fullscreen zoom automatically.
+
+### Domain-specific view? Ship a custom HTML Preview Frame
+
+<p align="center">
+  <img src="brand/readme/preview-frame.png" alt="Studio output routed to built-in Previews or an isolated-origin custom HTML Preview Frame integrated into the WildCrane host via window.wildcranePreview" width="880">
+</p>
+
+No platform can hardcode a dedicated viewer for every niche workflow. For example, the [Faceless Talking-Head Studio](official/studios/faceless-talking-head/STUDIO.md) needs a **shot-by-shot script and media review panel** — reading the continuous narration script while auditioning individual lines and checking each shot's visual asset. WildCrane does not bake in a talking-head viewer, so the Studio bundles its own lightweight HTML frame:
+
+- **Data separated from UI (`buildPreviews`)**: The task agent only writes structured data (such as `media/shots.yaml`) and local media files; the Studio's build hook compiles them into an offline preview bundle during validation, mounted via `<Asset bundle="asset:media/" />`.
+- **Isolated sandbox execution**: Custom frames run inside a sandboxed, isolated-origin `iframe` under a strict offline CSP (no outbound network fetches; all assets load from local relative paths). Use vanilla HTML/JS, Canvas, WebGL/Three.js, or any prebuilt frontend stack.
+- **Native host integration (`window.wildcranePreview`)**: WildCrane automatically injects a lightweight bridge ([`shared/html-preview-bridge.js`](shared/html-preview-bridge.js)) so custom frames plug straight into host auto-sizing, native toolbar controls, a shared playback bar, and cross-item shared state.
+
+See the [Preview Frames guide](https://wildcrane.ai/docs/preview-frames) for the full SDK and packaging specification.
+
+---
+
+## Full architecture and multi-device sync
+
+Rendering previews alone is not enough for everyday work. WildCrane is a complete **Harness** carrying the full **Task lifecycle** and **multi-device sync** — you focus on authoring Studios and creating tasks, and WildCrane handles the rest:
+
+<p align="center">
+  <img src="brand/readme/architecture.png" alt="WildCrane system architecture: local Execution Harness connects outbound-only to WildCrane Cloud control plane and Preview Store, syncing live to desktop, tablet, and phone browsers" width="880">
+</p>
+
+- **Local execution — code and subscriptions stay on your machine (Execution Harness)**: The local Runner makes outbound-only connections to Cloud (no inbound ports required). It drives the coding agents already installed on your machine — Claude Code, Codex, Antigravity CLI, Cursor, OpenCode, Kimi Code, Grok Build, DSH, and ZCode — managing the full lifecycle from planning and execution to revision and landing, including session resume and fork. Source code, Git branches, and model subscriptions remain local.
+- **Unified preview hosting and rendering (Preview Runtime)**: Local outputs and custom HTML preview bundles sync automatically to the cloud Preview Store and load from an isolated origin, giving built-in viewers and custom frames the same review shell.
+- **Review anywhere across devices (Multi-Device Control Plane)**: Tasks across all your Studios converge on one board, surfacing drafts that need your call under **Needs you**. Previews and review chat sync live across desktop, tablet, and phone — with built-in image, voice, and audio tools ready to call without configuring separate provider keys.
 
 <p align="center">
   <a href="https://wildcrane.ai">
@@ -32,111 +164,7 @@
 
 ---
 
-## Why WildCrane
-
-Most AI workflows get trapped between noisy terminal chats and vibe-coded web apps that burn weeks on chat UIs, task queues, permissions, and mobile sync. WildCrane is a **Studio of Studios**. Each AI Studio defines how to handle one kind of work. Start a **Task**, and the local **Runner** starts your agent. You review the agent's work in **Previews**.
-
-### A better way for human–agent collaboration
-
-Good work needs human taste—and models still have blind spots. Not every task comes with complete context or an objective rubric an agent can nail in one shot; many details still need a person to judge and fine-tune.
-
-WildCrane solves this with **predefined Previews**: each Studio declares only the checkpoints that actually need human review, cutting away process noise. On a coding task, for example, you don't have to babysit execution logs or line-by-line code edits—if you only care about the interface, WildCrane puts a realistic, interactive UI mockup in front of you. Fine-tune it in chat, approve it, and let the agent handle the rest. Clear ownership, clean boundaries.
-
-### One platform, a Studio for any kind of work
-
-Any recurring workflow that produces a deliverable—3D asset prep, video cloning, talking-head production, dubbing, slide decks, or anything nobody has turned into an AI SaaS (or you'd rather not pay another subscription for)—can have its own **Personal AI Studio** powered by the local agent subscriptions you already own.
-
-- **Built-in renderers & Preview Frames** let you inspect images, audio, video, diffs, Markdown, PDFs, PowerPoint decks (with LibreOffice on the Runner), and 3D `.glb` models. Use the `responsive` frame to check web layouts across screen sizes or the `motion` frame to scrub HyperFrames animations.
-- **HTML for everything**: whenever text or generic viewers fall short, build a [custom HTML Preview Frame](https://wildcrane.ai/docs/preview-frames)—a mechanical/CAD viewer, a music score, a synced dubbing player, or a paper annotator. You customize the domain review experience; WildCrane handles everything outside the Studio (AI chat, task board, team collaboration, and desktop/mobile sync).
-- **Scoped Skill sets**: each Studio binds only the Skills it needs, so solo builders managing dozens of Agent Skills don't suffer context bloat or low recall from a flat global pool.
-
-| | Agent Skill | Vibe-coded Web App | **WildCrane AI Studio** |
-| --- | --- | --- | --- |
-| **Authoring effort** | ~50 lines of Markdown | Thousands of lines of app code | **~50 lines of `STUDIO.md`** (or via Studio Builder) |
-| **Human–agent review** | Terminal text & raw logs | Build & maintain yourself | **Predefined Previews + custom HTML frames** |
-| **Chat, tasks & team sync** | None | Build & host yourself | **Included across desktop, tablet & phone** |
-| **Skill scoping** | Flat global pool | Manual routing | **Scoped per Studio** |
-| **Code & subscriptions** | Local | Usually cloud-hosted | **Local — runs through your agent plugin** |
-
-## From `STUDIO.md` to a live AI Studio
-
-One `STUDIO.md` defines the workflow and review checkpoints for an AI Studio. The official Video Localization & Dubbing Studio shows how the definition (left) maps to the dubbed video player, subtitle timeline, and review chat (right). [Studio source and usage](official/studios/video-localization/README.md)
-
-<p align="center">
-  <a href="brand/readme/studio-md.png"><img src="brand/readme/studio-md.png" alt="Video Localization STUDIO.md definition and Preview settings" width="48%"></a>
-  <a href="brand/readme/preview-chat.png"><img src="brand/readme/preview-chat.png" alt="Dubbed video Preview beside live review chat asking for smaller subtitles and a warmer voice" width="48%"></a>
-</p>
-
-Explore more AI Studios in the [**Studio Gallery →**](https://wildcrane.ai/studios).
-
-## Make a desktop pet
-
-Desktop Pet Studio turns a description, photo, or character artwork into an animated pet. All four routes produce transparent frames for previews and validated packages.
-
-- **2D code-only pixel art** animates layered parts on a fixed pixel grid.
-- **2D generated strips** create illustrated poses from approved character art.
-- **2.5D Sprite Stacking** carves separate voxel parts from four views and animates them as stacks.
-- **3D sprite animation** uses a 3D pose proxy to guide repainting or renders frames directly from a model.
-
-**Lumen Mech** is a glowing 2.5D Sprite Stacking pet shown here turning through 16 directions.
-
-![Lumen Mech turning through 16 directions](brand/readme/desktop-pet-lumen-mech.webp)
-
-[Desktop Pet Studio guide and examples](official/studios/desktop-pet/README.md)
-
-## Build an AI Studio with Studio Builder
-
-WildCrane includes **Studio Builder**, an AI Studio that turns a workflow you describe into a Studio you can try. [Open Studio Builder](https://app.wildcrane.ai/studios/wf_builtin_studio_builder)
-
-1. **Install a plugin** for your local agent and link a project folder ([see Install](#install)).
-2. **Start a task in [Studio Builder](https://app.wildcrane.ai/studios/wf_builtin_studio_builder)** and describe the workflow and a sample to try.
-   ```text
-   Create a Video Localization Studio that lets me confirm target languages and subtitle style first,
-   then transcribes, translates, and dubs the clip while keeping the original background audio,
-   so I can review subtitles and dubbed playback in one player before exporting.
-   Trial it with the attached clip, with Spanish subtitles and dubbing.
-   ```
-3. **Review the `STUDIO.md` and trial output.** Studio Builder drafts the definition, configures Preview Components, and runs the sample. Adjust the workflow in chat, then approve it to publish the Studio to your workspace.
-
-<details>
-<summary><strong>Under the hood: what a <code>STUDIO.md</code> looks like (Video Localization)</strong></summary>
-
-This simplified example shows the workflow, its two review points, and a reference to the bundled audio Skill. Studio definitions are plain Markdown you can edit and check into Git. [Full Video Localization definition](official/studios/video-localization/STUDIO.md) · [Audio Skill source](shared/skills/video-audio-localization/SKILL.md) · [Studio authoring guide](https://wildcrane.ai/docs/studio-md)
-
-```markdown
----
-name: Video Localization & Dubbing
-description: Localize videos into subtitled or dubbed versions with retained background audio.
-previews:
-  config:
-    title: { en: Task configuration, zh: 任务配置 }
-    description: { en: "Confirm target languages, delivery mode, and subtitle style.", zh: "确认目标语言、交付模式与字幕样式。" }
-  video:
-    title: { en: Localized video, zh: 本地化成片 }
-    description: { en: "Review timed subtitles and dubbed playback in one player.", zh: "在同一播放器中审阅字幕时码与配音成片。" }
----
-
-## Planning
-Confirm target languages, subtitle style, and delivery mode (subtitles, dubbing, or both).
-
-## Work
-- Use the bundled video-audio-localization Skill to transcribe speech, split by speaker, translate, and check wrapping.
-- Once subtitles are approved, dub when requested using authorized speaker references. Mix the speech with the original music and effects.
-
-## Land
-Export approved MP4s with WebVTT subtitles.
-
-## Previews
-### config
-Show target languages, delivery mode, and subtitle rules on a source frame.
-
-### video
-Review subtitles and timing on the source video. In the same player, check dubbed speech and sync.
-```
-
-</details>
-
-## Install
+## Quick start
 
 Install the WildCrane plugin for your agent to get started. The plugin downloads, starts, and auto-updates the local Runner on first use, and one Runner serves every connected agent on your machine.
 
@@ -158,12 +186,6 @@ codex plugin marketplace add wildcrane-ai/wildcrane --ref codex-plugin
 codex plugin add wildcrane@wildcrane
 ```
 
-### Connect in 3 steps
-
-1. Run `/wildcrane` in Claude Code or `$wildcrane` in Codex to open WildCrane settings.
-2. Sign in and link a local project folder—the plugin starts the Runner for you.
-3. Open the [Web Console](https://app.wildcrane.ai/), pick an AI Studio (or launch [Studio Builder](https://app.wildcrane.ai/studios/wf_builtin_studio_builder)), and start a Task.
-
 <details>
 <summary><strong>More supported agent plugins (Antigravity CLI, Cursor, DSH, Grok Build, Kimi Code, OpenCode, ZCode)</strong></summary>
 
@@ -179,41 +201,52 @@ codex plugin add wildcrane@wildcrane
 
 </details>
 
-## One board, many Studios
+### Connect in 3 steps
 
-Run Coding, Video Localization, Slide Deck, and your custom AI Studios side by side. Tasks that need your decision surface in **Needs you**—everything else keeps moving in the background on your machine.
+1. Run `/wildcrane` in Claude Code (or `$wildcrane` in Codex), sign in, and link a local project folder — the plugin starts the Runner automatically.
+2. Open the [Web Console](https://app.wildcrane.ai/) and pick an AI Studio to start a Task, or use built-in [Studio Builder](https://app.wildcrane.ai/studios/wf_builtin_studio_builder) to draft and trial a new Studio from a plain description.
+3. To author or debug a Studio folder locally, validate and publish it to your workspace with the CLI (see the [Studio authoring guide](https://wildcrane.ai/docs/studio-md)):
 
-<p align="center">
-  <img src="brand/readme/board.png" alt="WildCrane board running Coding, Blog Post, Slide Deck, and Video Localization tasks in parallel" width="880">
-</p>
+```sh
+akb studio validate ./my-studio
+akb studio create ./my-studio --request-id create-my-studio
+```
 
-## Architecture
+---
 
-<p align="center">
-  <img src="brand/readme/architecture.png" alt="WildCrane architecture showing a browser and the local Runner connecting to WildCrane Cloud" width="880">
-</p>
+## Open-source scope and repository layout
 
-- **Outbound-only Runner.** The Runner connects to WildCrane Cloud without opening inbound ports.
-- **Local execution.** The agent works in your local project using your existing tools and model subscription. WildCrane Cloud syncs task state and Preview assets across devices.
-- **Built-in media tools.** Studios can call hosted image, voice, and audio tools through WildCrane without configuring separate provider keys.
+This repository contains WildCrane's local runtime, agent plugins, CLI, Preview Component protocol, and official Studio sources:
 
-This repository contains the open-source Agent plugins, local Runner, `akb` CLI, official AI Studios, shared Studio Skills, Preview Component manifests and rendering models, shared asset-range helper and HTML Preview bridge, and public API docs. [Agent plugins](plugins/) · [Runner](runner/) · [CLI](cli/) · [AI Studios](official/studios/) · [Shared Skills](shared/skills/) · [Preview Components](preview-components/) · [API docs](docs/api/)
+| Directory | Description |
+| --- | --- |
+| [`plugins/`](plugins/) | Integration plugins for 9 coding agents |
+| [`runner/`](runner/) | Outbound-only local Runner daemon, asset sync, and self-update |
+| [`cli/`](cli/) | `akb` CLI, multi-agent harness adapters, and Studio/task validators |
+| [`preview-components/`](preview-components/) | Built-in Preview Component manifests, asset dependency resolution, and rendering models |
+| [`shared/`](shared/) | HTML Preview bridge ([`html-preview-bridge.js`](shared/html-preview-bridge.js)), asset-range helpers, and shared [Skills](shared/skills/) |
+| [`official/studios/`](official/studios/) | Official AI Studio sources (`STUDIO.md`, references, and custom preview build scripts) |
+| [`docs/api/`](docs/api/) | Public API specs for Studio definitions, agent harness contracts, and task asset storage |
 
-WildCrane Cloud, the hosted Web Console, and the marketing website are closed source. The local runtime connects to Cloud through its public API. [Web Console](https://app.wildcrane.ai) · [Website](https://wildcrane.ai)
+WildCrane Cloud, the hosted Web Console, and the marketing website are closed source. The local runtime communicates with Cloud strictly through its public API. [Web Console](https://app.wildcrane.ai) · [Website](https://wildcrane.ai) · [Docs](https://wildcrane.ai/docs)
+
+---
 
 ## FAQ
 
-### How does an AI Studio differ from a Skill?
+### How does an AI Studio differ from an Agent Skill?
 
-A **Skill** teaches an agent one reusable technique—like timing subtitles or checking a database schema. An **AI Studio** bundles its own scoped Skill set with a complete workflow, visual **Previews**, and delivery rules. That gives reviewers a dedicated workbench and keeps unrelated Skills out of the agent's context so recall stays high.
+A **Skill** teaches an agent how to automate a procedure, leaving terminal Q&A as the only built-in way to ask for human input. An **AI Studio** extends Skills by bundling scoped Skills, an end-to-end workflow, and visual **Previews** — so humans steer direction and approve details by inspecting concrete intermediate results.
 
-### Why define an AI Studio in Markdown instead of vibe-coding a web app?
+### When should I use built-in Previews vs. a custom HTML Preview Frame?
 
-Even a small custom web app demands real effort: visual polish, AI chat streaming, task queues, workspace permissions, team collaboration, and live sync across desktop and phone. WildCrane absorbs all of that platform plumbing so your `STUDIO.md` stays focused on the workflow and review experience. Whenever a domain needs a bespoke viewer or controls, attach a [custom HTML Preview Frame](https://wildcrane.ai/docs/preview-frames).
+Use built-in Previews for images, audio, video, diffs, Markdown, PDFs, PowerPoint decks, 3D `.glb` models, responsive web stages (`responsive`), and motion timelines (`motion`). When review depends on domain-specific chrome or interaction (a talking-head script & shot panel, a mobile social article shell, a CAD viewer, or a music score), bundle a custom HTML Preview Frame in the Studio and hook into host controls and playback via `window.wildcranePreview`.
 
-### What runs locally, and what syncs through Cloud?
+### What stays local, and what syncs through Cloud?
 
-The Runner executes tasks in your local repository with your installed Agent. Your Git branches, local tools, and Agent credentials stay on your machine. The board, review chat, and uploaded Previews sync through WildCrane Cloud so you can review work on another device.
+The Runner executes tasks on your machine using your installed coding agents. Source code, Git branches, local tools, and agent credentials stay local. The task board, review chat, and uploaded Preview assets sync through WildCrane Cloud so you can review and approve work from any device.
+
+---
 
 ## Contributing
 

@@ -18,7 +18,7 @@ Read `$WILDCRANE_DOCS_DIR/components/index.md` to see the current list of built-
 
 - `responsive` — fixed viewports for MacBook (1470 × 956, default), landscape iPad (1180 × 820), unfolded foldable (890 × 626), and portrait iPhone (402 × 874). Longer pages scroll inside the device. MacBook has no bezel, iPad and foldable have a slim rounded bezel, and iPhone has phone chrome and safe areas. On MacBook, isolated content with large surrounding margins auto-fits in the card up to 1:1.
 - `responsive-full` — expands to the full content height in the card at the same four widths without device chrome, including after layout changes, with the same MacBook auto-fit behavior.
-- `motion` — plays HyperFrames in 16:9 (1920 × 1080) or 9:16 (1080 × 1920). The stage starts in landscape, muted and looping, and the host provides a playback bar.
+- `motion` — plays HyperFrames in 16:9 (1920 × 1080) or 9:16 (1080 × 1920). The stage auto-selects portrait or landscape from the composition's declared size (or paired video in Compare), starts muted and looping, and provides a playback bar.
 
 ```markdown
 <Asset src="asset:home.tsx" label="Home page" frame="responsive" />
@@ -167,4 +167,4 @@ my-studio/
    - **Compile with `buildPreviews`**: set `buildPreviews: node scripts/build-previews.mjs` (or another local command) in `STUDIO.md` frontmatter. Task agents write only structured source files (such as YAML manifests and local media), and the hook compiles the HTML bundle automatically.
 3. **Validate with `akb task validate <id>`**: when `buildPreviews` is set, `akb task validate <id>` runs the command from the Studio root before validating the card, passing `AKB_TASK_ID`, `AKB_CARD_FILE`, `AKB_ASSET_DIR`, and `AKB_STUDIO_DIR`. Read only from `AKB_STUDIO_DIR`, `AKB_CARD_FILE`, and `AKB_ASSET_DIR`, write generated files into `AKB_ASSET_DIR`, run offline without external credentials, keep repeat runs safe without mutating source files, and exit nonzero with an actionable error on `stderr` when inputs or referenced local files are invalid.
 
-See [Write a Studio](/docs/studio-md) (`$WILDCRANE_DOCS_DIR/studio-md.md`), [Preview formats](/docs/previews) (`$WILDCRANE_DOCS_DIR/previews.md`), and `$WILDCRANE_DOCS_DIR/components/Asset.md` for complete Studio and component usage.
+See [STUDIO.md](/docs/studio-md) (`$WILDCRANE_DOCS_DIR/studio-md.md`), [Preview formats](/docs/previews) (`$WILDCRANE_DOCS_DIR/previews.md`), and `$WILDCRANE_DOCS_DIR/components/Asset.md` for complete Studio and component usage.

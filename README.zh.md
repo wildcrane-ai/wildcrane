@@ -8,137 +8,165 @@
 <h3 align="center">用 Markdown，把任何重复交付的工作做成 Personal AI Studio。</h3>
 
 <p align="center">
-  不必再为每个细分场景多交一份 AI SaaS 订阅，也不必从头重写聊天界面、任务看板和跨端同步。<br>
-  约 50 行 <code>STUDIO.md</code> + 可定制 HTML 预览，用你现有的本机 Agent 搭建专属 <strong>AI Studio</strong>。
+  为每类工作定义专属的审阅预览（Preview），用你本机已有的 Coding Agent 跑完整个任务，<br>
+  在电脑、平板和手机上随时查看结果、对话微调并交付。
+</p>
+
+<p align="center">
+  想直接体验开箱即用的个人 AI 工作台？请访问 <a href="https://wildcrane.ai/zh"><strong>wildcrane.ai</strong></a> 与 <a href="https://wildcrane.ai/zh/studios"><strong>AI Studio 画廊</strong></a>。
 </p>
 
 <p align="center"><a href="README.md">English</a> · 简体中文</p>
 
 <p align="center">
-  <a href="#为什么选择-wildcrane">为什么选择 WildCrane</a> ·
-  <a href="#用-studio-builder-创建-ai-studio">创建 AI Studio</a> ·
-  <a href="#安装">安装</a> ·
-  <a href="#本地优先架构">架构</a> ·
-  <a href="#常见问题">常见问题</a> ·
-  <a href="https://wildcrane.ai/zh/studios">AI Studio 画廊</a> ·
-  <a href="https://wildcrane.ai/docs">文档</a>
+  <a href="#为什么需要-ai-studio">为什么需要 AI Studio</a> ·
+  <a href="#studio-是怎么运作的">Studio 运作原理</a> ·
+  <a href="#内置预览与自定义-preview-frame">自定义预览</a> ·
+  <a href="#完整架构与多端同步">系统架构</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#开源范围与仓库结构">开源范围</a> ·
+  <a href="#常见问题">常见问题</a>
 </p>
+
+---
+
+## 为什么需要 AI Studio
+
+### 1. 纯 Skill 的瓶颈：直接看结果，比反复提问更好
+
+**Agent Skill** 本质上定义的是「如何自动化」——它教 Agent 掌握一项可复用的执行步骤。但真实交付很少能一路全自动跑完：界面品味、字幕节奏、内容取舍，关键细节依然需要人来把关。
+
+纯 Skill 需要人工介入时，最多只能借用 Coding Agent 自带的终端提问。但抽象提问有个很现实的问题：**很多时候人连问题本身都看不懂，更不知道该选哪一项。** 如今的 Agent 执行得越来越快，与其停下来反复追问，不如**直接呈上阶段性结果让人看**——哪里不满意直接指出来改，既直观又高效。
+
+### 2. 为什么不在 Skill 里塞一个本地 Web Server
+
+另一个常见思路是在 Skill 里打包一个本地 Web Server，需要看页面时让 Agent 顺手拉起来。但实际用下来很快会遇到一堆麻烦：
+
+- **运维琐碎**：端口冲突、后台进程清理、页面安全隔离都要自己兜底。
+- **走不出本机**：服务绑在 `localhost`，离开电脑就没法在平板或手机上审阅。
+- **重复造轮子**：每个 Skill 都要自己写一遍界面外壳、版本对比、审阅对话和任务状态。
+
+### 3. WildCrane 的解法：统一底座 + 按需定义 Studio
+
+WildCrane 把这套通用的**人机协作运行时与任务底座（Studio Runtime & Agent Harness）**统一做了出来：它接管本地 Agent 调度、预览渲染、审阅对话和跨端同步。你不用为每类工作从零开发 Web 应用，只要用一份 `STUDIO.md` 定义好工作流和审阅节点（必要时附带一个轻量 HTML 预览页），就能跑起一个专属的 **Personal AI Studio**。
+
+| | Agent Skill | Skill + 本地 Web Server | **WildCrane AI Studio** |
+| --- | --- | --- | --- |
+| **怎么定义** | `SKILL.md`（自动化步骤） | `SKILL.md` + 自维护服务与前端 | **`STUDIO.md` + 专属 Skills（按需附带 HTML 预览）** |
+| **人怎么把关** | 终端文字与问答 | 临时 `localhost` 页面 | **阶段性 Preview + 绑定结果的审阅对话** |
+| **垂类看稿界面** | 无 | 每个场景重复写一套 | **内置常见格式渲染 + 业务自定义 HTML Preview Frame** |
+| **任务管理与同步** | 无（单次会话） | 需自己开发看板与跨端同步 | **完整任务生命周期 + 电脑、平板、手机实时同步** |
+| **代码与订阅** | 留在本机 | 留在本机 | **留在本机（用你现有的本地 Agent 执行）** |
+
+---
+
+## Studio 是怎么运作的
+
+**Studio** 是 Agent 与人类围绕一类工作协同的环境。使用 WildCrane 时，你只需要关心三个概念：发起一个 **Task**（任务），交给对应的 **Studio** 驱动本机 Agent 执行，在它呈上的 **Preview**（审阅预览）里看结果、聊修改。
+
+- **在 Skill 执行流里插入「可视化审阅点」（Preview）**：普通 Skill 只负责让 Agent 一路把步骤跑完，过程要么是黑盒、要么是满屏终端日志。`STUDIO.md` 把这些 Skill 组织成一条完整工作流，并明确规定**哪几个关键节点必须先拿出可视化成果给人看**——比如做视频配音时，先展示「字幕样式与配置」预览，再展示「带时间轴的配音成片」预览；你对着真实画面和声音拍板或提修改意见，确认后再交给 Agent 继续执行与导出。
+- **每个 Studio 只加载自己的 Skills**：把这项工作专用的 `SKILL.md` 放在 Studio 目录里——做视频时只加载视频相关 Skill，写代码时只加载开发 Skill，不把几十个无关 Skill 全堆进同一个全局上下文。
+
+<p align="center">
+  <img src="brand/readme/studio-layers.png" alt="WildCrane Studio 四层架构拆解：Local Execution、Studio Definition、Preview Runtime 与 Human Review" width="880">
+</p>
+
+以官方「视频本地化与配音」Studio 为例：左边是 `STUDIO.md` 定义的工作流与审阅节点，右边自动对应出带字幕时间轴的配音播放器与审阅对话（[查看 Studio 源码](official/studios/video-localization/README.zh.md)）：
+
+<p align="center">
+  <a href="brand/readme/studio-md.png"><img src="brand/readme/studio-md.png" alt="视频本地化与配音 Studio 的 STUDIO.md 定义与审阅设置" width="48%"></a>
+  <a href="brand/readme/preview-chat.png"><img src="brand/readme/preview-chat.png" alt="配音视频预览旁直接通过对话微调字幕与配音" width="48%"></a>
+</p>
+
+<details>
+<summary><strong>看看真实 <code>STUDIO.md</code> 长什么样（官方「无脸口播」Studio 节选）</strong></summary>
+
+完整源码见 [`official/studios/faceless-talking-head/STUDIO.md`](official/studios/faceless-talking-head/STUDIO.md)。它声明了三个递进的审阅节点（`config`、`media`、`video`），并用 `buildPreviews` 把口播数据自动编译成专属预览页：
+
+```markdown
+---
+name: Faceless Talking-Head
+names: { zh: 无脸口播 }
+buildPreviews: node scripts/build-previews.mjs
+previews:
+  config:
+    title: { en: Narration and style, zh: 口播与基调 }
+    description: { en: Review the script, short voice auditions, one visual sample, and cost estimate., zh: 审阅口播稿、短音色试听、一张基调样帧和费用估算。 }
+  media:
+    title: { en: Shot media, zh: 逐镜素材 }
+    description: { en: Review the continuous shot-by-shot script and media panel with per-shot audio playback., zh: 在连续口播分镜面板中逐镜审阅选定素材与对应文字稿，并支持单句试听。 }
+  video:
+    title: { en: Video, zh: 成片 }
+    description: { en: Review the live HyperFrames composition with approved audio and shot media., zh: 基于已确认的音频和素材审阅实时 HyperFrames 成片。 }
+---
+
+## Work
+- 确认 `config` 后锁定完整口播音轨与时间码，切分连续镜头并写入 `media/shots.yaml`。
+- 校验任务时由 `buildPreviews` 自动编译 `media/index.html` 审阅包。
+- 审阅通过后，使用本 Studio 绑定的 HyperFrames Skill 合成实时动效成片。
+
+## Land
+在 `video` 审阅通过后本地渲染并校验 MP4 成片，导出到目标目录并记录交付路径。
+
+## Previews
+### media
+使用 `<Asset bundle="asset:media/" label="逐镜素材" />` 挂载编译后的口播分镜面板。
+
+### video
+使用带镜头标记的 HyperFrames `<Asset frame="motion">` 审阅动效、转场与字幕同步。
+```
+
+</details>
+
+---
+
+## 内置预览与自定义 Preview Frame
+
+不同类型的交付物需要不同的看稿方式。WildCrane 的 Preview 层同时兼顾了「开箱即用」和「业务自由定制」：
+
+### 开箱即用的内置预览
+
+常见交付物不用写一行前端代码：直接支持图片、音视频、Diff、Markdown、PDF、PowerPoint（本机需安装 LibreOffice）、3D `.glb` 模型，以及网页多端适配视图（`responsive` / `responsive-full`）和 HyperFrames 动效时间轴（`motion`）。配合 `Asset`、`Set`、`Compare`、`Storyboard` 四个内置组件，天然支持多稿切换、左右对比与全屏缩放。
+
+### 平台没有的业务视图？自己配一个自定义 HTML Preview Frame
+
+<p align="center">
+  <img src="brand/readme/preview-frame.png" alt="Studio 输出按需接入内置预览或隔离源自定义 HTML Preview Frame，经 window.wildcranePreview 桥接融入 WildCrane 宿主界面" width="880">
+</p>
+
+平台不可能为每一种细分业务写死专用界面。比如上面的[无脸口播 Studio](official/studios/faceless-talking-head/STUDIO.md) 需要一个**口播脚本与逐镜素材联审面板**——一边通读连续口播稿，一边单句试听配音并核对每个镜头的画面素材。WildCrane 并不内置这种专用视图，所以这个 Studio 自己附带了一个轻量的 HTML 预览页：
+
+- **数据与视图分离（`buildPreviews`）**：任务 Agent 只管产出结构化数据（如 `media/shots.yaml`）和音视频素材；Studio 的构建脚本在校验时自动把它们打包成离线预览目录，用 `<Asset bundle="asset:media/" />` 直接挂载。
+- **隔离沙箱运行**：自定义预览页跑在隔离的 `iframe` 中，默认离线运行且禁止外部网络请求，全部加载本地相对路径资源；里面可以自由使用原生 HTML/JS、Canvas、WebGL/Three.js 等任意前端技术。
+- **无缝接入宿主界面（`window.wildcranePreview`）**：宿主会自动注入一个轻量桥接脚本（源码见 [`shared/html-preview-bridge.js`](shared/html-preview-bridge.js)），让自定义页面也能直接用上宿主的自动撑高、顶部工具栏控件、统一播放条和跨页状态同步。
+
+完整开发说明见 [Preview Frames 文档](https://wildcrane.ai/docs/preview-frames)。
+
+---
+
+## 完整架构与多端同步
+
+如果只负责把预览渲染出来，还远远撑不起日常工作。WildCrane 是一套完整承载**任务生命周期**与**多端同步**的 Harness——你只需要关注 Studio 的定义和创建需求，剩下的都交给它：
+
+<p align="center">
+  <img src="brand/readme/architecture.png" alt="WildCrane 系统架构：本机 Execution Harness 通过出站连接对接 WildCrane Cloud 控制面与预览资产库，实时同步至桌面、平板和手机浏览器" width="880">
+</p>
+
+- **本机执行，留住代码与订阅（Execution Harness）**：本机 Runner 只对外发起出站连接（无需开放入站端口），统一驱动你电脑上已有的 Claude Code、Codex、Antigravity CLI、Cursor、OpenCode、Kimi Code、Grok Build、DSH、ZCode 等 Agent，接管从规划、执行、审阅返工到最终交付的完整生命周期，并支持会话恢复与分叉。代码、Git 分支和模型订阅全程留在本机。
+- **统一预览托管与渲染（Preview Runtime）**：本地产出的文件与自定义 HTML 预览包自动同步至云端资产库，由隔离域名安全加载，内置渲染器与自定义预览共用同一套交互体验。
+- **随时随地在多端审阅（Multi-Device Control Plane）**：多个 Studio 的任务汇聚在同一个看板里，需要你拍板的草稿自动出现在 **Needs you**；电脑、平板、手机实时同步预览画面与审阅对话，还自带图像、语音与音频工具，无需另配服务商密钥。
 
 <p align="center">
   <a href="https://wildcrane.ai/zh">
-    <img src="brand/readme/hero-tri-device.png" alt="在平板、电脑和手机上实时同步查看同一份 WildCrane 预览并在对话中精调" width="880">
+    <img src="brand/readme/hero-tri-device.png" alt="同一份 WildCrane Preview 与审阅对话实时同步至平板、电脑与手机" width="880">
   </a>
 </p>
 
 ---
 
-## 为什么选择 WildCrane
+## 快速开始
 
-如今的 AI 工作流往往卡在两个极端：要么困在命令行聊天框里盯着几百次工具调用滚动；要么用 Vibe Coding 从头搭一套 Web 应用，把大半精力耗在界面打磨、聊天流、任务队列、权限和手机适配上。WildCrane 是一个 **Studio of Studios**。每个 AI Studio 定义一类工作的做法。你发起任务（**Task**），本机 **Runner** 启动 Agent，你在 **Preview** 中审阅成果。
-
-### 更清晰的人机协作方式
-
-真正好用的成品需要“人味”，而模型也有局限性——并非所有任务都有完备的上下文与绝对标准可以一步到位，许多关键细节依然需要人来把关、兜底和微调。
-
-WildCrane 通过**预定义 Preview（审阅节点）**把人从琐碎的执行细节中解放出来：你只审那些真正需要你做判断的部分。例如在一个开发任务中，你不需要盯着执行日志或逐行代码改动；如果你只关心界面效果，WildCrane 会直接呈上可交互的产品拟真图，审阅微调后点击交付，剩下的实现与落地全部交给 Agent。人把控方向与品味，Agent 负责执行，边界清晰、互不干扰。
-
-### 一个平台，为任何细分工作搭建专属 AI Studio
-
-任何需要交付、对你足够高频却又偏小众的工作——3D 资产制作、视频复刻、口播制作、多语种配音、演示文稿，或是**所有还没被做成 AI SaaS、以及你不想再单独付费的场景**——都可以拥有自己的 **Personal AI Studio**，直接跑在你已有的本机 Agent 订阅上。
-
-- **内置多格式渲染与 Preview Frames**支持查看图片、音视频、Diff、Markdown、PDF、PowerPoint（Runner 需安装 LibreOffice）和 3D `.glb` 模型。用 `responsive` 帧检查不同屏幕尺寸的网页布局，用 `motion` 帧拖动时间轴审阅 HyperFrames 动画。
-- **HTML for Everything**：文字或通用查看器不够用时，直接定制一个[自定义 HTML 预览帧](https://wildcrane.ai/docs/preview-frames)——可以是机械结构查看器、乐谱/音乐可视化、带字幕时间轴的配音播放器，或是论文审阅器。你只需定义这个领域的审阅体验，WildCrane 接管 Studio 之外的全部平台框架（AI 对话、任务看板、团队协作与跨端同步）。
-- **按 Studio 隔离 Skill Set**：每个 Studio 只绑定自己需要的 Skills，避免一人公司管理几十个全局 Skill 时上下文膨胀、召回率下降。
-
-| | Agent Skill | Vibe Coding 自建 Web App | **WildCrane AI Studio** |
-| --- | --- | --- | --- |
-| **构建成本** | 约 50 行 Markdown | 数千行前后端代码 | **约 50 行 `STUDIO.md`**（或用 Studio Builder 生成） |
-| **人机协作与审阅** | 终端日志与纯文本 | 自行设计与维护 | **预定义 Preview + 自定义 HTML 预览帧** |
-| **对话、任务与跨端同步** | 无 | 自行开发与部署 | **电脑、平板、手机开箱同步，支持团队协作** |
-| **Skill 作用域** | 全局平铺 | 手写路由逻辑 | **按 Studio 分层绑定** |
-| **代码与订阅留在本机** | 是 | 通常需托管上云 | **是 — 通过本机 Agent 插件本地执行** |
-
-## 从 `STUDIO.md` 到可运行的 AI Studio
-
-一份 `STUDIO.md` 定义 AI Studio 的工作流和审阅节点。以官方视频本地化与配音 Studio 为例，左图是定义，右图是配音视频播放器、字幕时间轴与实时审阅对话。[Studio 源码与用法](official/studios/video-localization/README.zh.md)
-
-<p align="center">
-  <a href="brand/readme/studio-md.png"><img src="brand/readme/studio-md.png" alt="视频本地化与配音 Studio 的 STUDIO.md 定义与审阅设置" width="48%"></a>
-  <a href="brand/readme/preview-chat.png"><img src="brand/readme/preview-chat.png" alt="配音视频预览旁直接通过对话要求缩小字幕、让配音更温暖" width="48%"></a>
-</p>
-
-在 [**AI Studio 画廊 →**](https://wildcrane.ai/zh/studios)探索更多 AI Studio，也可以浏览[英文版](https://wildcrane.ai/studios)。
-
-## 制作动态桌宠
-
-「桌宠制作」Studio 可以把文字描述、照片或角色图做成动态桌宠。四条路线统一输出透明帧，用于预览和生成经校验的安装包。
-
-- **2D 纯代码像素**在固定像素网格上为分层部件制作动作。
-- **2D 生图条带**以已确认的角色图为参考生成一组动作姿势。
-- **2.5D Sprite Stacking**从四视图雕刻体素分件，通过切片堆叠制作动作。
-- **3D 精灵动画**用 3D 姿态代理引导重绘，或从模型直接渲染动画帧。
-
-**星灯机甲**是带发光细节的 2.5D Sprite Stacking 桌宠。下方动图展示了它的 16 方向转向。
-
-![星灯机甲的 16 方向转向](brand/readme/desktop-pet-lumen-mech.webp)
-
-[桌宠制作工作室用法与案例](official/studios/desktop-pet/README.zh.md)
-
-## 用 Studio Builder 创建 AI Studio
-
-WildCrane 内置 **Studio Builder**，可以根据你描述的工作流创建一个可试跑的 AI Studio。[打开 Studio Builder](https://app.wildcrane.ai/studios/wf_builtin_studio_builder)
-
-1. **安装本机 Agent 插件**并绑定一个项目目录（见下方[安装](#安装)）。
-2. **打开 [Studio Builder](https://app.wildcrane.ai/studios/wf_builtin_studio_builder) 新建任务**，描述工作流和想试跑的样例。
-   ```text
-   搭建一个视频本地化 AI Studio：先让我确认目标语言和字幕样式，再对视频进行语音转写、
-   翻译和字幕对齐，并在保留原背景音的情况下完成配音，让我能在同一播放器里审阅字幕和配音成片后再导出。
-   用附件视频试跑一次，制作西班牙语字幕和配音。
-   ```
-3. **审阅 `STUDIO.md` 与试跑成果。** Studio Builder 会起草定义、配置 Preview Components 并试跑样例。你可以在对话中调整工作流，审阅通过后将 AI Studio 发布到自己的工作区。
-
-<details>
-<summary><strong>底层长什么样？看看视频本地化 Studio 的 <code>STUDIO.md</code></strong></summary>
-
-这个精简示例展示了工作流和两个审阅节点，并引用了随 Studio 打包的音频 Skill。Studio 定义是纯 Markdown，可直接编辑并纳入 Git 管理。[完整视频本地化定义](official/studios/video-localization/STUDIO.md) · [音频 Skill 源码](shared/skills/video-audio-localization/SKILL.md) · [Studio 编写指南](https://wildcrane.ai/docs/studio-md)
-
-```markdown
----
-name: Video Localization & Dubbing
-names: { zh: 视频本地化与配音 }
-description: 为成片制作其他语言的字幕版或配音版，对齐字幕时间并保留原有背景音。
-previews:
-  config:
-    title: { en: Task configuration, zh: 任务配置 }
-    description: { en: "Confirm target languages, delivery mode, and subtitle style.", zh: "确认目标语言、交付模式与字幕样式。" }
-  video:
-    title: { en: Localized video, zh: 本地化成片 }
-    description: { en: "Review timed subtitles and dubbed playback in one player.", zh: "在同一播放器中审阅字幕时码与配音成片。" }
----
-
-## Planning
-开始处理前，先确认目标语言、字幕样式与交付模式（字幕、配音或两者皆要）。
-
-## Work
-- 使用随 Studio 打包的 video-audio-localization Skill 完成语音转写、按说话人切分、翻译并检查换行。
-- 字幕审阅通过后，按需使用经授权的说话人音色参考合成配音，并与原背景音乐和音效混音。
-
-## Land
-导出审阅通过的 MP4 成片与 WebVTT 字幕文件。
-
-## Previews
-### config
-在原片画面上预览字幕样式，并确认目标语言与交付模式。
-
-### video
-在原片播放器上审阅字幕与时码；需要配音时，在同一播放器中检查配音同步与成片效果。
-```
-
-</details>
-
-## 安装
-
-安装对应 Agent 的 WildCrane 插件即可开始使用。插件会在首次使用时自动下载、拉起并持续更新本机 Runner，一个 Runner 即可服务本机所有已接入的 Agent。
+安装对应 Agent 的 WildCrane 插件即可接入。插件会在首次使用时自动下载、启动并持续更新本机 Runner，一个 Runner 即可服务本机所有已接入的 Agent。
 
 ### Claude Code
 
@@ -158,12 +186,6 @@ codex plugin marketplace add wildcrane-ai/wildcrane --ref codex-plugin
 codex plugin add wildcrane@wildcrane
 ```
 
-### 3 步开始使用
-
-1. 在 Claude Code 中输入 `/wildcrane`，或在 Codex 中输入 `$wildcrane`，打开 WildCrane 本机设置。
-2. 登录并绑定一个本机项目目录——插件会自动启动 Runner。
-3. 打开[网页控制台](https://app.wildcrane.ai/)，选择一个 AI Studio（或直接打开 [Studio Builder](https://app.wildcrane.ai/studios/wf_builtin_studio_builder)）开始任务。
-
 <details>
 <summary><strong>更多支持的 Agent 插件（Antigravity CLI、Cursor、DSH、Grok Build、Kimi Code、OpenCode、ZCode）</strong></summary>
 
@@ -179,41 +201,52 @@ codex plugin add wildcrane@wildcrane
 
 </details>
 
-## 一个看板，并行运转多个 AI Studio
+### 3 步联通本机
 
-在同一个工作台里并行推进软件开发、视频配音、演示文稿、技术博客与你的自定义 AI Studio。需要你拍板的草稿自动汇总到 **Needs you**，其余任务留在你的电脑后台安静推进。
+1. 在 Claude Code 中输入 `/wildcrane`（或在 Codex 中输入 `$wildcrane`），登录并绑定一个本机项目目录，插件会自动拉起 Runner。
+2. 打开[网页控制台](https://app.wildcrane.ai/)选择一个 AI Studio 发起任务，或用内置 [Studio Builder](https://app.wildcrane.ai/studios/wf_builtin_studio_builder) 直接用自然语言起草并试跑新 Studio。
+3. 如果想手写或调试本地 Studio 目录，可用 CLI 校验并发布到工作区（详见 [Studio 编写指南](https://wildcrane.ai/docs/studio-md)）：
 
-<p align="center">
-  <img src="brand/readme/board.png" alt="WildCrane 看板同时运转 Coding、Blog Post、Slide Deck 和 Video Localization 等多个 AI Studio 任务" width="880">
-</p>
+```sh
+akb studio validate ./my-studio
+akb studio create ./my-studio --request-id create-my-studio
+```
 
-## 本地优先架构
+---
 
-<p align="center">
-  <img src="brand/readme/architecture.png" alt="WildCrane 架构图，显示浏览器与本机 Runner 如何连接 WildCrane Cloud" width="880">
-</p>
+## 开源范围与仓库结构
 
-- **Runner 仅发起出站连接。** Runner 连接 WildCrane Cloud，无需开放入站端口。
-- **本机执行。** Agent 在本机项目目录里使用现有工具和模型订阅工作。WildCrane Cloud 在设备之间同步任务状态与 Preview 资产。
-- **内置媒体工具。** AI Studio 可以通过 WildCrane 调用托管的图像、语音和音频工具，无需另行配置服务商密钥。
+本仓库包含 WildCrane 的本地运行时、Agent 插件、CLI、预览组件协议与官方 Studio 源码：
 
-本仓库开源各 Agent 插件、本机 Runner、`akb` CLI、官方 AI Studio、共享 Studio Skills、Preview Component 清单与渲染模型、共享的资产范围处理代码和 HTML 预览桥接，以及公开 API 文档。[Agent 插件](plugins/) · [Runner](runner/) · [CLI](cli/) · [AI Studios](official/studios/) · [共享 Skills](shared/skills/) · [Preview Components](preview-components/) · [API 文档](docs/api/)
+| 目录 | 说明 |
+| --- | --- |
+| [`plugins/`](plugins/) | 适配 9 款 Coding Agent 的接入插件 |
+| [`runner/`](runner/) | 本机出站 Runner 守护进程、资产同步与自更新 |
+| [`cli/`](cli/) | `akb` CLI、多 Agent 适配层、Studio 与任务校验工具 |
+| [`preview-components/`](preview-components/) | 内置 Preview Components 清单、资产依赖解析与渲染模型 |
+| [`shared/`](shared/) | HTML 预览桥接脚本（[`html-preview-bridge.js`](shared/html-preview-bridge.js)）、资产处理与共享 [Skills](shared/skills/) |
+| [`official/studios/`](official/studios/) | 官方 AI Studio 源码（含 `STUDIO.md`、参考文档与自定义预览脚本） |
+| [`docs/api/`](docs/api/) | Studio 定义规范、Agent Harness 契约与资产存储公开 API 文档 |
 
-WildCrane Cloud、托管网页控制台和官网为闭源服务。本机运行时通过公开 API 连接 Cloud。[网页控制台](https://app.wildcrane.ai) · [官网](https://wildcrane.ai)
+WildCrane Cloud、托管网页控制台与官网为闭源服务，本机运行时全部通过公开 API 与 Cloud 通信。[网页控制台](https://app.wildcrane.ai) · [官网](https://wildcrane.ai/zh) · [文档](https://wildcrane.ai/docs)
+
+---
 
 ## 常见问题
 
-### AI Studio 和 Skill 有什么区别？
+### AI Studio 和 Agent Skill 的区别是什么？
 
-**Skill** 教 Agent 掌握一项可复用的单点能力，比如对齐字幕时码或检查数据库结构。**AI Studio** 则把专属的 Skill Set、完整工作流、可视化 **Preview** 审阅面板与交付规范组合在一起——既提供面向人的审阅工作台，又通过分层作用域隔离不相关 Skill，避免上下文膨胀与误调。
+**Skill** 教 Agent 怎么自动化完成某项步骤，需要人把关时只能靠终端问答；**AI Studio** 是 Skill 的扩展，它把专属 Skill、工作流和可视化 **Preview** 审阅节点组合到一起，让你直接看阶段性结果来把控方向和细节。
 
-### 为什么用 Markdown 定义 AI Studio，而不是用 Vibe Coding 自己搭 Web 应用？
+### 什么时候用内置预览，什么时候写自定义 HTML Preview Frame？
 
-哪怕做一个轻量的专属 Web 应用，也绕不开界面视觉打磨、AI 对话流、任务管理、工作区权限、团队协作以及电脑与手机的实时同步。WildCrane 把这些通用底座全部封装在平台层，让你的 `STUDIO.md` 只聚焦于工作流和审阅体验。遇到需要专用播放器或交互审阅器的场景，随时挂载[自定义 HTML 预览帧](https://wildcrane.ai/docs/preview-frames)即可。
+图片、音视频、Diff、Markdown、PDF、PPT、3D `.glb`、响应式网页（`responsive`）和动效（`motion`）直接用内置预览即可；当看稿方式强依赖具体业务（比如口播脚本分镜联审、公众号手机排版壳、CAD/乐谱查看器）时，在 Studio 里附带一个自定义 HTML Preview Frame，通过 `window.wildcranePreview` 接入宿主工具栏和播放条。
 
-### 哪些工作在本机运行，哪些内容通过 Cloud 同步？
+### 哪些东西留在本机，哪些会经过 Cloud 同步？
 
-Runner 在你的本机仓库中使用已安装的 Agent 执行任务。Git 分支、本地工具和 Agent 凭据保留在本机。看板、审阅对话和已上传的 Preview 通过 WildCrane Cloud 同步，方便你在其他设备上审阅。
+Runner 只在你的电脑上调用已安装的 Agent 执行任务，代码、Git 分支、本地工具和 Agent 凭据始终留在本机。任务看板、审阅对话以及上传的 Preview 资产通过 WildCrane Cloud 同步，方便你在其他设备上审阅。
+
+---
 
 ## 参与贡献
 

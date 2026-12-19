@@ -20,6 +20,7 @@ docs/kanban/memory/agents/video-cloner
 /marketing/
 /templates/
 output/
+posts/
 
 researches/
 .env

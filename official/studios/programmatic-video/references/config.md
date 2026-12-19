@@ -6,7 +6,7 @@ title:
 
 # Script and style review
 
-Use `config` only to lock an open [style direction](style.md), narration script and voice samples, or paid budget before paid generation, full narration, or UI capture. Omit `config` (select `media,video`) when a `video-style` Skill is already chosen, the video is non-narrated, and extra paid spend is zero. Write `config` so a non-technical creator can scan it in three seconds.
+Use `config` only to lock an open [style direction](style.md), narration script and voice samples, or paid budget before paid generation, full narration, or UI capture. Omit `config` (select `media,video`) when the style direction is already locked, the video is non-narrated, and extra paid spend is zero. Write `config` so a non-technical creator can scan it in three seconds.
 
 - **No static style frame**: Never generate `config/style-sample.png` or a static poster mockup; review visual style and pacing directly in `media` and live motion shots in `video`.
 - **3–4 plain lines**: List **style**, **aspect ratio**, **audio**, and **estimated cost** in plain words—use Markdown checkboxes (`- [x]` recommended, `- [ ]` available) only for open choices, and one concise line per item once locked. Omit engineering details (revisions, commits, paths, tokens, pixel specs, engines, or internal IDs); keep reproducibility notes under `<!-- agent -->` or working files, mentioning UI access in one plain line only if user recordings or access are needed.

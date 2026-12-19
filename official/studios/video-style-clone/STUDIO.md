@@ -12,7 +12,7 @@ previews:
     description: { en: "Compare the reference excerpt and blind-tested video side by side for framing, motion, pacing, and sound.", zh: "同步对照参考原片摘录与盲测成片的构图、运镜、节奏和声音。" }
   style-skill:
     title: { en: "Style Skill", zh: "风格技能包" }
-    description: { en: "Review the self-contained Style Skill rules, asset recipes, and coverage boundaries.", zh: "审阅自包含风格技能包的规则、素材方法与能力边界。" }
+    description: { en: "Review the Style Skill rules, asset recipes, and coverage boundaries.", zh: "审阅风格技能包的规则、素材方法与能力边界。" }
 category: audio-video
 featuredPreviews:
   - video
@@ -33,12 +33,12 @@ Keep the flow in one task; ask only for missing reference videos or an existing 
 ## Work
 
 - **Analyze**: When `video` is selected, [sample and dissect the reference](references/reference.md) into `reference/excerpt.mp4`, focusing on new moves when extending.
-- **Package**: [Build, extend, or revise one self-contained Style Skill](references/style-skill.md) with visual, motion, audio, and asset rules (using [real product UI](references/product-ui.md) for software).
-- **Blind-test**: When `video` is selected, [verify with an isolated subagent](references/style-skill.md#blind-test) given only the clean Skill and a new brief to build `verification/`, fix the Skill against `reference/excerpt.mp4` if defining cues break, and record verified moves and boundaries in `references/coverage.md` against real scene IDs.
+- **Package**: [Build, extend, or revise one Style Skill](references/style-skill.md)—composable by default, standalone only when one style carries a full video—with visual, motion, audio, and asset rules (using [real product UI](references/product-ui.md) for software).
+- **Blind-test**: When `video` is selected, [verify with an isolated subagent](references/style-skill.md#blind-test) given only the clean Skill (plus a companion Skill when composable) and a new brief to build `verification/`, fix the Skill against `reference/excerpt.mp4` if defining cues break, and record verified moves and boundaries in `references/coverage.md` against real scene IDs.
 
 ## Land
 
-After approval, pack `verification/` into `style-skill/<style-name>/examples/` if `video` ran (keeping still-relevant prior examples in `examples/<name>/` subfolders when extending), or keep existing `examples/` intact. Sync `SKILL.md` and `references/coverage.md` to all examples' real scene IDs, verify the Skill is self-contained, and deliver it to the requested destination or a project subdirectory (rendering and verifying an MP4 with HyperFrames only when delivery or showcase publishing requires one). Record all delivered paths.
+After approval, pack `verification/` into `style-skill/<style-name>/examples/` if `video` ran (keeping still-relevant prior examples in `examples/<name>/` subfolders when extending), or keep existing `examples/` intact. Sync `SKILL.md` and `references/coverage.md` to all examples' real scene IDs, verify the Skill package is offline-complete, and deliver it to the requested destination or a project subdirectory (rendering and verifying an MP4 with HyperFrames only when delivery or showcase publishing requires one). Record all delivered paths.
 
 ## Previews
 
@@ -50,4 +50,4 @@ Pair `reference/excerpt.mp4` and the editable blind-tested video (`verification/
 
 ### style-skill
 
-Show the self-contained Style Skill package per [Show the review](references/style-skill.md#show-the-review) (pack any approved `video` into `examples/` at Land rather than duplicating it here). Check transferable rules, asset recipes, coverage boundaries, and zero external reference or unbundled draft mentions.
+Show the Style Skill package per [Show the review](references/style-skill.md#show-the-review) (pack any approved `video` into `examples/` at Land rather than duplicating it here). Check scope, transferable rules, asset recipes, coverage boundaries, and zero external reference or unbundled draft mentions.

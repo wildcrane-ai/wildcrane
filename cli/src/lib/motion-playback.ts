@@ -10,10 +10,14 @@ type MotionPlayer = {
   isPlaying(): boolean;
 };
 
-export function mountMotion(aspect: string) {
+export function mountMotion(
+  aspect: string,
+  sizes?: Record<"16:9" | "9:16", { width: number; height: number }>,
+) {
   const view = document.documentElement.dataset.motionThumbnail;
   const thumbnail = view !== undefined;
   const loopThumbnail = view === "loop";
+  const aspectSizes = sizes ?? { "16:9": { width: 1920, height: 1080 }, "9:16": { width: 1080, height: 1920 } };
   const frame = window as Window & {
     wildcranePreview?: PreviewFrameApi;
     __player?: MotionPlayer;
@@ -95,13 +99,39 @@ export function mountMotion(aspect: string) {
       case "muted": mute(action.muted); break;
     }
   });
-  const applyContext = ({ sharedState }: PreviewFrameApi["context"]) => {
-    document.documentElement.dataset.motionAspectRatio = sharedState[aspect] === "9:16" ? "9:16" : "16:9";
+  let hostAspect: "16:9" | "9:16" | undefined;
+  let fit: (() => void) | undefined;
+  let fitFrame = 0;
+  let fitFollowup = 0;
+  let sizeObserver: ResizeObserver | undefined;
+  const cancelScheduledFit = () => {
+    if (fitFrame) { cancelAnimationFrame(fitFrame); fitFrame = 0; }
+    if (fitFollowup) { cancelAnimationFrame(fitFollowup); fitFollowup = 0; }
   };
-  applyContext(sdk.context);
-  sdk.onContext(applyContext);
+  const scheduleFit = () => {
+    if (!fit) return;
+    cancelScheduledFit();
+    fitFrame = requestAnimationFrame(() => {
+      fitFrame = 0;
+      fit?.();
+      fitFollowup = requestAnimationFrame(() => {
+        fitFollowup = 0;
+        fit?.();
+      });
+    });
+  };
+  const applyContext = ({ sharedState }: PreviewFrameApi["context"], fromHost = false) => {
+    const raw = sharedState[aspect];
+    const next: "16:9" | "9:16" = raw === "9:16" ? "9:16" : "16:9";
+    if (fromHost && (raw === "9:16" || raw === "16:9")) hostAspect = next;
+    document.documentElement.dataset.motionAspectRatio = next;
+    fit?.();
+    scheduleFit();
+  };
+  applyContext(sdk.context, false);
+  sdk.onContext((context) => applyContext(context, true));
 
-  addEventListener("DOMContentLoaded", () => {
+  const setup = () => {
     const root = document.querySelector<HTMLElement>('[data-composition-id][data-root="true"]')
       ?? document.querySelector<HTMLElement>("[data-composition-id]");
     if (!root) return;
@@ -115,7 +145,7 @@ export function mountMotion(aspect: string) {
       ":where([data-motion-preview-root]){width:var(--comp-width);height:var(--comp-height)}";
     document.head.append(style);
     root.setAttribute("data-motion-preview-root", "");
-    const fit = () => {
+    fit = () => {
       // HyperFrames sizes the root inline. Keep author CSS responsive and use its size as a fallback.
       for (const { name, authored, priority } of dimensions) {
         const declared = root.style.getPropertyValue("--comp-" + name);
@@ -125,16 +155,31 @@ export function mountMotion(aspect: string) {
       }
       const { offsetWidth: width, offsetHeight: height } = root;
       if (!width || !height) return;
-      const scale = Math.min(innerWidth / width, innerHeight / height);
+      const docEl = document.documentElement;
+      const rect = docEl.getBoundingClientRect();
+      const measuredWidth = docEl.clientWidth || rect.width || innerWidth;
+      const measuredHeight = docEl.clientHeight || rect.height || innerHeight;
+      const target = hostAspect ? aspectSizes[hostAspect] : undefined;
+      const validMeasured = measuredWidth > 0 && measuredHeight > 0;
+      const useTarget = !!target && (
+        !validMeasured || Math.abs((measuredWidth / measuredHeight) / (target.width / target.height) - 1) > 0.05
+      );
+      const viewportWidth = useTarget ? target.width : measuredWidth;
+      const viewportHeight = useTarget ? target.height : measuredHeight;
+      if (!viewportWidth || !viewportHeight) return;
+      const scale = Math.min(viewportWidth / width, viewportHeight / height);
       root.style.scale = String(scale);
       root.style.transformOrigin = "top left";
-      root.style.translate = `${(innerWidth - width * scale) / 2 - root.offsetLeft}px ${(innerHeight - height * scale) / 2 - root.offsetTop}px`;
+      root.style.translate = `${(viewportWidth - width * scale) / 2 - root.offsetLeft}px ${(viewportHeight - height * scale) / 2 - root.offsetTop}px`;
     };
-    const size = new ResizeObserver(fit);
-    size.observe(root);
+    sizeObserver = new ResizeObserver(() => fit?.());
+    sizeObserver.observe(document.documentElement);
+    sizeObserver.observe(root);
     addEventListener("resize", fit);
     fit();
-  }, { once: true });
+  };
+  if (document.readyState === "loading") addEventListener("DOMContentLoaded", setup, { once: true });
+  else setup();
 
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const audioSelector = 'audio[data-start]:not([muted]), video[data-start]:not([muted]):is(:not([data-has-audio]), [data-has-audio="true"])';
@@ -178,6 +223,9 @@ export function mountMotion(aspect: string) {
   if (!failed) timer = setInterval(report, 80);
   addEventListener("pagehide", () => {
     if (timer !== undefined) clearInterval(timer);
+    cancelScheduledFit();
+    sizeObserver?.disconnect();
+    if (fit) removeEventListener("resize", fit);
     console.error = originalConsoleError;
   }, { once: true });
 }

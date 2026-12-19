@@ -6,18 +6,19 @@ title:
 
 # Video style selection
 
-Pick a catalog `video-style` Skill first, load a user-supplied Skill when provided, or define a written brief when none fits.
+Pick one or more catalog `video-style` Skills, load user-supplied Skills, or define a written brief when none fits.
 
 ## Selecting a style
 
-- **Catalog Skills**: Search with `akb template search --category video-style` (and `akb template preview <name>` to compare), then fetch into an isolated folder with `akb template get <name> --to <dir>` and read its `SKILL.md` and linked references. If undecided, propose 1–3 options in `config` by name and visual/audio feel.
-- **Supplied Skill**: Accept a `SKILL.md` path, folder, or ZIP under task assets (extracting safely into an isolated folder) and read it relative to the package.
+- **Catalog Skills**: Search with `akb template search --category video-style` (`akb template preview <name>` to compare), fetch each chosen Skill into its own folder with `akb template get <name> --to <dir>`, and read its `SKILL.md` and references. If undecided, propose 1–3 options (or pairings) in `config` by name and feel.
+- **Supplied Skills**: Accept one or more `SKILL.md` paths, folders, or ZIPs under task assets (extracting each into its own folder) and read them relative to each package.
+- **Combining Skills**: Pair complementary Skills (e.g., a hook or bookend Skill with a main body Skill) when a Skill covers only part of a video or the request calls for it. Keep each shot under one Skill, switch at shot boundaries, and unify palette, typography baseline, and continuous music across the video.
 - **Written brief**: When no Skill fits, derive palette, typography, framing, motion, and sound from the topic; keep design restrained so every visual element and transition serves the shot.
 
 ## Fidelity and reuse
 
-- **Enforce Skill floors**: Follow the chosen Skill's palette, typography minimums, contrast, and restraint; never add decorative clutter or undersized, truncated text that breaks legibility.
-- **Boundaries**: State only the style name and feel in `config` when used (keep revisions and specs in agent notes). Flag genuinely unsupported capabilities from `coverage.md`, but adapt 16:9 Skills to 9:16 with the rules below instead of rejecting vertical.
+- **Enforce Skill floors**: Follow each Skill's palette, typography minimums, contrast, and restraint; never add decorative clutter or undersized, truncated text that breaks legibility.
+- **Boundaries**: State only style names and feel in `config` (keep specs and shot ownership in agent notes). Flag unsupported capabilities from `coverage.md`—or pair a Skill that covers them—and adapt 16:9 Skills to 9:16 with the rules below instead of rejecting vertical.
 - **Original work**: Build shots, timings, and cues for the new subject; reuse only permitted Skill assets.
 
 ## Vertical (9:16) adaptation

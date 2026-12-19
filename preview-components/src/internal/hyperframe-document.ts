@@ -1,12 +1,48 @@
-import { htmlTags } from './web-references';
+import type { CanvasSize } from './preview-canvas';
+import { htmlTags, htmlValue } from './web-references';
 
 export function hasHyperframeRoot(html: string): boolean {
   let templates = 0;
   for (const { name, attributes, closing } of htmlTags(html, true)) {
-    if (name === 'template') templates += closing ? -1 : 1;
+    if (name === 'template') templates = Math.max(0, templates + (closing ? -1 : 1));
     if (!templates && !closing && attributes.has('data-composition-id')) return true;
   }
   return false;
+}
+
+function parseHyperframeDimension(value: string | undefined): number | undefined {
+  if (!value) return;
+  const match = /^(\d+(?:\.\d+)?)(?:px)?$/i.exec(value.trim());
+  if (!match) return;
+  const number = Number(match[1]);
+  return Number.isFinite(number) && number > 0 ? number : undefined;
+}
+
+export function hyperframeMetaSize(value: unknown): CanvasSize | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  const { width, height } = value as Partial<CanvasSize>;
+  if (typeof width === 'number' && Number.isFinite(width) && width > 0 &&
+      typeof height === 'number' && Number.isFinite(height) && height > 0) return { width, height };
+}
+
+export function hyperframeSize(html: string): CanvasSize | undefined {
+  let templates = 0;
+  let first: Map<string, { src: string }> | undefined;
+  let root: Map<string, { src: string }> | undefined;
+  for (const { name, attributes, closing } of htmlTags(html, true)) {
+    if (name === 'template') templates = Math.max(0, templates + (closing ? -1 : 1));
+    if (templates || closing || !attributes.has('data-composition-id')) continue;
+    if (!first) first = attributes;
+    if (htmlValue(attributes.get('data-root')?.src ?? '').trim() === 'true') {
+      root = attributes;
+      break;
+    }
+  }
+  const target = root ?? first;
+  if (!target) return;
+  const width = parseHyperframeDimension(htmlValue(target.get('data-width')?.src ?? ''));
+  const height = parseHyperframeDimension(htmlValue(target.get('data-height')?.src ?? ''));
+  return width !== undefined && height !== undefined ? { width, height } : undefined;
 }
 
 /** Insert before author resources, keeping the doctype and the document's opening tags. */

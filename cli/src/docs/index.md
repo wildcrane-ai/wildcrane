@@ -12,7 +12,7 @@ Set up WildCrane, write a Studio for your work, and review what your local agent
 
 In an agent session, read the offline Markdown files from the read-only cache at `$WILDCRANE_DOCS_DIR/index.md`. For Preview Components, start at `$WILDCRANE_DOCS_DIR/components/index.md`. In a terminal, run `akb help` to find commands.
 
-- [Write a Studio](/docs/studio-md) — define the work and the outputs you want to review in `STUDIO.md`.
+- [STUDIO.md](/docs/studio-md) — define a Studio folder, frontmatter, workflow sections, scoped Skills, and Previews.
 - [akb CLI](/docs/akb-cli) — inspect tasks, discover Studio commands and look up help from your terminal.
 - [Preview formats](/docs/previews) — choose a format or combine related outputs for review.
 - [Preview frames](/docs/preview-frames) — review websites across device sizes or build a custom HTML viewer.

@@ -49,7 +49,7 @@ Require Node.js 22.19+, FFmpeg, FFprobe, local headless Chromium, and AKB.
 
 ## Work
 
-- **Style (on demand)**: Follow [style selection](references/style.md) for a new video or style change to fetch a catalog `video-style` Skill, load a supplied Skill, or write a style brief.
+- **Style (on demand)**: Follow [style selection](references/style.md) for a new video or style change to load one or more `video-style` Skills (catalog or supplied) or write a style brief.
 - **Configuration (on demand)**: Load [configuration review](references/config.md) when `config` is selected to lock style direction, paid budget, or narration script and voice samples.
 - **Narration (on demand)**: Load [narration and subtitles](references/narration.md) only for voiced videos.
 - **Real product UI (on demand)**: Load [real product UI](references/product-ui.md) only when demonstrating software UI.
