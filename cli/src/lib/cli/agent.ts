@@ -272,7 +272,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     })
   withShared(task.command('list'))
     .summary('list tasks')
-    .option('--project <id>', 'the project; default: this folder’s linked one')
+    .option('--project <id-or-slug>', 'the project id or <workspace>/<slug>; default: this folder’s linked one')
     .option('--workspace <id>', 'every project of a workspace')
     .option('--status <status>', 'queued, running, waiting_review, done, failed, cancelled or stopped')
     .action(async function (this: Command) {
@@ -299,15 +299,15 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     .summary('prepare a task from a request or write a local card from a title')
     .description('Pass a request with --studio to create a Cloud task and start refinement (add --blocked-by or --related as needed). ' +
       'Use --source "#<card-number>" and --slug with a request for a follow-up that inherits the source project and Studio. ' +
-      'Use --title to allocate a number in Cloud and write a local card without selecting Previews.')
-    .option('--project <id>', 'for a request: the project; default: this folder’s linked one')
-    .option('--previews <ids>', 'save comma-separated Preview IDs, or "" for none (request form only)')
-    .option('--preview-definitions-file <path>', 'save a JSON list of custom Preview definitions (request form only)')
+      'Use --title to allocate a number in Cloud and write a local card without starting refinement.')
+    .option('--project <id-or-slug>', 'for a request: the project id or <workspace>/<slug>; default: this folder’s linked one')
+    .option('--previews <ids>', 'save comma-separated Preview IDs, or "" for none')
+    .option('--preview-definitions-file <path>', 'save a JSON list of custom Preview definitions')
     .action(async function (this: Command, request: string[]) {
       const opts = this.opts()
       if (opts.title !== undefined) {
-        if (request.length || opts.project !== undefined || opts.previews !== undefined || opts.previewDefinitionsFile !== undefined) {
-          die('Use --title to write a local card. Pass a request to use --project, --previews, or --preview-definitions-file.', 'bad-args')
+        if (request.length || opts.project !== undefined) {
+          die('Use --title to write a local card without a request or --project.', 'bad-args')
         }
         return createBoardCard(this, cli)
       }

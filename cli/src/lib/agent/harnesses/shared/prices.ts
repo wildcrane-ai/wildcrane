@@ -53,15 +53,18 @@ const OPENAI: Record<string, Price> = {
 }
 
 // Global standard API-equivalent rates, not Antigravity subscription/credit charges.
-// https://cloud.google.com/model-garden/pricing (2026-11-20); output includes thinking.
+// https://cloud.google.com/model-garden/pricing (2026-12-19); output includes thinking.
 function antigravityPrices(at: number): Record<string, Price> {
   const pro = at < Date.parse('2026-12-01T00:00:00Z') ? 2 : 4
   const flash = at < Date.parse('2027-01-01T00:00:00Z') ? 0.75 : 1.5
+  const helium: Price = { input: 1.5, cachedInput: 0.075, output: 7.5 }
   return {
     'gemini-4-carbon': { input: pro, cachedInput: pro / 20, output: pro * 5 },
     'gemini-4-argon': { input: pro, cachedInput: pro / 20, output: pro * 5 },
     'gemini-4-neon': { input: 3, cachedInput: 0.15, output: 15 },
     'gemini-4-hydrogen': { input: 1.5, cachedInput: 0.075, output: 7.5 },
+    'gemini-4-helium': helium,
+    'gemini-helium': helium,
     'gemini-3.8-flash': { input: flash, cachedInput: flash / 10, output: flash * 5 },
   }
 }

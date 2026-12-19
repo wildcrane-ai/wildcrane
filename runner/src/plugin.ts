@@ -100,7 +100,10 @@ const failure = (call: { ok: false; error: string; code?: string }) => ({ error:
 const text = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] })
 
 const discussionUrl = (id: string) => `${WEB_URL()}/discussions/${encodeURIComponent(id)}`
-const boardUrl = (project: string) => `${WEB_URL()}/projects/${encodeURIComponent(project)}`
+const boardUrl = (project: string, workspaceSlug?: string, slug?: string) =>
+  workspaceSlug && slug
+    ? `${WEB_URL()}/projects/${encodeURIComponent(workspaceSlug)}/${encodeURIComponent(slug)}`
+    : `${WEB_URL()}/projects/${encodeURIComponent(project)}`
 
 async function draftOf(id: string) {
   const read = await api.readDiscussion(id)
@@ -225,7 +228,7 @@ async function state(cwd: string) {
     account,
     folder: found.folder,
     refused,
-    projects: found.folders.map((f) => ({ ...f, dir: home(f.path), board: boardUrl(f.project), busy: keptForProject(realpath(f.path), f.project) })),
+    projects: found.folders.map((f) => ({ ...f, dir: home(f.path), board: boardUrl(f.project, f.workspace_slug, f.slug), busy: keptForProject(realpath(f.path), f.project) })),
     elsewhere: await elsewhere(),
   }
 }
@@ -233,7 +236,9 @@ async function state(cwd: string) {
 async function elsewhere() {
   const list = await api.listElsewhere(machineId())
   if (!list.ok) return []
-  return list.value.projects.map(({ project, name, workspace_name, personal }) => ({ project, name, workspace_name, personal, board: boardUrl(project) }))
+  return list.value.projects.map(({ project, slug, name, workspace_slug, workspace_name, personal }) => ({
+    project, name, workspace_name, personal, board: boardUrl(project, workspace_slug, slug),
+  }))
 }
 
 async function chats() {

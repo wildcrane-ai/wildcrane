@@ -7,6 +7,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { readStudioDownload } from '../shared/studio-package'
+import type { PreviewDefinition } from '../shared/preview-definitions'
+import type { FlatReviewPlan } from '../shared/review-plan'
 import { cloudConfigured, cloudEndpoints, NOT_CONFIGURED } from './config'
 import { accessToken, type TokenResult } from './session'
 import { runnerBoardRoot } from '../machine/project'
@@ -109,6 +111,10 @@ export interface NewTask {
   slug?: string
   /** The card's fields, for the card a task that runs gets in Cloud. */
   metadata?: CardFields
+  /** Selected Previews (`[]` for explicit none; omitted for undecided). */
+  review_plan?: FlatReviewPlan | []
+  /** Custom Preview definitions saved alongside the task. */
+  preview_definitions?: PreviewDefinition[]
   /** The agent making it, recorded as its creator (#95). */
   agent?: string
 }
@@ -133,6 +139,8 @@ export async function createTask(from: string, said: NewTask): Promise<Made> {
     source: 'api',
     source_context: { task: from, ...(said.agent ? { agent: said.agent } : {}) },
     ...(said.run ? { run: true } : {}),
+    ...(said.review_plan !== undefined ? { review_plan: said.review_plan } : {}),
+    ...(said.preview_definitions !== undefined ? { preview_definitions: said.preview_definitions } : {}),
     ...(said.metadata && Object.keys(said.metadata).length ? { metadata: said.metadata } : {}),
   }
   const key = `akb-${crypto.createHash('sha256').update(`${from}\n${said.slug?.trim() || said.title}`).digest('hex').slice(0, 40)}`
@@ -231,6 +239,8 @@ export async function createProjectTask(project: string, said: NewTask, key: str
     ...(said.studio ? { studio: cloudStudio(said.studio) } : {}),
     ...(said.request?.trim() ? { request: said.request.trim() } : {}),
     ...(said.agent ? { source_context: { agent: said.agent } } : {}),
+    ...(said.review_plan !== undefined ? { review_plan: said.review_plan } : {}),
+    ...(said.preview_definitions !== undefined ? { preview_definitions: said.preview_definitions } : {}),
   }, key)
   if (!made.ok) return made
   const number = numberOf(made.value.key)

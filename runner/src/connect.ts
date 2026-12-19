@@ -1,4 +1,5 @@
 import { clearStudioSnapshots } from './studio-catalog'
+import { clearLocalAssetTicketCache } from './local-assets'
 // Staying connected: register, keep a Realtime topic open for hints, re-register on a timer
 // to stay the account's Runner, keep a presence connection so Cloud sees it go (#2163), and
 // read waiting jobs on connect and hint. Schedules wake on demand and at their next deadline.
@@ -562,7 +563,7 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
       const value = fs.readFileSync(path.join(runnerHome(), 'settings-refresh'), 'utf8')
       if (value !== refresh) { refresh = value; redetect = true; if (!closed) schedule(0) }
     } catch {}
-    if (!validAccount()) clearStudioSnapshots()
+    if (!validAccount()) { clearStudioSnapshots(); clearLocalAssetTicketCache() }
     if (!closed && !validAccount()) void finish({ reason: 'refused', message: '账号已退出或切换。' })
   }, 200)
   accountWatch.unref()

@@ -56,7 +56,14 @@ import { parseTaskNumbers } from '../lib/validate'
 const refuse = (message: string, code: string): never => { throw cloudError({ code, message, retryable: false }) }
 
 /** One Cloud call as the signed-in account; every refusal ends the command with Cloud's words. */
-export async function cloud<T>(method: string, route: string, body?: unknown, signal?: AbortSignal, idempotencyKey?: string): Promise<T> {
+export async function cloud<T>(
+  method: string,
+  route: string,
+  body?: unknown,
+  signal?: AbortSignal,
+  idempotencyKey?: string,
+  execution = false,
+): Promise<T> {
   process.env.AI4KANBAN_HOME ??= process.env.WILDCRANE_HOME || path.join(os.homedir(), '.wildcrane')
   const token = await accessToken()
   if (!token.ok) throw cloudError({ code: token.reason.replace('-', '_'), message: ('error' in token ? token.error : undefined) ?? CLOUD_ACCESS_HINTS[token.reason],
@@ -73,7 +80,7 @@ export async function cloud<T>(method: string, route: string, body?: unknown, si
         method,
         headers: {
           authorization: `Bearer ${token.token}`,
-          ...(process.env.AI4KANBAN_EXECUTION ? { 'x-wildcrane-execution': process.env.AI4KANBAN_EXECUTION } : {}),
+          ...(execution && process.env.AI4KANBAN_EXECUTION ? { 'x-wildcrane-execution': process.env.AI4KANBAN_EXECUTION } : {}),
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
           ...(idempotencyKey ? { 'idempotency-key': idempotencyKey } : {}),
         },
@@ -99,8 +106,8 @@ const WEB = () => process.env.WILDCRANE_WEB_URL || 'https://app.wildcrane.ai'
 export const taskUrl = (key: string) => `${WEB()}/tasks/${enc(key)}`
 
 interface Page<T> { data: T[]; next: string | null }
-interface Project { id: string; workspace: string; name: string; prefix: string }
-interface Workspace { id: string; name: string }
+interface Project { id: string; slug?: string; workspace: string; workspace_slug?: string; name: string; prefix: string }
+interface Workspace { id: string; slug?: string; name: string }
 type Task = {
   id: string
   key: string
@@ -163,7 +170,14 @@ function linked(location: TaskLocation): string | null {
   }
 }
 
-const projectLine = (p: Project) => `${p.id}  ${p.prefix}  ${p.name}`
+const projectLine = (p: Project) =>
+  p.workspace_slug && p.slug
+    ? `${p.workspace_slug}/${p.slug}  ${p.id}  ${p.prefix}  ${p.name}`
+    : `${p.id}  ${p.prefix}  ${p.name}`
+
+const workspaceLine = (w: Workspace) => (w.slug ? `${w.slug}  ${w.id}  ${w.name}` : `${w.id}  ${w.name}`)
+
+const projectPath = (ref: string) => ref.split('/').map(enc).join('/')
 
 async function project(asked: string | undefined, location: TaskLocation): Promise<string> {
   const id = asked ?? linked(location)
@@ -175,9 +189,9 @@ async function project(asked: string | undefined, location: TaskLocation): Promi
 async function workspace(asked: string | undefined, location: TaskLocation): Promise<string> {
   if (asked) return asked
   const prj = linked(location)
-  if (prj) return (await cloud<Project>('GET', `/v1/projects/${enc(prj)}`)).workspace
+  if (prj) return (await cloud<Project>('GET', `/v1/projects/${projectPath(prj)}`)).workspace
   const rows = await all<Workspace>('/v1/workspaces')
-  return refuse(`Pick a workspace with --workspace: ${rows.map((w) => `${w.id}  ${w.name}`).join(', ')}`, 'no_project')
+  return refuse(`Pick a workspace with --workspace: ${rows.map(workspaceLine).join(', ')}`, 'no_project')
 }
 
 /** `WC-12` and `task_…` as given; a bare `12` in the linked project's numbering. */
@@ -185,7 +199,7 @@ export async function taskRef(asked: string, location: TaskLocation = {}): Promi
   if (!/^\d+$/.test(asked.trim())) return asked.trim()
   const prj = linked(location)
   if (!prj) refuse('Write the full task key, like WC-12, or run this in a linked folder.', 'no_project')
-  return `${(await cloud<Project>('GET', `/v1/projects/${enc(prj!)}`)).prefix}-${asked.trim()}`
+  return `${(await cloud<Project>('GET', `/v1/projects/${projectPath(prj!)}`)).prefix}-${asked.trim()}`
 }
 
 export async function taskList(opts: { project?: string; workspace?: string; status?: string }, location: TaskLocation = {}): Promise<MoveResult> {
@@ -433,7 +447,7 @@ async function taskCreateMetadata(opts: TaskCreateOptions, target: string): Prom
   const open = new Set<number>()
   await Promise.all([...new Set([...blockers, ...related])].map(async number => {
     const matches = await all<Task>(`/v1/tasks?project=${enc(target)}&q=${enc(`#${number}`)}`)
-    if (matches.some(task => task.project === target && numberOf(task.key) === number
+    if (matches.some(task => (!target.startsWith('prj_') || task.project === target) && numberOf(task.key) === number
       && !['done', 'cancelled'].includes(task.status))) open.add(number)
   }))
   for (const [flag, numbers] of [['blocked-by', blockers], ['related', related]] as const) {
@@ -486,13 +500,13 @@ function taskCreatePreviews(opts: TaskCreateOptions) {
 }
 
 async function createFollowUp(title: string, request: string, opts: TaskCreateOptions, location: TaskLocation): Promise<Task> {
+  if (opts.studio !== undefined || opts.project !== undefined) {
+    return refuse('A follow-up (--source/--slug) inherits the source project and Studio. Omit --source and --slug to create a task with --studio or --project.', 'bad_args')
+  }
   const execution = executionOf()
   const number = /^#([1-9]\d{0,8})$/.exec(opts.source?.[0] ?? '')?.[1]
   if (!execution || opts.source?.length !== 1 || !number || !opts.slug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(opts.slug)) {
     return refuse('A Runner follow-up needs --source "#<card-number>" and a short English --slug.', 'bad_args')
-  }
-  if (opts.studio !== undefined || opts.project !== undefined) {
-    return refuse('A follow-up uses the source project and Studio and starts with refinement.', 'bad_args')
   }
   const current = execution.card === Number(number) ? workspaceTask() : null
   const ref = current ?? await taskRef(number, location)
@@ -504,7 +518,7 @@ async function createFollowUp(title: string, request: string, opts: TaskCreateOp
     title, request, source: 'api', source_context: { agent: 'proposer', task: source.id }, run: true,
     ...taskCreatePreviews(opts),
     ...(Object.keys(metadata).length ? { metadata } : {}),
-  }, undefined, key)
+  }, undefined, key, true)
 }
 
 function createdTask(task: Task): MoveResult {
@@ -558,7 +572,7 @@ export async function taskReview(id: string, opts: ReviewOptions = {}, location:
       fields.preview_definitions = addingPreviews ? mergePreviewDefinitions(previous.preview_definitions ?? [], incoming) : incoming
     }
     try {
-      task = await cloud<Task>('POST', `${route}/review`, { ...fields, review_revision })
+      task = await cloud<Task>('POST', `${route}/review`, { ...fields, review_revision }, undefined, undefined, Boolean(task.id && task.id === workspaceTask()))
     } catch (error) {
       if (error instanceof BoardError && error.details.code === 'review_outdated') {
         return refuse('Review changed. Read the task and retry.', 'review_outdated')
@@ -824,7 +838,7 @@ export async function taskArchive(asked: string, location: TaskLocation = {}): P
   }
   const archive = async (id: string, input?: ArchiveInput) => {
     checkArchivePhase(id)
-    const result = requireResponse(requireTask(await cloud<Task>('POST', `/v1/tasks/${enc(id)}/archive`, input)),
+    const result = requireResponse(requireTask(await cloud<Task>('POST', `/v1/tasks/${enc(id)}/archive`, input, undefined, undefined, id === workspaceTask())),
       'confirmation that the task was archived', task => task.status === 'done')
     say(`Archived ${result.key}.`)
     return result
@@ -1029,7 +1043,7 @@ export const taskComment = (id: string, text: string, location: TaskLocation = {
 
 export async function workspaceList(): Promise<MoveResult> {
   const data = await all<Workspace>('/v1/workspaces')
-  for (const w of data) say(`${w.id}  ${w.name}`)
+  for (const w of data) say(workspaceLine(w))
   return { data }
 }
 

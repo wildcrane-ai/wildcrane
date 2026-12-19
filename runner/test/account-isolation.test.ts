@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { it, type TestContext } from 'node:test'
@@ -25,8 +27,11 @@ import {
 } from '../src/cache'
 import { adoptLegacy, allow, allowedProjects } from '../src/folders'
 import { machineId } from '../src/home'
+import { clearLocalAssetTicketCache, registerLocalAsset } from '../src/local-assets'
 import { keepSecrets, secretsOf } from '../src/secrets'
 import { addFolder, removeFolder } from '../src/settings'
+import { stopExecutors } from '../src/settings-control'
+import { serveSettingsLink } from '../src/settings-link'
 import { openTaskFolder, pushBoard } from '../src/task-folder'
 
 const ACCOUNT_A = '11111111-1111-4111-8111-111111111111'
@@ -257,4 +262,171 @@ it('performs layered sign-out cleanup, prevents cross-project unbind deadlock, a
     const code = (err as { details?: { code?: string } })?.details?.code
     return code === 'runner-offline' || code === 'runner-signed-out'
   })
+})
+
+function loopbackRequest(port: number, method: string, target: string, headers: Record<string, string> = {}) {
+  return new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: target, headers }, (res) => {
+      const chunks: Buffer[] = []
+      res.on('data', (chunk: Buffer) => chunks.push(chunk))
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }))
+    })
+    req.on('error', reject)
+    req.end()
+  })
+}
+
+it('caches local asset ticket verification with coalescing, CORS max-age, and strict auth/integrity invalidation', async (t) => {
+  const { root } = setupEnv(t)
+  clearLocalAssetTicketCache()
+  const server = serveSettingsLink(async () => ({ url: 'http://127.0.0.1/' }), 0)
+  let incomingRequests = 0
+  server.on('request', () => { incomingRequests++ })
+  await new Promise<void>((resolve) => server.once('listening', resolve))
+  const port = (server.address() as { port: number }).port
+  t.after(async () => {
+    clearLocalAssetTicketCache()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+
+  signInAs(ACCOUNT_A)
+  const machineA = machineId()
+  const file = path.join(root, 'sample.mp4')
+  const payload = Buffer.from('0123456789abcdef-local-media-payload')
+  fs.writeFileSync(file, payload)
+  const sha256 = createHash('sha256').update(payload).digest('hex')
+  const handle = await registerLocalAsset(file, sha256, payload.length)
+
+  const origin = 'https://app.wildcrane.ai'
+  const ticket1 = 'a'.repeat(48)
+  const ticket2 = 'b'.repeat(48)
+  const ticket3 = 'c'.repeat(48)
+  let resolveCalls = 0
+  let expiredTickets = new Set<string>()
+  let releaseInFlight: (() => void) | null = null
+  let holdNextResolve = false
+
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    const parsed = new URL(url)
+    if (parsed.pathname === '/v1/runner/asset-tickets/resolve' && init?.method === 'POST') {
+      resolveCalls++
+      const auth = new Headers(init.headers).get('authorization')
+      const body = JSON.parse(String(init.body)) as { machine_id: string; handle: string; ticket: string; origin: string }
+      if (holdNextResolve) {
+        holdNextResolve = false
+        await new Promise<void>((resolve) => { releaseInFlight = resolve })
+      }
+      if (
+        auth === `Bearer token-${ACCOUNT_A}` &&
+        body.machine_id === machineA &&
+        body.handle === handle &&
+        body.origin === origin &&
+        !expiredTickets.has(body.ticket)
+      ) {
+        return Response.json({ sha256, size: payload.length, content_type: 'video/mp4', revision: 7 })
+      }
+      return Response.json({ error: 'forbidden' }, { status: 403 })
+    }
+    return Response.json({ error: 'not_found' }, { status: 404 })
+  })
+
+  const assetPath = (ticket: string, rev = '7') => `/v1/task-assets/${handle}?rev=${rev}&ticket=${ticket}`
+
+  // 1. Preflight verifies once and includes Access-Control-Max-Age; subsequent HEAD, GET, and Range GET reuse cache.
+  const preflight = await loopbackRequest(port, 'OPTIONS', assetPath(ticket1), { origin })
+  assert.equal(preflight.status, 204)
+  assert.equal(preflight.headers['access-control-allow-origin'], origin)
+  assert.equal(preflight.headers['access-control-max-age'], '600')
+  assert.equal(resolveCalls, 1)
+
+  const head = await loopbackRequest(port, 'HEAD', assetPath(ticket1), { origin })
+  assert.equal(head.status, 200)
+  assert.equal(head.headers['content-length'], String(payload.length))
+
+  const full = await loopbackRequest(port, 'GET', assetPath(ticket1), { origin })
+  assert.equal(full.status, 200)
+  assert.deepEqual(full.body, payload)
+
+  const range1 = await loopbackRequest(port, 'GET', assetPath(ticket1), { origin, range: 'bytes=0-9' })
+  assert.equal(range1.status, 206)
+  assert.equal(range1.body.toString(), '0123456789')
+
+  const range2 = await loopbackRequest(port, 'GET', assetPath(ticket1), { origin, range: 'bytes=10-15' })
+  assert.equal(range2.status, 206)
+  assert.equal(range2.body.toString(), 'abcdef')
+  assert.equal(resolveCalls, 1)
+
+  // 2. Mismatched rev and mismatched origin are still rejected with 403.
+  const badRev = await loopbackRequest(port, 'GET', assetPath(ticket1, '8'), { origin })
+  assert.equal(badRev.status, 403)
+  assert.equal(resolveCalls, 1)
+
+  const badOrigin = await loopbackRequest(port, 'GET', assetPath(ticket1), { origin: 'https://evil.example' })
+  assert.equal(badOrigin.status, 403)
+  assert.equal(resolveCalls, 2)
+
+  // 3. Concurrent requests for the same ticket coalesce into a single cloud verification call.
+  const beforeConcurrent = incomingRequests
+  holdNextResolve = true
+  const concurrent = Promise.all([
+    loopbackRequest(port, 'HEAD', assetPath(ticket2), { origin }),
+    loopbackRequest(port, 'GET', assetPath(ticket2), { origin, range: 'bytes=0-3' }),
+    loopbackRequest(port, 'GET', assetPath(ticket2), { origin, range: 'bytes=4-7' }),
+  ])
+  while (!releaseInFlight || incomingRequests < beforeConcurrent + 3) await new Promise((resolve) => setTimeout(resolve, 5))
+  ;(releaseInFlight as () => void)()
+  releaseInFlight = null
+  const [cHead, cRange1, cRange2] = await concurrent
+  assert.equal(cHead.status, 200)
+  assert.equal(cRange1.status, 206)
+  assert.equal(cRange1.body.toString(), '0123')
+  assert.equal(cRange2.status, 206)
+  assert.equal(cRange2.body.toString(), '4567')
+  assert.equal(resolveCalls, 3)
+
+  // 4. Sign-out and account switch immediately reject cached tickets.
+  clearSession()
+  const afterSignOut = await loopbackRequest(port, 'GET', assetPath(ticket1), { origin })
+  assert.equal(afterSignOut.status, 403)
+  assert.equal(resolveCalls, 3)
+
+  signInAs(ACCOUNT_B)
+  const afterSwitch = await loopbackRequest(port, 'GET', assetPath(ticket1), { origin })
+  assert.equal(afterSwitch.status, 403)
+  assert.equal(resolveCalls, 4)
+
+  // 5. Mid-flight sign-out rejects pending verification and never caches it.
+  signInAs(ACCOUNT_A)
+  holdNextResolve = true
+  const inFlightReq = loopbackRequest(port, 'HEAD', assetPath(ticket3), { origin })
+  while (!releaseInFlight) await new Promise((resolve) => setTimeout(resolve, 5))
+  clearSession()
+  ;(releaseInFlight as () => void)()
+  releaseInFlight = null
+  assert.equal((await inFlightReq).status, 403)
+  assert.equal(resolveCalls, 5)
+
+  // 6. Account generation bump (sign-out/re-sign-in for same account) invalidates cache.
+  signInAs(ACCOUNT_A)
+  assert.equal((await loopbackRequest(port, 'HEAD', assetPath(ticket1), { origin })).status, 200)
+  assert.equal(resolveCalls, 6)
+  await stopExecutors()
+  assert.equal((await loopbackRequest(port, 'HEAD', assetPath(ticket1), { origin })).status, 200)
+  assert.equal(resolveCalls, 7)
+
+  // 7. TTL expiration re-verifies against Cloud and rejects expired tickets.
+  expiredTickets.add(ticket1)
+  now += 61_000
+  assert.equal((await loopbackRequest(port, 'HEAD', assetPath(ticket1), { origin })).status, 403)
+  assert.equal(resolveCalls, 8)
+
+  // 8. Local file fingerprint tampering is still rejected even when ticket verification is cached.
+  assert.equal((await loopbackRequest(port, 'HEAD', assetPath(ticket2), { origin })).status, 200)
+  assert.equal(resolveCalls, 9)
+  fs.writeFileSync(file, Buffer.from('tampered-local-media-payload-content'))
+  assert.equal((await loopbackRequest(port, 'GET', assetPath(ticket2), { origin })).status, 404)
+  assert.equal(resolveCalls, 9)
 })

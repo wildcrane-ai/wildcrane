@@ -14,6 +14,7 @@ import { RUNTIMES } from './api'
 import { signIn } from './signin'
 import { acceptAlphaUpdates, saveAlphaUpdates } from './preferences'
 import { stopExecutors } from './settings-control'
+import { clearLocalAssetTicketCache } from './local-assets'
 import { pickFolder } from './settings-browser'
 import { registrationFailure } from './runner-log'
 import { WEB_URL } from './urls'
@@ -56,7 +57,7 @@ export function startSignIn(): void {
     if (signing !== held) return
     signAbort = null
     if (error) held.failed = error.why
-    else { signing = null; adoptLegacy(); noteActiveAccount(); notify() }
+    else { signing = null; adoptLegacy(); noteActiveAccount(); clearLocalAssetTicketCache(); notify() }
   })
 }
 
@@ -71,6 +72,7 @@ export async function signOut() {
   cancelSignIn()
   const dirs = allowedProjects()
   clearSession()
+  clearLocalAssetTicketCache()
   try {
     const stopped = await stopExecutors()
     for (const dir of dirs) cleanAkbForSignOut(dir)
@@ -149,8 +151,8 @@ export async function connections(only?: unknown, reconnect = false) {
   }) }
 }
 
-interface Workspace { id: string; name: string; role: string | null; scope?: 'workspace' | 'project'; personal: boolean }
-interface Project { id: string; name: string; workspace: string; general?: boolean; external?: boolean }
+interface Workspace { id: string; slug?: string; name: string; role: string | null; scope?: 'workspace' | 'project'; personal: boolean }
+interface Project { id: string; slug?: string; name: string; workspace: string; workspace_slug?: string; general?: boolean; external?: boolean }
 export type OccupiedInfo =
   | { access: 'granted'; project: string; name: string; workspace: string; workspace_name: string; dirty: boolean; busy: boolean }
   | { access: 'none'; dirty: boolean; busy: boolean }
@@ -223,13 +225,19 @@ export async function settingsState(context: SettingsContext, retryTransport = f
   if (failed && !failed.ok) return { ...base, account, ...connection, ...failure(failed) }
   if (readSession()?.subject !== subject) return { ...base, signedIn: false }
   const projects = lists.flatMap((list) => list.ok ? list.value : [])
-  const projectUrl = (id: string, workspace?: string) =>
-    `${WEB_URL()}/projects/${encodeURIComponent(id)}${workspace ? `?workspace=${encodeURIComponent(workspace)}` : ''}`
+  const projectUrl = (project: Project | undefined, workspace: Workspace | undefined, id: string) => {
+    const wsSlug = project?.workspace_slug ?? workspace?.slug
+    if (wsSlug && project?.slug) {
+      return `${WEB_URL()}/projects/${encodeURIComponent(wsSlug)}/${encodeURIComponent(project.slug)}`
+    }
+    const workspaceId = workspace?.id ?? project?.workspace
+    return `${WEB_URL()}/projects/${encodeURIComponent(id)}${workspaceId ? `?workspace=${encodeURIComponent(workspaceId)}` : ''}`
+  }
   const metadata = (id: string) => {
     const project = projects.find((p) => p.id === id)
     const workspace = workspaces.value.find((w) => w.id === project?.workspace)
     const workspaceId = workspace?.id ?? project?.workspace
-    return { workspace: workspaceId, workspace_name: workspace?.name, url: projectUrl(id, workspaceId) }
+    return { workspace: workspaceId, workspace_name: workspace?.name, url: projectUrl(project, workspace, id) }
   }
   return { ...base, account, ...connection,
     workspaces: workspaces.value,

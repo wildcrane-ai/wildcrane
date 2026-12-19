@@ -1,6 +1,6 @@
 {
   "name": "wildcrane-runner",
-  "version": "0.6.169",
+  "version": "0.6.171",
   "description": "WildCrane's Local Runner — connects your computer to WildCrane and runs Personal AI Studio tasks on your local Claude Code, Codex, DSH, OpenCode, and more.",
   "keywords": [
     "wildcrane",

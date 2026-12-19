@@ -28,10 +28,12 @@ import {
 import { Option } from 'commander'
 import fs from 'node:fs'
 import path from 'node:path'
-import { creationProject, createProjectTask, linkedProject, createTask, workspaceTask } from '../cloud/tasks'
+import { creationProject, createProjectTask, linkedProject, createTask, workspaceTask, type NewTask } from '../cloud/tasks'
 import { validateCreate, type CreateOptions } from '../../commands/card'
 import { declareRaw } from './agent'
 import { conflictList, conflictShow } from '../shared/board-conflicts'
+import { studioName } from '../shared/board-files'
+import type { PreviewDefinition } from '../shared/preview-definitions'
 import { submitConflict } from '../cloud/board-conflicts'
 import { withQuestionOptions } from './question-options'
 
@@ -117,8 +119,8 @@ async function dispatch(
     const inRun = move === 'create' && insideRun() !== null
     const task = move === 'create' && opts.id === undefined ? workspaceTask() : null
     if (move === 'create' && opts.id === undefined) {
-      const { studio } = validateCreate(opts as unknown as CreateOptions)
-      input.opts = (await cloudCard(task, task ? opts : { ...opts, studio })).opts
+      const { studio, previews, previewDefinitions } = validateCreate(opts as unknown as CreateOptions)
+      input.opts = (await cloudCard(task, task ? opts : { ...opts, studio }, { previews, previewDefinitions })).opts
     }
     const data = await runLocalMove(move, input)
     const created = move === 'create' && Array.isArray(data.ids) ? data.ids.filter((id): id is number => Number.isInteger(id)) : []
@@ -131,7 +133,11 @@ async function dispatch(
 /** A card made in a Runner workspace is a Cloud task first (#2063): written here under the
  *  task's number, so the board's next push files it as that task's card, and Cloud moves it on
  *  from there (#170). */
-async function cloudCard(task: string | null, opts: Record<string, unknown>): Promise<{ opts: Record<string, unknown> }> {
+async function cloudCard(
+  task: string | null,
+  opts: Record<string, unknown>,
+  validated?: { previews?: string[]; previewDefinitions?: PreviewDefinition[] },
+): Promise<{ opts: Record<string, unknown> }> {
   const run = insideRun() ? peekRun(insideRun()!) : undefined
   let request: string | undefined
   if (typeof opts.bodyFile === 'string') {
@@ -141,12 +147,16 @@ async function cloudCard(task: string | null, opts: Record<string, unknown>): Pr
       // cmdCreate says so below.
     }
   }
-  const said = {
+  const previews = validated?.previews
+  const previewDefinitions = validated?.previewDefinitions
+  const said: NewTask = {
     title: String(opts.title ?? '').trim(),
     request,
     studio: typeof opts.studio === 'string' && opts.studio.trim() ? opts.studio.trim() : undefined,
     slug: typeof opts.slug === 'string' ? opts.slug : undefined,
     agent: runAgent() ?? (insideRun() || executionOf() ? 'agent' : undefined),
+    ...(previews !== undefined ? { review_plan: previews.length ? { rule: '', previews } : [] } : {}),
+    ...(previewDefinitions !== undefined ? { preview_definitions: previewDefinitions } : {}),
   }
   if (task) {
     const link = linkedProject(REPO_ROOT)
@@ -157,7 +167,9 @@ async function cloudCard(task: string | null, opts: Record<string, unknown>): Pr
     }
     const made = await createTask(task, said)
     if (!made.ok) throw new BoardError(creationError(`Cloud did not make the task: ${made.error}`), { kind: 'refused' })
-    return { opts: { ...opts, id: made.value.number, fromTask: made.value.from.key } }
+    const resolvedStudio = said.studio ?? (made.value.task.studio?.id ? studioName(made.value.task.studio.id)
+      : made.value.from.studio?.id ? studioName(made.value.from.studio.id) : undefined)
+    return { opts: { ...opts, ...(resolvedStudio ? { studio: resolvedStudio } : {}), id: made.value.number, fromTask: made.value.from.key } }
   }
   const checked = await creationProject(REPO_ROOT)
   if (!checked.ok) throw new BoardError(creationError(checked.error), { kind: 'refused' })
@@ -359,6 +371,7 @@ export function buildBoardProgram(cli: BoardCliOptions): Command {
     .option('--no-body', 'write only the frontmatter')
     .option('--body-file <path>', 'read a draft or full card body from a file')
     .option('--previews <ids>', 'the Preview IDs from its Studio', collectList)
+    .option('--preview-definitions-file <path>', 'save a JSON list of custom Preview definitions')
     .addOption(new Option('--id <n>', "the number Cloud gave this card's task; for the Runner").argParser(cardId).hideHelp())
     .action(async function (this: Command) { await createBoardCard(this, cli, asked) })
 

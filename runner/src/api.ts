@@ -523,6 +523,8 @@ export const requestAgent = (machineId: string, project: string, agent: string, 
 
 export interface Folder {
   project: string
+  slug?: string
+  workspace_slug?: string
   name: string
   path: string
   notify: boolean
@@ -531,8 +533,10 @@ export interface Folder {
 /** A project of the account's workspaces with no folder on this computer (#2022). */
 export interface Elsewhere {
   project: string
+  slug?: string
   name: string
   workspace: string
+  workspace_slug?: string
   workspace_name: string
   personal: boolean
   external?: boolean

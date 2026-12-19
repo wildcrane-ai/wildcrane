@@ -1,4 +1,4 @@
-// wildcrane-runner 0.6.169 — built by runner/scripts/build.mjs. Do not edit.
+// wildcrane-runner 0.6.171 — built by runner/scripts/build.mjs. Do not edit.
 import { createRequire as __ai4kanbanRequire } from 'node:module'
 const require = __ai4kanbanRequire(import.meta.url)
 var __create = Object.create;
@@ -27140,9 +27140,9 @@ var VERSION, AKB_VERSION, AKB_CONTRACT, EXIT_REFUSED, EXIT_OUTDATED, EXIT_UPDATE
 var init_protocol = __esm({
   "src/protocol.ts"() {
     "use strict";
-    VERSION = true ? "0.6.169" : "0.0.0";
-    AKB_VERSION = true ? "0.11.149" : "0.0.0";
-    AKB_CONTRACT = true ? 60 : 0;
+    VERSION = true ? "0.6.171" : "0.0.0";
+    AKB_VERSION = true ? "0.11.151" : "0.0.0";
+    AKB_CONTRACT = true ? 61 : 0;
     EXIT_REFUSED = 10;
     EXIT_OUTDATED = 11;
     EXIT_UPDATE = 12;
@@ -65462,8 +65462,8 @@ var init_package = __esm({
   "../cli/package.json"() {
     package_default = {
       name: "wildcrane",
-      version: "0.11.149",
-      akbContract: 60,
+      version: "0.11.151",
+      akbContract: 61,
       canonicalCommands: true,
       description: "WildCrane's `akb` CLI \u2014 define Personal AI Studios in STUDIO.md, review visual Previews, and run tasks with your local AI agents.",
       keywords: [
@@ -66411,11 +66411,14 @@ var init_diagnostics = __esm({
 function antigravityPrices(at) {
   const pro = at < Date.parse("2026-12-01T00:00:00Z") ? 2 : 4;
   const flash2 = at < Date.parse("2027-01-01T00:00:00Z") ? 0.75 : 1.5;
+  const helium = { input: 1.5, cachedInput: 0.075, output: 7.5 };
   return {
     "gemini-4-carbon": { input: pro, cachedInput: pro / 20, output: pro * 5 },
     "gemini-4-argon": { input: pro, cachedInput: pro / 20, output: pro * 5 },
     "gemini-4-neon": { input: 3, cachedInput: 0.15, output: 15 },
     "gemini-4-hydrogen": { input: 1.5, cachedInput: 0.075, output: 7.5 },
+    "gemini-4-helium": helium,
+    "gemini-helium": helium,
     "gemini-3.8-flash": { input: flash2, cachedInput: flash2 / 10, output: flash2 * 5 }
   };
 }
@@ -73597,7 +73600,7 @@ var init_docs2 = __esm({
 var add_task_default;
 var init_add_task = __esm({
   "../cli/src/guide/add-task.md"() {
-    add_task_default = '# Add tasks\n\nCreate new work with `akb task create`; read its `--help` for options.\n\n- **Previews**: follow "Preview selection" in `$WILDCRANE_GUIDES_DIR/board.md` for the new task\'s Studio. Pass the selected IDs with `--previews` (use `""` for none) and use `--preview-definitions-file` for custom Previews. Check `akb task review <id>` before reporting them as saved.\n- **Dependencies**: create prerequisites first and pass their IDs with `--blocked-by` for grouped or standalone tasks. Prerequisites hold execution while refinement proceeds.\n- **Project context**: read relevant project files and `docs/kanban/memory/agents/planner/planning.md` before drafting.\n\n## Group tasks\n\nUse a group when several tasks deliver one larger outcome; otherwise keep them independent.\n\n- **Creation**: create the root first, then its subtasks.\n- **Relationships**: link group members with `related`.\n- **Layout**: once their cards are prepared, place the root at `todo/<id>-<slug>/root.md`\n  and the subtask files beside it; update their paths in `todo/README.md`.\n- **Tracking**: the root\'s `## Todo` lists its subtasks, one line each ending in `#<subid>`.\n- **Final delivery**: put consolidation or publication in a subtask and link its prerequisites with `blocked_by`.\n\nFollow `$WILDCRANE_GUIDES_DIR/writing.md` when editing a card.\n';
+    add_task_default = '# Add tasks\n\nCreate new work with `akb task create "<request>" --studio <id>` (add `--related` to link an existing card; read `--help` for other options). Use `--title "<title>"` only when drafting the card file yourself in this session without starting planning.\n\n- **Previews**: follow "Preview selection" in `$WILDCRANE_GUIDES_DIR/board.md` for the new task\'s Studio. Pass the selected IDs with `--previews` (use `""` for none) and use `--preview-definitions-file` for custom Previews. Check `akb task review <id>` before reporting them as saved.\n- **Dependencies**: create prerequisites first and pass their IDs with `--blocked-by` for grouped or standalone tasks. Prerequisites hold execution while refinement proceeds.\n- **Project context**: read relevant project files and `docs/kanban/memory/agents/planner/planning.md` before drafting.\n\n## Group tasks\n\nUse a group when several tasks deliver one larger outcome; otherwise keep them independent.\n\n- **Creation**: create the root first, then its subtasks.\n- **Relationships**: link group members with `related`.\n- **Layout**: once their cards are prepared, place the root at `todo/<id>-<slug>/root.md`\n  and the subtask files beside it; update their paths in `todo/README.md`.\n- **Tracking**: the root\'s `## Todo` lists its subtasks, one line each ending in `#<subid>`.\n- **Final delivery**: put consolidation or publication in a subtask and link its prerequisites with `blocked_by`.\n\nFollow `$WILDCRANE_GUIDES_DIR/writing.md` when editing a card.\n';
   }
 });
 

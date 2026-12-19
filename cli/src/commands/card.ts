@@ -25,6 +25,7 @@ import { findSpecAgent } from '../lib/agents'
 import { creationRefusal } from '../lib/view/rules'
 import { TASKS_HEADING, addReadmeRef, stripReadmeRefs, repointReadmeLink } from '../lib/readme'
 import { cardHeading, maskPreviewLines, scanCardLines } from '../lib/shared/card-lines'
+import { effectivePreviewCatalog, previewDefinitionsSchema, type PreviewDefinition } from '../lib/shared/preview-definitions'
 import { reconcileBoard } from '../lib/reconcile'
 import type { Meta, MoveResult } from '../lib/types'
 
@@ -65,7 +66,9 @@ export interface CreateOptions {
   /** `--studio`: which studio the card runs on (#715). Left off, the board's default. */
   studio?: string
   /** `--previews`: the Preview IDs the card chose; `""` chooses none. */
-  previews?: string[]
+  previews?: string | string[]
+  /** `--preview-definitions-file`: a JSON list of custom Preview definitions. */
+  previewDefinitionsFile?: string
   /** `--source`, repeatable: a plan, a card or an address the card came from (#1306). */
   source?: string[]
   /** `--question` and the choices that qualify it, in the order they were typed. */
@@ -139,15 +142,21 @@ export function validateCreate(opts: CreateOptions) {
   if (!title) die('--title must not be empty')
   const blocked_by = parseIdList(opts.blockedBy ?? [], 'blocked-by')
   const related = parseIdList(opts.related ?? [], 'related')
+  const deferStudio = !(opts.studio ?? '').trim() && Boolean(workspaceTask()) && studios().length > 1
   const studio = studioFlag(opts.studio)
   const flow = studioFor(studio)
-  const previews = opts.previews === undefined ? undefined : previewsFlag(opts.previews, flow)
+  const previewDefinitions = readPreviewDefinitions(opts.previewDefinitionsFile)
+  const previews = opts.previews === undefined
+    ? undefined
+    : deferStudio
+      ? previewInputList(opts.previews)
+      : previewsFlag(opts.previews, flow, previewDefinitions)
   const source = sourceFlag(opts.source ?? [], 'source')
   if (opts.fromTask && !source.includes(opts.fromTask)) source.unshift(opts.fromTask)
   const questions = collectQuestions(opts.asked ?? [])
   const draft = bodyFromFile(opts)
   const written = draft ? normalizeBody(draft) : null
-  return { title, blocked_by, related, studio, previews, source, questions, written }
+  return { title, blocked_by, related, studio, previews, previewDefinitions, source, questions, written }
 }
 
 export function cmdCreate(opts: CreateOptions): MoveResult {
@@ -232,10 +241,46 @@ function studioFlag(asked: string | undefined): string {
   return all[0]!.id
 }
 
+function readPreviewDefinitions(file: string | undefined): PreviewDefinition[] | undefined {
+  if (file === undefined) return undefined
+  let raw: unknown
+  try {
+    raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {
+    die(`can't read ${file} — pass a UTF-8 JSON file with Preview definitions`, { kind: 'needs-input' })
+  }
+  const parsed = previewDefinitionsSchema.safeParse(raw)
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]
+    const where = issue?.path.length ? `${issue.path.join('.')}: ` : ''
+    die(`invalid --preview-definitions-file: ${where}${issue?.message ?? parsed.error.message}`, { kind: 'needs-input' })
+  }
+  return parsed.data
+}
+
+function previewInputList(said: string | string[]): string[] {
+  const items = Array.isArray(said) ? said : (said.trim() ? said.split(',') : [])
+  const out: string[] = []
+  for (const raw of items) {
+    const id = raw.trim()
+    if (!id) {
+      if (!Array.isArray(said)) die('--previews contains an empty Preview ID.', { kind: 'needs-input' })
+      continue
+    }
+    if (!out.includes(id)) out.push(id)
+  }
+  return out
+}
+
 // `--previews`: the chosen Preview IDs, in their Studio's order; `""` chooses none.
-function previewsFlag(said: string[], flow: ReturnType<typeof studioFor>): string[] {
-  const offered = flow?.previews.map((preview) => preview.id) ?? []
-  const asked = new Set(said.map((name) => name.trim()).filter(Boolean))
+function previewsFlag(
+  said: string | string[],
+  flow: ReturnType<typeof studioFor>,
+  definitions: readonly PreviewDefinition[] = [],
+): string[] {
+  const askedList = previewInputList(said)
+  const offered = effectivePreviewCatalog(flow?.previews ?? [], definitions).map((preview) => preview.id)
+  const asked = new Set(askedList)
   const unknown = [...asked].filter((name) => !offered.includes(name))
   if (unknown.length) {
     die(`${unknown.map((n) => `\`${n}\``).join(', ')} ${unknown.length > 1 ? 'are not previews' : 'is not a preview'} of its studio. It offers: ${offered.join(', ') || 'none'}.`, { kind: 'needs-input' })
