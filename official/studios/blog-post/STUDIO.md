@@ -33,13 +33,11 @@ previews:
 
 ## Planning
 
-- **Select Previews** with `akb task review <task> --previews <ids>` and prepare independent
-  outputs directly. For a new post, recommend `article-outline` before images and drafting.
-- **Confirm prerequisites** when `article-images` or `article` depends on a confirmed outline.
-  Save `article-outline` and its assets, then ask for confirmation with `--mode confirm`
-  (see `$WILDCRANE_GUIDES_DIR/update-questions.md`). After confirmation, use the current confirmed outline for
-  dependent work, including paid image generation. Save and reconfirm outline changes first.
-- **Start execution** through the existing task entry point.
+Select Previews with `akb task review <task> --previews <ids>`:
+
+- **Existing post**: select `article` (add `article-images` when changing or adding images) and skip `article-outline` unless rewriting or restructuring.
+- **New post**: include `article-outline` as needed before `article-images` and `article`.
+- **Confirm outline**: when `article-outline` is selected, confirm it with `--mode confirm` (see `$WILDCRANE_GUIDES_DIR/update-questions.md`) before generating images or drafting.
 
 ## Work
 

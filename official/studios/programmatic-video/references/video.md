@@ -13,17 +13,20 @@ Build an editable composition in `video/` using the bundled [HyperFrames skill](
 - **Style and restraint**: Follow the selected [video style](style.md) and [vertical adaptation](style.md#vertical-916-adaptation) for 9:16. Subtract rather than pile on—every ornament and motion must serve what the shot communicates.
 - **Visual proof**: Separate negative examples visually from the main aesthetic, reveal the actual subject when calling out a flaw, and keep reference or before/after comparisons on screen (or clearly paired) when proving an improvement.
 - **Continuity and motion**: Across adjacent shots of the same subject, prefer continuous push/pull or selective fade over hard cuts; keep galleries scrolling comfortably in one direction.
-- **Legibility and self-check**: Keep key visuals, UI, and captions clear of player controls and vertical overlays. After HyperFrames checks, inspect keyframes, transitions, and ~360 px readability, reworking tiny text, shrunk UI, dead space, or purposeless clutter before presenting `video`.
+- **Legibility and self-check**: Keep key visuals, UI, and captions phone-legible and clear of player controls and vertical safe zones; rework tiny text, shrunk UI, clipped edges, dead space, or clutter before presenting `video`.
 
 ## Timeline, sound, and markers
 
-- **Shot sync**: Use one top-level visual shot per approved shot ID with matching `start` and `end`. Derive `video/shots.yaml` in order from `media/shots.yaml` (with `id`, `start`, `end`, and optional `name` and `notes`), keeping ranges within duration and free of overlaps. Use local relative paths for copies of approved media inside `video/`.
-- **Narration and captions (narrated videos only)**: Copy `media/voice.m4a` to `video/assets/voice.m4a`, keep shots sharing a narration segment contiguous, and follow [narration and subtitles](narration.md#subtitles-and-captions). If a revision changes audio timing, update `media/shots.yaml` and `video/shots.yaml` together and reconfirm affected shots.
+- **Shot sync**: Keep one top-level visual shot per shot ID with matching `start` and `end`, within duration and free of overlaps. Derive `video/shots.yaml` (with `id`, `start`, `end`, and optional `name` and `notes`) from `media/shots.yaml` when `media` is used; when editing an existing HyperFrames project directly, update `video/shots.yaml` in place. Use local relative paths for media inside `video/`.
+- **Narration and captions (narrated videos only)**: Use `video/assets/voice.m4a` (copied from `media/voice.m4a` when `media` is used), keep shots sharing a narration segment contiguous, and follow [narration and subtitles](narration.md#subtitles-and-captions). If a revision changes audio timing, update `video/shots.yaml` (and `media/shots.yaml` when used) together.
 - **Music and SFX**: Place music and micro-SFX against the composition clock. Prefer bundled Style Skill beds/SFX, supplied tracks, or local audio; to generate an instrumental bed via Cloud after cost approval, run `akb tool music --seconds <n> --out <audio> "<prompt>"`.
 
 ## Live preview check
 
-Show only `<Asset src="asset:video/index.html" frame="motion" shots="asset:video/shots.yaml" />` in `video` (do not render or attach an MP4 during review). From `video/`, run HyperFrames `lint`, browser `check`, and representative `snapshot`s per the [HyperFrames skill]($WILDCRANE_STUDIO_DIR/skills/hyperframes/SKILL.md#verify-and-render). Play and seek the live preview across shot boundaries and key action beats, checking visual style, pacing, UI/text legibility, transitions, captions, and audio sync.
+Show only `<Asset src="asset:video/index.html" frame="motion" shots="asset:video/shots.yaml" />` in `video` (do not render or attach an MP4 during review).
+
+- **HyperFrames and playback checks**: From `video/`, run HyperFrames `lint`, browser `check`, and representative `snapshot`s per the [HyperFrames skill]($WILDCRANE_STUDIO_DIR/skills/hyperframes/SKILL.md#verify-and-render); play and seek across shot boundaries and key beats to verify visual style, pacing, ~360 px legibility, transitions, captions, and audio sync.
+- **Vertical (`9:16`) safe-zone gate**: Before presenting `video`, run a headless Chromium bounding-box check across every shot's settled beats confirming key text, logos, captions, callouts, and focal elements stay within `x = 120–960 px` (excluding intentional edge-bleed backgrounds or wide UI pans), and inspect a `9:20` center-cropped (`864×1920`) keyframe strip from the snapshots (saved in working files) to verify edge breathing room and zero clipping.
 
 ## Delivery
 

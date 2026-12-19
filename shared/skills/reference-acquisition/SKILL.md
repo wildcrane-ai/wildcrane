@@ -5,6 +5,7 @@ description: Download reference videos, images, carousels, and post text from a 
 
 Save downloaded files into the task's Asset folder (`<dir>`).
 
+- **Latest extractor**: when `uvx` is available, prefer `uvx -q yt-dlp@latest` and `uvx -q gallery-dl@latest` over global installs. If a local install fails with a non-auth, non-rate-limit error, retry once with `@latest`.
 - **Video / Reel** (add `--write-description` if post text is needed):
   ```bash
   yt-dlp --merge-output-format mp4 -o "<dir>/reference.%(ext)s" "<url>"
@@ -14,6 +15,7 @@ Save downloaded files into the task's Asset folder (`<dir>`).
   gallery-dl -D "<dir>/reference" -f "{num:>02}_{filename}.{extension}" "<url>"
   ```
   For other image sites, omit `-f` and its template.
+- **Profile / account URL**: when given only a social profile URL, fetch recent metadata first (`gallery-dl --range 1-40 -j "<url>"`), pick 1–3 matching posts, and download each post URL individually.
 - **Direct media URL**:
   ```bash
   curl -fL -o "<dir>/<file>" "<url>"

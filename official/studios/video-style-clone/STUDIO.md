@@ -21,21 +21,24 @@ featuredPreviews:
 
 ## Setup
 
-Use one or more reference video URLs or files (or search for matching references from a style direction). Pick a fresh unrelated topic and verification length automatically unless supplied. For an extension, also supply the Style Skill name or directory and new reference clips. Default to the reference aspect ratio and request language. Check FFmpeg and [HyperFrames](skills/hyperframes/SKILL.md). Follow [reference acquisition](skills/reference-acquisition/SKILL.md) for URLs and confirm a product UI source when needed.
+Supply reference video URLs or files (or a style direction), or an existing Style Skill to revise or extend (with new reference clips). Default to the reference aspect ratio, request language, and an auto-picked unrelated blind-test topic and length. When `video` is selected, check FFmpeg, [HyperFrames](skills/hyperframes/SKILL.md), [reference acquisition](skills/reference-acquisition/SKILL.md) for URLs, and a product UI source when needed.
 
 ## Planning
 
-Keep the whole flow in one task and select `video,style-skill`. Ask only for missing reference videos (or an existing Skill when extending)—never ask the user for a blind-test topic or length.
+Keep the flow in one task; ask only for missing reference videos or an existing Skill, never a blind-test topic or length.
+
+- **New or extended Skill**: Select `video,style-skill` when creating a Skill or changing reference clips, visuals, or motion.
+- **Minor Skill edit**: Select `style-skill` only for rule, wording, or metadata edits to an existing Skill that do not change transfer results.
 
 ## Work
 
-- **Analyze**: [Sample and dissect the reference](references/reference.md) into `reference/excerpt.mp4`, focusing on new moves when extending a Skill.
-- **Package**: [Build or extend one self-contained Style Skill](references/style-skill.md) with visual, motion, audio, and asset rules (using [real product UI](references/product-ui.md) for software).
-- **Blind-test**: [Verify with an isolated subagent](references/style-skill.md#blind-test) given only the clean Skill and new brief to build one complete editable video in `verification/`. Compare against `reference/excerpt.mp4`, fix the Skill and re-test if defining cues break, and record verified moves and capability boundaries in `references/coverage.md` against its real scene IDs.
+- **Analyze**: When `video` is selected, [sample and dissect the reference](references/reference.md) into `reference/excerpt.mp4`, focusing on new moves when extending.
+- **Package**: [Build, extend, or revise one self-contained Style Skill](references/style-skill.md) with visual, motion, audio, and asset rules (using [real product UI](references/product-ui.md) for software).
+- **Blind-test**: When `video` is selected, [verify with an isolated subagent](references/style-skill.md#blind-test) given only the clean Skill and a new brief to build `verification/`, fix the Skill against `reference/excerpt.mp4` if defining cues break, and record verified moves and boundaries in `references/coverage.md` against real scene IDs.
 
 ## Land
 
-After approval, copy the approved editable blind-tested video (`verification/`) directly into `style-skill/<style-name>/examples/`, sync `references/coverage.md` to its real scene IDs, and verify the Skill is 100% self-contained. Deliver the clean Style Skill to the requested destination or a project subdirectory, and render and verify the MP4 with the bundled HyperFrames skill when delivery or showcase publishing requires a rendered video. Record all delivered paths.
+After approval, pack `verification/` into `style-skill/<style-name>/examples/` if `video` ran (keeping still-relevant prior examples in `examples/<name>/` subfolders when extending), or keep existing `examples/` intact. Sync `SKILL.md` and `references/coverage.md` to all examples' real scene IDs, verify the Skill is self-contained, and deliver it to the requested destination or a project subdirectory (rendering and verifying an MP4 with HyperFrames only when delivery or showcase publishing requires one). Record all delivered paths.
 
 ## Previews
 
@@ -47,4 +50,4 @@ Pair `reference/excerpt.mp4` and the editable blind-tested video (`verification/
 
 ### style-skill
 
-Show the self-contained Style Skill package per [Show the review](references/style-skill.md#show-the-review) (the approved `video` is packed into `examples/` at Land; do not duplicate the video here). Check transferable rules, asset recipes, coverage boundaries, and zero external reference or unbundled draft mentions.
+Show the self-contained Style Skill package per [Show the review](references/style-skill.md#show-the-review) (pack any approved `video` into `examples/` at Land rather than duplicating it here). Check transferable rules, asset recipes, coverage boundaries, and zero external reference or unbundled draft mentions.

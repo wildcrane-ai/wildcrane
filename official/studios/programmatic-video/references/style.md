@@ -22,8 +22,8 @@ Pick a catalog `video-style` Skill first, load a user-supplied Skill when provid
 
 ## Vertical (9:16) adaptation
 
-When adapting any 16:9 Skill or desktop UI to 9:16 (`1080×1920`):
+For any 9:16 (`1080×1920`) video, including 16:9 Skill or desktop UI adaptations:
 
 - **Crop and pan, never shrink-to-fit**: Keep desktop UI at full readable scale—let wide shells bleed off left/right edges and follow focus with tight push-ins and pans instead of cramming a full window into tiny text.
 - **Reflow layouts**: Turn side-by-side comparisons into vertical stacks or sequential cuts, and wide galleries into 1- or 2-column large-card feeds scrolling smoothly in one direction, avoiding empty bands above and below cramped cards.
-- **Safe zones**: Keep titles, UI copy, and targets phone-legible while clearing top, bottom, and right short-video overlays.
+- **Safe zones**: Keep the canvas standard `9:16` (`1080×1920`) with full-bleed backgrounds so `9:16` players never letterbox, while composing key titles, logos, code, focal visuals, and UI targets inside `x = 120–960 px` (`120–140 px` preferred margins) so tall-phone (`19.5:9`–`20:9`) aspect-fill cropping (`~72–108 px` per side) never clips them, and clearing top, bottom, and right short-video overlays.

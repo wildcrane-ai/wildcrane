@@ -40,7 +40,7 @@ finished results a person reviews for details and quality). A task uses the Stud
 ## Planning
 
 - **Card**: name the target Studio or say it is new, the requested outcome, and a draft folder under this card’s assets. Give each planned trial a representative sample request.
-- **Select Previews** with `akb task review <task> --previews <ids>`. Default to `studio,sample` for a new Studio. For definition edits, select `studio` and add `sample` when a trial would help assess output changes.
+- **Select Previews** with `akb task review <task> --previews <ids>`. Default to `studio,sample` for a new Studio. For definition edits, default to `studio` only—omit `sample` for minor rule, wording, or planning edits, and add `sample` only when redesigning output formats or workflows, or adding tools or custom frames that need a live trial.
 - **Review order**: when both are selected, `sample` depends on confirmation of `studio`.
 - **Research**: recommend Market research when public evidence can inform a new Studio’s audience, workflow, or outputs. When the draft depends on the findings, include `market-research` in the Review Plan, save it, and confirm the findings first.
 
@@ -62,7 +62,7 @@ finished results a person reviews for details and quality). A task uses the Stud
   ├─ Multi-deliverable / parallelizable ─▶ Group Task: Pilot ─(blocked_by)─▶ Subtasks in parallel
   └─ Single coupled deliverable         ─▶ One card
   ```
-  Select each Preview once with `--previews`. For dependent drafts, document when to use `--mode confirm` (see `$WILDCRANE_GUIDES_DIR/update-questions.md`).
+  Select each Preview once with `--previews` based on the task's starting point: distinguish creating from scratch from revising an existing artifact, selecting only the final or affected Previews (skipping upstream drafts) unless upstream choices are being redone. For dependent drafts, document when to use `--mode confirm` (see `$WILDCRANE_GUIDES_DIR/update-questions.md`).
 - **Example**: use `--previews copy`. If final copy needs a confirmed idea, save the idea in `copy` and confirm it first. Otherwise, draft the final copy directly.
 - **Follow-up**: omit `## Follow-up` by default. When finished tasks should propose follow-up work, follow [follow-up rules](references/follow-up.md).
 - **Cover and OG images**: when adding a Studio cover or OG image, follow the [cover and OG image requirements]($WILDCRANE_DOCS_DIR/studio-md.md#add-cover-and-og-images).
@@ -116,7 +116,9 @@ Describe required choices, optional defaults, and any local credential checks.
 
 Omit for simple Studios. Split independent deliverables into a Group Task (pilot first,
 `blocked_by` to parallel subtasks). Keep a coupled deliverable in one task. Select outputs
-with `--previews` and name any prerequisite Preview that needs confirmation.
+with `--previews` by starting point—creating from scratch versus revising an existing artifact
+(skip upstream Previews unless redoing upstream choices)—and name any prerequisite Preview
+that needs confirmation.
 
 ## Work
 

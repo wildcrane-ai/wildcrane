@@ -22,7 +22,9 @@ Check FFmpeg, FFprobe, AKB, and Playwright Chromium on the Runner. Check hosted 
 
 ## Planning
 
-Use `config` and `video` for a new localization. Confirm the prefilled choices and subtitle appearance before splitting captions. Confirm the subtitles on the source video and settle the delivery mode before any separation or dubbing call. Reuse confirmed work for revisions and reconfirm changed lines before resynthesizing them. See `$WILDCRANE_GUIDES_DIR/update-questions.md` for `--mode confirm`.
+- **New or reconfigured localization**: Select `config,video` and confirm `config` before splitting captions.
+- **Caption or dub revisions**: For an existing localization keeping its subtitle style, target languages, and delivery mode, select `video` only and refresh it directly.
+- **Dubbing gate**: Confirm subtitles and delivery mode before separating audio or dubbing, and reconfirm changed lines before resynthesizing; see `$WILDCRANE_GUIDES_DIR/update-questions.md` for `--mode confirm`.
 
 ## Work
 

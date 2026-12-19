@@ -28,13 +28,13 @@ previews:
 
 - **Evidence first**: settle the audience, goal, setting, slide count, aspect ratio, language
   and visual recipe from the task, project and earlier decks.
-- **Select Previews** with `akb task review <task> --previews <ids>` and prepare independent
-  outputs directly. For a new full deck, recommend wireframes and three representative samples.
-- **Confirm prerequisites** when `slides` depends on confirmed wireframes or samples. Save
-  `deck-draft` and its assets, then ask for confirmation with `--mode confirm`
-  (see `$WILDCRANE_GUIDES_DIR/update-questions.md`). Wait for the answer, then use the current confirmed draft
-  to produce the deck, including rendering and export. Save and reconfirm draft changes first.
-- **Start execution** through the existing task entry point.
+- **Existing deck**: select `slides` only with `akb task review <task> --previews slides`,
+  skipping `deck-draft` unless redoing the visual style or deck structure.
+- **New full deck**: include `deck-draft` with `--previews` when wireframes and
+  representative samples need confirmation first.
+- **Confirm prerequisites**: when `deck-draft` precedes `slides`, save it and confirm with
+  `--mode confirm` (see `$WILDCRANE_GUIDES_DIR/update-questions.md`) before building `slides`,
+  reconfirming draft changes first.
 
 ## Work
 
