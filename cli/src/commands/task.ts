@@ -3,7 +3,7 @@ import { cardAssetPath, isPathAssetManifest } from '../../../preview-components/
 import { hasInPlaceArchiveCommit, landingOf, recordDeliveryArchive } from '../lib/agent/delivery-archive'
 import { cleanupCodingWorkspace } from '../lib/studios/coding-delivery'
 import { isCodingStudio } from '../lib/shared/board-files'
-import { lockDeliveryProject } from '../lib/agent/delivery-workspace'
+import { lockDeliveryProject, verifiedDeliveryWorkspace } from '../lib/agent/delivery-workspace'
 import { DELIVERY_ID_ENV, deliveryPhase, insideRun, SAVED_PREVIEW_FILE_ENV } from '../lib/agent/env'
 import { activeStudioPin, materializeStudio, pinTaskStudio, readVersion } from '../lib/agent/cloud-studios'
 import { buildTaskContext, localTaskRecord, readableFile, readTaskSnapshot, taskDiscussionFile, type ContextAction } from '../lib/agent/context'
@@ -342,7 +342,32 @@ export async function taskContext(id: string, action: ContextAction, location: T
 }
 
 function buildSummary(delivery: NonNullable<ReturnType<typeof taskBuild>>) {
-  return { status: delivery.status, landing: delivery.landing ?? null }
+  let directory: string | null = null
+  try { directory = verifiedDeliveryWorkspace(REPO_ROOT, delivery) ?? null } catch {}
+  return {
+    status: delivery.status,
+    landing: delivery.landing ?? null,
+    directory,
+    completedSteps: [...new Set([
+      ...(delivery.implementation ? ['Implement'] : []),
+      ...(delivery.completions ?? []).map(receipt =>
+        receipt.commit && !receipt.finished ? 'Implement' : delivery.steps[receipt.step - 1]?.step ?? String(receipt.step)),
+      ...(delivery.status === 'finished' ? ['Archive'] : []),
+    ])],
+    ...(delivery.branch !== undefined ? { branch: delivery.branch } : {}),
+    ...(delivery.targetBranch !== undefined ? { targetBranch: delivery.targetBranch } : {}),
+    ...(delivery.base !== undefined ? { base: delivery.base } : {}),
+  }
+}
+
+function showBuildSummary(delivery: ReturnType<typeof buildSummary>) {
+  say(`- Status: ${delivery.status}`)
+  say(`- Directory: ${delivery.directory ?? 'unavailable'}`)
+  if (delivery.branch) say(`- Work branch: ${delivery.branch}`)
+  if (delivery.targetBranch) say(`- Target branch: ${delivery.targetBranch}`)
+  if (delivery.base) say(`- Base commit: ${delivery.base}`)
+  if (delivery.completedSteps.length) say(`- Completed steps: ${delivery.completedSteps.join(', ')}`)
+  if (delivery.landing) say(`- Landing: ${delivery.landing.commit ?? delivery.landing.status}`)
 }
 
 function localTaskBoard(id: string, location: TaskLocation) {
@@ -360,17 +385,19 @@ export async function taskShow(id: string, location: TaskLocation = {}): Promise
     if (!found) return refuse(`No task #${number} on this board.`, 'not_found')
     const file = found.kind === 'group' ? path.join(found.target, 'root.md') : found.target
     const body = fs.readFileSync(file, 'utf8')
+    const asset_folder = path.join(ASSETS, String(number))
     const build = taskBuild(number)
-    const delivery = build && buildSummary(build)
+    const delivery = build ? buildSummary(build) : null
     say(`Task #${number}
 Card file: ${file}
+Asset folder: ${asset_folder}
 
 ${body.trimEnd()}`)
     if (delivery) {
-      say(`Build: ${delivery.status}`)
-      if (delivery.landing) say(`Landing: ${delivery.landing.commit ?? delivery.landing.status}`)
+      say('\n## Build')
+      showBuildSummary(delivery)
     }
-    return { cardId: number, card: { body }, delivery }
+    return { cardId: number, card: { body }, asset_folder, delivery }
   }
   const task = await readTask(id, location)
   const card = await readTaskCard(task)
@@ -402,10 +429,7 @@ ${body.trimEnd()}`)
   showReview(task, card?.body ?? '')
   if (task.review || files.delivery || files.approved_inputs_file) {
     say('\n## Build')
-    if (files.delivery) {
-      say(`- Status: ${files.delivery.status}`)
-      if (files.delivery.landing) say(`- Landing: ${files.delivery.landing.commit ?? files.delivery.landing.status}`)
-    }
+    if (files.delivery) showBuildSummary(files.delivery)
     say(`- Approved inputs: ${files.approved_inputs_file ?? 'no local manifest available'}`)
     if (task.review?.stages.some(stage => stage.snapshot)) say(`- Review snapshots: \`akb task review ${task.key}\``)
   }

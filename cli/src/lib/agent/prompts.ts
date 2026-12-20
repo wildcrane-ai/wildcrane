@@ -19,7 +19,7 @@ import { CARD_TEMPLATE_FILE } from '../shared/studio-files'
 import { cardMeta, cardStudioId, studioFor } from './studios'
 import { followUpAdmission } from './cloud-studios'
 import { isCodingStudio } from '../shared/board-files'
-import { studioLand, studioTaskRules, studioWork } from './studio-def'
+import { studioDelivery, studioTaskRules, studioWorkflow } from './studio-def'
 import { studioConfigContext } from './studio-config'
 import { roleNamed } from './roles'
 import { ruleBlock, ruleOwner } from './rules'
@@ -108,7 +108,7 @@ export function studioRulesBlock(req: AgentRequest, includeConfig = true): strin
   })
   const shared = studioSections(id)
   if (phase === 'implement' || phase === 'land') {
-    const section = phase === 'land' ? studioLand(rules) : studioWork(rules)
+    const section = phase === 'land' ? studioDelivery(rules) : studioWorkflow(rules)
     return [
       section && `<studio>
 ${section}

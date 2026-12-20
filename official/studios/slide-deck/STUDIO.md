@@ -36,7 +36,7 @@ previews:
   `--mode confirm` (see `$WILDCRANE_GUIDES_DIR/update-questions.md`) before building `slides`,
   reconfirming draft changes first.
 
-## Work
+## Workflow
 
 Create or revise the requested slide work, reusing the project's applicable template and
 brand.
@@ -48,7 +48,7 @@ brand.
 - **Changes**: preserve existing slide IDs, content, notes and assets outside the requested
   change; update affected pages and previews without remaking unrelated media or exports.
 
-## Land
+## Delivery
 
 Deliver the requested slide outputs from the task's asset folder. For finished slides, check the
 Storyboard and retain its render project. For PowerPoint, check slide order, one image per slide,

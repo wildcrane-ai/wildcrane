@@ -1,6 +1,6 @@
 # Software landing
 
-- **Working directory**: Run Land from the project root. Use `akb task inspect <task>` to check the saved workspace and Git refs if needed.
+- **Working directory**: Run Land from the project root. Use `akb task show <task>` to check the saved workspace and Git refs if needed.
 - For a project copy, compare work with base. Apply only changed paths. Back up originals to `.akb/backups/<id>/<relative-path>` before overwriting or deleting them and preserve existing backups on retry. Merge concurrent edits and ask about unresolved conflicts.
 - For Git, [check both checkouts](implement.md#check-a-saved-git-checkout). Verify the saved target branch, any saved base and their ancestry with Git.
 - For a Git worktree, verify the Implement commit on the saved task branch. Compare both branches from the saved base against the approved intent before merging. Preserve current target behavior and removals unless the approved intent changes them. Review both diffs and the merged result for lost changes, regressions, duplication and restored removals.

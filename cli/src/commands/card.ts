@@ -39,8 +39,6 @@ function defaultBody(summary = '<用一小段话先讲发生了什么、用户�
   return [
     summary,
     '',
-    '## Worth noting',
-    '',
     '<!-- agent -->',
     '',
     '## Todo',

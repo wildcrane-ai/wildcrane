@@ -30,13 +30,13 @@ Keep the flow in one task; ask only for missing reference videos or an existing 
 - **New or extended Skill**: Select `video,style-skill` when creating a Skill or changing reference clips, visuals, or motion.
 - **Minor Skill edit**: Select `style-skill` only for rule, wording, or metadata edits to an existing Skill that do not change transfer results.
 
-## Work
+## Workflow
 
 - **Analyze**: When `video` is selected, [sample and dissect the reference](references/reference.md) into `reference/excerpt.mp4`, focusing on new moves when extending.
 - **Package**: [Build, extend, or revise one Style Skill](references/style-skill.md)—composable by default, standalone only when one style carries a full video—with visual, motion, audio, and asset rules (using [real product UI](references/product-ui.md) for software).
 - **Blind-test**: When `video` is selected, [verify with an isolated subagent](references/style-skill.md#blind-test) given only the clean Skill (plus a companion Skill when composable) and a new brief to build `verification/`, fix the Skill against `reference/excerpt.mp4` if defining cues break, and record verified moves and boundaries in `references/coverage.md` against real scene IDs.
 
-## Land
+## Delivery
 
 After approval, pack `verification/` into `style-skill/<style-name>/examples/` if `video` ran (keeping still-relevant prior examples in `examples/<name>/` subfolders when extending), or keep existing `examples/` intact. Sync `SKILL.md` and `references/coverage.md` to all examples' real scene IDs, verify the Skill package is offline-complete, and deliver it to the requested destination or a project subdirectory (rendering and verifying an MP4 with HyperFrames only when delivery or showcase publishing requires one). Record all delivered paths.
 

@@ -17,11 +17,11 @@ previews:
     description: {en: Review changes to instructions., zh: 审阅指令变更。}
 ---
 
-## Work
+## Workflow
 
 Produce only the requested work. Keep outputs concise.
 
-## Land
+## Delivery
 
 Check the approved changes, merge them into the target branch, and record the commit and branch.
 
@@ -57,8 +57,9 @@ or Set for more than two files.
   Reject nulls, malformed or duplicate YAML keys, unknown fields, and invalid locale values. `when`, `file`, `components`,
   `format`, `land`, `scheduled`, `memoryFiles`, `runtime`, `session`, `after` and `stages`
   do not belong in the new definition. YAML is checked before constructing its map.
-- **Sections**: include one nonempty top-level `## Work` and `## Land`. Use `## Setup` and
+- **Sections**: include one nonempty top-level `## Workflow` and `## Delivery`. Use `## Setup` and
   `## Planning` when needed. An optional `## Previews` can group Markdown guidance or links.
+  Legacy `## Work` and `## Land` remain compatible for existing workspace Studios (official Studios require `## Workflow` and `## Delivery`); mixing canonical and legacy headings in the same file fails validation.
 - **Preview order**: `previews` is optional. Its YAML key order sets catalog order. Use stable
   IDs when editing titles. Existing definitions with legacy body tags remain readable.
 - **Context**: planning uses Markdown guidance from the pinned Studio definition. Delivery
@@ -107,10 +108,12 @@ HTTP writes report the same problems in `bad_request` error details and create n
 | --- | --- | --- |
 | yaml-syntax / yaml-duplicate-key | Invalid YAML or repeated key | Correct the indicated YAML location |
 | studio-schema | Unknown field, wrong type, legacy icon or invalid locale title | Correct the field against its expected schema |
-| studio-land-missing | Studio body has no `## Land` section | Add the heading and describe delivery |
-| studio-land-empty | The section has no instructions | Describe delivery, checks and what to record |
-| studio-land-duplicate | Studio body has multiple `## Land` headings | Combine instructions under one heading |
-| studio-work-missing / studio-work-empty / studio-work-duplicate | Missing, empty or repeated `## Work` | Describe the workflow under one heading |
+| studio-delivery-missing | Studio body has no `## Delivery` section | Add the heading and describe delivery |
+| studio-delivery-empty | The section has no instructions | Describe delivery, checks and what to record |
+| studio-delivery-duplicate | Repeated `## Delivery` / `## Land` or mixed canonical and legacy headings | Combine instructions under one `## Delivery` heading |
+| studio-delivery-legacy | Official Studio uses legacy `## Land` | Rename `## Land` to `## Delivery` |
+| studio-workflow-missing / studio-workflow-empty / studio-workflow-duplicate | Missing, empty, repeated, or mixed `## Workflow` / `## Work` | Describe the workflow under one `## Workflow` heading |
+| studio-workflow-legacy | Official Studio uses legacy `## Work` | Rename `## Work` to `## Workflow` |
 | studio-follow-up-empty / studio-follow-up-duplicate | Empty or repeated `## Follow-up` | Use one section with admission rules, or omit it |
 | studio-reference | Missing or unsafe linked resource or unknown Guide | Correct the indicated reference |
 
@@ -430,6 +433,6 @@ Omit `view` for the original JSON response with files.
 Runners bind an execution to the version selected during preparation and validate
 the ZIP and file digests before caching it. Other tasks on the machine can reuse
 that version after confirming its metadata with Cloud.
-Catalog-only fields use `catalog.json` for compatibility with
-older Runners. Pulling a Studio restores the declared fields to `STUDIO.md`. Follow-up
+Catalog-only fields and `## Workflow`/`## Delivery` section heading mappings use `catalog.json` for compatibility with
+older Runners (published runtime `STUDIO.md` maps those headings to `## Work`/`## Land`). Reading or pulling a Studio restores the declared fields and headings to `STUDIO.md`. Follow-up
 admission rules stay in the `STUDIO.md` body.

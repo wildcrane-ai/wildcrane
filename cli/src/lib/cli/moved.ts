@@ -17,11 +17,16 @@ export const MOVED: Record<string, string> = {
   resume: 'run resume',
   cancel: 'task cancel-build <task>',
   discard: 'task cancel-build <task>',
+  inspect: 'task show <task>',
   version: '--version',
 }
 
 /** The whole refusal for a word that used to be a command, or '' when it never was. */
 export function movedTo(word: string, program: string, verb?: string): string {
+  if (word === 'task' && verb === 'inspect') {
+    const akb = program.replace(/ raw$/, '')
+    return `\`${program} task inspect\` was removed. Use \`${akb} task show <task>\`.`
+  }
   if (word === 'delivery') {
     const akb = program.replace(/ raw$/, '')
     const removed = `\`${program} delivery${verb ? ` ${verb}` : ''}\` was removed.`
@@ -31,7 +36,6 @@ export function movedTo(word: string, program: string, verb?: string): string {
       discard: `End the build with \`${akb} task cancel-build <task>\`.`,
       resume: `Use \`${akb} task resume <task>\` or \`${akb} run resume <run-id>\`.`,
       complete: `Use \`${akb} task archive <task>\` during Land.`,
-      inspect: `Use \`${akb} task inspect <task>\`.`,
       reconcile: `Use \`${akb} task resume <task>\` to recover execution.`,
       release: `Use \`${akb} task cancel-build <task>\` to end a local build.`,
     }

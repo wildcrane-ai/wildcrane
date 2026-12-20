@@ -23,7 +23,7 @@ WildCrane accepts up to 500 files per Studio, 2 MiB per file, and 10 MiB total u
 
 ## Create the definition
 
-Put `STUDIO.md` at the root of the Studio folder. YAML frontmatter declares metadata and optional Previews (YAML key order sets Preview order); Markdown H2 sections define how tasks run, what reviewers check, and how outputs land.
+Put `STUDIO.md` at the root of the Studio folder. YAML frontmatter declares metadata and optional Previews (YAML key order sets Preview order); Markdown H2 sections define how tasks run, what reviewers check, and how outputs are delivered.
 
 ```markdown
 ---
@@ -42,11 +42,11 @@ previews:
       zh: 交付前审阅正文。
 ---
 
-## Work
+## Workflow
 
 Read the changes shipping with this release and group user-visible changes by topic.
 
-## Land
+## Delivery
 
 Save the approved draft to `release-notes.md` in the project folder and record its path.
 
@@ -75,18 +75,20 @@ Frontmatter uses a strict schema — only declared keys are accepted, and YAML a
 
 ### Markdown sections
 
-- **`## Work`** (Required): Describe the workflow, bundled Skills or scripts, hosted AI tools (`akb tool`), and when to use each. Must appear once and be non-empty.
-- **`## Land`** (Required): State final verification checks, where to deliver finished files (the requested destination or a project subdirectory by default), and paths or rebuild commands to record. Must appear once and be non-empty.
+- **`## Workflow`** (Required): Describe the workflow, bundled Skills or scripts, hosted AI tools (`akb tool`), and when to use each. Must appear once and be non-empty.
+- **`## Delivery`** (Required): State final verification checks, where to deliver finished files (the requested destination or a project subdirectory by default), and paths or rebuild commands to record. Must appear once and be non-empty.
 - **`## Previews`** (Optional): Define Previews only for outputs needing human judgment, not every intermediate step. Write one `### <preview-id>` subsection per declared Preview stating what to show, which [Preview components](/docs/previews) or [Preview frames](/docs/preview-frames) to use, what the reviewer should check, and any optional Preview Memory policy.
 - **`## Setup`** (Optional): Omit unless the Studio has real prerequisites. Document required choices, optional defaults, and local tool or credential checks. Loaded on demand.
 - **`## Planning`** (Optional): Omit for simple Studios. Define when to split independent deliverables into a Group Task (pilot first, `blocked_by` to parallel subtasks) versus keeping a coupled deliverable in one task, how to select `--previews` by starting point (creating from scratch vs. revising an existing artifact, skipping upstream drafts unless redoing upstream choices), and when dependent Previews require `--mode confirm`.
-- **`## Follow-up`** (Optional): Omit by default — omitting it disables follow-up proposals and post-archive reflection. Place after `## Land` (before `## Previews`, if any) with `Allow:` and `Avoid:` lists for domain-specific admission rules. Read on demand and excluded from normal task and planning context.
+- **`## Follow-up`** (Optional): Omit by default — omitting it disables follow-up proposals and post-archive reflection. Place after `## Delivery` (before `## Previews`, if any) with `Allow:` and `Avoid:` lists for domain-specific admission rules. Read on demand and excluded from normal task and planning context.
+
+Existing Studios using `## Work` and `## Land` remain compatible during transition, but do not mix `## Workflow`/`## Work` or `## Delivery`/`## Land` in the same file.
 
 ## Add supporting files
 
 - **References and scripts**: Link guides, schemas, or examples with relative paths inside the Studio folder. Put standalone operations in `scripts/`.
 - **Scoped Agent Skills (`skills/<name>/SKILL.md`)**: Bundle task-specific Skills under `skills/<name>/SKILL.md` following the [Agent Skills specification](https://agentskills.io/specification) — `name` must match the folder name (1–64 lowercase letters, digits, and single hyphens), with `description` and optional `license`, `compatibility`, `metadata`, and `allowed-tools`. Each Studio loads only its own Skills instead of crowding one global context. When importing a third-party Skill, copy it at a fixed revision and record its source URL and revision in `metadata`.
-- **Hosted AI tools (`akb tool`)**: WildCrane provides built-in image, voice, and audio tools without separate provider keys. Run `akb tool --help` and `akb tool <command> --help` to see available commands and document when to call them in `## Work`.
+- **Hosted AI tools (`akb tool`)**: WildCrane provides built-in image, voice, and audio tools without separate provider keys. Run `akb tool --help` and `akb tool <command> --help` to see available commands and document when to call them in `## Workflow`.
 - **Built-in Previews and custom Preview Frames**: Start with built-in [Preview components](/docs/previews) (`Asset`, `Set`, `Compare`, `Storyboard`) and preset frames (`responsive`, `responsive-full`, `motion`). When review needs domain-specific UI (such as a shot-by-shot script and audio panel), bundle an offline HTML viewer in the Studio using `window.wildcranePreview` (see [Preview frames](/docs/preview-frames)) and optionally separate structured data from UI with `buildPreviews`. During `akb task validate <id>`, the hook runs from the Studio root with `AKB_TASK_ID`, `AKB_CARD_FILE`, `AKB_ASSET_DIR`, and `AKB_STUDIO_DIR`; read only from those paths, write outputs to `AKB_ASSET_DIR`, run offline without external credentials, keep repeat runs safe without mutating source files, and exit nonzero with an actionable error on `stderr` when inputs are invalid.
 - **Preview Memory**: Leave memory out by default. When confirmed lasting preferences improve future tasks, add a short [Preview Memory](/docs/memory#preview-memory) policy under `## Previews` or `### <preview-id>` using `previews/<studio-id>/<preview-id>/{project,workspace}/` (see `$WILDCRANE_DOCS_DIR/memory.md`). Ordinary tasks only read memory on demand; background conversation review retains confirmed rules.
 - **Offline session cache paths**: Inside WildCrane agent sessions, read bundled Studio files from `$WILDCRANE_STUDIO_DIR`, product docs and Preview Component guides from `$WILDCRANE_DOCS_DIR`, and board guides from `$WILDCRANE_GUIDES_DIR`.

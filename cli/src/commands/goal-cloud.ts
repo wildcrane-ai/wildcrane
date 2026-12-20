@@ -168,7 +168,7 @@ export async function goalContext(location: TaskLocation, studio?: string) {
     if (!matchingBoard) return undefined
     try { return fs.readFileSync(path.join(matchingBoard, file), 'utf8') } catch { return undefined }
   }, rule.rule)
-  return buildGoalStudioContext(published, workspace, matchingBoard, config, selected.previews)
+  return buildGoalStudioContext(published, workspace, config, selected.previews)
 }
 
 export async function cloudGoal(move: GoalMove, opts: GoalOptions, cwd: string): Promise<MoveResult> {

@@ -1,5 +1,5 @@
 import { isMap, parseDocument, Scalar } from 'yaml'
-import { editStudioMetadata, parseStudioFile, type StudioCatalogFields, type StudioDef } from '../agent/studio-def.ts'
+import { editStudioMetadata, parseStudioFile, rewriteStudioSections, studioSectionNames, type StudioCatalogFields, type StudioDef } from '../agent/studio-def.ts'
 import { withoutCode, sourcePosition, type SourceProblem } from './preview-blocks.ts'
 import { previewComponentNames } from '../../../../preview-components/src/internal/references.ts'
 import { DOC_TOPICS, GUIDE_TOPICS } from './guide-topics.ts'
@@ -21,10 +21,16 @@ export const versionText = (id: string, version: number) => `${JSON.stringify({ 
 
 const catalogFields = ['category', 'maturity', 'featuredPreviews'] as const
 
+const sectionAliases = [
+  { canonical: 'Workflow', legacy: 'Work' },
+  { canonical: 'Delivery', legacy: 'Land' },
+] as const
+
 export type StudioPackageCatalog = StudioCatalogFields & {
   description?: Record<string, string>
   summaries?: Record<string, string>
   entrypoints?: string[]
+  sections?: Partial<Record<'Work' | 'Land', 'Workflow' | 'Delivery'>>
 }
 
 export function studioPackageCatalog(files: StudioFiles): StudioPackageCatalog {
@@ -34,17 +40,26 @@ export function studioPackageCatalog(files: StudioFiles): StudioPackageCatalog {
 export const studioSource = (files: StudioFiles): string => files[STUDIO_FILE] ?? ''
 
 export function studioDefinitionSource(files: StudioFiles): string {
-  const source = studioSource(files)
+  let source = studioSource(files)
   const catalog = studioPackageCatalog(files)
-  const { description, summaries } = catalog
+  const { description, summaries, sections } = catalog
   const fields = catalogFields.filter(key => catalog[key] !== undefined)
-  if (!description && !summaries && !fields.length) return source
-  return editStudioMetadata(source, document => {
-    if (description) document.set('description', description)
-    else if (summaries) document.set('summaries', summaries)
-    for (const key of fields) document.set(key, catalog[key])
-    return true
-  })
+  if (description || summaries || fields.length) {
+    source = editStudioMetadata(source, document => {
+      if (description) document.set('description', description)
+      else if (summaries) document.set('summaries', summaries)
+      for (const key of fields) document.set(key, catalog[key])
+      return true
+    })
+  }
+  if (sections && typeof sections === 'object' && !Array.isArray(sections)) {
+    const restore: Partial<Record<string, string>> = {}
+    for (const { canonical, legacy } of sectionAliases) {
+      if (sections[legacy] === canonical) restore[legacy] = canonical
+    }
+    if (Object.keys(restore).length) source = rewriteStudioSections(source, restore)
+  }
+  return source
 }
 
 export function studioDefinitionFiles(files: StudioFiles): StudioFiles {
@@ -55,19 +70,36 @@ export function studioDefinitionFiles(files: StudioFiles): StudioFiles {
 
 /** Keep published Studio files readable by older Runners. */
 export function studioPublicationFiles(files: StudioFiles, def: StudioDef): StudioFiles {
-  if (!def.descriptions && !catalogFields.some(key => def[key] !== undefined)) return files
+  const original = files[STUDIO_FILE]
+  if (!original) return files
   const catalog = studioPackageCatalog(files)
-  const source = editStudioMetadata(files[STUDIO_FILE]!, document => {
-    const localized = isMap(document.get('description', true))
-    if (localized) {
-      document.set('description', def.description)
-      catalog.description = def.descriptions
+  let source = original
+  if (def.descriptions || catalogFields.some(key => def[key] !== undefined)) {
+    source = editStudioMetadata(source, document => {
+      const localized = isMap(document.get('description', true))
+      if (localized) {
+        document.set('description', def.description)
+        catalog.description = def.descriptions
+      }
+      const moved = catalogFields.filter(key => document.delete(key))
+      for (const key of moved) Object.assign(catalog, { [key]: def[key] })
+      return localized || moved.length > 0
+    })
+  }
+  const existing = new Set(studioSectionNames(source))
+  const rewrite: Partial<Record<string, string>> = {}
+  const mapped: Partial<Record<'Work' | 'Land', 'Workflow' | 'Delivery'>> = {}
+  for (const { canonical, legacy } of sectionAliases) {
+    if (existing.has(canonical) && !existing.has(legacy)) {
+      rewrite[canonical] = legacy
+      mapped[legacy] = canonical
     }
-    const moved = catalogFields.filter(key => document.delete(key))
-    for (const key of moved) Object.assign(catalog, { [key]: def[key] })
-    return localized || moved.length > 0
-  })
-  return source === files[STUDIO_FILE] ? files : { ...files, [STUDIO_FILE]: source,
+  }
+  if (Object.keys(rewrite).length) {
+    source = rewriteStudioSections(source, rewrite)
+    catalog.sections = { ...catalog.sections, ...mapped }
+  }
+  return source === original ? files : { ...files, [STUDIO_FILE]: source,
     [STUDIO_CATALOG_FILE]: JSON.stringify(catalog),
   }
 }
@@ -298,7 +330,7 @@ function inspect(value: unknown, official: boolean, { allowLegacyPreviewCopy, al
   }
 
   const source = files[STUDIO_FILE]
-  const read = typeof source === 'string' ? parseStudioFile('studio', source, STUDIO_FILE, { requirePreviewCopy: !official && !allowLegacyPreviewCopy, requireSections: !allowLegacySections, requireDescription: !allowLegacyDescription, rejectLegacyIcons: !allowLegacyIcons }) : null
+  const read = typeof source === 'string' ? parseStudioFile('studio', source, STUDIO_FILE, { requirePreviewCopy: !official && !allowLegacyPreviewCopy, requireSections: !allowLegacySections, rejectLegacySections: official && !allowLegacySections, requireDescription: !allowLegacyDescription, rejectLegacyIcons: !allowLegacyIcons }) : null
   if (!read) fail(STUDIO_FILE, 'is missing')
   else if ('problem' in read) for (const problem of read.problems) problems.push({ ...problem, reason: problem.message })
   if (!read || 'problem' in read) return { problems }

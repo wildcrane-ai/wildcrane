@@ -1,7 +1,7 @@
 # Implement the approved requirements
 
 Build the approved requirements without reopening settled decisions or unrelated questions.
-Follow the current Studio's Work instructions.
+Follow the current Studio's Workflow instructions.
 
 For a task, build and verify in the task's saved, authorized workspace. Use the normal task
 execution flow if the workspace is unavailable. Before editing, re-read the card on disk and check

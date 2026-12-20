@@ -100,12 +100,12 @@ previews:
     description: { en: Review the live HyperFrames composition with approved audio and shot media., zh: 基于已确认的音频和素材审阅实时 HyperFrames 成片。 }
 ---
 
-## Work
+## Workflow
 - Once `config` is confirmed, lock the full narration track and timings, split into contiguous shots, and write `media/shots.yaml`.
 - During task validation, `buildPreviews` compiles the `media/index.html` review bundle automatically.
 - After `media` is approved, compose the live animated video using the Studio's bundled HyperFrames Skill.
 
-## Land
+## Delivery
 After `video` is approved, render and verify the MP4 locally, export it to the target folder, and record the delivery path.
 
 ## Previews

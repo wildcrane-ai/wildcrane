@@ -92,6 +92,29 @@ function sectionText(body: string, name: string): string {
   return section ? body.slice(section.content, section.end).trim() : ''
 }
 
+export function rewriteStudioSections(source: string, map: Partial<Record<string, string>>): string {
+  const front = /^---\r?\n([^]*?)\r?\n---(?:\r?\n|$)/.exec(source)
+  const bodyOffset = front ? front[0].length : 0
+  let body = source.slice(bodyOffset)
+  let changed = false
+  for (const section of studioSections(body).reverse()) {
+    const next = section.name ? map[section.name] : undefined
+    if (!next || next === section.name) continue
+    const heading = body.slice(section.start, section.content)
+    const match = /^(##[ \t]+)(.+?)((?:[ \t]+#+)?[ \t]*)$/.exec(heading)
+    if (!match) continue
+    body = body.slice(0, section.start) + match[1] + next + match[3] + body.slice(section.content)
+    changed = true
+  }
+  return changed ? source.slice(0, bodyOffset) + body : source
+}
+
+export function studioSectionNames(source: string): string[] {
+  const front = /^---\r?\n([^]*?)\r?\n---(?:\r?\n|$)/.exec(source)
+  const body = source.slice(front ? front[0].length : 0)
+  return studioSections(body).flatMap(section => section.name ? [section.name] : [])
+}
+
 export function studioSetup(body: string): string {
   const text = sectionText(body, 'Setup')
   return text.replace(comments, '').trim() ? text : ''
@@ -100,8 +123,8 @@ export function studioSetup(body: string): string {
 export const studioFollowUp = (body: string): string => sectionText(body, 'Follow-up').replace(comments, '').trim()
 
 const legacyStudioRules = (body: string) => studioSections(body).length ? '' : body
-export const studioWork = (rules: string): string => (sectionText(rules, 'Work') || legacyStudioRules(rules)).replace(comments, '').trim()
-export const studioLand = (rules: string): string => (sectionText(rules, 'Land') || legacyStudioRules(rules)).replace(comments, '').trim()
+export const studioWorkflow = (rules: string): string => (sectionText(rules, 'Workflow') || sectionText(rules, 'Work') || legacyStudioRules(rules)).replace(comments, '').trim()
+export const studioDelivery = (rules: string): string => (sectionText(rules, 'Delivery') || sectionText(rules, 'Land') || legacyStudioRules(rules)).replace(comments, '').trim()
 
 export function studioTaskRules(rules: string): string {
   let text = rules
@@ -111,39 +134,36 @@ export function studioTaskRules(rules: string): string {
   return text.trim()
 }
 
-export function studioPlanning(rules: string): string {
-  const sections = studioSections(rules)
-  return [rules.slice(0, sections[0]?.start ?? rules.length), ...sections
-    .map(({ name, start, end }) => {
-      if (name === 'Follow-up') return ''
-      const section = rules.slice(start, end)
-      if (name !== 'Setup' && name !== 'Work' && name !== 'Land') return section
-      return extractPreviewBlocks(section).map(block => section.slice(block.start, block.end) + '\n\n').join('')
-    })].join('').replace(comments, '').trim()
-}
-
-function checkStudioSections(body: string, requireSections: boolean, fail: (offset: number, path: string, code: string, message: string, hint: string) => void) {
+function checkStudioSections(body: string, requireSections: boolean, rejectLegacySections: boolean, fail: (offset: number, path: string, code: string, message: string, hint: string) => void) {
   const sections = studioSections(body)
-  const instructions = {
-    Land: 'Describe delivery, checks and what to record.',
-    Work: 'Describe the workflow and tools.',
-    'Follow-up': 'Describe which follow-ups qualify, or omit the section.',
-  }
-  const names = requireSections ? (['Land', 'Work', 'Follow-up'] as const) : (['Follow-up'] as const)
-  for (const name of names) {
-    const matching = sections.filter(section => section.name === name)
+  const specs = requireSections
+    ? [
+        { name: 'Delivery', legacy: 'Land', required: true, instruction: 'Describe delivery, checks and what to record.' },
+        { name: 'Workflow', legacy: 'Work', required: true, instruction: 'Describe the workflow and tools.' },
+        { name: 'Follow-up', required: false, instruction: 'Describe which follow-ups qualify, or omit the section.' },
+      ]
+    : [{ name: 'Follow-up', required: false, instruction: 'Describe which follow-ups qualify, or omit the section.' }]
+  for (const { name, legacy, required, instruction } of specs) {
+    const matching = sections.filter(section => section.name === name || (legacy !== undefined && section.name === legacy))
     const code = `studio-${name.toLowerCase()}`
-    if (!matching.length && name !== 'Follow-up') fail(0, name, `${code}-missing`, `Missing ## ${name} section`, `Add ## ${name} to the Studio body. ${instructions[name]}`)
+    if (!matching.length && required) fail(0, name, `${code}-missing`, `Missing ## ${name} section`, `Add ## ${name} to the Studio body. ${instruction}`)
     for (const [index, section] of matching.entries()) {
-      if (index) fail(section.start, name, `${code}-duplicate`, `Repeated ## ${name} section`, `Combine its contents under one ## ${name} heading.`)
+      if (index) {
+        const mixed = matching[0]!.name !== section.name
+        fail(section.start, name, `${code}-duplicate`,
+          mixed ? `Cannot mix ## ${name} and legacy ## ${legacy} sections` : `Repeated ## ${section.name} section`,
+          `Combine its contents under one ## ${name} heading.`)
+      } else if (rejectLegacySections && legacy && section.name === legacy) {
+        fail(section.start, name, `${code}-legacy`, `Legacy ## ${legacy} section`, `Rename ## ${legacy} to ## ${name}.`)
+      }
       if (!body.slice(section.content, section.end).replace(comments, '').trim()) {
-        fail(section.start, name, `${code}-empty`, `The ## ${name} section is empty`, instructions[name])
+        fail(section.start, name, `${code}-empty`, `The ## ${section.name} section is empty`, instruction)
       }
     }
   }
 }
 
-export function parseStudioFile(id: string, source: string, from: string, { requirePreviewCopy = false, requireSections = false, requireDescription = false, rejectLegacyIcons = false } = {}): { def: StudioDef } | { problem: string; problems: SourceProblem[] } {
+export function parseStudioFile(id: string, source: string, from: string, { requirePreviewCopy = false, requireSections = false, rejectLegacySections = false, requireDescription = false, rejectLegacyIcons = false } = {}): { def: StudioDef } | { problem: string; problems: SourceProblem[] } {
   const problems: SourceProblem[] = []
   const fail = (offset: number, path: string, code: string, message: string, hint: string) => problems.push({ file: from, ...sourcePosition(source, offset), path, code, message, hint })
   const result = () => ({ problem: problems.map(p => `${p.file}:${p.line}:${p.column} ${p.path}: ${p.code} — ${p.message}. ${p.hint}`).join('\n'), problems })
@@ -236,7 +256,7 @@ export function parseStudioFile(id: string, source: string, from: string, { requ
     fail(metaOffset + (node?.range?.[0] ?? 0), `featuredPreviews.${index}`, 'studio-schema',
       `Unknown Preview ${preview}`, 'Use a defined Preview ID.')
   }
-  checkStudioSections(body, requireSections, (offset, ...problem) => fail(bodyOffset + offset, ...problem))
+  checkStudioSections(body, requireSections, rejectLegacySections, (offset, ...problem) => fail(bodyOffset + offset, ...problem))
   if (problems.length) return result()
   const allowedFollowUps = studioFollowUp(body)
   const descriptions = (hasMap ? description : raw.summaries) as Record<string, string> | undefined

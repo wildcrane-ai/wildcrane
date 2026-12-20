@@ -47,7 +47,7 @@ Require Node.js 22.19+, FFmpeg, FFprobe, local headless Chromium, and AKB.
 - **New video (or full script rewrite)**: Select `media,video` by default; add `config` only to lock an open style direction, narration script and voice samples, or paid budget, and omit `media` only when no shot copy, media, or UI captures need pre-production review.
 - **Confirmations**: Use `--mode confirm` per `$WILDCRANE_GUIDES_DIR/update-questions.md` to confirm `config` (when selected) before paid generation, full narration, or UI capture, and `media` (when selected) before composing `video`.
 
-## Work
+## Workflow
 
 - **Style (on demand)**: Follow [style selection](references/style.md) for a new video or style change to load one or more `video-style` Skills (catalog or supplied) or write a style brief.
 - **Configuration (on demand)**: Load [configuration review](references/config.md) when `config` is selected to lock style direction, paid budget, or narration script and voice samples.
@@ -56,7 +56,7 @@ Require Node.js 22.19+, FFmpeg, FFprobe, local headless Chromium, and AKB.
 - **Shots and media (on demand)**: When `media` is selected, follow [shot media review](references/media.md) to write `media/shots.yaml` and source real media or UI captures; `buildPreviews` compiles `media/index.html` during `akb task validate`.
 - **Video**: Build or edit the HyperFrames project in `video/` with [HyperFrames](skills/hyperframes/SKILL.md) per [video production](references/video.md). When editing an existing project without `media`, modify it directly and update `video/shots.yaml` in place; reuse approved audio and unchanged shots.
 
-## Land
+## Delivery
 
 After `video` is approved, render and verify the MP4 locally per [video production](references/video.md#delivery). Deliver the MP4 (plus the editable `video/` ZIP or captions when requested) to the requested destination or a project subdirectory and record their paths.
 

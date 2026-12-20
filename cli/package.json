@@ -1,6 +1,6 @@
 {
   "name": "wildcrane",
-  "version": "0.11.152",
+  "version": "0.11.153",
   "akbContract": 61,
   "canonicalCommands": true,
   "description": "WildCrane's `akb` CLI — define Personal AI Studios in STUDIO.md, review visual Previews, and run tasks with your local AI agents.",

@@ -39,12 +39,14 @@ finished results a person reviews for details and quality). A task uses the Stud
 
 ## Planning
 
-- **Card**: name the target Studio or say it is new, the requested outcome, and a draft folder under this card’s assets. Give each planned trial a representative sample request.
+- **Card**: keep the target Studio (or new), draft folder under this card’s assets, and planned sample request below `<!-- agent -->`; omit the opening paragraph and `## Worth noting` once `studio` (and `sample`, if selected) carries the full change.
 - **Select Previews** with `akb task review <task> --previews <ids>`. Default to `studio,sample` for a new Studio. For definition edits, default to `studio` only—omit `sample` for minor rule, wording, or planning edits, and add `sample` only when redesigning output formats or workflows, or adding tools or custom frames that need a live trial.
 - **Review order**: when both are selected, `sample` depends on confirmation of `studio`.
 - **Research**: recommend Market research when public evidence can inform a new Studio’s audience, workflow, or outputs. When the draft depends on the findings, include `market-research` in the Review Plan, save it, and confirm the findings first.
 
-## Work
+## Workflow
+
+Before writing or revising any prompt or instruction (`STUDIO.md`, references, skills, or prompts in scripts and code), read and follow `$WILDCRANE_GUIDES_DIR/write-prompt.md`.
 
 ### Base
 
@@ -54,7 +56,6 @@ finished results a person reviews for details and quality). A task uses the Stud
 
 ### Authoring
 
-- **Writing**: before writing or revising studio instructions, read and follow `$WILDCRANE_GUIDES_DIR/write-prompt.md`.
 - **Definition**: use the `STUDIO.md` template below and link longer instructions as needed.
 - **Setup**: add `## Setup` only for real prerequisites or saved preferences. Say when to ask for a required choice, what optional settings default to, and where to check and configure any local credentials.
 - **Planning**: add `## Planning` only when tasks need splitting or review guidance (omit for simple Studios); never stuff many deliverables or Previews into one card:
@@ -64,6 +65,7 @@ finished results a person reviews for details and quality). A task uses the Stud
   ```
   Select each Preview once with `--previews` based on the task's starting point: distinguish creating from scratch from revising an existing artifact, selecting only the final or affected Previews (skipping upstream drafts) unless upstream choices are being redone. For dependent drafts, document when to use `--mode confirm` (see `$WILDCRANE_GUIDES_DIR/update-questions.md`).
 - **Example**: use `--previews copy`. If final copy needs a confirmed idea, save the idea in `copy` and confirm it first. Otherwise, draft the final copy directly.
+- **Card notes**: follow `$WILDCRANE_GUIDES_DIR/writing.md`—omit card summaries and `## Worth noting` in thin-delivery Studios whose Previews already show the deliverable, and keep them only when delivery needs non-Previewed context.
 - **Follow-up**: omit `## Follow-up` by default. When finished tasks should propose follow-up work, follow [follow-up rules](references/follow-up.md).
 - **Cover and OG images**: when adding a Studio cover or OG image, follow the [cover and OG image requirements]($WILDCRANE_DOCS_DIR/studio-md.md#add-cover-and-og-images).
 
@@ -75,7 +77,7 @@ finished results a person reviews for details and quality). A task uses the Stud
 
 ### Tools and memory
 
-- **Hosted AI tools** — run `akb tool --help` when creating or updating a Studio. For tools that fit the work, read `akb tool <command> --help` and write when and how to call them, including prerequisites, in the Studio's work instructions.
+- **Hosted AI tools** — run `akb tool --help` when creating or updating a Studio. For tools that fit the work, read `akb tool <command> --help` and write when and how to call them, including prerequisites, in the Studio's workflow instructions.
 - **Tools**: use scripts for standalone operations. Bundle reusable instructions and their resources as [Agent Skills](https://agentskills.io/specification) under `skills/`.
 - **Imports**: copy the skill and its resources at a fixed revision, and record the source URL and revision in its metadata.
 - **Memory**: leave memory out by default. When confirmed rules or preferences improve future work, follow [memory rules](references/memory.md).
@@ -120,11 +122,11 @@ with `--previews` by starting point—creating from scratch versus revising an e
 (skip upstream Previews unless redoing upstream choices)—and name any prerequisite Preview
 that needs confirmation.
 
-## Work
+## Workflow
 
 Describe the workflow, available tools, and when to use each.
 
-## Land
+## Delivery
 
 State the final result and checks. Deliver final files to the requested destination or a
 subdirectory of the folder bound to the project by default; record their paths.
@@ -146,7 +148,7 @@ Run a trial when `sample` is selected.
 
 - **Confirm the draft**: if `studio` is also selected, save its Preview and assets, then ask the user to confirm the draft with `--mode confirm` (see `$WILDCRANE_GUIDES_DIR/update-questions.md`). Wait for confirmation before running the trial against that draft.
 - **Sample request**: use the card's sample request, or write a typical one and mark it as made up.
-- **Run**: validate the draft, then follow its work instructions to produce only what the sample request needs. Save results and their assets under `trial/` in the task's Asset folder, using `trial/<preview-id>.md` for Preview results.
+- **Run**: validate the draft, then follow its workflow instructions to produce only what the sample request needs. Save results and their assets under `trial/` in the task's Asset folder, using `trial/<preview-id>.md` for Preview results.
 - **Isolation**: create no cards and write no memory. Simulate questions and record their recommended answers before continuing.
 
 ### Feedback
@@ -155,7 +157,7 @@ Run a trial when `sample` is selected.
 - **Content**: edit only the sample results, including their facts and wording.
 - **Lessons**: record each form correction under the card's `### Overruled by the user` as an authoring mistake and a better rule that applies across studios.
 
-## Land
+## Delivery
 
 - **Studio definition changes**: Save the approved files to the requested destination or the
   appropriate subdirectory of the project's folder. Record the path. Follow the

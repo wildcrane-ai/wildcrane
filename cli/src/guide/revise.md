@@ -16,7 +16,7 @@ the project and leave only decisions the user owns.
   heading at the end of `## Decided by the agent`, adding the heading if the card has none.
   The subsection stays last inside that section. Delete an overruled line once the card
   leaves the builder no room to repeat that call.
-- **The two halves**: write the card in the shape `$WILDCRANE_GUIDES_DIR/writing.md` sets out; when the change
-  lands in the agent half, re-read the opening paragraph and `## Worth noting` so both hold.
+- **The two halves**: write the card in the shape `$WILDCRANE_GUIDES_DIR/writing.md` sets out; when present,
+  keep the opening paragraph and `## Worth noting` accurate, and drop them if Previews now carry all delivery context.
 - **Other actions**: for another board action, read its guide under `$WILDCRANE_GUIDES_DIR`.
 - **Close**: run `akb task validate <task>` and fix every error.

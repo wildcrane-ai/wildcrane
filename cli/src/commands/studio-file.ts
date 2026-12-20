@@ -1,5 +1,5 @@
 import { deliveryPhase } from '../lib/agent/env'
-import { studioWork } from '../lib/agent/studio-def'
+import { studioWorkflow } from '../lib/agent/studio-def'
 import { isCodingStudio } from '../lib/shared/board-files'
 import { say } from '../lib/io'
 import { die } from '../lib/paths'
@@ -20,7 +20,7 @@ export function cmdStudioFile(askedStudio: string, askedFile: string): MoveResul
   }
   let text = files![file]!
   if (deliveryPhase() === 'implement') {
-    if (file === 'STUDIO.md') text = studioWork(text.replace(/^---\r?\n[^]*?\r?\n---(?:\r?\n|$)/, ''))
+    if (file === 'STUDIO.md') text = studioWorkflow(text.replace(/^---\r?\n[^]*?\r?\n---(?:\r?\n|$)/, ''))
     if (codingWork && file === 'references/implement.md') {
       text = text.split('\n').filter(line => !/\]\((?:\.\/)?land\.md\)/.test(line)).join('\n')
     }

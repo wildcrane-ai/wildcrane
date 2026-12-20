@@ -4,9 +4,9 @@ Agents verify requirements and outputs, then explicitly record delivery. Process
 
 ## Inspect and report
 
-`akb task inspect <id>` reads saved facts without starting work; `akb task validate <id>` explicitly checks card format and assets. Findings do not silently repair or approve work.
+`akb task show <task>` reads task details, card body, asset path, and saved local build state without starting work; `akb task validate <id>` explicitly checks card format and assets. Findings do not silently repair or approve work.
 
-`akb task inspect <id>` prints the card and asset paths, questions, Todo, saved Previews, runs, delivery, available Runner recovery state and findings. `akb task show <task>` prints `Project` when present, the absolute `Asset folder` for a locally linked task, and each custom Preview's titles, components and instructions.
+`akb task show <task>` prints `Project` when present, the absolute `Asset folder` for a local or locally linked task, local build details (`Status`, `Directory`, `Work branch`, `Target branch`, `Base commit`, `Completed steps`, `Landing`) when present, and each custom Preview's titles, components and instructions. Use `akb run list` and `akb run log` for local run history.
 
 For a direct-start goal, `akb task show <task>` lists the Runner's saved read-only file under `Source discussion` when available.
 

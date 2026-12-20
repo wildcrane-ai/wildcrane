@@ -100,12 +100,12 @@ previews:
     description: { en: Review the live HyperFrames composition with approved audio and shot media., zh: 基于已确认的音频和素材审阅实时 HyperFrames 成片。 }
 ---
 
-## Work
+## Workflow
 - 确认 `config` 后锁定完整口播音轨与时间码，切分连续镜头并写入 `media/shots.yaml`。
 - 校验任务时由 `buildPreviews` 自动编译 `media/index.html` 审阅包。
 - 审阅通过后，使用本 Studio 绑定的 HyperFrames Skill 合成实时动效成片。
 
-## Land
+## Delivery
 在 `video` 审阅通过后本地渲染并校验 MP4 成片，导出到目标目录并记录交付路径。
 
 ## Previews

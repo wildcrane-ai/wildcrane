@@ -182,7 +182,7 @@ export async function validateSpec(file: string, text: string, id?: number, cont
   }
   if (fence) add(fence.line, 'code-fence', `Unclosed code block. Close it with ${fence.char.repeat(fence.length)} on its own line.`)
   if (comment) add(lines.length, 'comment', 'Unclosed HTML comment. Add --> so the rest of the card remains visible.')
-  const required = ['Worth noting', 'Todo', 'Decided by the agent']
+  const required = ['Todo', 'Decided by the agent']
   const human = ['Worth noting', 'Worth noting after implementation']
   const agent = ['Scope', 'Done when', 'Todo', 'Decided by the agent']
   const allowed = [...human, ...agent]

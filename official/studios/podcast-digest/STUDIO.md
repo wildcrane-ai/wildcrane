@@ -20,20 +20,20 @@ previews:
 ## Setup
 
 - **Output language**: write the digest blog in the language requested by the user (default to the user's language); keep the transcript in the episode's original spoken language.
-- **Acquisition preferences**: reuse any per-site acquisition method saved in Studio config (such as `--cookies-from-browser <browser>`, a local `--cookies` file path, or `ego-browser` captions for digest-only work); never store raw cookie contents or credentials in config or cards. After a new method succeeds, ask the user before saving it as the site default.
+- **Acquisition preferences**: default to public, unauthenticated downloads via [reference acquisition](skills/reference-acquisition/SKILL.md). Studio config may save non-cookie preferences (such as `ego-browser` captions for digest-only work) after user confirmation, but never save cookies, browser-cookie flags, or credentials as an automatic site default.
 - **Local tools**: require `yt-dlp` and `curl` for link acquisition, `ffmpeg` and `ffprobe` for audio extraction and video keyframe screenshots, and Runner access to `akb tool transcribe` when transcribing media.
 
 ## Planning
 
 - **One episode per card**: handle one episode per card with the `digest` Preview; split multi-episode batches into a Group Task via `$WILDCRANE_GUIDES_DIR/add-task.md`.
 
-## Work
+## Workflow
 
-- **Media acquisition**: use [reference acquisition](skills/reference-acquisition/SKILL.md) to download external media into the task's Asset folder. Follow [ingest and transcription](references/ingest-and-transcribe.md) to apply the saved site preference and stop on the first login or permission block.
+- **Media acquisition**: use [reference acquisition](skills/reference-acquisition/SKILL.md) to download external media into the task's Asset folder. Follow [ingest and transcription](references/ingest-and-transcribe.md) for captions-only preferences, transcription, and stopping on the first login or permission block.
 - **Transcription**: verify the episode version. Reuse a matching timestamped transcript or transcribe local media with `akb tool transcribe`, then spot-check timeline alignment, speaker attribution, and terminology. For a video digest, obtain local video if the user has supplied only a transcript.
 - **Illustrated digest blog**: follow [digest format](references/digest-format.md) to write `digest.md` as a cohesive, framework-driven blog post that weaves verified video keyframe screenshots (`frames/*.jpg`, for video episodes) into the analysis, separates guest claims from editorial viewpoints, and raises sharp open questions for review. Revise or expand `digest.md` directly in response to reviewer feedback.
 
-## Land
+## Delivery
 
 - **Save deliverables**: deliver the approved `digest.md`, `frames/` for video, and `transcript.vtt` to the requested destination or a subdirectory of the project folder, and record their paths. For downstream work requested by the user, pass the selected angle and these same files to the destination Studio.
 

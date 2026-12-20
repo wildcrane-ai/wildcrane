@@ -179,7 +179,7 @@ akb goal start --id <goal>
 先运行 `akb help`，再用对应子命令的 `--help` 查参数。
 
 - **建卡**：`akb task create --title "<title>" [--studio <id>]` 由 Cloud 分配编号并立即写入当前看板。返回编号及路径。正文直接在卡片文件里补写，审阅和问题分别用 `task review` 和 `task update-questions`。
-- **看板**：`akb board list` 查看本地卡片，`task inspect` 查看本地卡片和执行记录，`task validate` 校验，`task update` 更新字段。Cloud 任务继续用 `task list` 和 `task show`。
+- **看板**：`akb board list` 查看本地卡片，`task show` 查看卡片与本地构建详情，`task validate` 校验，`task update` 更新字段。Cloud 任务同样用 `task list` 和 `task show`。
 - **流程**：`akb task refine|revise|resolve|implement <id> …` 启动本地流程。加 `--print` 在当前会话读取流程。用 `akb run list`、`run log`、`run stop` 或 `run resume` 管理本地运行。
 
 ### 关联看板的本地编辑
@@ -204,12 +204,12 @@ akb goal start --id <goal>
 ## 构建和落地
 
 ```sh
-akb task inspect <task>
+akb task show <task>
 akb task resume <task>
 akb task cancel-build <task>
 ```
 
-`inspect` 显示保存的工作区和构建进度。Git 项目同时显示工作分支、目标分支和已保存的基准提交。
+`task show` 显示任务卡片、审阅状态、保存的工作区和构建进度。Git 项目在存在本地构建时同时显示工作分支、目标分支、已保存的基准提交与已完成步骤。
 Land 核对当前获批正文和 Implement 的成功记录，应用并验证保存的成果，再运行 `akb task archive <task>`。归档中断后在原执行重试。
 
 `cancel-build` 结束本机活动构建并保留卡片、文件和分支。暂停用 `task stop` 或 `run stop`，移除任务用 `task remove`。

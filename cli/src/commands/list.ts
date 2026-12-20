@@ -47,11 +47,13 @@ const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' 
 // puts the one-line summary there, so this is the card's own pitch.
 function summaryLine(body: string): string {
   const lines = body.split('\n')
+  const stop = lines.findIndex((line) => /^\s*<Preview\b/.test(line) || /^\s*<!--\s*agent\s*-->\s*$/.test(line))
+  const head = stop < 0 ? lines : lines.slice(0, stop)
   let i = 0
-  while (i < lines.length && (!lines[i]!.trim() || lines[i]!.trim().startsWith('#'))) i++
+  while (i < head.length && (!head[i]!.trim() || head[i]!.trim().startsWith('#'))) i++
   const para: string[] = []
-  while (i < lines.length && lines[i]!.trim() && !lines[i]!.trim().startsWith('#')) {
-    para.push(lines[i]!.trim())
+  while (i < head.length && head[i]!.trim() && !head[i]!.trim().startsWith('#')) {
+    para.push(head[i]!.trim())
     i++
   }
   const text = para.join(' ')

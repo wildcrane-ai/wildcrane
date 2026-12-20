@@ -38,7 +38,7 @@ Run the bundled scripts with `uv run --script` or Python 3.10+ with Pillow and N
 - **Action revision**: Select `pet` for edits that keep the approved design. Revise only the requested action and refresh its finished preview and packages in place.
 - **Multiple pets or outfits**: Keep each pet or outfit in its own package. Use dependent Group Task subtasks for independently deliverable pets after a shared design is confirmed.
 
-## Work
+## Workflow
 
 - **Design**: Accept text, photos, and character references. Use the [style presets](references/style-presets.md) to choose a route and offer 2–3 designs when style is unspecified.
 - **Animate**: Select by source asset and the requested motion. Use supplied motion references when they help.
@@ -48,7 +48,7 @@ Run the bundled scripts with `uv run --script` or Python 3.10+ with Pillow and N
   - [3D sprite animation](skills/sprite-animation-3d/SKILL.md) for volume and perspective driven by a 3D proxy or model.
 - **Package**: All routes deliver aligned transparent frames. Follow [export targets](references/export-targets.md) for nine states, sixteen gaze directions, and platform formats. Build and validate the packs with `scripts/pet_package.py` before review.
 
-## Land
+## Delivery
 
 Deliver validated packages to the requested destination or a subfolder of the project. When asked to install locally, run `install-local` and validate the installed Codex folder. Record delivered paths and any requested platform setup in the task.
 

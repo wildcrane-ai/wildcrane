@@ -39,7 +39,7 @@ Select Previews with `akb task review <task> --previews <ids>`:
 - **New post**: include `article-outline` as needed before `article-images` and `article`.
 - **Confirm outline**: when `article-outline` is selected, confirm it with `--mode confirm` (see `$WILDCRANE_GUIDES_DIR/update-questions.md`) before generating images or drafting.
 
-## Work
+## Workflow
 
 Create or revise the requested blog posts and destination copies.
 
@@ -57,7 +57,7 @@ Create or revise the requested blog posts and destination copies.
   in the title, H1 and SEO title; flag a mismatch, never stuff keywords or add a meta keywords
   tag. With none supplied, write metadata from the topic without keyword research.
 
-## Land
+## Delivery
 
 Keep the requested files and assets in the task's asset folder. Check final article copies in their
 destination formats and record the delivered paths in a checked todo. Publish externally only when requested.

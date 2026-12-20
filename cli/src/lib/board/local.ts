@@ -5,7 +5,6 @@ import { cmdRemove, type RemoveOptions } from '../../commands/remove'
 import { cmdAgentFile } from '../../commands/agent-file'
 import { cmdStudioFile, cmdStudioSkills } from '../../commands/studio-file'
 import { cmdMemoryFile } from '../../commands/memory-file'
-import { cmdInspect } from '../../commands/inspect'
 import { cmdValidate } from '../../commands/validate'
 import { quietly } from '../io'
 import { withBoardLock } from '../lock'
@@ -21,7 +20,6 @@ type RunMove = (input: MoveInput) => MoveResult | Promise<MoveResult>
 const as = <T,>(opts: Record<string, unknown>): T => opts as T
 
 const MOVES: Record<string, RunMove> = {
-  inspect: ({ args }) => cmdInspect(Number(args[0])),
   validate: ({ args }) => cmdValidate(args[0] === undefined ? undefined : Number(args[0])),
   init: () => cmdInit(),
   create: ({ opts }) => cmdCreate(as<CreateOptions>(opts)),
@@ -36,7 +34,7 @@ const MOVES: Record<string, RunMove> = {
 }
 
 export const BOARD_MOVES: ReadonlySet<string> = new Set(Object.keys(MOVES))
-const READ_ONLY_MOVES: ReadonlySet<string> = new Set(['inspect', 'list', 'validate', 'file', 'skills', 'agent-file', 'memory-file'])
+const READ_ONLY_MOVES: ReadonlySet<string> = new Set(['list', 'validate', 'file', 'skills', 'agent-file', 'memory-file'])
 
 export function runLocalMove(move: string, input: MoveInput): MoveResult | Promise<MoveResult> {
   if (!Object.hasOwn(MOVES, move)) throw new Error(`unknown command "${move}".`)

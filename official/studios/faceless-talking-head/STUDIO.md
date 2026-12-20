@@ -46,14 +46,14 @@ Require Node.js 22.19+, FFmpeg, FFprobe, local headless Chromium, and AKB.
 - **Previews**: Select `config,media,video` when script review, voice selection, rough-cut confirmation, style alignment, or paid tool approval is needed. Select `media,video` only when the script, audio, and visual direction are already locked and no paid generation needs approval.
 - **Confirmations**: Use `--mode confirm` per `$WILDCRANE_GUIDES_DIR/update-questions.md` to lock `config` before synthesizing full narration and preparing `media`, and to confirm `media` before composing `video`.
 
-## Work
+## Workflow
 
 - **Configuration and audition**: Follow the [configuration guide](references/config.md) to proofread the script, prepare a style frame and audio samples, and estimate the full-run cost. For script-to-TTS, use free AKB voice samples by default.
 - **Narration**: After `config` is confirmed, lock the full audio track and timings using the [audio guide](references/audio.md).
 - **Shot media**: Split the locked audio into contiguous shots, decide which shots need external media, source or construct those assets, and write `media/shots.yaml` per the [media guide](references/media.md). `buildPreviews` compiles `media/index.html` automatically during `akb task validate`.
 - **Video production**: Design per-shot layout, animation, and smooth transitions in [HyperFrames](skills/hyperframes/SKILL.md) using the [visual guide](references/visuals.md). Reuse approved audio and unchanged shots on revisions.
 
-## Land
+## Delivery
 
 After `video` is approved, render and verify the MP4 locally per the [visual guide](references/visuals.md). Attach it in `video`, copy it and any requested extras to the requested destination or a project subdirectory, and record the delivery path.
 

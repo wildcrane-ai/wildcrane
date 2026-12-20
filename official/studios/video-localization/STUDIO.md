@@ -26,14 +26,14 @@ Check FFmpeg, FFprobe, AKB, and Playwright Chromium on the Runner. Check hosted 
 - **Caption or dub revisions**: For an existing localization keeping its subtitle style, target languages, and delivery mode, select `video` only and refresh it directly.
 - **Dubbing gate**: Confirm subtitles and delivery mode before separating audio or dubbing, and reconfirm changed lines before resynthesizing; see `$WILDCRANE_GUIDES_DIR/update-questions.md` for `--mode confirm`.
 
-## Work
+## Workflow
 
 - **Tracks and captions**: Use [video audio localization](skills/video-audio-localization/SKILL.md) to select tracks, transcribe, split by speaker, and check caption wrapping.
 - **Dubbing**: Reuse a clean background or separate the mix with AKB. Synthesize each approved line with its speaker's authorized reference.
 - **Revisions**: Edit the SRT/WebVTT for caption changes and the audio list for dub changes. Regenerate the overlay with the [localization reference](references/localization.md). Never edit the generated HTML.
 - **Rendering tools**: Use [static subtitles](skills/video-subtitles-static/SKILL.md) for overlays and [video overlay burn-in](skills/video-overlay-burn-in/SKILL.md) for styled exports.
 
-## Land
+## Delivery
 
 Render the final MP4 and selected caption outputs from the approved captions and, for dubbed versions, the audio list. Update `video` with the downloads, save them in the requested destination or a subdirectory of the project folder, and record the paths.
 

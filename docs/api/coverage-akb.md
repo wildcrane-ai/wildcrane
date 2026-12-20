@@ -32,7 +32,7 @@ files from `$WILDCRANE_STUDIO_DIR`. The terminal read commands are listed below.
 | `akb __rules` | Hidden: Internal command | — | Hidden internal module-path read; no API | [setup.ts](../../cli/src/lib/cli/setup.ts) |
 | `akb task` | Command group / help | — | Help/command group only; no operation | [agent.ts](../../cli/src/lib/cli/agent.ts) |
 | `akb task list` | list tasks | `--project <id>`; `--workspace <id>`; `--status <status>` | GET /v1/tasks; project/workspace/status; partial G06 | [task.ts](../../cli/src/commands/task.ts) |
-| `akb task show <task>` | a task and its card | — | Local card and build status or GET /v1/tasks/{id} + /card | [task.ts](../../cli/src/commands/task.ts) |
+| `akb task show <task>` | read the card, review stages, Previews and task files | — | Local card, asset folder, and build details or GET /v1/tasks/{id} + /card with local build details | [task.ts](../../cli/src/commands/task.ts) |
 | `akb task create <request...>` | create a task and prepare its card asynchronously | `--project <id>`; `--studio <id>` | POST /v1/tasks; --studio required by handler; partial G06 | [task.ts](../../cli/src/commands/task.ts) |
 | `akb task review <task>` | read historical review and select Previews | `--previews <ids>`, `--add-previews <ids>`, `--preview-definitions-file <path>` | GET task or conditional POST review, with automatic revision selection | [task.ts](../../cli/src/commands/task.ts) |
 | `akb task update-questions <task>` | append, rewrite, or remove open questions | `--append <text>`; `--update <n> <text...>`; `--drop <positions>`; `--clear`; `--option <text>`; `--recommended-option <text>`; `--mode <mode>`; `--agent <name>` | Current Runner task: local save for synchronization. Other tasks: GET /card + PATCH /questions with the version read | [task.ts](../../cli/src/commands/task.ts) |
@@ -115,7 +115,6 @@ Example: `akb task archive W-42`
 | `akb task create --title <title>` | Write one local card, body scaffold and index entry | `--studio <id>`; `--blocked-by <ids>`; `--related <ids>`; `--slug <slug>`; `--source <ref>` | Cloud assigns the number. The receipt gives the card ID and local path. A retry reuses an allocation when there is a matching receipt. | [board.ts](../../cli/src/lib/cli/board.ts) |
 | `akb task update <id>` | rewrite a card's fields | `--title <title>`; `--status <status>`; `--blocked-by <ids>`; `--related <ids>`; `--add-blocked-by <ids>`; `--add-related <ids>`; `--source <ref>`; `--add-source <ref>`; `--slug <slug>`; `--studio <id>` | Local card fields; no direct PATCH /v1/tasks | [board.ts](../../cli/src/lib/cli/board.ts) |
 | `akb raw update-questions <id>` | Hidden migration compatibility for numeric local cards | `--append <text>`; `--update <n> <text...>`; `--drop <positions>`; `--clear`; `--option <text>`; `--recommended-option <text>`; `--mode <mode>`; `--agent <name>` | Local question list; no direct PATCH /v1/tasks/{id}/questions | [board.ts](../../cli/src/lib/cli/board.ts) |
-| `akb task inspect <id>` | read task facts, saved work and execution references | — | Local saved facts only; no Cloud task query | [board.ts](../../cli/src/lib/cli/board.ts) |
 | `akb task validate [id]` | validate card format and report file, line, and repair instructions | — | Local explicit card/asset format diagnostic; no API | [board.ts](../../cli/src/lib/cli/board.ts) |
 | `akb studio file <studio> <path>` | print one file of a studio | — | Local cached/pinned Studio file; definition download uses GET /v1/tasks/{id}/studio or /v1/studios/{id} | [cloud-studios.ts](../../cli/src/lib/agent/cloud-studios.ts) |
 | `akb raw agent-file <agent> <path>` | Hidden: Internal command | — | Hidden compatibility local project-agent file read; no direct API | [board.ts](../../cli/src/lib/cli/board.ts) |
@@ -183,7 +182,7 @@ and [Cloud adapter](../../cli/src/commands/goal-cloud.ts).
 | --- | --- |
 | Former Studio role commands | `raw previews <agent> <id>` and `raw agent run <studio> <agent>` refuse without starting a run. |
 | `raw create --recurring/--cadence`, `raw update --cadence` | Hidden compatibility flags are refused by [board CLI](../../cli/src/lib/cli/board.ts); not recurring-task support. |
-| Old top-level `create`, `runs`, `log`, `stop`, `resume`, `cancel`, `discard`, `version`, flow names, `cloud` | [moved](../../cli/src/lib/cli/moved.ts) prints replacements. Use the commands listed above. |
+| Old top-level `create`, `inspect`, `runs`, `log`, `stop`, `resume`, `cancel`, `discard`, `version`, flow names, `cloud`, `task inspect`, `delivery` | [moved](../../cli/src/lib/cli/moved.ts) prints replacements. Use the commands listed above. |
 | Hidden `__rules`, `__watch`, `raw agent-file`, `raw agent picks` | Still declared internal paths, explicitly included above; not advertised UI coverage. |
 
 The current source tree is authoritative when help prose or older API notes disagree.

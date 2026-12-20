@@ -42,14 +42,16 @@ previews:
 ## Planning
 
 Plan software changes without editing project code. Use each Preview's
-description to decide whether to select it. Read linked references and files under `$WILDCRANE_GUIDES_DIR` as needed.
+description to decide whether to select it. Keep card notes only for context delivery needs beyond Previews (such as turning a mockup into production code or non-Previewed changes); omit them when Previews already carry the full diff. Read linked references and files under `$WILDCRANE_GUIDES_DIR` as needed.
 
-## Work
+## Workflow
 
 Follow the project's instructions. Use the
 [implementation requirements](references/implement.md) to prepare the workspace, build and verify.
+Before writing or changing any prompt (agent instructions, skills, guides, or prompts in code),
+read and follow `$WILDCRANE_GUIDES_DIR/write-prompt.md`.
 
-## Land
+## Delivery
 
 Follow the [landing requirements](references/land.md) to land the saved work and clean up the delivery workspace after archive confirmation.
 
@@ -137,7 +139,7 @@ Briefly state what breaks, who is affected, and the recommended migration with i
 
 ### prompts
 
-Show changed instructions (unified `.diff` per target), following `$WILDCRANE_GUIDES_DIR/write-prompt.md`;
+Show changed instructions (unified `.diff` per target);
 include a one-line reason per file only when needed for review. When prompt context changes,
 list what it is, its source, target prompt, rough size, and one-sentence reason.
 Use inline Markdown for one small change and separate Assets for two changed files.

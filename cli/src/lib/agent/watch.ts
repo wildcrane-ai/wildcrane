@@ -17,7 +17,8 @@ import { listedStudioVersion, studioContextBlocks } from './studio-shared'
 import { applyPromptBlocks, configurationBlock, contextFingerprint, contextUpdate, reviewBlock, type ContextBlock } from './runtime-context'
 import { buildTaskContext, readTaskSnapshot, taskAction } from './context'
 import { promptCommand } from './command'
-import { parseStudioFile, studioLand, studioWork } from './studio-def'
+import { studioDefinitionSource } from '../shared/studio-files'
+import { parseStudioFile, studioDelivery, studioWorkflow } from './studio-def'
 import { studioFor } from './studios'
 // The process that watches one run.
 //
@@ -360,13 +361,13 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
       studio: record.studio,
     }
     const action = land ? 'land' : record.action
-    const parsed = studio && parseStudioFile(studioName(studio.id), studio.files['STUDIO.md'] ?? '', 'STUDIO.md')
+    const parsed = studio && parseStudioFile(studioName(studio.id), studioDefinitionSource(studio.files), 'STUDIO.md')
     const definition = parsed && 'def' in parsed ? parsed.def : undefined
     const studioBlocks = studio ? studioContextBlocks(studio, action, definition?.name ?? studio.name, KANBAN, project) : []
     const phase = deliveryPhase()
     const work = record.action === 'implement' && phase === 'implement'
     const studioRules = definition?.rules ?? delivery?.studio?.rules ?? ''
-    const workRules = work && studioWork(studioRules)
+    const workRules = work && studioWorkflow(studioRules)
     const launchStudio = !land && (!work || !studioRules) && (spec.studioAtLaunch || record.resumedFrom)
       ? studioRulesBlock(studioRequest, !studio) : ''
     const reviewContext = taskReviewContext()
@@ -376,10 +377,10 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
       : undefined
     const boundary = review ? reviewBoundary(review, reviewContext.assigned, studioPreviews,
       { phase: phase === 'resolve' ? 'implement' : action }) : ''
-    const landRules = land && studioLand(studioRules)
+    const landRules = land && studioDelivery(studioRules)
     const landingContext = land ? [
       `Project folder: ${REPO_ROOT}. Saved workspace: ${savedWorkspaceDir}.`,
-      landRules && `## Land\n\n${landRules}\n\nRead linked Studio files under $WILDCRANE_STUDIO_DIR.`,
+      landRules && `## Delivery\n\n${landRules}\n\nRead linked Studio files under $WILDCRANE_STUDIO_DIR.`,
     ].filter(Boolean).join('\n\n') : ''
     return [
       ['cache-paths', cachePathsText(paths, KANBAN, BOARD_STATE)],
@@ -388,7 +389,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
       reviewBlock(boundary, reviewContext?.fingerprint, prior),
       studioBlocks.find(([key]) => key === 'config') ?? configurationBlock(''),
       ['inline-studio', launchStudio],
-      ['work', workRules ? `## Work\n\n${workRules}\n\nRead linked Studio files under $WILDCRANE_STUDIO_DIR.` : ''],
+      ['work', workRules ? `## Workflow\n\n${workRules}\n\nRead linked Studio files under $WILDCRANE_STUDIO_DIR.` : ''],
       ['implement-workspace', work && delivery?.worktree ? `Saved workspace: ${savedWorkspaceDir}.` : ''],
       ['land', landingContext],
     ]

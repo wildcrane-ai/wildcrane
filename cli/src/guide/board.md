@@ -74,6 +74,6 @@ the Studio's fallback. Keep credentials out of cards, configuration, synced file
 
 ## Preview selection
 
-- **Read the Studio first**: before choosing Previews, follow the target Studio's instructions, relevant linked files, and configuration; read them if they are not already in context.
+- **Read the Studio first**: follow the target Studio's instructions, configuration, and only the linked files needed for this choice; skip re-reading `STUDIO.md` when it is already in context.
 - **Built-in Previews first**: match deliverables that need review to the Studio's built-in Previews; never replace a built-in Preview with a custom one or mix a built-in Preview's deliverable into a custom Preview.
 - **Custom Previews as fallback**: define a custom Preview only when built-in Previews cannot cover a deliverable that needs review, and leave general task plans in the card or goal body unless the Studio defines a Preview for them.

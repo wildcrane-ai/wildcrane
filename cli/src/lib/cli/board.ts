@@ -94,7 +94,7 @@ async function dispatch(
       await syncStudios()
       check()
     }
-    useBoard(found, ctx.dir !== null, move === 'inspect' || conflict)
+    useBoard(found, ctx.dir !== null, conflict)
     if (conflict) {
       if (move === 'conflict-list') {
         const conflicts = conflictList(found.board)
@@ -113,7 +113,7 @@ async function dispatch(
       say(`Board conflict ${result.id}: ${result.state}.`)
       return { board: found.board, ...result }
     }
-    if (!check && move !== 'inspect') await syncStudios(!workspaceTask() && (move === 'file' || move === 'skills'))
+    if (!check) await syncStudios(!workspaceTask() && (move === 'file' || move === 'skills'))
 
     const input = { args, opts }
     const inRun = move === 'create' && insideRun() !== null
@@ -259,13 +259,6 @@ export function declareBoardMoves(program: Command, cli: BoardCliOptions, groups
     })
 
   if (!groups) update.option('--previews <ids>', 'the Preview IDs chosen from its Studio; "" chooses none', collectList)
-
-  move('inspect', groups?.task)
-    .argument('<id>', ID, cardId)
-    .summary('read task facts, saved work and execution references')
-    .action(async function (this: Command, id: number) {
-      await dispatch('inspect', this, [String(id)], this.opts(), cli)
-    })
 
   move('validate', groups?.task)
     .argument('[id]', ID, cardId)

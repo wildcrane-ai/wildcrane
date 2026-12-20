@@ -7,4 +7,4 @@
 
 ## Check a saved Git checkout
 
-Before continuing, check the saved workspace with `git status` and `git branch --show-current`. Review any existing commits. Use `akb task inspect <task>` to locate the workspace and `git worktree list --porcelain` to confirm a worktree registration.
+Before continuing, check the saved workspace with `git status` and `git branch --show-current`. Review any existing commits. Use `akb task show <task>` to locate the workspace and `git worktree list --porcelain` to confirm a worktree registration.

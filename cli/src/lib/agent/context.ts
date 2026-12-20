@@ -15,7 +15,7 @@ import type { GoalStudio } from '../../commands/goal'
 import { extractPreviewBlocks, withoutCode } from '../shared/preview-blocks'
 import { formatPreviewDefinitions, mergePreviewDefinitions, type PreviewDefinition } from '../shared/preview-definitions'
 import { reviewAuthorization, reviewPreviewDefinitions, reviewPreviewIds, taskReviewBoundary, type AgentReview, type TaskReview } from '../shared/review-plan'
-import { RULES_FILE, STUDIO_FILE, skillFile, studioSkills, studioSource } from '../shared/studio-files'
+import { RULES_FILE, STUDIO_FILE, skillFile, studioDefinitionSource, studioSkills } from '../shared/studio-files'
 import { activeStudioPin, missingStudioVersion, readPin, readVersion, type HeldVersion, type StudioPin } from './cloud-studios'
 import { cachePaths, cachePathsText, type CachePaths } from './cache-context'
 import { commandNote, promptCommand } from './command'
@@ -28,7 +28,7 @@ import { compactReview, reviewFingerprint, type PromptBlock } from './runtime-co
 import { readStore } from './store'
 import { listedStudioVersion } from './studio-shared'
 import { studioConfigContext } from './studio-config'
-import { parseStudioFile, studioPlanning, studioTaskRules } from './studio-def'
+import { parseStudioFile, studioTaskRules } from './studio-def'
 import { taskChatFile } from './task-chats'
 import type { AgentAction, DeliveryRecord, FrozenStudio } from './types'
 
@@ -204,7 +204,7 @@ export function readTaskSnapshot(input: {
 }
 
 function studioContext(studio: HeldVersion, studioDir: string) {
-  const parsed = parseStudioFile(studioName(studio.id), studioSource(studio.files), 'STUDIO.md')
+  const parsed = parseStudioFile(studioName(studio.id), studioDefinitionSource(studio.files), 'STUDIO.md')
   if ('problem' in parsed) throw new BoardError(parsed.problem, { kind: 'invalid-studio-context' })
   const { def } = parsed
   const previews = def.previews.map(({ id, title, description }) => {
@@ -360,62 +360,50 @@ export function buildGoalContext(goals: Goal[] | undefined, history: string | un
   return { blocks, env }
 }
 
-function planningReferences(studio: HeldVersion, dir: string, planning: string, shared: string) {
-  const referenced = new Set<string>()
-  const collectReference = (file: string) => {
-    if (file !== STUDIO_FILE && file !== RULES_FILE && file.endsWith('.md') && !file.startsWith('skills/')
-      && Object.hasOwn(studio.files, file)) referenced.add(file)
-  }
-  const resolve = (source: string, from: string, collect = false) => {
-    const visible = withoutCode(source)
-    if (collect) {
-      for (const match of source.matchAll(/\$(?:WILDCRANE_STUDIO_DIR|\{WILDCRANE_STUDIO_DIR\})\/([^\s#?\x60'"<>()\[\]]+)/g)) {
-        try { collectReference(decodeURIComponent(match[1]!)) } catch { /* Leave malformed references in place. */ }
-      }
-    }
-    return source.replace(/(\]\()(<[^>\r\n]+>|[^\s)]+)(?=[\s)])/g, (link, prefix: string, raw: string, offset: number) => {
-      if (!visible.startsWith(link, offset)) return link
-      const href = raw.replace(/^<|>$/g, '')
-      if (/^(?:[a-z][\w+.-]*:|[/#$])/i.test(href)) return link
-      const [, resource, suffix] = /^([^?#]+)(.*)$/.exec(href) ?? []
-      if (!resource) return link
-      let file: string
-      try { file = path.posix.join(path.posix.dirname(from), decodeURIComponent(resource)) } catch { return link }
-      if (!Object.hasOwn(studio.files, file)) return link
-      if (collect) collectReference(file)
-      return `${prefix}<${path.join(dir, file)}${suffix}>`
-    })
-  }
-  const rules = [resolve(planning, STUDIO_FILE, true), resolve(shared, RULES_FILE, true)]
-  const references = [...referenced].map(file =>
-    `### [${file}](<${path.join(dir, file)}>)\n\n${resolve(studio.files[file]!.trim(), file)}`)
-  return { rules, references }
+function resolveStudioLinks(studio: HeldVersion, dir: string, source: string, from: string) {
+  const visible = withoutCode(source)
+  return source.replace(/(\]\()(<[^>\r\n]+>|[^\s)]+)(?=[\s)])/g, (link, prefix: string, raw: string, offset: number) => {
+    if (!visible.startsWith(link, offset)) return link
+    const href = raw.replace(/^<|>$/g, '')
+    if (/^(?:[a-z][\w+.-]*:|[/#$])/i.test(href)) return link
+    const [, resource, suffix] = /^([^?#]+)(.*)$/.exec(href) ?? []
+    if (!resource) return link
+    let file: string
+    try { file = path.posix.join(path.posix.dirname(from), decodeURIComponent(resource)) } catch { return link }
+    if (!Object.hasOwn(studio.files, file)) return link
+    return `${prefix}<${path.join(dir, file)}${suffix}>`
+  })
 }
 
 export function buildGoalStudioContext(
-  studio: HeldVersion, workspace: string, board: string | undefined, config: string, previews?: GoalStudio['previews'],
+  studio: HeldVersion, workspace: string, config: string, previews?: GoalStudio['previews'],
 ) {
   const env = cachePaths({ workspace, studio })
   const dir = env.WILDCRANE_STUDIO_DIR!
-  const parsed = parseStudioFile(studioName(studio.id), studioSource(studio.files), STUDIO_FILE)
+  const parsed = parseStudioFile(studioName(studio.id), studioDefinitionSource(studio.files), STUDIO_FILE)
   if ('problem' in parsed) throw new BoardError(parsed.problem, { kind: 'invalid-studio-context' })
   const { def } = parsed
-  const { rules, references } = planningReferences(studio, dir, studioPlanning(def.rules), studio.files[RULES_FILE]?.trim() ?? '')
+  const rules = [
+    resolveStudioLinks(studio, dir, studioTaskRules(def.rules), STUDIO_FILE),
+    resolveStudioLinks(studio, dir, studio.files[RULES_FILE]?.trim() ?? '', RULES_FILE),
+  ]
   const available = (previews ?? def.previews).map(({ id, title, description }) => {
     const name = title?.en ?? title?.zh ?? Object.values(title ?? {})[0]
     const purpose = description?.en ?? description?.zh ?? Object.values(description ?? {})[0]
     return `- ${id}${name ? ' · ' + oneLine(name) : ''}${purpose ? ' · ' + oneLine(purpose) : ''}`
   })
   const studioText = [
-    `[${def.name}](<${path.join(dir, STUDIO_FILE)}>) · ${studio.id} · v${studio.version}`,
+    [
+      `${def.name} · ${studio.id} · v${studio.version}`,
+      `WILDCRANE_STUDIO_DIR=${dir}`,
+      'Full STUDIO.md is included below; do not re-read it. Read linked files only when needed.',
+    ].join('\n'),
     ...rules,
     ['Available Previews:', ...(available.length ? available : ['None.'])].join('\n'),
-    references.length ? ['## Linked Studio references', ...references].join('\n\n') : '',
   ].filter(Boolean).join('\n\n')
   const boardGuide = GUIDES.find(guide => guide.name === 'board')!.text
   const previewRules = boardGuide.split(/^## Preview selection[ \t]*\r?$/m)[1]?.split(/^## /m)[0]?.trim()
   const blocks: PromptBlock[] = [
-    cachePathBlock(env, board),
     { key: 'studio', text: block('studio', studioText) },
     { key: 'config', text: block('config', config) },
     { key: 'preview-selection', text: previewRules ? `## Preview selection\n\n${previewRules}` : '' },

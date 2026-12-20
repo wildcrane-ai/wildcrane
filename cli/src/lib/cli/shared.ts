@@ -84,7 +84,7 @@ export async function runProgram(program: Command, argv: string[], name: string,
       throw new BoardError("unknown option '--json'", { kind: 'unknownOption' })
     }
     const [noun, verb] = commandWords(argv)
-    if (noun === 'delivery') {
+    if (noun === 'delivery' || (noun === 'task' && verb === 'inspect')) {
       throw new BoardError(movedTo(noun, name, verb), { kind: 'unknownCommand' })
     }
     await program.parseAsync(argv, { from: 'user' })

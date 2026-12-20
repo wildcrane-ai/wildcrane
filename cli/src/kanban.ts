@@ -45,7 +45,7 @@ if (invokedDirectly()) {
   const argv = process.argv.slice(2)
   const program = `node ${shellWord(SELF)}`
   const word = commandWord(argv)
-  const legacy = new Set(['create', 'update-questions', 'conflict', 'list', 'inspect', 'validate', 'file',
+  const legacy = new Set(['create', 'update-questions', 'conflict', 'list', 'validate', 'file',
     'agent-file', 'memory-file', 'reject', 'init', 'card', 'previews', 'components', 'reflect',
     'review-dismissals', 'describe-project', 'version'])
   // Older callers also address board moves directly on the bundled rules.

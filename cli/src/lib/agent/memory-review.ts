@@ -95,7 +95,7 @@ const OVERRULED = 'Overruled by the user'
 // What stands above the card's first section.
 function summaryOf(body: string): string {
   const lines = body.split('\n')
-  const end = lines.findIndex((line) => /^##(?!#)\s/.test(line) || line.trim() === '<!-- agent -->')
+  const end = lines.findIndex((line) => /^##(?!#)\s/.test(line) || /^\s*<Preview\b/.test(line) || /^\s*<!--\s*agent\s*-->\s*$/.test(line))
   return (end < 0 ? lines : lines.slice(0, end)).join('\n').trim()
 }
 
