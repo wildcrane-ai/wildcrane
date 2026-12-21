@@ -33,4 +33,4 @@ npx --yes wildcrane-opencode@latest remove
 
 ## 接口与发布
 
-工具契约见 [英文说明](README.md#interfaces-and-release)。在 `runner/` 运行 `npm run build`，再在本目录运行 `npm pack`；先发布兼容的 Runner，再发布插件。
+工具契约见 [英文说明](../README.md#interfaces-and-release)。在 `runner/` 运行 `npm run build`，再在本目录运行 `npm pack`；先发布兼容的 Runner，再发布插件。

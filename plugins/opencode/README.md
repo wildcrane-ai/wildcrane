@@ -37,4 +37,4 @@ The native tools open local settings (`wildcrane_open_settings({path?, project?}
 
 Build with `npm run build` in `runner/`, then `npm pack` here. Shared skills are copied completely at build time. Release after the compatible Runner. See [OpenCode plugin configuration](https://opencode.ai/docs/plugins/) and [native tools, skills and cleanup](https://opencode.ai/docs/build/plugins/server/).
 
-[中文](README.zh-CN.md)
+[中文](https://github.com/wildcrane-ai/wildcrane/blob/main/plugins/opencode/docs/README.zh-CN.md)

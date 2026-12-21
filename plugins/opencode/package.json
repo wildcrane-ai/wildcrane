@@ -1,15 +1,27 @@
 {
   "name": "wildcrane-opencode",
-  "version": "0.1.27",
-  "description": "Discuss goals and manage WildCrane tasks in OpenCode.",
+  "version": "0.1.28",
+  "description": "Write ~50 lines of STUDIO.md to build a Personal AI Studio—review real outputs, refine in chat, and run with OpenCode across desktop and phone.",
+  "author": {
+    "name": "WildCrane",
+    "url": "https://wildcrane.ai/"
+  },
   "type": "module",
   "main": "./dist/index.mjs",
   "exports": { ".": "./dist/index.mjs" },
-  "files": ["dist/", "server/dist/start.mjs", "skills/", "README.md", "README.zh-CN.md"],
-  "bin": { "wildcrane-opencode": "./dist/manage.mjs" },
+  "files": ["dist/", "server/dist/start.mjs", "skills/", "README.md"],
+  "bin": { "wildcrane-opencode": "dist/manage.mjs" },
   "engines": { "node": ">=24.0.0" },
   "license": "Apache-2.0",
   "homepage": "https://wildcrane.ai/",
-  "repository": { "type": "git", "url": "git+https://github.com/wildcrane-ai/wildcrane.git", "directory": "plugins/opencode" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wildcrane-ai/wildcrane.git",
+    "directory": "plugins/opencode"
+  },
+  "bugs": {
+    "url": "https://github.com/wildcrane-ai/wildcrane/issues"
+  },
+  "keywords": ["wildcrane", "opencode", "opencode-plugin", "ai-studio", "studio-md", "personal-ai", "agent-skills", "previews"],
   "publishConfig": { "access": "public", "provenance": true }
 }

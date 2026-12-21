@@ -20,8 +20,8 @@ previews:
 ## Setup
 
 - **Output language**: write the digest blog in the language requested by the user (default to the user's language); keep the transcript in the episode's original spoken language.
-- **Acquisition preferences**: default to public, unauthenticated downloads via [reference acquisition](skills/reference-acquisition/SKILL.md). Studio config may save non-cookie preferences (such as `ego-browser` captions for digest-only work) after user confirmation, but never save cookies, browser-cookie flags, or credentials as an automatic site default.
-- **Local tools**: require `yt-dlp` and `curl` for link acquisition, `ffmpeg` and `ffprobe` for audio extraction and video keyframe screenshots, and Runner access to `akb tool transcribe` when transcribing media.
+- **Link acquisition**: follow [reference acquisition](skills/reference-acquisition/SKILL.md). Studio config may save a user-confirmed non-cookie preference (such as reading built-in captions via browser automation for text-only digests).
+- **Local tools**: require `ffmpeg`, `ffprobe`, and Runner access to `akb tool transcribe` (plus the tools in `reference acquisition` for external links).
 
 ## Planning
 
@@ -29,7 +29,7 @@ previews:
 
 ## Workflow
 
-- **Media acquisition**: use [reference acquisition](skills/reference-acquisition/SKILL.md) to download external media into the task's Asset folder. Follow [ingest and transcription](references/ingest-and-transcribe.md) for captions-only preferences, transcription, and stopping on the first login or permission block.
+- **Media acquisition**: follow [reference acquisition](skills/reference-acquisition/SKILL.md) for external links and [ingest and transcription](references/ingest-and-transcribe.md) for podcast-specific ingest and transcription.
 - **Transcription**: verify the episode version. Reuse a matching timestamped transcript or transcribe local media with `akb tool transcribe`, then spot-check timeline alignment, speaker attribution, and terminology. For a video digest, obtain local video if the user has supplied only a transcript.
 - **Illustrated digest blog**: follow [digest format](references/digest-format.md) to write `digest.md` as a cohesive, framework-driven blog post that weaves verified video keyframe screenshots (`frames/*.jpg`, for video episodes) into the analysis, separates guest claims from editorial viewpoints, and raises sharp open questions for review. Revise or expand `digest.md` directly in response to reviewer feedback.
 

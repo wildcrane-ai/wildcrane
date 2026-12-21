@@ -23,8 +23,8 @@ previews:
       en: Studio
       zh: 工作室
     description:
-      en: Review the Studio definition and changes to supporting files.
-      zh: 审阅工作室定义和附属文件改动。
+      en: Review the Studio definition and changes to supporting docs and cover artwork.
+      zh: 审阅工作室定义，以及附属文档和封面图改动。
   sample:
     title:
       en: Sample
@@ -173,7 +173,7 @@ Show a short Markdown brief with linked evidence, assumptions, and choices for t
 
 ### studio
 
-Run `akb studio preview <card> --folder <draft> --base <baseline>` (or `--base empty` for a new Studio). Paste all printed Asset and Set tags here to show `STUDIO.md` and each changed supporting file.
+Run `akb studio preview <card> --folder <draft> --base <baseline>` (or `--base empty` for a new Studio). Paste all printed Asset and Set tags here to show `STUDIO.md`, changed supporting Markdown files, and changed declared cover or OG images.
 
 ### sample
 

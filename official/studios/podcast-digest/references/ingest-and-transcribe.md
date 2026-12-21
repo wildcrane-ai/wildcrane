@@ -2,10 +2,8 @@
 
 ## Input Handling
 
-- **Direct media URL**: fetch direct audio or video file URLs (`.mp3`, `.m4a`, `.wav`, `.mp4`, etc.) once with `curl` per the bundled `reference-acquisition` skill.
-- **Platform link**: use a saved captions preference only for text-only work with a signed-in `ego-browser` session and visible timestamped captions. Otherwise download publicly once via `reference-acquisition` without cookies (add `--write-description` when show notes help verify speaker names or chapters).
-- **Fail fast on auth or permission blocks**: if the first attempt fails with a login, anti-bot, or permission error, stop immediately—never retry a platform page with `curl`, probe browsers, search the web for alternate feeds, or apply cookies automatically. Ask the user in plain language to choose: (1) provide a local media/subtitle file or direct audio URL, (2) read the page's built-in timestamped captions via a signed-in `ego-browser` session when only a text digest is needed, or (3) if they still want to try rate-limited cookies, follow the risk-warning and confirmation flow in `reference-acquisition` before reading its cookie guide.
-- **Save working preference**: after a non-cookie method (such as `ego-browser` captions for text-only digests) succeeds, ask before recording it in Studio config via `$WILDCRANE_GUIDES_DIR/update-studio.md`. Never save raw cookies, credentials, or automatic cookie-download flags in Studio config.
+- **External links**: follow the bundled `reference-acquisition` skill (add `--write-description` when show notes help verify speaker names or chapters; never search the web for alternate feeds after an auth or permission block).
+- **Text-only captions**: when only a text digest is needed and a platform page exposes visible timestamped captions, reading built-in captions via browser automation is allowed under `reference-acquisition`'s consent and handoff rules (or directly when saved in Studio config). Ask before saving that non-cookie preference via `$WILDCRANE_GUIDES_DIR/update-studio.md`.
 - **Local media**: inspect streams and duration with `ffprobe`; keep video files locally during the session for transcription, quote verification, and `ffmpeg` keyframe screenshot extraction into `frames/`.
 - **Existing timestamped transcript**: verify it matches the source episode edition and normalize to UTF-8 WebVTT (`transcript.vtt`).
 - **Un-timestamped transcript**: align it against the source audio. When the audio is unavailable, ask for it and flag the missing timecodes in any interim `digest.md`.

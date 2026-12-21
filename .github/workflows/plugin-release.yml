@@ -36,10 +36,11 @@ jobs:
           registry-url: https://registry.npmjs.org
       - name: Check the tag matches every plugin's version
         run: |
-          for file in plugins/claude-code/.claude-plugin/plugin.json plugins/codex/plugin.json plugins/cursor/.cursor-plugin/plugin.json plugins/dsh/package.json plugins/kimi-code/kimi.plugin.json plugins/grok/plugin.json plugins/opencode/package.json plugins/antigravity/plugin.json; do
+          for file in plugins/claude-code/.claude-plugin/plugin.json plugins/codex/plugin.json plugins/cursor/.cursor-plugin/plugin.json plugins/dsh/package.json plugins/kimi-code/kimi.plugin.json plugins/grok/plugin.json plugins/opencode/package.json plugins/antigravity/plugin.json server.json; do
             version=$(node -p "require('./$file').version")
             [ "plugin-v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME, $file $version"; exit 1; }
           done
+          node runner/scripts/mcp-registry.mjs validate
       - run: npm ci
         working-directory: cli
       - run: npm install --include=dev
@@ -77,18 +78,29 @@ jobs:
           mkdir -p "$antigravity"
           tar -C plugins/antigravity --exclude=./.gitignore -cf - . | tar -C "$antigravity" -xf -
           publish antigravity-plugin "$antigravity" "Antigravity CLI"
+      - name: Update npm for OIDC trusted publishing
+        run: npm install -g npm@latest
       - name: Publish the dsh plugin to npm
         working-directory: plugins/dsh
         run: |
-          npm view "wildcrane-dsh@${GITHUB_REF_NAME#plugin-v}" version | grep -q . && exit 0
-          npm install -g npm@latest
-          npm publish --provenance --access public
+          ver="${GITHUB_REF_NAME#plugin-v}"
+          if npm view "wildcrane-dsh@$ver" version --registry https://registry.npmjs.org 2>/dev/null | grep -qx "$ver"; then
+            echo "wildcrane-dsh@$ver already published"
+            exit 0
+          fi
+          npm publish --provenance --access public --registry https://registry.npmjs.org
+          npm view wildcrane-dsh dist-tags --registry https://registry.npmjs.org
       - name: Publish the OpenCode plugin to npm
         working-directory: plugins/opencode
         run: |
-          npm view "wildcrane-opencode@${GITHUB_REF_NAME#plugin-v}" version | grep -q . && exit 0
-          npm install -g npm@latest
-          npm publish --provenance --access public
+          ver="${GITHUB_REF_NAME#plugin-v}"
+          test -f dist/manage.mjs
+          if npm view "wildcrane-opencode@$ver" version --registry https://registry.npmjs.org 2>/dev/null | grep -qx "$ver"; then
+            echo "wildcrane-opencode@$ver already published"
+            exit 0
+          fi
+          npm publish --provenance --access public --registry https://registry.npmjs.org
+          npm view wildcrane-opencode dist-tags --registry https://registry.npmjs.org
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}

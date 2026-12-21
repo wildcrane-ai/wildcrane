@@ -1,10 +1,22 @@
 {
   "name": "wildcrane-dsh",
-  "version": "0.1.27",
-  "description": "Shape goals with dsh and start them as WildCrane tasks, run on this computer.",
+  "version": "0.1.28",
+  "description": "Write ~50 lines of STUDIO.md to build a Personal AI Studio—review real outputs, refine in chat, and run with DeepSeek Harness across desktop and phone.",
+  "author": {
+    "name": "WildCrane",
+    "url": "https://wildcrane.ai/"
+  },
   "homepage": "https://wildcrane.ai/",
-  "repository": { "type": "git", "url": "git+https://github.com/wildcrane-ai/wildcrane.git", "directory": "plugins/dsh" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wildcrane-ai/wildcrane.git",
+    "directory": "plugins/dsh"
+  },
+  "bugs": {
+    "url": "https://github.com/wildcrane-ai/wildcrane/issues"
+  },
   "license": "Apache-2.0",
+  "keywords": ["wildcrane", "deepseek-harness", "dsh", "dsh-plugin", "ai-studio", "studio-md", "personal-ai", "agent-skills", "previews"],
   "files": ["cordis.patch.yml", "server/bin/wildcrane", "server/dist/start.mjs", "skills"],
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
 }

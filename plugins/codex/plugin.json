@@ -1,15 +1,22 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "wildcrane",
-  "version": "0.1.27",
-  "description": "Shape goals with Codex and start them as WildCrane tasks, run on this computer.",
-  "author": { "name": "WildCrane" },
+  "version": "0.1.28",
+  "description": "Write ~50 lines of STUDIO.md to build a Personal AI Studio—review real outputs, refine in chat, and run with Codex across desktop and phone.",
+  "author": {
+    "name": "WildCrane",
+    "url": "https://wildcrane.ai/"
+  },
   "homepage": "https://wildcrane.ai/",
+  "repository": "https://github.com/wildcrane-ai/wildcrane",
+  "license": "Apache-2.0",
+  "keywords": ["wildcrane", "codex", "ai-studio", "studio-md", "personal-ai", "agent-skills", "previews"],
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "WildCrane",
-        "shortDescription": "Shape goals in Codex, start them as WildCrane tasks",
+        "shortDescription": "Build AI Studios in STUDIO.md",
+        "longDescription": "Write ~50 lines of STUDIO.md to build your own Personal AI Studio, just like writing a Skill—review real outputs, refine in chat, and run Codex across desktop and phone.",
         "developerName": "WildCrane",
         "category": "Productivity",
         "capabilities": ["Interactive", "Read", "Write"],

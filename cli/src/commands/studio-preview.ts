@@ -3,16 +3,17 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { readStudioFolder } from '../lib/agent/studio-folder'
-import { checkStudioFiles, STUDIO_FILE, VERSION_FILE, formatStudioProblem, type StudioFiles } from '../lib/shared/studio-files'
-import { studioBase64Bytes } from '../lib/shared/studio-images'
+import { checkStudioFiles, safeStudioPath, STUDIO_FILE, VERSION_FILE, formatStudioProblem, type StudioFiles } from '../lib/shared/studio-files'
+import { studioBase64Bytes, studioImageDeclarations } from '../lib/shared/studio-images'
 import { locate } from '../lib/cards'
 import { ASSETS, die } from '../lib/paths'
 import { translating } from '../lib/agent/language'
 import { say } from '../lib/io'
 import type { MoveResult } from '../lib/types'
 
-const BITMAP_EXT = /\.(png|jpe?g|webp|gif)$/i
-const BITMAP_DATA_URL = /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)$/
+const MARKDOWN_EXT = /\.md$/i
+const BITMAP_EXT = /\.(png|jpe?g|webp)$/i
+const BITMAP_DATA_URL = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/
 
 function decodeStudioBitmap(file: string, content: string): Buffer | null {
   if (!BITMAP_EXT.test(file)) return null
@@ -64,46 +65,57 @@ export async function cmdStudioPreview(id: number, opts: { folder: string; base:
       writeFile(file, source)
       return `<Asset src="asset:studio-review/${file}"${extra} label="${label}" />`
     }
-    const assetsFor = (file: string, diff: string, source: string, index?: number) => {
+    const baseDeclared = studioImageDeclarations(base?.files['package.json'], safeStudioPath).paths
+    const draftDeclared = studioImageDeclarations(draft.files['package.json'], safeStudioPath).paths
+    const imageAssetFor = (file: string, index: number) => {
+      const before = baseDeclared.has(file) && base && Object.hasOwn(base.files, file) ? base.files[file]! : null
+      const after = draftDeclared.has(file) && Object.hasOwn(draft.files, file) ? draft.files[file]! : null
+      if (before === after) return null
+      const beforeBitmap = before === null ? null : decodeStudioBitmap(file, before)
+      const afterBitmap = after === null ? null : decodeStudioBitmap(file, after)
+      if (!beforeBitmap && !afterBitmap) return null
+      const rawBase = path.basename(file)
+      const ext = path.extname(rawBase).toLowerCase()
+      const safeBase = (rawBase.slice(0, rawBase.length - ext.length) + ext).replace(/'/g, '_')
+      if (beforeBitmap && afterBitmap) {
+        const beforeFile = `files/${index}/before/${safeBase}`
+        const afterFile = `files/${index}/after/${safeBase}`
+        writeFile(beforeFile, beforeBitmap)
+        const afterLabel = translating() ? '修改后' : 'After'
+        const beforeLabel = translating() ? '修改前' : 'Before'
+        const variants = JSON.stringify({
+          [afterLabel]: `asset:studio-review/${afterFile}`,
+          [beforeLabel]: `asset:studio-review/${beforeFile}`,
+        })
+        return saveAsset(afterFile, afterBitmap, file, ` variants='${variants}'`)
+      }
+      if (afterBitmap) return saveAsset(`files/${index}/${safeBase}`, afterBitmap, file)
+      const deletedLabel = translating() ? '已删除' : 'deleted'
+      return saveAsset(`files/${index}/before/${safeBase}`, beforeBitmap!, `${file} (${deletedLabel})`)
+    }
+    const textAssetFor = (file: string, diff: string, source: string) => {
       const before = base && Object.hasOwn(base.files, file) ? base.files[file]! : null
       const after = Object.hasOwn(draft.files, file) ? draft.files[file]! : null
       if (file !== STUDIO_FILE && before === after) return null
-
-      if (index !== undefined) {
-        const beforeBitmap = before === null ? null : decodeStudioBitmap(file, before)
-        const afterBitmap = after === null ? null : decodeStudioBitmap(file, after)
-        if ((before === null || beforeBitmap !== null) && (after === null || afterBitmap !== null) && (beforeBitmap !== null || afterBitmap !== null)) {
-          const rawBase = path.basename(file)
-          const ext = path.extname(rawBase).toLowerCase()
-          const safeBase = (rawBase.slice(0, rawBase.length - ext.length) + ext).replace(/'/g, '_')
-          if (beforeBitmap && afterBitmap) {
-            const beforeFile = `files/${index}/before/${safeBase}`
-            const afterFile = `files/${index}/after/${safeBase}`
-            writeFile(beforeFile, beforeBitmap)
-            const afterLabel = translating() ? '修改后' : 'After'
-            const beforeLabel = translating() ? '修改前' : 'Before'
-            const variants = JSON.stringify({
-              [afterLabel]: `asset:studio-review/${afterFile}`,
-              [beforeLabel]: `asset:studio-review/${beforeFile}`,
-            })
-            return saveAsset(afterFile, afterBitmap, file, ` variants='${variants}'`)
-          }
-          if (afterBitmap) return saveAsset(`files/${index}/${safeBase}`, afterBitmap, file)
-          const deletedLabel = translating() ? '已删除' : 'deleted'
-          return saveAsset(`files/${index}/before/${safeBase}`, beforeBitmap!, `${file} (${deletedLabel})`)
-        }
-      }
-
       const tags = []
       if (before !== after) tags.push(saveAsset(diff, unified(before, after, file, staging), file))
       if (after !== null) tags.push(saveAsset(source, after, file))
       return tags.join('\n\n')
     }
     const source = `${STUDIO_FILE}.txt`
-    const tag = assetsFor(STUDIO_FILE, `${STUDIO_FILE}.diff`, source)!
+    const tag = textAssetFor(STUDIO_FILE, `${STUDIO_FILE}.diff`, source)!
     const paths = [...new Set([...Object.keys(base?.files ?? {}), ...Object.keys(draft.files)])].sort()
-    const attachments = paths.filter(file => file !== STUDIO_FILE).flatMap((file, i) =>
-      assetsFor(file, `files/${i}/change.diff`, `files/${i}/after.txt`, i) ?? [])
+    const attachments: string[] = []
+    for (const file of paths) {
+      if (file === STUDIO_FILE) continue
+      const index = attachments.length
+      const item = baseDeclared.has(file) || draftDeclared.has(file)
+        ? imageAssetFor(file, index)
+        : MARKDOWN_EXT.test(file)
+          ? textAssetFor(file, `files/${index}/change.diff`, `files/${index}/after.txt`)
+          : null
+      if (item) attachments.push(item)
+    }
     const items = attachments.join('\n\n')
     const files = attachments.length >= 3 ? `<Set label="${translating() ? '附属文件' : 'Files'}">\n\n${items}\n\n</Set>` : items
     for (const p of ['a', 'b']) fs.rmSync(path.join(staging, p), { force: true })

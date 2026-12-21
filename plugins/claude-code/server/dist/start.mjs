@@ -27141,7 +27141,7 @@ var init_protocol = __esm({
   "src/protocol.ts"() {
     "use strict";
     VERSION = true ? "0.6.172" : "0.0.0";
-    AKB_VERSION = true ? "0.11.153" : "0.0.0";
+    AKB_VERSION = true ? "0.11.154" : "0.0.0";
     AKB_CONTRACT = true ? 61 : 0;
     EXIT_REFUSED = 10;
     EXIT_OUTDATED = 11;
@@ -65523,7 +65523,7 @@ var init_package = __esm({
   "../cli/package.json"() {
     package_default = {
       name: "wildcrane",
-      version: "0.11.153",
+      version: "0.11.154",
       akbContract: 61,
       canonicalCommands: true,
       description: "WildCrane's `akb` CLI \u2014 define Personal AI Studios in STUDIO.md, review visual Previews, and run tasks with your local AI agents.",
