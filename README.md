@@ -1,11 +1,11 @@
 # WildCrane for Grok Build
 
-Discuss goals, chat about existing task cards, and open local WildCrane settings from Grok Build.
+Discuss goals, work on existing tasks, and open local WildCrane settings from Grok Build.
 
 ## Install / 安装
 
-Needs macOS or Linux, Node 22+, and the unified Grok Build 2.x CLI.
-需要 macOS 或 Linux、Node 22+ 和统一版 Grok Build 2.x CLI。
+Needs macOS or Linux, Node 24+, and the unified Grok Build 2.x CLI.
+需要 macOS 或 Linux、Node 24+ 和统一版 Grok Build 2.x CLI。
 
 If you use Grok Build 1.x, upgrade and run `grok login` before installing the plugin.
 如果你使用 Grok Build 1.x，请先升级并运行 `grok login`，再安装插件。
@@ -21,12 +21,12 @@ needed. Open a new Grok session after installing.
 `--trust` 允许插件启动本机 MCP 服务，首次使用会下载 Runner。无需安装 Claude Code 或手填 MCP；安装后新开 Grok 会话。
 
 Use `discuss-goal` to shape new work with Grok. Review saved goals and select **Start** on the web.
-Use `card-chat` to ask about an existing task card or request changes to it.
+Use `task` to work on an existing task.
 Run `/wildcrane` to open settings and sign in.
 Existing WildCrane login, projects and billing apply; Grok credentials are never read or migrated.
 
 使用 `discuss-goal` 与 Grok 讨论新工作，并在网页审阅和启动已保存的目标。
-使用 `card-chat` 询问现有任务卡或请求修改。运行 `/wildcrane` 打开本机设置并登录。
+使用 `task` 处理已有任务。运行 `/wildcrane` 打开本机设置并登录。
 沿用 WildCrane 登录、项目和计费，不读取或迁移 Grok 凭据。
 
 ## Update and recover / 更新与恢复
@@ -56,7 +56,7 @@ A pinned commit stays pinned. Reinstall from `@grok-plugin` to follow releases a
 | No AI tool ready / 无可用 Agent | `/wildcrane`: install or sign in to a supported tool / 安装或登录 Agent |
 | Disabled / 已禁用 | `grok plugin enable wildcrane` |
 | Untrusted installation / 安装未信任 | Repeat the install with `--trust` / 加 `--trust` 重新安装 |
-| Missing Node / 缺少 Node | Install Node 22+, reopen Grok / 安装 Node 22+ 后重开 |
+| Missing Node / 缺少 Node | Install Node 24+, reopen Grok / 安装 Node 24+ 后重开 |
 | Runner download, old Runner, network or update failure / Runner 下载、旧版本、网络或更新失败 | Check connectivity, then reopen the Grok session / 检查网络后重新打开 Grok 会话 |
 | First release fails / 首版故障 | Disable or uninstall; wait for a higher fixed version / 禁用或卸载，等待修复版 |
 
