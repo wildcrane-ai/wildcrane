@@ -2,11 +2,12 @@
 
 Shape goals with Cursor in your own chat and start them as WildCrane tasks, run on this computer.
 
-- **Needs**: the Cursor editor and Node 22 or later. macOS and Linux.
+- **Needs**: the Cursor editor and Node 24 or later. macOS and Linux.
 - **Goals**: tell Cursor what you want to build; it asks in the chat and saves the goals,
   replying with one line and a link per goal. Review, change the studio, discard and **Start** on
   the web: Cursor never starts a task.
 - **Ask Cursor**: for your projects, recent discussions and agent connections.
+- **`task`** handles existing WildCrane tasks.
 - **`akb`**: independent Cursor sessions use the executable at `bin/cli/akb` under the
   WildCrane home. The session instructions provide its full path.
 
