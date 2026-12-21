@@ -1,9 +1,17 @@
 {
   "name": "wildcrane",
-  "interface": { "displayName": "WildCrane" },
+  "interface": {
+    "displayName": "WildCrane",
+    "description": "WildCrane's official plugin marketplace for Codex."
+  },
   "plugins": [
     {
       "name": "wildcrane",
+      "description": "Write ~50 lines of STUDIO.md to build a Personal AI Studio—review real outputs, refine in chat, and run with Codex across desktop and phone.",
+      "homepage": "https://wildcrane.ai/",
+      "repository": "https://github.com/wildcrane-ai/wildcrane",
+      "license": "Apache-2.0",
+      "keywords": ["wildcrane", "codex", "ai-studio", "studio-md", "personal-ai", "agent-skills", "previews"],
       "source": { "source": "local", "path": "./codex" },
       "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
       "category": "Productivity"
