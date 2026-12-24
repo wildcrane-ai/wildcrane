@@ -3,7 +3,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Job } from './api'
-import { allowedProjects } from './folders'
+import { isAuthorizedProjectPath } from './folders'
 
 const gitRead = (cwd: string, args: string[]): string | null => {
   try {
@@ -14,12 +14,8 @@ const gitRead = (cwd: string, args: string[]): string | null => {
 
 const digest = (value: string | Buffer) => crypto.createHash('sha256').update(value).digest('hex')
 
-export function authorizedFolder(folder: string | null): string | null {
-  if (!folder) return null
-  try {
-    const real = fs.realpathSync(folder)
-    return allowedProjects().some((root) => real === root || real.startsWith(root + path.sep)) ? real : null
-  } catch { return null }
+export function authorizedFolder(folder: string | null, project?: string | null): string | null {
+  return isAuthorizedProjectPath(folder, project)
 }
 
 export function progressFolder(job: Job, folder: string): string | null {

@@ -1,6 +1,6 @@
 // 组件清单（wildcrane.component.json）：内置与第三方组件用同一份声明说明内容引用了哪些文件、怎样算有效。
 import { cssDestinations, htmlDestinations } from './web-references';
-import { isAssetRef } from './task-assets';
+import { isAssetRef, isProjectRef } from './task-assets';
 import builtins from '../builtin';
 import { markdownCodeRanges } from './markdown-code.ts';
 import { markdownDestinations, type TextDestination } from './markdown-destinations.ts';
@@ -48,7 +48,7 @@ export function typeOf(data: unknown, types: string[]): { type: string | null; p
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** A URL the page loads from elsewhere, or none at all. */
-const remote = (src: string) => !src || (!isAssetRef(src) && /^(?:[a-z][\w+.-]*:|\/|#)/i.test(src));
+const remote = (src: string) => !src || (!isAssetRef(src) && !isProjectRef(src) && /^(?:[a-z][\w+.-]*:|\/|#)/i.test(src));
 
 function mapJson(node: unknown, keys: string[], at: string, visit: (src: string, at: string) => string): unknown {
   if (!keys.length) return typeof node === 'string' && node ? visit(node, at) : node;

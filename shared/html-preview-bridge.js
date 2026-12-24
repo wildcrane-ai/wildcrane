@@ -26,6 +26,47 @@ export const htmlPreviewBridge = String.raw`<script>(function installHtmlPreview
   let contextKey;
   let stopMeasuring;
   let measurementKey;
+  const FIXED_CANVAS_CSS =
+    "html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none}" +
+    "img{-webkit-user-drag:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}";
+  let fixedCanvas = false;
+  let fixedCanvasObserver;
+  const hasFixedCanvasMeta = () => {
+    const meta = document.head?.querySelector('meta[name="wildcrane-preview-canvas" i]');
+    const size = meta && /^\s*(\d+)x(\d+)\s*$/.exec(meta.getAttribute("content") || "");
+    return !!size && Number(size[1]) > 0 && Number(size[2]) > 0;
+  };
+  const syncFixedCanvas = () => {
+    if (fixedCanvas) return true;
+    if (!hasFixedCanvasMeta()) return false;
+    fixedCanvas = true;
+    fixedCanvasObserver?.disconnect();
+    fixedCanvasObserver = undefined;
+    if (document.head && !document.head.querySelector("style[data-wildcrane-fixed-canvas]")) {
+      const el = document.createElement("style");
+      el.setAttribute("data-wildcrane-fixed-canvas", "");
+      el.textContent = FIXED_CANVAS_CSS;
+      const firstStyle = document.head.querySelector("style");
+      if (firstStyle?.textContent === "html{overflow-x:hidden;overscroll-behavior:contain}") firstStyle.after(el);
+      else document.head.prepend(el);
+    }
+    if (restoreScroll) {
+      restoreScroll();
+      restoreScroll = undefined;
+    }
+    return true;
+  };
+  if (!syncFixedCanvas() && document.readyState === "loading") {
+    if (document.head) {
+      fixedCanvasObserver = new MutationObserver(() => { syncFixedCanvas(); });
+      fixedCanvasObserver.observe(document.head, { childList: true });
+    }
+    addEventListener("DOMContentLoaded", () => {
+      syncFixedCanvas();
+      fixedCanvasObserver?.disconnect();
+      fixedCanvasObserver = undefined;
+    }, { once: true });
+  }
   const measureHeight = (body, fluid) => {
     const restore = [];
     const override = (el, property, value) => {
@@ -228,9 +269,10 @@ export const htmlPreviewBridge = String.raw`<script>(function installHtmlPreview
   };
   const focusChanged = () => {
     if (!config) return;
+    const fixed = syncFixedCanvas();
     const focused = config.enabled && document.hasFocus();
     if (focused) {
-      restoreScroll ??= setStyle("overscroll-behavior", "contain");
+      if (!fixed) restoreScroll ??= setStyle("overscroll-behavior", "contain");
     } else {
       restoreScroll?.();
       restoreScroll = undefined;
@@ -368,7 +410,11 @@ export const htmlPreviewBridge = String.raw`<script>(function installHtmlPreview
       send({ phase: "end", points: [] });
     }, true);
   }
-  addEventListener("dragstart", (event) => { if (mouse) event.preventDefault(); }, true);
+  addEventListener("dragstart", (event) => {
+    if (mouse || (syncFixedCanvas() && event.target instanceof Element && event.target.closest("img"))) {
+      event.preventDefault();
+    }
+  }, true);
   addEventListener("click", (event) => {
     if (!dragged) return;
     dragged = false;

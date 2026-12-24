@@ -149,6 +149,7 @@ function decodeStore(dir: string, files: StateFiles): Store {
       pendingWrites: entry.pendingWrites === true || undefined,
       lastProgressAt: typeof entry.lastProgressAt === 'number' && Number.isFinite(entry.lastProgressAt) ? entry.lastProgressAt : undefined,
       submitted: entry.submitted === true || undefined,
+      unsubmitted: entry.unsubmitted === true && entry.submitted !== true || undefined,
       cardId: typeof entry.cardId === 'number' ? entry.cardId : null,
       createdCardIds: Array.isArray(entry.createdCardIds)
         ? [...new Set(entry.createdCardIds.filter((id): id is number => Number.isInteger(id) && id > 0))]

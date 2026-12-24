@@ -18,7 +18,7 @@ Below the Asset, show only these three groups. Prefill each from the request and
 
 ## Hosted audio
 
-- **Transcribe**: `akb tool transcribe source.mp4 --language en --out transcript.json --vtt transcript.vtt`. Match the selected audio track to the source picture before translating. Use source dialogue and speaker changes to correct the ASR, then fit each translation to its cue and preserve glossary terms.
+- **Transcribe**: Read project source videos in place without copying them into task assets: `akb tool transcribe <source-video> --language en --out transcript.json --vtt transcript.vtt`. Match the selected audio track to the source picture before translating. Use source dialogue and speaker changes to correct the ASR, then fit each translation to its cue and preserve glossary terms.
 - **Separate**: For confirmed dubbing, prefer a clean music and effects stem. Otherwise run `akb tool stem-separate mix.mp3 --vocals vocals.mp3 --background background.mp3` inside the Runner task. Record the job ID and charge. Resume an existing job with `--job <id>` in place of the input. When a known clean stem is available, check alignment at the head, tail, and marked events within 50 ms, and listen for speech residue and lost effects. Align the background to video time zero before building the base MP4.
 - **Clone**: After the corresponding subtitle is approved, run `akb tool tts --ref speaker.wav --language es --text-file line.txt --out clip.mp3`. Hosted cloning accepts `en`, `es`, and `zh`, with authorized 5–30 s references up to 5 MiB. Add `--ref-text` if known. For a clip that overruns its slot, shorten and reconfirm the line before resynthesizing. Check both the translated speech and voice resemblance.
 
@@ -44,7 +44,7 @@ Keep one SRT or WebVTT and, when dubbed, one `audio-list.json` per language. Pas
 
 Times are seconds on the video timeline. A segment starts at `start`, plays from `offset`, and stops at `end` or the end of the file. Use a stable cue ID and a local reference ID. Include the translation only in `text` when captions are bilingual. Keep references private.
 
-- **Source review**: Generate the overlay with `to-overlay.mjs --input <captions> --out <overlay.html>` (via Node). For styled captions also pass `--css <style.css>`. Attach the overlay and matching caption file to the source MP4. Check strict line limits with Chromium at the video's display size.
+- **Source review**: Generate the overlay with `to-overlay.mjs --input <captions> --out <overlay.html>` (via Node). For styled captions also pass `--css <style.css>`. Bind the `asset:` overlay and caption file directly onto the source video (use `src="project:<rel-path>"` when the source lives in the project directory instead of copying it into task assets). Check strict line limits with Chromium at the video's display size.
 - **Dub review**: Make the background-only MP4 once with `mix.mjs`. Add `--audio-manifest <audio-list.json>` to the same overlay generator. Reuse the base MP4 across languages and keep the clips under the task's Asset folder.
 - **Revisions**: After caption edits, regenerate the overlay from the updated SRT/WebVTT and rerun affected wrap checks. When speech changes, update only its approved clip and manifest entry, then regenerate the affected language's overlay. Reuse unchanged clips and the same base MP4.
 

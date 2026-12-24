@@ -2,7 +2,7 @@
 
 - **Method**: capture real product states as screenshots, draw diagrams or charts with
   HTML/CSS or SVG rendered to PNG, or generate illustrations; never generate a product UI.
-- **Generation**: use `akb image --aspect <ratio> --tier <tier> --out <file> "<prompt>"`,
+- **Generation**: use `akb tool image --aspect <ratio> --tier <tier> --out <file> "<prompt>"`,
   which uses the WildCrane API balance; default to premium for a cover, standard for an article image
   and economy for a draft or alternative, unless the user requests otherwise. State the tier.
 - **Fallback**: if a method cannot deliver, choose another suitable method and state it.

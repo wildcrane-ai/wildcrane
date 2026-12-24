@@ -9,7 +9,7 @@ import { taskOfRemoval } from '../../cli/src/lib/cloud/task-operation'
 import { isBoardPath } from '../../cli/src/lib/shared/board-files.ts'
 import * as api from './api'
 import { busy, cacheRoot, localProject, markUnsent, unsent } from './cache'
-import { allowedProjects } from './folders'
+import { allowedProjects, existingManagedProjects, isAuthorizedProjectPath } from './folders'
 import { errno, logRunner } from './runner-log'
 import { initialPullPending, keptBoard, pullChanges, pushBoard, readHead, type TaskFolder } from './task-folder'
 
@@ -45,7 +45,7 @@ function keptFolders(subject?: string): TaskFolder[] {
   } catch {
     // No cache yet.
   }
-  return [...new Set([...allowedProjects(subject), ...cached])].flatMap((dir) => [keptBoard(dir)].filter((ws): ws is TaskFolder => !!ws))
+  return [...new Set([...allowedProjects(subject), ...existingManagedProjects(subject), ...cached])].flatMap((dir) => [keptBoard(dir)].filter((ws): ws is TaskFolder => !!ws))
 }
 
 interface Watched {
@@ -123,7 +123,7 @@ export function watchBoards(machineId: string, ms: number, lookMs = LOOK_MS, pul
     if (owner && owner !== ws.project) { unwatch(ws.cwd); return false }
     if (isCacheFolder(ws.cwd)) return true
     const dir = realpath(ws.cwd)
-    if (!allowedProjects(sessionSubject).includes(dir)) { unwatch(ws.cwd); return false }
+    if (!isAuthorizedProjectPath(dir, ws.project, sessionSubject)) { unwatch(ws.cwd); return false }
     const current = forceRefresh || !bindings ? await refreshBindings() : bindings
     if (!accountActive()) { unwatch(ws.cwd); return false }
     if (!current) return false

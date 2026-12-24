@@ -1,4 +1,6 @@
+import fs from 'node:fs'
 import path from 'node:path'
+import { machineHome } from '../../../machine/home'
 import { translating } from '../../language'
 import { makeFailure, type ExecutionFailure } from '../../retry'
 import { ExecutionError, retryAfterMs } from '../shared/failures'
@@ -15,7 +17,7 @@ export function antigravityResumeFailure(mismatch = false): ExecutionError {
   return new ExecutionError(makeFailure('runtime', summary, { code: mismatch ? 'session_mismatch' : 'session_not_found' }))
 }
 
-const TEMPORARY_HTTP = new Set([502, 503, 504, 529])
+const isManualHttp = (status: number) => status >= 400 && status < 500 && status !== 408
 const MANUAL_STATUS = new Set([
   'VALIDATION_REQUIRED', 'LOGIN_REQUIRED', 'UNAUTHENTICATED', 'UNAUTHORIZED', 'PERMISSION_DENIED', 'AUTHENTICATION_ERROR',
   'PERMISSION_ERROR', 'INVALID_REQUEST_ERROR', 'INVALID_ARGUMENT', 'FAILED_PRECONDITION', 'INVALID_MODEL',
@@ -83,7 +85,84 @@ export function antigravityQuotaNotice() {
   }
 }
 
-export function antigravityFailure({ terminal, error, transportLost, submitted = true }: {
+const EFFORT_SUFFIX = /-(?:low|medium|high|xhigh|max)$/i
+const KNOWN_MODEL_TTL_MS = 30 * 24 * 60 * 60_000
+const KNOWN_MODEL_REFRESH_MS = 60 * 60_000
+const MODEL_ERROR_CODES = new Set(['INVALID_MODEL', 'MODEL_NOT_FOUND'])
+const UNKNOWN_MODEL_MESSAGE = /\b(?:unknown|invalid|unsupported)\s+model(?:\s+id)?\b|\bmodel(?:\s+id)?\b[^.\n]*\b(?:not\s+found|unknown|unavailable|invalid)\b/i
+
+export const antigravityBaseModelId = (id: string): string => id.trim().replace(EFFORT_SUFFIX, '')
+
+const knownModelsFile = () => path.join(machineHome(), 'antigravity-known-models.json')
+
+function readKnownAntigravityModels(now: number): Record<string, number> {
+  try {
+    const raw = JSON.parse(fs.readFileSync(knownModelsFile(), 'utf8')) as { models?: unknown }
+    const entries = obj(raw?.models)
+    const active: Record<string, number> = {}
+    for (const [key, seenAt] of Object.entries(entries)) {
+      const id = antigravityBaseModelId(key)
+      if (id && typeof seenAt === 'number' && Number.isFinite(seenAt) && now - seenAt <= KNOWN_MODEL_TTL_MS) {
+        active[id] = Math.max(active[id] ?? 0, seenAt)
+      }
+    }
+    return active
+  } catch {
+    return {}
+  }
+}
+
+export function rememberAntigravityModels(ids: Iterable<string>, now = Date.now()): void {
+  const normalized = [...new Set([...ids].map(antigravityBaseModelId).filter(Boolean))]
+  if (!normalized.length) return
+  try {
+    const existing = readKnownAntigravityModels(now)
+    if (normalized.every(id => existing[id] !== undefined && now - existing[id]! < KNOWN_MODEL_REFRESH_MS)) return
+    for (const id of normalized) existing[id] = now
+    const file = knownModelsFile()
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+    const tmp = `${file}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify({ models: existing }), { mode: 0o600 })
+    fs.renameSync(tmp, file)
+  } catch {
+    // Best-effort cache; never block session startup.
+  }
+}
+
+export function isKnownAntigravityModel(id: string, now = Date.now()): boolean {
+  const base = antigravityBaseModelId(id)
+  if (!base) return false
+  return readKnownAntigravityModels(now)[base] !== undefined
+}
+
+export function antigravityModelSelectionFailure({ modelId, openedModels, error, known }: {
+  modelId: string
+  openedModels: Iterable<string>
+  error: unknown
+  known?: boolean
+}): ExecutionFailure | undefined {
+  const rpc = error instanceof RpcError ? error : undefined
+  const data = obj(rpc?.data)
+  const nested = obj(data.error)
+  const details = [data.details, nested.details].flatMap(value => Array.isArray(value) ? value : []).map(obj)
+  const reasons = details.filter(item => item['@type'] === 'type.googleapis.com/google.rpc.ErrorInfo').map(item => item.reason)
+  const signals = [data.status, data.code, data.type, nested.status, nested.code, data.reason, nested.reason, ...reasons]
+  const rawMessage = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+  const message = [str(nested.message), str(data.message), rawMessage].find(Boolean) ?? ''
+  const isModelError = signals.some(value => MODEL_ERROR_CODES.has(str(value).toUpperCase()))
+    || UNKNOWN_MODEL_MESSAGE.test(message)
+  if (!isModelError) return undefined
+
+  const base = antigravityBaseModelId(modelId)
+  const available = new Set([...openedModels].map(antigravityBaseModelId).filter(Boolean))
+  const summary = shortError(message) || `Unknown model ID: ${modelId}`
+  if (!available.has(base) && (available.size === 0 || (known ?? isKnownAntigravityModel(base)))) {
+    return makeFailure('runtime', summary, { code: 'antigravity_temporary', detail: rawMessage || message })
+  }
+  return makeFailure('runtime', summary, { code: 'invalid_model', detail: rawMessage || message })
+}
+
+export function antigravityFailure({ terminal, error }: {
   terminal?: TerminalError
   error?: unknown
   transportLost?: boolean
@@ -98,8 +177,8 @@ export function antigravityFailure({ terminal, error, transportLost, submitted =
   const reasons = details.filter(item => item['@type'] === 'type.googleapis.com/google.rpc.ErrorInfo').map(item => item.reason)
   const statuses = new Set([terminal?.status, ...signals].map(httpStatus).filter(status => status !== undefined))
   const manual = [...signals, ...reasons].some(value => MANUAL_STATUS.has(str(value).toUpperCase()))
-  const temporary = statuses.size === 1 && TEMPORARY_HTTP.has([...statuses][0]!)
-  const transient = !manual && (transportLost && !terminal || submitted && temporary)
+    || [...statuses].some(isManualHttp)
+  const transient = !manual
   const headers = obj(data.headers)
   const waits = details.filter(item => item['@type'] === 'type.googleapis.com/google.rpc.RetryInfo')
     .map(item => str(item.retryDelay)).filter(delay => /^\d+(?:\.\d{1,9})?s$/.test(delay))

@@ -17,6 +17,7 @@
     "paths": {
       "commander": ["../cli/node_modules/commander"],
       "@hyperframes/core/compiler": ["../cli/node_modules/@hyperframes/core/dist/compiler/index.d.ts"],
+      "@hyperframes/core/lint": ["../cli/node_modules/@hyperframes/core/dist/lint/index.d.ts"],
       "@hyperframes/core/runtime-script": ["../cli/node_modules/@hyperframes/core/dist/generated/runtime-inline.d.ts"],
       "*": ["./node_modules/@types/*", "./node_modules/*"]
     }

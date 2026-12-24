@@ -6,6 +6,7 @@ import { installedCommand } from '../shared/planning'
 import { flagValue, namesFlag, type Harness } from '../types'
 import { translating } from '../../language'
 import { antigravityAcpClient } from './acp'
+import { rememberAntigravityModels } from './diagnostics'
 import { ExecutionError } from '../shared/failures'
 import { makeFailure } from '../../retry'
 
@@ -150,7 +151,11 @@ export const ANTIGRAVITY: Harness = {
   discoverModels({ allowProbe, signal, binary }) {
     if (!allowProbe) return { models: [] }
     return output(binary ?? installedCommand(ANTIGRAVITY).argv[0], ['models'], signal, { env: ANTIGRAVITY.probeEnv!() })
-      .then(text => ({ models: antigravityModels(text) }))
+      .then(text => {
+        const models = antigravityModels(text)
+        if (models.length) rememberAntigravityModels(models.map(model => model.id))
+        return { models }
+      })
   },
   env: () => ({ ...process.env }),
   probeEnv: () => suppressAutoUpdate({ ...process.env }),
@@ -160,7 +165,11 @@ export const ANTIGRAVITY: Harness = {
     timeoutMs: 1_000,
     status(stdout, stderr) {
       const out = `${stdout}\n${stderr}`
-      if (antigravityModels(out).length > 0) return true
+      const models = antigravityModels(out)
+      if (models.length > 0) {
+        rememberAntigravityModels(models.map(model => model.id))
+        return true
+      }
       if (/authentication required|not (?:logged|signed) in|please (?:log|sign) in/i.test(out)) return false
     },
     login: 'agy',

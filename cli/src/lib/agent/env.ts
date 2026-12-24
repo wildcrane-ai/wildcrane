@@ -1,3 +1,7 @@
+import fs from 'node:fs'
+import path from 'node:path'
+
+import { realPathOf } from '../machine/project'
 import type { AgentReview, TaskReview } from '../shared/review-plan'
 import { reviewFingerprint } from './runtime-context'
 
@@ -34,7 +38,74 @@ export function runEnv(env: NodeJS.ProcessEnv, value: string): NodeJS.ProcessEnv
 
 export const DELIVERY_PHASE_ENV = 'AI4KANBAN_DELIVERY_PHASE'
 export const DELIVERY_ID_ENV = 'AI4KANBAN_DELIVERY_ID'
-export const deliveryPhase = () => process.env[DELIVERY_PHASE_ENV]
+export const ORCA_CONTEXT_FILE_ENV = 'AI4KANBAN_ORCA_CONTEXT_FILE'
+
+export interface OrcaTurnContext {
+  version: 1
+  taskId: string
+  jobId: string
+  machineId?: string
+  board: string
+  action?: string
+  deliveryPhase?: 'implement' | 'land' | 'resolve'
+  deliveryId?: string
+  allowUnmanagedLandArchive?: boolean
+  review?: TaskReview | AgentReview
+  reviewStages?: string[]
+  reviewFingerprint?: string
+  savedPreviewFile?: string
+}
+
+export function orcaTurnContextFile(board: string, taskId: string): string {
+  return path.join(board, '.sync', `${taskId}.orca-turn.json`)
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+export function readOrcaTurnContext(): OrcaTurnContext | undefined {
+  const file = process.env[ORCA_CONTEXT_FILE_ENV]?.trim()
+  if (!file) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {
+    return undefined
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+  const record = parsed as Record<string, unknown>
+  if (record.version !== 1) return undefined
+  if (!isNonEmptyString(record.taskId) || !/^[\w-]{1,100}$/.test(record.taskId)) return undefined
+  if (!isNonEmptyString(record.jobId) || !isNonEmptyString(record.board)) return undefined
+  const envTask = process.env.AI4KANBAN_TASK?.trim()
+  if (envTask && record.taskId !== envTask) return undefined
+  const envBoard = process.env.AI4KANBAN_BOARD?.trim()
+  if (envBoard && realPathOf(record.board) !== realPathOf(envBoard)) return undefined
+  if (realPathOf(file) !== realPathOf(orcaTurnContextFile(record.board, record.taskId))) return undefined
+  const phase = record.deliveryPhase
+  if (phase !== undefined && phase !== 'implement' && phase !== 'land' && phase !== 'resolve') return undefined
+  if (record.deliveryId !== undefined && !isNonEmptyString(record.deliveryId)) return undefined
+  if (record.machineId !== undefined && !isNonEmptyString(record.machineId)) return undefined
+  if (record.allowUnmanagedLandArchive !== undefined && typeof record.allowUnmanagedLandArchive !== 'boolean') return undefined
+  if (record.savedPreviewFile !== undefined && !isNonEmptyString(record.savedPreviewFile)) return undefined
+  if (record.reviewFingerprint !== undefined && typeof record.reviewFingerprint !== 'string') return undefined
+  if (record.reviewStages !== undefined && (!Array.isArray(record.reviewStages) || record.reviewStages.some(s => typeof s !== 'string'))) return undefined
+  if (record.review !== undefined && (!record.review || typeof record.review !== 'object' || Array.isArray(record.review))) return undefined
+  return record as unknown as OrcaTurnContext
+}
+
+export function deliveryPhase(): string | undefined {
+  const orca = readOrcaTurnContext()
+  if (orca) return orca.deliveryPhase
+  return process.env[DELIVERY_PHASE_ENV]
+}
+
+export function deliveryIdEnv(): string | undefined {
+  const orca = readOrcaTurnContext()
+  if (orca) return orca.deliveryId
+  return process.env[DELIVERY_ID_ENV]
+}
 
 export const TASK_IMAGES_ENV = 'AI4KANBAN_TASK_IMAGES'
 export const TASK_REQUEST_ENV = 'AI4KANBAN_TASK_REQUEST'
@@ -43,7 +114,23 @@ export const DISCUSSION_ENV = 'WILDCRANE_DISCUSSION'
 export const SAVED_PREVIEW_FILE_ENV = 'AI4KANBAN_SAVED_PREVIEW_FILE'
 export const REVIEW_FINGERPRINT_ENV = 'AI4KANBAN_REVIEW_FINGERPRINT'
 
+export function savedPreviewFile(): string | undefined {
+  const orca = readOrcaTurnContext()
+  if (orca) return orca.savedPreviewFile
+  return process.env[SAVED_PREVIEW_FILE_ENV]
+}
+
 export function taskReviewContext() {
+  const orca = readOrcaTurnContext()
+  if (orca) {
+    if (!orca.review) return undefined
+    const state = orca.review
+    return {
+      review: state,
+      assigned: orca.reviewStages,
+      fingerprint: orca.reviewFingerprint ?? ('revision' in state ? reviewFingerprint(state) : undefined),
+    }
+  }
   const { AI4KANBAN_TASK_REVIEW: review, AI4KANBAN_REVIEW_STAGES: assigned } = process.env
   if (!review) return undefined
   const state: TaskReview | AgentReview = JSON.parse(review)

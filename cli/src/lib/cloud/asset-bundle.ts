@@ -2,9 +2,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { assetPath } from '../../../../preview-components/src/internal/asset-store'
 import { assetRef, relativeAssetRef, taskAssetPath } from '../../../../preview-components/src/internal/task-assets'
-import { ASSET_FILE_LIMIT } from '../shared/file-limits'
-
-export const BUNDLE_FILE_LIMIT = 2048
 
 function inside(root: string, file: string) {
   const held = path.relative(root, file).split(path.sep).join('/')
@@ -21,7 +18,7 @@ export function explicitBundle(root: string, ref: string, entry: string | null) 
   const entrypoint = entry === null ? ['index.html', 'index.htm'].find(file => files.has(file))
     : inside(dir, entry)
   if (!entrypoint || !files.has(entrypoint)) throw new Error('The bundle entrypoint is missing.')
-  return { entrypoint, files }
+  return { dir, entrypoint, files }
 }
 
 export function bundleFiles(dir: string, skipHidden = false) {
@@ -34,11 +31,9 @@ export function bundleFiles(dir: string, skipHidden = false) {
       if (file.isSymbolicLink()) throw new Error(`Asset bundles cannot contain symbolic links: ${abs}`)
       if (file.isDirectory()) visit(abs)
       else if (file.isFile()) {
-        if (fs.statSync(abs).size > ASSET_FILE_LIMIT) throw new Error(`This asset is over 100 MiB: ${abs}`)
         files.set(inside(dir, abs), abs)
       }
       else throw new Error('Asset bundles can contain only regular files.')
-      if (files.size > BUNDLE_FILE_LIMIT) throw new Error(`An asset bundle holds at most ${BUNDLE_FILE_LIMIT} files.`)
     }
   }
   visit(dir)

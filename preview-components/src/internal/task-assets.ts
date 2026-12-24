@@ -8,16 +8,40 @@ export type TaskAssetRef =
 
 const PREFIX = 'asset:';
 const LEGACY = '.assets/';
+const PROJECT_PREFIX = 'project:';
+const BLOCKED_PROJECT_SEGMENTS = new Set(['.git', '.akb', '.ssh', '.aws', '.npmrc', '.netrc']);
 
 export const isAssetRef = (source: string) => source.startsWith(PREFIX);
 export const isLegacyAssetRef = (source: string) => source.startsWith(LEGACY);
+export const isProjectRef = (source: string) => source.startsWith(PROJECT_PREFIX);
 export const isTaskAssetRef = (source: string) => isAssetRef(source) || isLegacyAssetRef(source);
+
+export function isBlockedProjectRelPath(relPath: string): boolean {
+  for (const seg of relPath.split('/')) {
+    const lower = seg.toLowerCase();
+    if (BLOCKED_PROJECT_SEGMENTS.has(lower)) return true;
+    if (lower === '.env' || (lower.startsWith('.env.') && lower !== '.env.example')) return true;
+    if (lower.endsWith('.pem') || lower.endsWith('.key')) return true;
+  }
+  return false;
+}
 
 export function decodeFilePath(source: string): string {
   try { return decodeURIComponent(source); } catch { return source; }
 }
 
 export const assetRef = (file: string) => PREFIX + file.split('/').map(encodeURIComponent).join('/');
+export const projectRef = (file: string) => PROJECT_PREFIX + file.split('/').map(encodeURIComponent).join('/');
+
+/** The project-relative path encoded by a `project:<rel-path>` reference, blocking traversal and sensitive paths. */
+export function projectAssetPath(source: string): string | null {
+  if (!isProjectRef(source)) return null;
+  const file = decodeFilePath(source.slice(PROJECT_PREFIX.length));
+  if (!file || file.length > 1024 || file.startsWith('/') || file.endsWith('/') || /[\\:\u0000-\u001f\u007f]/.test(file)) return null;
+  if (file.split('/').some(part => !part || part === '.' || part === '..')) return null;
+  if (isBlockedProjectRelPath(file)) return null;
+  return file;
+}
 
 /** The asset-folder path encoded by a card reference. An id checks legacy ownership. */
 export function taskAssetPath(source: string, id?: number): string | null {
@@ -87,15 +111,17 @@ export type UploadCheck = { sha256: string } & (UploadStatus | { state: 'rejecte
 
 export function isTaskAssetPath(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 1024
-    && /^(files|board|tools)\//.test(value) && !/[\\:\u0000-\u001f\u007f]/.test(value)
+    && /^(files|board|tools|project)\//.test(value) && !/[\\:\u0000-\u001f\u007f]/.test(value)
     && value.split('/').every(part => part !== '' && part !== '.' && part !== '..');
 }
 
 export function cardAssetPath(source: string, card: string, number?: number): string | null {
   const name = source.split(/[?#]/, 1)[0]!;
+  const projectFile = projectAssetPath(name);
+  if (projectFile !== null) return 'project/' + projectFile;
   const taskFile = taskAssetPath(name, number);
   if (taskFile !== null) return 'files/' + taskFile;
-  if (isTaskAssetRef(name) || /^(?:[a-z][\w+.-]*:|\/)/i.test(name)) return null;
+  if (isTaskAssetRef(name) || isProjectRef(name) || /^(?:[a-z][\w+.-]*:|\/)/i.test(name)) return null;
   const decoded = decodeFilePath(name);
   if (!decoded || /^[\/]/.test(decoded) || /[\\:\u0000-\u001f\u007f]/.test(decoded)) return null;
   const parts = card.replace(/^\.archive\//, 'todo/').split('/').slice(0, -1);

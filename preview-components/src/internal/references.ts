@@ -62,7 +62,7 @@ export function captionsPath(captions: Captions | undefined, label: string | nul
 }
 
 function isCaptionPath(value: unknown): value is string {
-  return typeof value === 'string' && (value.startsWith('asset:') || !/^(?:[a-z][\w+.-]*:|\s|[/\\])/i.test(value)) && !/[?#\\]/.test(value) && /\.(?:srt|vtt)$/i.test(value);
+  return typeof value === 'string' && (value.startsWith('asset:') || value.startsWith('project:') || !/^(?:[a-z][\w+.-]*:|\s|[/\\])/i.test(value)) && !/[?#\\]/.test(value) && /\.(?:srt|vtt)$/i.test(value);
 }
 
 export function parseCaptions(raw: unknown, variants: Variant[]): Captions | undefined {
@@ -79,7 +79,7 @@ export function parseCaptions(raw: unknown, variants: Variant[]): Captions | und
 export type Overlay = string | Record<string, string>;
 
 function isOverlayPath(value: unknown): value is string {
-  return typeof value === 'string' && (value.startsWith('asset:') || !/^(?:[a-z][\w+.-]*:|[/\\#])/i.test(value)) && /\.html?(?:[?#].*)?$/i.test(value);
+  return typeof value === 'string' && (value.startsWith('asset:') || value.startsWith('project:') || !/^(?:[a-z][\w+.-]*:|[/\\#])/i.test(value)) && /\.html?(?:[?#].*)?$/i.test(value);
 }
 
 export function parseOverlay(raw: unknown): Overlay | undefined {
@@ -99,7 +99,7 @@ export type Shots = string | Record<string, string>;
 export const shotsPath = overlayPath;
 
 function isShotsPath(value: unknown): value is string {
-  return typeof value === 'string' && (value.startsWith('asset:') || !/^(?:[a-z][\w+.-]*:|\s|[/\\])/i.test(value)) && !/[?#\\]/.test(value) && /\.(?:ya?ml|json)$/i.test(value);
+  return typeof value === 'string' && (value.startsWith('asset:') || value.startsWith('project:') || !/^(?:[a-z][\w+.-]*:|\s|[/\\])/i.test(value)) && !/[?#\\]/.test(value) && /\.(?:ya?ml|json)$/i.test(value);
 }
 
 export function parseShotsAttribute(raw: unknown, variants: Variant[]): Shots | undefined {

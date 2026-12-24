@@ -7,7 +7,7 @@ import path from 'node:path'
 import { killMarked, processesStopped, type Mark } from '../../cli/src/lib/agent/stop'
 import { agentRecovery, antigravityProviderFailure, isSessionMissingFailure, MAX_RETRY_ATTEMPTS, pauseLine, readFailure, readRetryHistory, readRetryPause, readRetryPlan, type ExecutionFailure, type RetryPause, type RetryPlan, type RetryRecord } from '../../cli/src/lib/agent/retry'
 import type { LocalReplyPart } from '../../cli/src/lib/shared/reply-parts'
-import { isPollingTool, turnSubmitted, type RunEvent } from '../../cli/src/lib/agent/harnesses/shared/events'
+import { isNonWritingWaitTool, turnSubmitted, type RunEvent } from '../../cli/src/lib/agent/harnesses/shared/events'
 import { cloudLanguage } from '../../cli/src/lib/agent/language'
 import type { Cleanup } from '../../cli/src/lib/agent/harnesses/shared/cleanup'
 import { studioSessionOwnedByTask } from '../../cli/src/lib/agent/cloud-studios'
@@ -64,6 +64,7 @@ export interface Checkpoint {
   submissionUnknown?: boolean
   started?: boolean
   opaque?: boolean
+  tracksSubmission?: boolean
   effects?: boolean
   retry?: { since: number; attempt: number; pending?: RetryPlan; at?: number }
   retryHistory?: RetryRecord[]
@@ -150,19 +151,25 @@ export function clearCheckpoint(id: string, { keepReviewMarks = false } = {}): v
   if (checkpoint) fs.rmSync(retryFileOf(checkpoint.retryRound ?? id), { force: true })
 }
 
+export function settleCheckpointPending(checkpoint: Checkpoint, event: RunEvent): boolean {
+  if ((event.kind !== 'tool_call' && event.kind !== 'tool_call_update')
+    || !['completed', 'failed'].includes(event.data.status)) return false
+  const next = checkpoint.pending.filter((id) => id !== event.data.toolCallId)
+  if (next.length === checkpoint.pending.length) return false
+  checkpoint.pending = next
+  return true
+}
+
 export function checkpointEvent(checkpoint: Checkpoint, event: RunEvent, runtime?: Job['runtime']): void {
   if (turnSubmitted(event)) checkpoint.submitted = true
-  if (event.kind === 'tool_call' && !isPollingTool(event.data.title)) {
+  if (event.kind === 'tool_call' && !isNonWritingWaitTool(event.data.title, event.data.kind)) {
     const { toolCallId, status, kind } = event.data
     const mayWrite = !['read', 'search', 'fetch'].includes(kind)
     if (mayWrite) checkpoint.effects = true
-    if (['completed', 'failed'].includes(status)) checkpoint.pending = checkpoint.pending.filter((id) => id !== toolCallId)
     if ((mayWrite || runtime === 'antigravity') && !['completed', 'failed'].includes(status)
       && !checkpoint.pending.includes(toolCallId)) checkpoint.pending.push(toolCallId)
   }
-  if (event.kind === 'tool_call_update' && ['completed', 'failed'].includes(event.data.status)) {
-    checkpoint.pending = checkpoint.pending.filter((id) => id !== event.data.toolCallId)
-  }
+  settleCheckpointPending(checkpoint, event)
 }
 
 /** 恢复前确认所有带本轮标记的进程已结束。 */
@@ -221,13 +228,21 @@ export function checkpointRecovery(
     return 'unsafe'
   }
   const unconfirmedCleanup = checkpointHasUnconfirmedCleanup(checkpoint)
+  const carriesExistingSession = !!job.resume && !job.fork && !checkpoint.sessionReset
   const canReplay = failure?.code !== 'idle_timeout' && replayable(checkpoint) && (!board || checkpoint.started === false)
-    && (!requiresOriginalSession(job.runtime) || checkpoint.started === false)
-    && !(usesProtocolFork(job.runtime) && job.fork && failure && !checkpoint.session)
+    && (!requiresOriginalSession(job.runtime)
+      ? !(usesProtocolFork(job.runtime) && job.fork && isSessionMissingFailure(failure) && !checkpoint.session)
+      : !isSessionMissingFailure(failure) && !carriesExistingSession
+        && (checkpoint.started === false || checkpoint.tracksSubmission === true))
   const session = board ? checkpoint.flowRun?.id : checkpoint.opaque && !checkpoint.boardContinuation ? undefined : checkpoint.session
   if (isSessionMissingFailure(failure)) {
     if (!stopped || unconfirmedCleanup) return 'unsafe'
     return canReplay ? 'replay' : 'unsafe'
+  }
+  if (requiresOriginalSession(job.runtime) && stopped && !unconfirmedCleanup
+    && !checkpoint.ending && !checkpoint.completed && !(board && checkpoint.flowRun?.finished)
+    && canReplay && !carriesExistingSession) {
+    return 'replay'
   }
   return agentRecovery({
     stopped,

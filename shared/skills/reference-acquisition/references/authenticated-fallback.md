@@ -15,12 +15,12 @@ Offer before cookies for blocked image, carousel, or text posts; do not use this
 
 - **Single-post capture**: use any available browser automation tool in the environment, open only the target post URL, step through a carousel at a normal reading pace, and save the rendered images in post order (`<dir>/reference/01_...`) plus any needed caption or text.
 
-## Rate-Limited Cookies (Video/Reels, or When Browser Automation Is Unavailable or Declined)
+## Rate-Limited Cookies (Video/Audio, or When Browser Automation Is Unavailable or Declined)
 
 Note that strict rate limiting is slow and single-link only, and require an explicit user-provided cookie source.
 
 - **Mandatory rate limiting**: keep concurrency at one with randomized delays on every run:
-  - **Video / Reel**:
+  - **Video / Audio** (omit `--merge-output-format mp4` for audio-only episodes):
     ```bash
     yt-dlp --no-playlist --concurrent-fragments 1 --sleep-requests 2 --sleep-interval 5 --max-sleep-interval 10 \
       --cookies "<path>" --merge-output-format mp4 -o "<dir>/reference.%(ext)s" "<url>"

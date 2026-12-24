@@ -47,10 +47,25 @@ export function mountMotion(
   };
   const isBenignError = (message: unknown) =>
     typeof message === "string" && /^ResizeObserver loop\b/.test(message);
+  const isCloudflareInsightsUrl = (raw: unknown) => {
+    if (typeof raw !== "string" || !raw) return false;
+    try {
+      const normalized = raw.startsWith("//") ? `https:${raw}` : raw;
+      const url = new URL(normalized, location.href);
+      return (url.protocol === "https:" || url.protocol === "http:") &&
+        url.hostname.toLowerCase() === "static.cloudflareinsights.com";
+    } catch {
+      return false;
+    }
+  };
+  const isCloudflareInsightsScript = (el: Element) => {
+    const src = el.getAttribute("src") ?? (el as HTMLScriptElement).src;
+    return el.hasAttribute("data-cf-beacon") || isCloudflareInsightsUrl(src);
+  };
   addEventListener("error", (event) => {
     const target = event.target;
     if (target instanceof Element && target.tagName === "SCRIPT") {
-      fail();
+      if (!isCloudflareInsightsScript(target)) fail();
       return;
     }
     if (target === window || event instanceof ErrorEvent) {
@@ -64,7 +79,13 @@ export function mountMotion(
   });
   addEventListener("securitypolicyviolation", (event) => {
     const directive = event.effectiveDirective || event.violatedDirective || "";
-    if (/^script-src\b/i.test(directive)) fail();
+    if (!/^script-src\b/i.test(directive)) return;
+    const target = event.target;
+    if (isCloudflareInsightsUrl(event.blockedURI) ||
+        (target instanceof Element && target.tagName === "SCRIPT" && isCloudflareInsightsScript(target))) {
+      return;
+    }
+    fail();
   });
   const originalConsoleError = console.error;
   console.error = function (...args: unknown[]) {
@@ -98,6 +119,7 @@ export function mountMotion(
         break;
       case "muted": mute(action.muted); break;
     }
+    report();
   });
   let hostAspect: "16:9" | "9:16" | undefined;
   let fit: (() => void) | undefined;

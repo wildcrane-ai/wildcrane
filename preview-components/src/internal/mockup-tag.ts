@@ -28,10 +28,12 @@ export type Drawn = {
   canvasSize?: CanvasSize;
   motionSize?: CanvasSize;
   bundleBase?: string;
+  nativeBundle?: boolean;
   image?: string;
+  imageFallbacks?: string[];
   imageAccess?: () => Promise<AssetAccess>;
   mediaAccess?: { kind: "audio" | "video"; load: () => Promise<AssetAccess> };
-  media?: { kind: "video" | "audio"; href: string };
+  media?: { kind: "video" | "audio"; href: string; fallbacks?: string[] };
   file?: { name: string; load: () => Promise<string> };
   article?: ArticleFile;
   /** A text file, shown as its text: `lang` colours it, `diff` for a `.diff` or `.patch`. */
@@ -40,8 +42,20 @@ export type Drawn = {
   error?: string;
 };
 
+export type ArchiveEntry = { path: string; blob: Blob };
+export type ArchiveResult = { files: ArchiveEntry[]; missing: string[]; preparing: string[] };
+export type ArchiveDownload = {
+  fallbackName: string;
+  load: (onProgress?: (done: number, total: number) => void) => Promise<ArchiveResult>;
+};
+
+export type CompareSide = Drawn & {
+  download?: MockupView["download"];
+  archive?: ArchiveDownload;
+};
+
 /** Two sides sharing one player and how its play bar is cut (#1740, #1803). */
-export type CompareSides = { a: Drawn; b: Drawn; shots?: Shot[] };
+export type CompareSides = { a: CompareSide; b: CompareSide; shots?: Shot[] };
 
 /** A preview dependency that can be read again after background preparation. */
 export class AssetPreparing extends Error {
@@ -107,6 +121,8 @@ export type MockupView = Drawn & {
   loading?: true;
   /** The original file, to download. */
   download?: { name: string; load: () => Promise<string> };
+  /** Directory-bundle archive download (.zip) preserving relative dependencies. */
+  archive?: ArchiveDownload;
 };
 
 /** Every path a body's tags name: variants, `<Compare>` sides and `<Storyboard>`s included. */

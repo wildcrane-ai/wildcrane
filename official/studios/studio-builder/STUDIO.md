@@ -7,7 +7,7 @@ description:
   zh: 先确认工作室的设计，再保存或发布。
 entrypoints: [studio-authoring]
 needsArtifact: false
-buildPreviews: node skills/ui-mockup/scripts/check-mockup.mjs --studio check
+buildPreviews: node scripts/build-previews.mjs
 category: platform-tools
 featuredPreviews: [studio, sample]
 previews:
@@ -173,7 +173,15 @@ Show a short Markdown brief with linked evidence, assumptions, and choices for t
 
 ### studio
 
-Run `akb studio preview <card> --folder <draft> --base <baseline>` (or `--base empty` for a new Studio). Paste all printed Asset and Set tags here to show `STUDIO.md`, changed supporting Markdown files, and changed declared cover or OG images.
+- **New Studio**: save the draft in `draft/` under this card's Asset folder (no `version.json`). `buildPreviews` compiles `studio-review/studio/` during `akb task validate`; include it plus any supporting `.md` files (wrap 3+ supporting files in `<Set label="Files">`):
+
+  ```markdown
+  <Asset bundle="asset:studio-review/studio/" label="STUDIO.md" />
+
+  <Asset src="asset:draft/references/guide.md" label="references/guide.md" />
+  ```
+
+- **Existing Studio**: run `akb studio preview <card> --folder <draft> --base <baseline>` and paste the printed tags.
 
 ### sample
 

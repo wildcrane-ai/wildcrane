@@ -52,7 +52,7 @@ export function checkStaticMockupCode(file: string, text: string, inline = false
     if (!inline && ts.isPropertyAssignment(node) && /^(?:on[A-Z]|ref$)/.test(node.name.getText(source))) fail(node, 'remove interactive handlers')
     if (ts.isCallExpression(node)) {
       const name = ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : ts.isElementAccessExpression(node.expression) && ts.isStringLiteral(node.expression.argumentExpression) ? node.expression.argumentExpression.text : node.expression.getText(source)
-      if (FORBIDDEN.test(name) && !(inline && /^(?:requestAnimationFrame|setTimeout|setInterval)$/.test(name))) fail(node, `remove ${name}`)
+      if (FORBIDDEN.test(name) && !(inline && /^(?:requestAnimationFrame|setTimeout|setInterval|use[A-Z]\w*)$/.test(name))) fail(node, `remove ${name}`)
       if (name === 'require' || node.expression.kind === ts.SyntaxKind.ImportKeyword) fail(node, 'use static imports')
     }
     if (ts.isNewExpression(node) && /^(?:XMLHttpRequest|WebSocket|EventSource|Worker)$/.test(node.expression.getText(source))) fail(node, 'no network or workers')

@@ -13,7 +13,7 @@ import type { ChatTextFile } from '../../cli/src/lib/shared/chat-content'
 import { conflictInstructions } from '../../cli/src/lib/shared/board-conflicts'
 import { boardProtocolRefusal } from '../../cli/src/lib/shared/board-sync-refusals'
 import { createIdleWatchdog, idleFailure } from '../../cli/src/lib/agent/idle'
-import { antigravityProviderFailure, clipDetail, clipSummary, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, mergeRetryHistory, pauseLine, planRetry, recoveryTurnPrompt, resumeBlocked, retryBudget, retryContinuePrompt, retryRecord, syncRepairPrompt, waitForRetry, type ExecutionFailure, type FailureDetail, type RetryPause, type RetryRecord, type RetryRuntime, type SessionAction } from '../../cli/src/lib/agent/retry'
+import { antigravityPausedFailure, antigravityProviderFailure, clipDetail, clipSummary, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, mergeRetryHistory, pauseLine, planRetry, recoveryTurnPrompt, resumeBlocked, retryBudget, retryContinuePrompt, retryRecord, syncRepairPrompt, waitForRetry, type ExecutionFailure, type FailureDetail, type RetryPause, type RetryRecord, type RetryRuntime, type SessionAction } from '../../cli/src/lib/agent/retry'
 import { ExecutionError, executionFailure } from '../../cli/src/lib/agent/harnesses/shared/failures'
 import { applyPromptBlocks, type PromptBlock, type SentContext } from '../../cli/src/lib/agent/runtime-context'
 import { conversationProgress } from './conversation-progress'
@@ -46,10 +46,11 @@ import * as api from './api'
 import type { AgentJob, ExecutionTiming, Flow, Job, JobEvent, JobReport, ReplyContext, RuntimeReport } from './api'
 import { keepChat, keepCloudChat, keepDecisions, markReviewed, reviewMarks } from './chats'
 import { confirmFlowStopped, flowRunEvidence, recoveredImplementationSession, runAgent, runFlow, runReview, saveTaskDiscussion, stoppedFlowSession, stopFlowRuns, taskSessionMatches, type FlowIo } from './flow'
-import { hold } from './cache'
-import { allowedProjects } from './folders'
+import { runFlowViaOrca, shouldDispatchFlowToOrca } from './orca-dispatch'
+import { hold, writeProjectMarker } from './cache'
+import { ensureManagedProjectFolder, isAuthorizedProjectPath } from './folders'
 import { studioSnapshot } from './studio-catalog'
-import { replySpent, checkpointEvent, checkpointHasUnconfirmedCleanup, checkpointRecovery, clearCheckpoint, finishSyncRepair, readCheckpoint, recoveryBlocked, retryFileOf, saveCheckpoint, stopCheckpointProcess, stopReply, isReply, replyRecovery, replayable, usesBoardRun, type Checkpoint } from './recovery'
+import { replySpent, checkpointEvent, checkpointHasUnconfirmedCleanup, checkpointRecovery, clearCheckpoint, finishSyncRepair, readCheckpoint, recoveryBlocked, retryFileOf, saveCheckpoint, settleCheckpointPending, stopCheckpointProcess, stopReply, isReply, replyRecovery, replayable, usesBoardRun, type Checkpoint } from './recovery'
 import { runnerHome } from './home'
 import { logChildOutput, logRunner } from './runner-log'
 import { landArchiveRefusal, resumeArchive, retryableSync, syncBackoff, syncRefusal, syncStopped, writeBlock, type SyncStep, type Sync } from './sync-retry'
@@ -58,7 +59,7 @@ import { trackSubagents } from './subagents'
 import { followProxy } from './proxy'
 import { detectRuntimes, plan as realPlan, type Plan, type Settings } from './runtimes'
 import { keepSecrets, secretsOf } from './secrets'
-import { NO_FOLDER, openAgentFolder, openDiscussionFolder, openTaskFolder, pull, pullTaskChanges, push, syncConflicts, undrawnPreviews, type TaskFolder } from './task-folder'
+import { NO_FOLDER, openAgentFolder, openDiscussionFolder, openTaskFolder, pull, pullTaskChanges, push, syncConflicts, type TaskFolder } from './task-folder'
 
 /** Output goes every 2 seconds or 32 KB while a page watches and not at all while none does:
  *  the job's log object costs nothing until someone opens it (#228). */
@@ -91,7 +92,7 @@ interface Shared {
   authorize?: (job: Job, checkCloudFolder?: boolean) => Promise<boolean | api.Call<boolean>>
   onChatKept?: () => void
   machineId: string
-  api: Pick<typeof api, 'claimJob' | 'renewJob' | 'openLog' | 'finishJob' | 'readTask' | 'listStudios' | 'readRejections' | 'markReviewed' | 'readChat' | 'readDecisions' | 'listChats' | 'uploadReplyImage' | 'readReplyHistory' | 'downloadJobAttachment'>
+  api: Pick<typeof api, 'claimJob' | 'renewJob' | 'openLog' | 'finishJob' | 'readTask' | 'listStudios' | 'readRejections' | 'markReviewed' | 'readChat' | 'readDecisions' | 'listChats' | 'uploadReplyImage' | 'readReplyHistory' | 'downloadJobAttachment'> & Partial<Pick<typeof api, 'ackJobAttachments'>>
   plan: typeof realPlan
   /** How often output goes while a page watches. */
   flushMs: number
@@ -139,25 +140,22 @@ export const defaultDeps = (machineId: string): Deps => ({
 
 export const ownFolder = () => path.join(runnerHome(), 'work')
 
-/** Where a job runs, or why it may not. A named folder must be inside one the user allowed;
- *  links and `..` are resolved first, so neither can step outside it. */
-export function folderFor(job: Pick<Job, 'id' | 'projectDir'>): { cwd: string } | { refused: string } {
+/** Where a job runs, or why it may not. A named folder must be inside one the user allowed
+ *  or the exact Runner-managed `<managedRoot>/<projectId>` folder; links and `..` are resolved first. */
+export function folderFor(job: Pick<Job, 'id' | 'projectDir'> & { project?: string | null }): { cwd: string } | { refused: string } {
   if (!job.projectDir) {
     const cwd = path.join(ownFolder(), job.id)
     fs.mkdirSync(cwd, { recursive: true })
     return { cwd }
   }
-  const real = realpath(job.projectDir)
-  if (real && allowedProjects().some((root) => real === root || real.startsWith(root + path.sep))) return { cwd: real }
-  return { refused: `This Runner is not allowed to work in ${job.projectDir}.` }
-}
-
-function realpath(p: string): string | null {
-  try {
-    return fs.realpathSync(p)
-  } catch {
-    return null
+  const managed = ensureManagedProjectFolder(job.projectDir, job.project)
+  if (managed) {
+    if (job.project) writeProjectMarker(managed, job.project)
+    return { cwd: managed }
   }
+  const real = isAuthorizedProjectPath(job.projectDir, job.project)
+  if (real) return { cwd: real }
+  return { refused: `This Runner is not allowed to work in ${job.projectDir}.` }
 }
 
 function writeAttachments(job: Job, textFiles: ChatTextFile[]) {
@@ -806,7 +804,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
 
   const pauseRecovery = (pause: RetryPause, stopped: boolean) => {
     const recovery = replyRecovery(job, checkpoint, stopped)
-    const effectivePause: RetryPause = pause === 'unsafe' && recovery.resumable ? 'manual' : pause
+    const effectivePause: RetryPause = pause === 'unsafe' && (recovery.resumable || recovery.safe) ? 'manual' : pause
     checkpoint.retryPause = effectivePause
     if (checkpoint.retry) delete checkpoint.retry.pending
     persist()
@@ -914,7 +912,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
             if (!renewed.value.renewed) { await stream.stop(); return syncStopped }
             Object.assign(lease, requestedAt)
             if (renewed.value.stop) stream.requestStop()
-            const waitingForWrites = checkpoint.taskRecovery?.code === 'storage' || checkpoint.taskRecovery?.code === 'allowance'
+            const waitingForWrites = checkpoint.taskRecovery?.code === 'allowance'
             if (flow && !stopped() && !verification && !waitingForWrites) {
               await recoveryState({ code: 'recovering', attempt: next - 1,
                 ...(step === 'publish' || step === 'prepare' ? { step: 'sync' as const } : {}) })
@@ -931,7 +929,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       }
       if (stopped()) return syncStopped
       if (result.ok) {
-        if (showedRecovery || checkpoint.taskRecovery?.code === 'storage' || checkpoint.taskRecovery?.code === 'allowance') {
+        if (showedRecovery || checkpoint.taskRecovery?.code === 'allowance') {
           await recoveryState(null)
         }
         if (recovered) {
@@ -1108,8 +1106,11 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     const hadRetryCount = !!checkpoint.retry
     const retry = checkpoint.retry ??= { since: Date.now(), attempt: 1 }
     if (!checkpoint.completed) {
+      const preSubmitReplayable = checkpointRecovery(job, checkpoint, true, retry.pending?.failure ?? checkpoint.failure, manual) === 'replay'
       if (job.runtime === 'antigravity') {
-        if (manual && (!previous || !checkpoint.session || job.resume && job.resume !== checkpoint.session)) {
+        const manualReplay = manual && (job.retryReplay === true && !previous || !!previous && preSubmitReplayable)
+        const expectedSession = job.fork ? undefined : job.resume
+        if (manual && !manualReplay && (!previous || !checkpoint.session || expectedSession && expectedSession !== checkpoint.session)) {
           const reason = cloudLanguage(job) === 'zh' ? '无法核实本任务的原 Antigravity 会话。'
             : 'Could not verify the original Antigravity session for this task.'
           checkpoint.failure = makeFailure('runtime', reason, { code: 'session_mismatch' })
@@ -1123,14 +1124,14 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
             checkpoint.retryPause ??= decision.pause
           }
         }
-        if (!manual && !retry.pending && (checkpoint.retryPause || antigravityProviderFailure(checkpoint.failure))) {
+        if (!manual && !retry.pending && (checkpoint.retryPause || antigravityPausedFailure(checkpoint.failure))) {
           const recovery = checkpointRecovery(job, checkpoint, true, checkpoint.failure)
           return pauseRecovery(recovery === 'unsafe' ? 'unsafe' : checkpoint.retryPause ?? 'manual', true)
         }
       }
       if (!previous && recovering && !(manual && (job.retryReplay === true || !!checkpoint.session))) return pauseRecovery('unsafe', true)
       if (retry.at !== undefined || !Number.isSafeInteger(retry.attempt) || retry.attempt < 1) return pauseRecovery('unsafe', true)
-      if (requiresOriginalSession(job.runtime) && recovering && checkpoint.started && !checkpoint.session) {
+      if (requiresOriginalSession(job.runtime) && recovering && checkpoint.started && !checkpoint.session && !preSubmitReplayable) {
         const msg = `${harnessByName(job.runtime)?.label.replace(/ CLI$/, '')} did not record a conversation ID before interruption. The original session cannot be resumed.`
         return finishClaimed('failed', msg, {
           failure: buildFailureDetail(makeFailure('runtime', msg, { code: 'session_not_found' }), 'unsafe', false, 'pause_unsafe', msg),
@@ -1173,7 +1174,9 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
 
     const runtime = (await deps.runtimes()).find((r) => r.name === job.runtime)
     if (!runtime?.installed || runtime.loggedIn === false) return finishClaimed('failed', '目标运行工具已不可用，请安装并登录后重试。')
-    const folder = authorizedFolder(job.projectDir)
+    const managed = ensureManagedProjectFolder(job.projectDir, job.project)
+    if (managed && job.project) writeProjectMarker(managed, job.project)
+    const folder = managed ?? authorizedFolder(job.projectDir, job.project)
     if (!folder) return finishClaimed('failed', '目标目录授权已变化。')
     if (handoff.action === 'runtime') job = { ...job, projectDir: folder, resume: null, fork: false }
     if (handoff.action === 'continue') {
@@ -1364,7 +1367,6 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       const result = await boardOperation(operation)
       if (result.ok || stopped()) return stopped() ? syncStopped : result
       const terminal = boardProtocolRefusal(result, cloudLanguage(job) === 'zh')
-        ?? (result.code === 'asset_manifest_conflict' ? result.error : undefined)
       if (terminal) return failBoardSync(terminal, result.code === 'task_finished' ? 'task_finished' : 'sync_repair_failed')
       if (!folder.cloudTask) return result
       const state = checkpoint.boardSync ??= { rounds: 0 }
@@ -1373,7 +1375,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       if (state.rounds >= 2) return failBoardSync(`Synchronization still failed after two repair rounds. ${diagnostic}`, 'sync_repair_limit')
       const allowed = await deps.authorize?.(flow ? { ...job, flow } : job, false)
       if (!sameAccount() || allowed === false || typeof allowed === 'object' && (!allowed.ok || !allowed.value)
-          || job.projectDir && authorizedFolder(folder.cwd) !== folder.cwd) {
+          || job.projectDir && authorizedFolder(folder.cwd, job.project) !== folder.cwd) {
         return failBoardSync('Project folder access changed. Confirm access and retry.', 'folder_not_authorized')
       }
       if (stopped()) return syncStopped
@@ -1487,6 +1489,13 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       await downloadJobImages(job, deps.machineId, deps.api.downloadJobAttachment, abort.signal)
       if (stream.lost()) return
       if (stream.asked()) return finishClaimed('stopped', '', { stopped: true })
+      const count = job.attachments.filter((image) => image.content === undefined).length
+      if (deps.api.ackJobAttachments) {
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          const acked = await deps.api.ackJobAttachments(deps.machineId, job.id, count, abort.signal).catch(() => null)
+          if (!acked || acked.ok || !api.temporaryCloudFailure(acked)) break
+        }
+      }
     }
     if (job.flow && !ws) throw new Error('This job names no task.')
     // Discussions bind the local board; background synchronization owns its freshness.
@@ -1595,10 +1604,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
           const blocks = withPaths(task || job.discussion && !resume ? await loadContext(undefined, initialize) : [])
           const update = applyPromptBlocks(blocks, previous, initialize ? 'initialize' : 'updates-only')
           sessionContext = task ? update.sent : undefined
-          const previewIssues = ws && !job.agent ? undrawnPreviews(ws) : []
-          const head = [conflicts, ...update.parts,
-            previewIssues.length ? 'Previews that cannot be drawn:\n' + previewIssues.map(l => '- ' + l).join('\n') : '']
-            .filter(Boolean).join('\n\n')
+          const head = [conflicts, ...update.parts].filter(Boolean).join('\n\n')
           const submitted = recoveringTurn && (checkpoint.submitted === true || checkpoint.submissionUnknown === true)
           const body = recoveringTurn ? [submitted ? '' : job.prompt, recovery].filter(Boolean).join('\n\n') : job.prompt
           const withHead = (text: string) => text.trim() ? `${text.trim()}\n\n---\n\n${body}` : body
@@ -1674,7 +1680,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     // The reply lease checks the Cloud folder binding. Recheck the account and real path locally.
     const authorized = await authorize(false)
     if (!authorized.ok || !authorized.value) return unauthorized(authorized)
-    if (authorizedFolder(job.projectDir) !== folder.cwd) return unauthorized({ ok: true, value: false })
+    if (authorizedFolder(job.projectDir, job.project) !== folder.cwd) return unauthorized({ ok: true, value: false })
   }
   if (waitingStream?.lost()) return
   if (waitingStream?.asked()) return finishClaimed('stopped', '', { stopped: true })
@@ -1758,7 +1764,10 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
   }
   let currentSession: string | undefined
   const remember = (event: RunEvent) => {
-    if (stream.lost()) return
+    if (stream.lost()) {
+      if (settleCheckpointPending(checkpoint, event)) persist()
+      return
+    }
     const at = new Date().toISOString()
     event = Object.assign({}, event, { data: { ...event.data, eventAt: at, ...(reply ? { attempt: replyAttempt } : {}) } })
     evidence.observe(event, at)
@@ -1798,6 +1807,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     const decision = recovery === 'unsafe'
       ? { pause: (manualResume ? 'manual' : 'unsafe') as RetryPause }
       : planRetry(failure, currentAttempt, Date.now(), deps.replyBackoff, false, job.runtime)
+    if (sessionAction === 'reset_replay') delete checkpoint.session
     if ('pause' in decision) {
       checkpoint.retryPause = decision.pause
       if (checkpoint.retry) delete checkpoint.retry.pending
@@ -1806,7 +1816,6 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       return false
     }
     if (stream.asked() || stream.lost()) return false
-    if (sessionAction === 'reset_replay') delete checkpoint.session
     checkpoint.retry ??= { since: Date.now(), attempt: 1 }
     checkpoint.retry.pending = { ...decision.plan, sessionAction }
     persist()
@@ -1911,7 +1920,10 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
       if (!saved.stopped) return finishClaimed('failed', 'The previous Land session has not stopped.')
       io.flowRun = saved.run
     }
-    let result = await runFlow(flowJob, ws!, deps, io)
+    const orcaAttempt = shouldDispatchFlowToOrca(flowJob)
+      ? await runFlowViaOrca(flowJob, ws!, deps, io)
+      : { fallback: true as const, reason: 'disabled' }
+    let result = 'fallback' in orcaAttempt ? await runFlow(flowJob, ws!, deps, io) : orcaAttempt
     while (!result.ok && result.failure?.code === 'board_command_interrupted' && !stream.asked() && !stream.lost()) {
       const failure = result.failure
       const saved = await flowRunEvidence(ws!, job, deps, id, checkpoint.flowRun)
@@ -2000,6 +2012,7 @@ async function runClaimedStep(job: Job, deps: StepDeps, track: (stop: () => Prom
     checkpoint.mark = stopMark()
     checkpoint.started = true
     checkpoint.opaque = !plan.transport.structured && plan.transport.promptInput !== 'protocol'
+    checkpoint.tracksSubmission = plan.transport.promptInput === 'protocol'
     const session = currentSession = plan.resumeId ?? undefined
     checkpoint.session = job.fork && session === forkSource ? undefined : session ?? (replay && !forkSource ? undefined : checkpoint.session)
     checkpoint.launching = true
@@ -2257,7 +2270,10 @@ async function runAgentJob(job: Job & { agent: AgentJob }, ws: TaskFolder, deps:
     return outcome === 'done' ? sendResult(report) : finish(outcome, reason, report)
   }
   const ended = await runAgent(job, ws, deps, { flowRun: checkpoint.flowRun, starting, show: stream.out, event: (event) => {
-    if (stream.lost()) return
+    if (stream.lost()) {
+      if (settleCheckpointPending(checkpoint, event)) persist()
+      return
+    }
     checkpointEvent(checkpoint, event)
     persist()
     stream.event(event)

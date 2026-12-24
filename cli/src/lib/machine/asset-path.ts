@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { decodeFilePath, isAssetRef, isLegacyAssetRef, isTaskAssetRef, taskAssetPath } from '../../../../preview-components/src/internal/task-assets'
-import { assertBoardStatePath, realPathOf } from './project'
+import { decodeFilePath, isAssetRef, isBlockedProjectRelPath, isLegacyAssetRef, isProjectRef, isTaskAssetRef, projectAssetPath, taskAssetPath } from '../../../../preview-components/src/internal/task-assets'
+import { assertBoardStatePath, realPathOf, runnerBoardRoot, stateRootOf } from './project'
 
 const inside = (file: string, folder: string) => file.startsWith(folder + path.sep)
 
@@ -23,6 +23,19 @@ export function resolveBoardAsset(board: string, state: string, id: number | nul
     throw new Error(`absolute path: ${name}`)
   }
 
+  if (isProjectRef(name)) {
+    const relative = projectAssetPath(name)
+    if (relative === null) {
+      throw new Error(`project:<path> is invalid or points to a restricted project path: ${name}`)
+    }
+    const projectRoot = realPathOf(runnerBoardRoot(board) ?? stateRootOf(board))
+    const file = path.resolve(projectRoot, relative)
+    if (!inside(file, projectRoot)) throw new Error(`outside the project: ${name}`)
+    const real = realPathOf(file)
+    if (real !== file || !inside(real, projectRoot)) throw new Error(`symbolic links are not allowed: ${name}`)
+    return file
+  }
+
   const taskRef = isTaskAssetRef(name)
   let file: string
   if (taskRef) {
@@ -35,6 +48,23 @@ export function resolveBoardAsset(board: string, state: string, id: number | nul
     file = path.resolve(folder, relative)
   } else {
     if (/^[a-z][\w+.-]*:/i.test(name) || name.startsWith('#') || name.startsWith('//')) return null
+    const realBoard = realPathOf(board)
+    const realState = realPathOf(state)
+    const realOwner = realPathOf(owner)
+    const projectRoot = realPathOf(runnerBoardRoot(board) ?? stateRootOf(board))
+    if (dependency && inside(realOwner, projectRoot) && !inside(realOwner, realBoard) && !inside(realOwner, realState)) {
+      const target = path.resolve(path.dirname(realOwner), decoded)
+      if (!inside(target, projectRoot)) throw new Error(`outside the project: ${name}`)
+      const realTarget = realPathOf(target)
+      if (realTarget !== target || !inside(realTarget, projectRoot)) throw new Error(`symbolic links are not allowed: ${name}`)
+      const rel = path.relative(projectRoot, realTarget).split(path.sep).join('/')
+      if (!rel || isBlockedProjectRelPath(rel)) {
+        throw new Error(`project:<path> is invalid or points to a restricted project path: ${name}`)
+      }
+      assertBoardStatePath(target, state, id)
+      assertBoardStatePath(realTarget, state, id)
+      return realTarget
+    }
     file = path.resolve(path.dirname(owner), decoded)
   }
   const taskOnly = taskRef || inside(owner, folder)

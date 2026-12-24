@@ -9,9 +9,7 @@ To expand an existing Skill, give its name or folder along with a new reference 
 ## Review stages
 
 1. In **Style comparison**, play the reference video and the blind-test clip side by side in sync to check style fidelity.
-2. In **Style Skill**, browse the extracted Skill files and original style board.
-
-![Style Skill tab for 3D Isometric Cutaway showing the Style comparison and Style Skill tabs, Skill package files, and six-panel style board](screenshots/style-skill-review-en.webp)
+2. In **Skill brief**, scan the delivery spec—optional style board, delivery path and standalone/composable positioning, covered moves and boundaries, external dependencies, and file list (or 3–5 plain-language change takeaways for minor edits)—without reading raw Skill source or diffs.
 
 After approval, the clean Style Skill is delivered to your project. Mention it upfront if you also want the verification clip exported as an MP4.
 

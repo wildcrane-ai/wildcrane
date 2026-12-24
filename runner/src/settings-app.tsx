@@ -22,24 +22,26 @@ import installAgentZh from './prompts/install-agent.zh.md'
 const words = {
   zh: {
     updates: '版本更新', alpha: '接受 Alpha 版本更新', hint: 'Alpha 版本风险较高，不建议日常使用。', saving: '保存中…', saved: '已保存', saveFailed: '未能保存，更改未生效。',
-    title: '本机设置', projects: '项目目录', add: '添加项目', new: '＋ 新建项目…', open: '打开', more: '更多操作', copyUrl: '复制云端链接', tools: 'AI 工具', recheck: '重新检测', out: '退出登录', connected: '已连接', offline: '云端暂时不可用，请重试。', empty: '还没有项目目录', remove: '解除绑定', removeAsk: '解除后，该项目的新任务将不再使用此文件夹。项目、任务和源文件保留。', cancel: '取消', confirm: '确认解除',
+    orcaTitle: 'Orca 活终端', orcaLabel: 'Orca 在线时将规划与执行派发到活终端', orcaHint: '命中当前项目目录的规划、执行与打回返工将委托给 Orca 活终端与独立 Worktree；离线或关闭时自动回退内置 Runner。',
+    title: '本机设置', projects: '项目目录', add: '添加项目', new: '＋ 新建项目…', open: '打开', more: '更多操作', copyUrl: '复制云端链接', changeFolder: '更改本地目录', tools: 'AI 工具', recheck: '重新检测', out: '退出登录', connected: '已连接', offline: '云端暂时不可用，请重试。', empty: '还没有项目目录', remove: '解除绑定', removeAsk: '解除后，该项目的新任务将不再使用此文件夹。项目、任务和源文件保留。', cancel: '取消', confirm: '确认解除',
     target: '空间 / 项目', chooseTarget: '选择空间或项目', name: '项目名称', folder: '项目文件夹', noFolder: '尚未选择文件夹', folderHint: '绑定仅指定任务目录，不限制 AI 工具访问其他文件。', choose: '选择文件夹', current: '使用当前会话文件夹', change: '更换', create: '创建项目', bind: '绑定文件夹', clearAndCreate: '清空 .akb 并创建', clearAndBind: '清空 .akb 并绑定',
     originalBadge: '原项目', originalWorkspace: '原工作空间', noAccess: '无权限', occupiedHint: '请联系管理员邀请你加入，或点上方下拉框切到你的空间。',
     switchWorkspaceGroup: '切换到我的空间（提交时清空 .akb）', switchProjectGroup: '绑定其他已有项目（提交时清空 .akb）', workspaceGroup: '在以下空间新建项目', projectGroup: '绑定已有项目',
     resetWarnTitle: '与目录原项目不同，请谨慎操作', resetWarnClean: '提交后将断开原项目并清空此目录的 .akb（不影响你的项目文件）。', resetWarnDirty: '提交后将断开原项目并清空此目录的 .akb（不影响你的项目文件）。检测到未合并改动或未同步记录，清空后无法恢复。', resetConfirmLabel: '确认断开原项目并永久清空 .akb 中的未完成数据',
     resetBusyTitle: '有任务正在此目录运行，无法清空 .akb', resetBusyDetail: '请等待当前任务完成后再切换空间或项目，或取消操作。',
-    signIn: '登录 WildCrane', signing: '等待浏览器完成登录…', signFailed: '登录未完成，请重试。', outTitle: '退出账号？', outAsk: '退出后，这台运行电脑上的任务将停止。', closed: '设置已断开', reopen: '请从 Claude Code、ZCode、Codex、Cursor、Kimi Code、OpenCode、Grok Build、Antigravity CLI、dsh 或终端重新打开 WildCrane 设置。', ready: '可用', notInstalled: '未安装', signedOut: '未登录', copyPrompt: '复制安装提示词', copied: '已复制到剪贴板', detecting: '检测中…', retry: '重试', noComputer: '未连接', copy: '复制位置', close: '关闭',
+    signIn: '登录 WildCrane', signing: '等待浏览器完成登录…', signFailed: '登录未完成，请重试。', outTitle: '退出账号？', outAsk: '退出后，这台运行电脑上的任务将停止。', closed: '设置已断开', reopen: '请从 Claude Code、ZCode、Codex、Cursor、Orca、Kimi Code、OpenCode、Grok Build、Antigravity CLI、dsh 或终端重新打开 WildCrane 设置。', ready: '可用', notInstalled: '未安装', signedOut: '未登录', copyPrompt: '复制安装提示词', copied: '已复制到剪贴板', detecting: '检测中…', retry: '重试', noComputer: '未连接', copy: '复制位置', close: '关闭',
     errors: { missing: '文件夹不存在，请重新选择。', home: '不能选择主目录或包含主目录的文件夹。', disk: '不能选择整盘。', system: '不能选择系统目录。', folder_taken: '该文件夹已绑定其他项目，请更换。', folder_occupied: '该文件夹已被其他项目占用，请确认目标空间后重试。', dirty_confirmation_required: '目录存在未合并改动或未同步记录，请先勾选确认。', picker_unavailable: '无法打开系统文件夹选择窗口。可重试或使用当前会话文件夹。', busy: '任务、未同步内容或暂停交付正在占用目录，请稍后重试。', authorization_write: '本机授权保存失败，请重试。', authorization_busy: '其他会话正在保存授权，请重试。', not_found: '项目不可访问，请重新打开设置。', forbidden: '你没有此空间的创建权限。', offline: '云端暂时不可用，请重试。', signed_out: '账号已退出，请重新登录。', stopping: '任务仍在停止，请稍后重试。', failed: '操作失败，请重试。' } as Record<string, string>,
   },
   en: {
     updates: 'Updates', alpha: 'Receive Alpha updates', hint: 'Alpha versions carry higher risk. Not recommended for everyday use.', saving: 'Saving…', saved: 'Saved', saveFailed: 'Could not save. Your setting has not changed.',
-    title: 'Local settings', projects: 'Project folders', add: 'Add project', new: '+ New project…', open: 'Open', more: 'More actions', copyUrl: 'Copy cloud link', tools: 'AI tools', recheck: 'Check again', out: 'Sign out', connected: 'Connected', offline: 'Cloud unavailable. Try again.', empty: 'No project folders yet', remove: 'Unbind', removeAsk: 'New tasks will stop using this folder. The project, tasks and source files stay.', cancel: 'Cancel', confirm: 'Unbind folder',
+    orcaTitle: 'Orca live terminals', orcaLabel: 'Dispatch planning and builds to Orca when online', orcaHint: 'Planning, implementation, and rework for matching projects run in Orca live terminals and worktrees; offline or off falls back to the built-in Runner.',
+    title: 'Local settings', projects: 'Project folders', add: 'Add project', new: '+ New project…', open: 'Open', more: 'More actions', copyUrl: 'Copy cloud link', changeFolder: 'Change folder', tools: 'AI tools', recheck: 'Check again', out: 'Sign out', connected: 'Connected', offline: 'Cloud unavailable. Try again.', empty: 'No project folders yet', remove: 'Unbind', removeAsk: 'New tasks will stop using this folder. The project, tasks and source files stay.', cancel: 'Cancel', confirm: 'Unbind folder',
     target: 'Workspace / Project', chooseTarget: 'Choose workspace or project', name: 'Project name', folder: 'Project folder', noFolder: 'No folder selected', folderHint: 'Binding selects a task folder; it does not restrict AI tools from accessing other files.', choose: 'Choose folder', current: 'Use current session folder', change: 'Change', create: 'Create project', bind: 'Bind folder', clearAndCreate: 'Clear .akb & create', clearAndBind: 'Clear .akb & bind',
     originalBadge: 'Original', originalWorkspace: 'Original workspace', noAccess: 'No access', occupiedHint: 'Ask the admin to invite you, or pick your workspace above.',
     switchWorkspaceGroup: 'Switch to your workspace (clears .akb)', switchProjectGroup: 'Bind another project (clears .akb)', workspaceGroup: 'Create project in workspace', projectGroup: 'Bind existing project',
     resetWarnTitle: 'Different from the original project — proceed with care', resetWarnClean: 'Submitting disconnects the original project and clears .akb (your files stay safe).', resetWarnDirty: 'Submitting disconnects the original project and clears .akb (your files stay safe). Unmerged changes or unsynced records found and cannot be recovered.', resetConfirmLabel: 'Confirm disconnecting and permanently clearing unfinished .akb data',
     resetBusyTitle: 'A task is running in this folder — cannot clear .akb', resetBusyDetail: 'Wait for the running task to finish before switching workspaces or projects, or cancel.',
-    signIn: 'Sign in to WildCrane', signing: 'Waiting for browser sign-in…', signFailed: 'Sign-in did not finish. Try again.', outTitle: 'Sign out?', outAsk: 'Tasks on this computer will stop.', closed: 'Settings disconnected', reopen: 'Reopen WildCrane settings from Claude Code, ZCode, Codex, Cursor, Kimi Code, OpenCode, Grok Build, Antigravity CLI, dsh or the terminal.', ready: 'Ready', notInstalled: 'Not installed', signedOut: 'Signed out', copyPrompt: 'Copy install prompt', copied: 'Copied to clipboard', detecting: 'Checking…', retry: 'Try again', noComputer: 'Disconnected', copy: 'Copy path', close: 'Close',
+    signIn: 'Sign in to WildCrane', signing: 'Waiting for browser sign-in…', signFailed: 'Sign-in did not finish. Try again.', outTitle: 'Sign out?', outAsk: 'Tasks on this computer will stop.', closed: 'Settings disconnected', reopen: 'Reopen WildCrane settings from Claude Code, ZCode, Codex, Cursor, Orca, Kimi Code, OpenCode, Grok Build, Antigravity CLI, dsh or the terminal.', ready: 'Ready', notInstalled: 'Not installed', signedOut: 'Signed out', copyPrompt: 'Copy install prompt', copied: 'Copied to clipboard', detecting: 'Checking…', retry: 'Try again', noComputer: 'Disconnected', copy: 'Copy path', close: 'Close',
     errors: { missing: 'Folder not found. Choose again.', home: 'Choose a folder outside your home directory root.', disk: 'A whole disk cannot be a project.', system: 'Choose a folder outside system directories.', folder_taken: 'This folder belongs to another project. Choose another.', folder_occupied: 'This folder belongs to another project. Confirm your target workspace and try again.', dirty_confirmation_required: 'Unmerged changes or unsynced records found. Check the confirmation box first.', picker_unavailable: 'The system folder picker is unavailable. Try again or use the current session folder.', busy: 'A task, unsent work or paused delivery holds this folder. Try again later.', authorization_write: 'Could not save local permission. Try again.', authorization_busy: 'Another session is saving permissions. Try again.', not_found: 'Project unavailable. Reopen settings.', forbidden: 'You cannot create projects in this workspace.', offline: 'Cloud unavailable. Try again.', signed_out: 'Signed out. Sign in again.', stopping: 'Tasks are still stopping. Try again shortly.', failed: 'Something went wrong. Try again.' } as Record<string, string>,
   },
 }
@@ -69,7 +71,7 @@ const runnerErrors: Record<Lang, Record<string, string>> = {
   },
 }
 
-interface Project { project: string; name: string; path?: string; workspace?: string; workspace_name?: string; url?: string; missing?: boolean }
+interface Project { project: string; name: string; path?: string; managed?: boolean; general?: boolean; workspace?: string; workspace_name?: string; url?: string; missing?: boolean }
 type OccupiedInfo =
   | { access: 'granted'; project: string; name: string; workspace: string; workspace_name: string; dirty: boolean; busy: boolean }
   | { access: 'none'; dirty: boolean; busy: boolean }
@@ -78,7 +80,7 @@ interface State {
   machine?: string; signedIn?: boolean; signing?: { failed: string | null; url: string | null }
   account?: { id?: string; name?: string; email?: string }; connected?: boolean; connectionError?: string; error?: string
   projects?: Project[]; elsewhere?: Project[]; workspaces?: { id: string; name: string; role?: string | null; scope?: 'workspace' | 'project' }[]
-  context?: { project?: string; path?: string }; acceptAlphaUpdates?: boolean
+  context?: { project?: string; path?: string }; acceptAlphaUpdates?: boolean; orcaDispatch?: 'auto' | 'off'
 }
 interface Tool { name: string; label: string; state: string; version?: string | null }
 
@@ -131,12 +133,14 @@ function App() {
   const [pageError, setPageError] = useState('')
   const [updateStatus, setUpdateStatus] = useState('')
   const [updateWanted, setUpdateWanted] = useState(false)
+  const [orcaStatus, setOrcaStatus] = useState('')
+  const [orcaWanted, setOrcaWanted] = useState<'auto' | 'off'>('auto')
   const [dialog, setDialog] = useState<{ project: Project | null } | null>(null)
   const [open, setOpen] = useState(0)
   const stateRef = useRef(state)
   stateRef.current = state
   const live = useRef({ refreshing: false, disconnected: false, saving: false, open: 0, dialog: false, tools: null as Tool[] | null, failures: 0 })
-  live.current = { ...live.current, disconnected, saving: updateStatus === 'saving', open, dialog: !!dialog, tools }
+  live.current = { ...live.current, disconnected, saving: updateStatus === 'saving' || orcaStatus === 'saving', open, dialog: !!dialog, tools }
   onExpired = () => setDisconnected(true)
   const opened = (value: boolean) => setOpen((n) => n + (value ? 1 : -1))
 
@@ -190,6 +194,7 @@ function App() {
         await refresh()
         const context = stateRef.current.context?.project
         const project = (stateRef.current.elsewhere ?? []).find((p) => p.project === context)
+          ?? (stateRef.current.projects ?? []).find((p) => p.project === context && !p.general)
         if (project) setDialog({ project })
       } catch { setDisconnected(true) }
     })()
@@ -236,6 +241,19 @@ function App() {
     } catch { setUpdateStatus('failed') }
   }
 
+  async function saveOrca(value: 'auto' | 'off') {
+    if (orcaStatus === 'saving') return
+    setOrcaWanted(value)
+    setOrcaStatus('saving')
+    try {
+      const result = await api('orcaDispatch', { orcaDispatch: value })
+      if (result.orcaDispatch === 'auto' || result.orcaDispatch === 'off') {
+        setState((s) => (stateRef.current = { ...s, orcaDispatch: result.orcaDispatch }))
+      }
+      setOrcaStatus(result.error ? 'failed' : 'saved')
+    } catch { setOrcaStatus('failed') }
+  }
+
   const header = (
     <header className="flex h-14 items-center justify-between border-b border-nb-ink/10 bg-nb-paper px-8 max-sm:px-4">
       <div className="flex items-center gap-1.5" dangerouslySetInnerHTML={{ __html: BRAND }} />
@@ -263,6 +281,32 @@ function App() {
       <h1 className="text-[22px] font-[800] tracking-[-0.02em]">{t.title}</h1>
       <span className="text-[12.5px] text-nb-ink-soft">{state.machine ?? ''}</span>
     </div>
+  )
+
+  const orcaSection = (
+    <section className="mt-8">
+      <h2 className={cn(H2, 'mb-3')}>{t.orcaTitle}</h2>
+      <div className={cn(SECTION, 'flex items-start gap-3 p-4')}>
+        <Switch
+          id="orca-dispatch"
+          className="mt-0.5"
+          aria-describedby="orca-hint"
+          checked={(orcaStatus === 'saving' ? orcaWanted : (state.orcaDispatch ?? 'auto')) === 'auto'}
+          disabled={orcaStatus === 'saving'}
+          onCheckedChange={(v) => void saveOrca(v ? 'auto' : 'off')}
+        />
+        <div>
+          <Label htmlFor="orca-dispatch" className="cursor-pointer text-[13px]">{t.orcaLabel}</Label>
+          <p id="orca-hint" className="mt-0.5 text-[12px] text-nb-ink-soft">{t.orcaHint}</p>
+          {orcaStatus && (
+            <p role={orcaStatus === 'failed' ? 'alert' : 'status'} className={cn('mt-2 text-[12px]', orcaStatus === 'failed' ? 'text-nb-accent-deep' : 'text-nb-ink-soft')}>
+              {orcaStatus === 'failed' ? t.saveFailed : t[orcaStatus as 'saving' | 'saved']}
+              {orcaStatus === 'failed' && <Button variant="link" size="inline" className="ml-2.5 text-[12px]" onClick={() => void saveOrca(orcaWanted)}>{t.retry}</Button>}
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
   )
 
   const updates = (
@@ -318,7 +362,9 @@ function App() {
         </>}
         {pageError && <p className={cn(ERROR, 'mt-3')}>{pageError}</p>}
       </section>
-      {updates}
+      {orcaSection}
+
+    {updates}
     </>)
   }
 
@@ -376,7 +422,7 @@ function App() {
       {!state.projects?.length && <p className="py-4 text-nb-ink-soft">{t.empty}</p>}
       <div className="flex flex-col gap-2">
         {[...byWorkspace(state.projects).values()].flat().map((p) => (
-          <ProjectRow key={p.project} p={p} t={t} lang={lang} message={message} onOpenChange={opened} onRemoved={refresh} />
+          <ProjectRow key={p.project} p={p} t={t} lang={lang} message={message} onOpenChange={opened} onChangeFolder={(proj) => setDialog({ project: proj })} onRemoved={refresh} />
         ))}
       </div>
     </section>
@@ -407,6 +453,8 @@ function App() {
         ))}
       </div>
     </section>
+
+    {orcaSection}
 
     {updates}
 
@@ -462,7 +510,7 @@ function SignOut({ t, state, message, onOpenChange, onDone }: { t: Words; state:
   )
 }
 
-function ProjectRow({ p, t, lang, message, onOpenChange, onRemoved }: { p: Project; t: Words; lang: Lang; message: (c?: string) => string; onOpenChange: (open: boolean) => void; onRemoved: () => Promise<void> }) {
+function ProjectRow({ p, t, lang, message, onOpenChange, onChangeFolder, onRemoved }: { p: Project; t: Words; lang: Lang; message: (c?: string) => string; onOpenChange: (open: boolean) => void; onChangeFolder: (p: Project) => void; onRemoved: () => Promise<void> }) {
   const [confirmRemove, setConfirmRemove] = useState(false)
   const confirmRef = useRef(false)
   const menuRef = useRef(false)
@@ -541,13 +589,21 @@ function ProjectRow({ p, t, lang, message, onOpenChange, onRemoved }: { p: Proje
                   <FiCopy size={13} className="shrink-0 text-nb-ink-soft" aria-hidden />
                   <span>{t.copyUrl}</span>
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
+                {!p.general && <DropdownMenuSeparator />}
               </>
             )}
-            <DropdownMenuItem className="text-nb-accent-deep" onSelect={() => setConfirm(true)}>
-              <FiTrash2 size={13} className="shrink-0" aria-hidden />
-              <span>{t.remove}</span>
-            </DropdownMenuItem>
+            {!p.general && (
+              <>
+                <DropdownMenuItem onSelect={() => onChangeFolder(p)}>
+                  <FiFolder size={13} className="shrink-0 text-nb-ink-soft" aria-hidden />
+                  <span>{t.changeFolder}</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem className="text-nb-accent-deep" onSelect={() => setConfirm(true)}>
+                  <FiTrash2 size={13} className="shrink-0" aria-hidden />
+                  <span>{t.remove}</span>
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -726,7 +782,7 @@ function ProjectDialog({ project, state, t, message, onClose, onDone }: { projec
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent closeLabel={t.close} aria-describedby={undefined}>
-        <DialogTitle>{t.add}</DialogTitle>
+        <DialogTitle>{project?.path ? t.changeFolder : t.add}</DialogTitle>
 
         <Label className={label}>
           {t.folder}

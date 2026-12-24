@@ -35,7 +35,7 @@ export function assetTag(attrs: Record<string, unknown>): MockupTag | null {
   return {
     src,
     ...(bundle && { bundle }),
-    frame: !bundle && [src, ...variants.map(v => v.src)].every(src => frameWeb(src, frame)) ? frame : undefined,
+    frame: [src, ...variants.map(v => v.src)].every(source => frameWeb(source, frame) || source.endsWith('/')) ? frame : undefined,
     label: typeof attrs.label === 'string' ? attrs.label : '',
     alt: typeof attrs.alt === 'string' ? attrs.alt : '',
     loop: attrs.loop === true,

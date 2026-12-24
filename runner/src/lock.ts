@@ -1,14 +1,16 @@
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
+import { createInterface } from 'node:readline'
 
 import { type HarnessName } from '../../cli/src/lib/agent/harnesses/names'
 import { tryLock } from '../../cli/src/lib/lock'
 import { probeRunner, runnerSocketPath as lockPath } from '../../cli/src/lib/machine/runner'
-import { serveBoardSync } from './board-sync'
+import { handleBoardSyncMessage } from './board-sync'
+import { isOrcaBridgeMessage, serveOrcaBridge } from './orca-bridge'
 import { drainBoardSync, runBoardRequest } from './task-folder'
 
-export type Holder = HarnessName | 'cursor' | 'terminal'
+export type Holder = HarnessName | 'cursor' | 'orca' | 'terminal'
 export type MachineLock = () => Promise<void>
 export class RunnerAlreadyRunning extends Error {}
 
@@ -77,8 +79,24 @@ export async function acquireMachine(kind: Holder): Promise<MachineLock> {
       peers.add(peer)
       peer.on('error', () => {}).on('close', () => peers.delete(peer))
       // Older open settings pages read this marker during a Runner update.
-      peer.write(`${JSON.stringify({ kind, settings: 1, boardSync: 1 })}\n`)
-      serveBoardSync(peer, runBoardRequest)
+      peer.write(`${JSON.stringify({ kind, settings: 1, boardSync: 1, orcaBridge: 1 })}\n`)
+      const lines = createInterface({ input: peer })
+      lines.on('error', () => peer.destroy())
+      peer.once('close', () => lines.close())
+      lines.once('line', (line) => {
+        try {
+          const first: unknown = JSON.parse(line)
+          if (isOrcaBridgeMessage(first)) {
+            serveOrcaBridge(peer, first, lines)
+            return
+          }
+          lines.close()
+          void handleBoardSyncMessage(peer, first as { subject?: unknown; generation?: unknown; request?: unknown }, runBoardRequest)
+        } catch (error) {
+          lines.close()
+          if (!peer.destroyed) peer.write(`${JSON.stringify({ error: error instanceof Error ? error.message : String(error) })}\n`)
+        }
+      })
     })
     server.once('error', reject)
     server.listen(where, () => {

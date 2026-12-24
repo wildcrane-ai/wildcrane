@@ -22,7 +22,7 @@ import { commandNote, promptCommand } from './command'
 import { verifiedDeliveryWorkspace } from './delivery-workspace'
 import { executionOf } from '../cloud/execution'
 import { finishedTaskBuild, taskBuild } from './deliveries'
-import { CONTEXT_HISTORY_FILE_ENV, DELIVERY_ID_ENV, deliveryPhase, SAVED_PREVIEW_FILE_ENV, taskReviewContext } from './env'
+import { CONTEXT_HISTORY_FILE_ENV, deliveryIdEnv, deliveryPhase, savedPreviewFile, taskReviewContext } from './env'
 import { projectStateDir, realPathOf } from '../machine/project'
 import { compactReview, reviewFingerprint, type PromptBlock } from './runtime-context'
 import { readStore } from './store'
@@ -162,7 +162,7 @@ export function readTaskSnapshot(input: {
   }
   card = readableFile(card ?? undefined)
   const body = card ? fs.readFileSync(card, 'utf8') : ''
-  const bound = input.deliveryId ?? (current ? process.env[DELIVERY_ID_ENV] : undefined)
+  const bound = input.deliveryId ?? (current ? deliveryIdEnv() : undefined)
   const delivery = board && number !== undefined && (action === 'implement' || action === 'land' || action === 'resolve')
     ? contextBuild(board, number, action, bound, current) : undefined
   const workspace = delivery && verifiedDeliveryWorkspace(REPO_ROOT, delivery)
@@ -196,8 +196,8 @@ export function readTaskSnapshot(input: {
     reviewFingerprint: turn?.fingerprint ?? (input.review && typeof input.review.revision === 'number'
       ? reviewFingerprint(input.review) : undefined),
     history, transcript: readableFile(input.transcript) ?? (board && task && /^task_[\w-]+$/.test(task) ? taskDiscussionFile(board, task) : null),
-    approvedInputs: current && (action === 'card-chat' || action === 'implement' || action === 'land' || action === 'resolve' && delivery)
-      ? readableFile(process.env[SAVED_PREVIEW_FILE_ENV]) : null,
+    approvedInputs: current && (action === 'card-chat' || action === 'implement' || action === 'land' || action === 'resolve' && (delivery || phase === 'resolve'))
+      ? readableFile(savedPreviewFile()) : null,
     delivery, workspace, projectFolder: board && action === 'land' ? REPO_ROOT : undefined,
     notes: input.notes,
   }
@@ -342,13 +342,21 @@ export function goalDiscussionUpdate(context: PromptBlock): PromptBlock {
   return { ...context, updated }
 }
 
+export interface SelectedGoalStudio {
+  studio: GoalStudio
+  context?: { blocks: PromptBlock[]; env: CachePaths }
+}
+
 export function buildGoalContext(goals: Goal[] | undefined, history: string | undefined, workspace?: string, board?: string,
-  studios?: readonly GoalStudio[], command = promptCommand(board ?? null),
+  studios?: readonly GoalStudio[], command = promptCommand(board ?? null), selectedStudio?: SelectedGoalStudio,
 ) {
-  const env = cachePaths({ workspace })
+  const env: CachePaths = { ...cachePaths({ workspace }), ...(selectedStudio?.context?.env ?? {}) }
   const current = goals?.filter(goal => !goal.dropped).slice(0, 10)
   const goalList = current?.length ? `Current Goals:\n${goalIndex(current)}` : current
     ? 'No goals yet.' : 'No saved Goal list is available for this session.'
+  const selectedName = selectedStudio
+    ? [selectedStudio.studio.names?.en, selectedStudio.studio.names?.zh].filter(Boolean).join(' / ') || selectedStudio.studio.name
+    : ''
   const blocks: PromptBlock[] = [
     goalDiscussionUpdate(guideBlock('discuss-goal')),
     cachePathBlock(env, board),
@@ -356,6 +364,8 @@ export function buildGoalContext(goals: Goal[] | undefined, history: string | un
     { key: 'history', text: history ? `Discussion history: ${history}` : '' },
     goalDiscussionUpdate({ key: 'goals', text: block('goals', goalList) }),
     ...(studios ? [goalStudioCatalog(studios)] : []),
+    ...(selectedStudio ? [{ key: 'selected-studio', text: block('selected-studio', `${selectedStudio.studio.id} · ${oneLine(selectedName)}`) }] : []),
+    ...(selectedStudio?.context ? selectedStudio.context.blocks : []),
   ]
   return { blocks, env }
 }

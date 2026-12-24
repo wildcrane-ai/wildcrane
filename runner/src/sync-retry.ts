@@ -32,7 +32,7 @@ export function landArchiveRefusal(job: Job, failure: SyncRefusal): string {
       : 'The saved archive could not be verified. Check the archived card and attachments on this computer, then resume the task.'
   }
   if (failure.failure?.source === 'validation') return failure.failure.summary
-  if (['unauthenticated', 'machine_offline', 'quota_exceeded', 'storage_limit_reached', 'daily_write_budget_reached', 'bad_request', 'task_finished'].includes(failure.code ?? '')) {
+  if (['unauthenticated', 'machine_offline', 'quota_exceeded', 'daily_write_budget_reached', 'bad_request', 'task_finished'].includes(failure.code ?? '')) {
     return syncRefusal(job, failure)
   }
   return resumeArchive(job)
@@ -47,11 +47,7 @@ export function syncRefusal(job: Job, failure: Extract<Call<unknown>, { ok: fals
     case 'machine_offline':
       return zh ? '请连接运行电脑。' : 'Connect the Runner computer.'
     case 'quota_exceeded':
-      return failure.status === 413
-        ? zh ? '请缩小超出额度的附件。' : 'Reduce the size of the attachment.'
-        : zh ? '请释放附件空间或升级额度。' : 'Free up attachment storage or upgrade your plan.'
-    case 'storage_limit_reached':
-      return zh ? '请释放 Cloud 存储空间。' : 'Free up Cloud storage.'
+      return zh ? '请缩小超出额度的附件。' : 'Reduce the size of the attachment.'
     case 'daily_write_budget_reached':
       return zh ? '每日写入额度于 UTC 零点恢复。' : 'The daily write allowance resets at midnight UTC.'
     case 'bad_request':
@@ -73,7 +69,6 @@ export function syncRefusal(job: Job, failure: Extract<Call<unknown>, { ok: fals
 
 export const retryableSync = (failure: Extract<Call<unknown>, { ok: false }>) => !failure.failure && temporaryCloudFailure(failure)
 
-export function writeBlock(failure: { code?: string; status?: number }): 'storage' | 'allowance' | undefined {
+export function writeBlock(failure: { code?: string; status?: number }): 'allowance' | undefined {
   if (failure.code === 'daily_write_budget_reached') return 'allowance'
-  if (failure.code === 'storage_limit_reached' || failure.code === 'quota_exceeded' && failure.status === 403) return 'storage'
 }

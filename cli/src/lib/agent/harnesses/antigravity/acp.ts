@@ -2,12 +2,12 @@ import { translating } from '../../language'
 import { compareVersions } from '../../locate'
 import { antigravityProviderFailure, makeFailure, type ExecutionFailure } from '../../retry'
 import { bounded } from '../../../shared/conversation'
-import { ACP_STOP_REASONS, acpToolOutput, acpUsage, advertisedFork, createAcpClient } from '../shared/acp'
-import { isPollingTool } from '../shared/events'
+import { ACP_STOP_REASONS, acpSelect, acpToolOutput, acpUsage, advertisedFork, createAcpClient } from '../shared/acp'
+import { isPollingTool, isWaitTool } from '../shared/events'
 import { ExecutionError, sessionMissingMessage } from '../shared/failures'
-import { num, obj, str } from '../shared/json'
+import { num, obj, str, type Json } from '../shared/json'
 import { RpcError } from '../shared/rpc'
-import { ANTIGRAVITY_ACP_VERSION, antigravityCancelled, antigravityFailure, antigravityImageReads, antigravityQuotaNotice, antigravityResumeFailure, permissionDenied } from './diagnostics'
+import { ANTIGRAVITY_ACP_VERSION, antigravityCancelled, antigravityFailure, antigravityImageReads, antigravityModelSelectionFailure, antigravityQuotaNotice, antigravityResumeFailure, permissionDenied, rememberAntigravityModels } from './diagnostics'
 import { antigravityAccounting, antigravitySubagentTracker, type TerminalError } from './session'
 import type { TurnEnd } from '../shared/client'
 
@@ -22,6 +22,11 @@ function isAntigravityMissingSession(error: RpcError): boolean {
 }
 
 const openFork = advertisedFork('Antigravity', { isMissingSource: isAntigravityMissingSession })
+
+function openedModelIds(opened: Json): string[] {
+  const { current, choices } = acpSelect(opened, 'model')
+  return [current, ...choices.map(choice => choice.value)].filter(Boolean)
+}
 
 export function antigravityAcpClient(
   conversations: string,
@@ -77,6 +82,12 @@ export function antigravityAcpClient(
           log(translating()
             ? '[board] 此版本的 Antigravity CLI 不支持追加系统提示词，本次沿用项目已有规则。\n'
             : '[board] This Antigravity CLI does not advertise system prompt append. This run uses the existing project rules.\n')
+        },
+        sessionOpened(opened) {
+          rememberAntigravityModels(openedModelIds(opened))
+        },
+        modelSelectionError(modelId, opened, error) {
+          return antigravityModelSelectionFailure({ modelId, openedModels: openedModelIds(opened), error })
         },
         async resume({ rpc, cwd, until }, sessionId, meta) {
           try {
@@ -151,7 +162,7 @@ export function antigravityAcpClient(
           imageReads?.update(change, reason)
           const id = str(change.toolCallId)
           const name = str(change.name)
-          if (isPollingTool(name)) change.title = name
+          if (isPollingTool(name) || isWaitTool(name)) change.title = name
           const input = obj(change.rawInput ?? change.args)
           change.rawInput = {
             ...input, path: input.path ?? input.Path ?? input.AbsolutePath ?? input.TargetFile,

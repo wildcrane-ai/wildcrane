@@ -2,12 +2,10 @@ import type { Collected } from './collect'
 import { FRAME_VARIANTS, frameScreenshot, frameVideo, frameWeb, parsePreviewFrame } from './frame-variants'
 import { hasHyperframeRoot } from './hyperframe-document'
 import { previewCanvasSize } from './preview-canvas'
-import { bodyReferences, isObject, previewComponents } from './references'
+import { isObject, previewComponents } from './references'
 import { previewDeclarations, type PreviewDeclaration } from './asset-declarations'
 
 export function frameDeclarations(body: string, graph: Collected[]) {
-  const roots = new Map(graph.flatMap(node => [...node.aliases].map(alias => [alias, node] as const)))
-  const bundles = new Set(bodyReferences(body).flatMap(ref => ref.bundle ? [roots.get(ref.src)?.key] : []))
   const files = new Set<string>()
   const motionFiles = new Set<string>()
   const problems: { file?: string; line: number; column?: number; at: string; message: string }[] = []
@@ -20,17 +18,12 @@ export function frameDeclarations(body: string, graph: Collected[]) {
       report(`Expected frame=${Object.keys(FRAME_VARIANTS).join(' or ')}.`)
       return
     }
-    if (Object.hasOwn(attrs, 'bundle')) {
-      report('frame cannot be combined with bundle=.')
-      return
-    }
     const motion = frame === 'motion'
     const formats = motion ? 'HTML (.html or .htm)' : 'HTML or TSX'
-    const web = (src: string, node: Collected | undefined, ordinaryMotionSide = false) => {
-      if (!frameWeb(src, frame) || (node?.file && !frameWeb(node.file, frame))) {
+    const web = (src: string, node: Collected | undefined, ordinaryMotionSide = false, dir = false) => {
+      const resolved = node?.file ?? (dir && node && !node.error ? node.key : undefined)
+      if (dir ? (resolved !== undefined && !frameWeb(resolved, frame)) : (!frameWeb(src, frame) || (node?.file && !frameWeb(node.file, frame)))) {
         report(`${src}: expected ${formats}.`)
-      } else if (!ordinaryMotionSide && node && bundles.has(node.key)) {
-        report(`${src}: frame cannot be combined with bundle=.`)
       } else if (!ordinaryMotionSide && typeof node?.data === 'string' && previewCanvasSize(node.data)) {
         report(`${src}: frame cannot be combined with a fixed preview canvas.`)
       } else if (!node?.file && (!node || node.error)) {
@@ -46,15 +39,19 @@ export function frameDeclarations(body: string, graph: Collected[]) {
       if (typeof variants === 'string') {
         try { variants = JSON.parse(variants) } catch { variants = null }
       }
-      const sources = [attrs.src, ...(isObject(variants) ? Object.values(variants) : [])]
+      const bundle = typeof attrs.bundle === 'string' && attrs.bundle ? attrs.bundle : undefined
+      const primary = typeof attrs.src === 'string' && attrs.src ? attrs.src : bundle
+      const sources = [primary, ...(isObject(variants) ? Object.values(variants) : [])]
       if (sources.some(src => typeof src !== 'string' || !src) || (attrs.variants !== undefined && !isObject(variants))) {
         report(`Expected src and language variants to name ${formats} files.`)
         return
       }
       for (const src of new Set(sources as string[])) {
+        const dir = src === bundle && src.endsWith('/')
         const node = nodeOf(src)
-        web(src, node)
-        if (motion && frameWeb(src, frame) && typeof node?.data === 'string' && !hasHyperframeRoot(node.data)) {
+        web(src, node, false, dir)
+        const isWeb = dir ? !!(node?.file && frameWeb(node.file, frame)) : frameWeb(src, frame)
+        if (motion && isWeb && typeof node?.data === 'string' && !hasHyperframeRoot(node.data)) {
           report(`${src}: expected a HyperFrames root with data-composition-id.`)
         }
       }

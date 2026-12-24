@@ -4,7 +4,7 @@
 import { parseFrontmatter } from '../frontmatter.ts'
 
 /** The board folders kept in Cloud; anything else on a board is this computer's own. */
-const ROOTS = ['todo/', '.archive/', 'memory/', 'studios/', 'assets/', 'rules/']
+const ROOTS = ['todo/', '.archive/', 'memory/', 'studios/', 'rules/']
 
 const SETTINGS = ['config.md']
 
@@ -28,8 +28,6 @@ export function isBoardPath(path: string): boolean {
   if (path.startsWith('studios/')) return true
   if (SETTINGS.includes(path)) return true
   if (path.startsWith('rules/')) return isSettingsPath(path)
-  // An asset a card names sits beside it as an artifact's file, never a board file.
-  if (path.startsWith('assets/')) return taskOfAssets(path) !== null
   return ROOTS.some((root) => path.startsWith(root)) && path.endsWith('.md')
 }
 
@@ -49,11 +47,6 @@ export function groupOfCard(path: string): number | null {
   const folder = /(?:^|\/)(\d+)-[^/]+\/[^/]+$/.exec(path)?.[1]
   return folder ? Number(folder) : null
 }
-
-/** Where a task's assets are listed: a path its card names → the artifact version it shows. */
-export const assetsFile = (task: string) => `assets/${task}.json`
-
-export const taskOfAssets = (path: string): string | null => /^assets\/(task_[0-9a-f]+)\.json$/.exec(path)?.[1] ?? null
 
 export const implementationDiscussionFile = (task: string) => `.sync/${task}.discussion.md`
 

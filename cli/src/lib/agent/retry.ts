@@ -164,8 +164,12 @@ export function makeFailure(
   }
 }
 
+export function antigravityPausedFailure(failure: ExecutionFailure | undefined): boolean {
+  return failure?.code === 'antigravity_error' || failure?.code === 'antigravity_quota_exhausted'
+}
+
 export function antigravityProviderFailure(failure: ExecutionFailure | undefined): boolean {
-  return failure?.code === 'antigravity_error' || failure?.code === 'antigravity_temporary' || failure?.code === 'antigravity_quota_exhausted'
+  return failure?.code === 'antigravity_temporary' || antigravityPausedFailure(failure)
 }
 
 export function isSessionMissingFailure(failure: ExecutionFailure | undefined): boolean {
@@ -228,21 +232,15 @@ export function planRetry(
   now = Date.now(),
   backoff = backoffMs,
   task = false,
-  connector?: string,
+  _connector?: string,
 ): { plan: RetryPlan } | { pause: RetryPause } {
   if (!Number.isSafeInteger(attempt) || attempt < 1) return { pause: 'unsafe' }
   const of = MAX_RETRY_ATTEMPTS
   if (failure.code === 'completed_operation_failed') return { pause: task ? 'manual' : 'unsafe' }
-  if (['dsh_rate_limited', 'context_window_exceeded', 'session_archived', 'codex_config_invalid', 'codex_active_writer'].includes(failure.code ?? '')) return { pause: 'manual' }
+  if (['dsh_rate_limited', 'context_window_exceeded', 'session_archived', 'codex_config_invalid', 'codex_active_writer', 'antigravity_error', 'antigravity_quota_exhausted'].includes(failure.code ?? '')) return { pause: 'manual' }
   if (failure.code === 'antigravity_cancelled') return { pause: 'stopped' }
-  if (failure.code !== 'antigravity_temporary') {
-    const authorization = ['provider_refused', 'credential_missing', 'executable_missing', 'execution_blocked', 'unauthenticated', 'quota_exhausted', 'insufficient_quota', 'antigravity_rate_limited', 'permission_denied', 'invalid_model'].includes(failure.code ?? '')
-    if (antigravityProviderFailure(failure)) return { pause: 'manual' }
-    if (connector === 'antigravity' && (failure.source === 'runtime' || failure.source === 'runner')) {
-      return { pause: authorization ? 'authorization' : 'manual' }
-    }
-    if (authorization) return { pause: 'authorization' }
-  }
+  const authorization = ['provider_refused', 'credential_missing', 'executable_missing', 'execution_blocked', 'unauthenticated', 'quota_exhausted', 'insufficient_quota', 'antigravity_rate_limited', 'permission_denied', 'invalid_model'].includes(failure.code ?? '')
+  if (authorization) return { pause: 'authorization' }
   if (attempt > of) return { pause: 'limit' }
   const delay = failure.retryAfterMs
   const valid = delay !== undefined && !Number.isNaN(delay) && delay >= 0

@@ -6,8 +6,8 @@ Research how to achieve the requested outcome and explain viable approaches and 
 - **Existing tasks**: inspect an existing task and its asset folder with `akb task show <id>` (and `akb task chat <id>` for history) instead of browsing board internals.
 - **Goals**: save independent deliverables separately. Use `akb goal list` for current IDs and `akb goal show <id>` to recover details. Update or drop existing unstarted Goals rather than duplicating or leaving obsolete ones.
 - **Ordered or direct tasks**: handle requests to create tasks directly or in dependency order entirely through `$WILDCRANE_GUIDES_DIR/add-task.md`.
-- **Studio**: prefer the user's choice or choose from the supplied installed Studios.
-- **Select Previews**: after choosing the target Studio, read only that Studio's planning context once with `akb goal context --studio <id>` and follow its Preview selection rules. Define a custom Preview with `--preview-definitions-file` when needed.
+- **Studio**: use the supplied selected Studio unless the user asks for another; otherwise prefer the user's choice or choose from the supplied installed Studios.
+- **Select Previews**: after choosing the target Studio, skip reading if its planning context is already supplied; otherwise read it once with `akb goal context --studio <id>` and follow its Preview selection rules. Define a custom Preview with `--preview-definitions-file` when needed.
 - **Previews**: pass selected Preview IDs with `--previews` (`""` when no Preview is needed). Omit `--previews` only to keep a saved Goal's Previews on update or when Previews are still undecided.
 - **Decisions**: ask only about choices the user must make, and recommend an option.
 - **Save**: create with `akb goal new --studio <id> --previews "<ids>" --title "<title>" --body "<markdown>"` (or `--body-file`), and update or remove with `akb goal save|drop --id <id>`. After a version conflict, reread the Goal before editing again. Report confirmed changes and any failures in the same reply.

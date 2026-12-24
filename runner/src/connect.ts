@@ -1,5 +1,10 @@
 import { clearStudioSnapshots } from './studio-catalog'
-import { clearLocalAssetTicketCache } from './local-assets'
+import { clearDirectTls } from './direct-cert'
+import { startDirectGateway, type DirectGatewayHandle } from './direct-gateway'
+import { clearGatewayFileCaches, rememberProjectDir } from './gateway-fs'
+import { clearGatewayKeys } from './gateway-keys'
+import { stopPreviewCacheWarm } from './preview-cache'
+import { keepTunnel, type Tunnel } from './tunnel'
 // Staying connected: register, keep a Realtime topic open for hints, re-register on a timer
 // to stay the account's Runner, keep a presence connection so Cloud sees it go (#2163), and
 // read waiting jobs on connect and hint. Schedules wake on demand and at their next deadline.
@@ -14,7 +19,7 @@ import { readSession } from '../../cli/src/lib/cloud/session'
 import { askDueAgents } from './agents'
 import { followAkb, sweepAkb } from './akb-version'
 import * as api from './api'
-import { startAssetDerivations } from './asset-derivations'
+import { startShareSnapshots } from './share-snapshots'
 import { noteActiveAccount, SWEEP_MS, sweepCache, sweepStudios } from './cache'
 import { pruneChats, reviewChats } from './chats'
 import { watchBoards, type BoardWatch } from './board-watch'
@@ -31,6 +36,7 @@ import { errno, logRunner } from './runner-log'
 import { openAgentFolder, openTaskFolder } from './task-folder'
 import { logSync } from './sync-debug'
 import { canKeepFlow, reclaimFlowWorkerAfterExit, retireSyncWorker, reclaimFlowWorkers, flowWorkerEntry, hasFlowWorker, launchFlowWorker, stopFlowWorker, watchFlowWorker } from './flow-worker'
+import { shouldDispatchFlowToOrca } from './orca-dispatch'
 import { watchSchedules } from './schedules'
 
 /** Re-register this often: it is what keeps the computer counted as connected, inside Cloud's
@@ -85,8 +91,10 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
   let retryRegistrationAt = 0
   const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_MS
   let live: LiveConnection | null = null
-  let derivations: ReturnType<typeof startAssetDerivations> | undefined
+  let shareSnapshots: ReturnType<typeof startShareSnapshots> | undefined
   let presence: Presence | null = null
+  let tunnel: Tunnel | null = null
+  let directGateway: DirectGatewayHandle | null = null
   let boards: BoardWatch | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
   let claimRetry: ReturnType<typeof setTimeout> | undefined
@@ -117,13 +125,11 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
 
   /** Tell Cloud where things stand, and hear which akb to run. */
   const register = async () => {
-    const derivationProfiles = await derivations?.currentProfiles().catch(() => undefined)
-    const answer = await api.register({ ...registration!, derivationProfiles })
+    const answer = await api.register(registration!)
     logSync('registration', { ok: answer.ok, ...(!answer.ok ? { code: answer.code, error: answer.error } : {}) })
     if (answer.ok) {
       registeredAt = Date.now()
       void followAkb(answer.value.akb)
-      if (answer.value.runner?.derivationsReady) derivations?.wake()
     }
     return answer
   }
@@ -252,7 +258,7 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
       logRunner('runner', 'connected', { ...logFields(), stage: 'registration' })
       status(idle())
       options.onConnected?.()
-      derivations ??= startAssetDerivations(registration.machineId)
+      shareSnapshots ??= startShareSnapshots(registration.machineId)
       const hadLive = !!live
       openLive()
       if (!live) {
@@ -262,6 +268,13 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
       presence ??= keepPresence(registration.machineId, undefined, (job) => {
         replyHint(job, 'presence')
       })
+      directGateway ??= startDirectGateway(registration.machineId)
+      tunnel ??= keepTunnel(registration.machineId, undefined, () => {
+        directGateway?.notifyTunnelConnected()
+      })
+      void api.listFolders(registration.machineId).then((res) => {
+        if (res.ok) for (const f of res.value.folders) rememberProjectDir(f.project, f.path)
+      }).catch(() => {})
       const { watchMs } = deps()
       if (watchMs !== null) boards ??= watchBoards(registration.machineId, watchMs)
       // Detection also refreshes install and login state.
@@ -281,8 +294,8 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
     live = connectCloudLive({
       topic: `runner:${subject}`,
       onHint: (payload) => {
-        if (payload.assetDerivations === true) {
-          derivations?.wake()
+        if (payload.shareSnapshots === true) {
+          shareSnapshots?.wake()
           return
         }
         if (payload.schedule === true) {
@@ -308,13 +321,13 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
         }
       },
       onReady: () => {
-        derivations?.wake()
+        shareSnapshots?.wake()
         void sweep()
         void readJobs('reconnected')
         boards?.pullAll()
       },
       onState: (state, reason) => {
-        derivations?.realtime(state === 'joined')
+        shareSnapshots?.realtime(state === 'joined')
         schedules.realtime(state === 'joined')
         logRunner('runner', state === 'joined' ? 'connected' : 'reconnecting', { ...logFields(), stage: 'realtime', code: reason })
         console.info('reply-dispatch', { event: state, reason, at: new Date().toISOString() })
@@ -358,7 +371,7 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
         const syncSource = job.flow?.session_from ?? job.flow?.sync_recovery_of ?? job.syncRecoveryOf
         if (syncSource
             && (running.has(syncSource) || !retireSyncWorker(syncSource, registration.machineId))) continue
-        if (workerEntry && canKeepFlow(job) && !running.has(job.id)
+        if (workerEntry && canKeepFlow(job) && !shouldDispatchFlowToOrca(job) && !running.has(job.id)
             && (job.state === 'waiting' || job.state === 'claimed') && !attempted.has(job.id)) {
           let keep = hasFlowWorker(job.id)
           if (!keep) {
@@ -529,9 +542,12 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
       clearInterval(modelsTimer)
       stopModels()
       clearInterval(sweepTimer)
-      derivations?.stop()
+      shareSnapshots?.stop()
+      stopPreviewCacheWarm()
       live?.close()
       presence?.close()
+      tunnel?.close()
+      directGateway?.close()
       boards?.close()
       // A stalled protocol or upload must not block the update handoff forever.
       const preserveWorkers = (release || updating) && validAccount()
@@ -563,7 +579,7 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
       const value = fs.readFileSync(path.join(runnerHome(), 'settings-refresh'), 'utf8')
       if (value !== refresh) { refresh = value; redetect = true; if (!closed) schedule(0) }
     } catch {}
-    if (!validAccount()) { clearStudioSnapshots(); clearLocalAssetTicketCache() }
+    if (!validAccount()) { clearStudioSnapshots(); clearGatewayFileCaches(); clearGatewayKeys(); clearDirectTls(); stopPreviewCacheWarm() }
     if (!closed && !validAccount()) void finish({ reason: 'refused', message: '账号已退出或切换。' })
   }, 200)
   accountWatch.unref()

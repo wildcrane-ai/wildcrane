@@ -333,6 +333,7 @@ export interface RunRecord {
   pendingWrites?: boolean
   lastProgressAt?: number
   submitted?: boolean
+  unsubmitted?: boolean
   cardId: number | null
   /** Cards this run created through `akb raw create`, held until it closes so an overlapping
    *  run cannot adopt and refine its half-written cards. */

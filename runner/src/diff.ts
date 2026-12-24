@@ -7,7 +7,7 @@ import path from 'node:path'
 
 import * as api from './api'
 import type { DiffAnswer, DiffFile } from './api'
-import { allowedProjects } from './folders'
+import { isAuthorizedProjectPath } from './folders'
 import { cacheDir } from './cache'
 
 /** Past either, only the file list and its line counts go. */
@@ -30,8 +30,7 @@ const git = (dir: string, args: string[], maxBuffer = 4 * TOTAL_BYTES) =>
 /** The project's folder on this computer: the one the user placed it in, else its cached one. */
 export function projectDir(placed: string | null, project: string): string | null {
   if (placed) {
-    const real = realpath(placed)
-    return real && allowedProjects().some((root) => real === root || real.startsWith(root + path.sep)) ? real : null
+    return isAuthorizedProjectPath(placed, project)
   }
   let cached: string
   try {
@@ -40,14 +39,6 @@ export function projectDir(placed: string | null, project: string): string | nul
     return null
   }
   return fs.existsSync(path.join(cached, '.git')) ? cached : null
-}
-
-function realpath(p: string): string | null {
-  try {
-    return fs.realpathSync(p)
-  } catch {
-    return null
-  }
 }
 
 /** `commit`'s changes against its first parent, in `dir`; gone when the commit is not there. */

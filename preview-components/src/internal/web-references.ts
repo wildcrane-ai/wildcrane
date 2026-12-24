@@ -1,4 +1,4 @@
-type Destination = { start: number; end: number; src: string; overlayAudio?: true };
+type Destination = { start: number; end: number; src: string; overlayAudio?: true; rawText?: true };
 type CssDestination = Destination & { importToken?: [number, number] };
 
 const SPACE = /[\t\n\f\r ]/;
@@ -156,6 +156,10 @@ export function* htmlDestinations(html: string): Generator<Destination> {
         yield { start: offset + start, end: offset + end, src: htmlValue(src).trim(), ...(overlayAudio && { overlayAudio: true }) };
       }
     }
-    if (name === 'style') yield* shifted(cssDestinations(html.slice(contentStart, contentEnd)), contentStart);
+    if (name === 'style') {
+      for (const dest of shifted(cssDestinations(html.slice(contentStart, contentEnd)), contentStart)) {
+        yield { ...dest, rawText: true };
+      }
+    }
   }
 }

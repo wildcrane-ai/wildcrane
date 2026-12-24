@@ -4,7 +4,8 @@ import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import { imageMime, type LocalReplyPart, type ReplyPart } from '../../cli/src/lib/shared/reply-parts'
-import { ASSET_FILE_LIMIT } from '../../cli/src/lib/shared/file-limits'
+
+const REPLY_IMAGE_MAX_BYTES = 100 * 1024 * 1024
 
 const inside = (root: string, file: string) => { const p = path.relative(root, file); return p !== '..' && !p.startsWith(`..${path.sep}`) && !path.isAbsolute(p) }
 
@@ -23,7 +24,7 @@ export function collectReplyImages(parts: LocalReplyPart[], cwd: string): { part
       const fd = fs.openSync(real, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0))
       try {
         const stat = fs.fstatSync(fd)
-        if (!stat.isFile() || stat.size > ASSET_FILE_LIMIT) return []
+        if (!stat.isFile() || stat.size > REPLY_IMAGE_MAX_BYTES) return []
         const mime = imageMime(fs.readFileSync(fd))
         return mime && (!p.mime || p.mime === mime) ? [real] : []
       } finally { fs.closeSync(fd) }
@@ -33,7 +34,7 @@ export function collectReplyImages(parts: LocalReplyPart[], cwd: string): { part
     const read = (): Uint8Array => {
       let bytes: Uint8Array
       if (p.data !== undefined) {
-        if (p.data.length > ASSET_FILE_LIMIT * 4 / 3 + 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(p.data)) throw Error()
+        if (p.data.length > REPLY_IMAGE_MAX_BYTES * 4 / 3 + 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(p.data)) throw Error()
         bytes = Buffer.from(p.data, 'base64')
       } else {
         if (!p.path) throw Error()
@@ -45,7 +46,7 @@ export function collectReplyImages(parts: LocalReplyPart[], cwd: string): { part
         const fd = fs.openSync(real, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0))
         try {
           const stat = fs.fstatSync(fd)
-          if (!stat.isFile() || stat.size > ASSET_FILE_LIMIT) throw Error()
+          if (!stat.isFile() || stat.size > REPLY_IMAGE_MAX_BYTES) throw Error()
           bytes = fs.readFileSync(fd)
         } finally { fs.closeSync(fd) }
       }
@@ -54,7 +55,7 @@ export function collectReplyImages(parts: LocalReplyPart[], cwd: string): { part
     try {
       const bytes = read()
       const mime = imageMime(bytes)
-      if (!mime || p.mime && p.mime !== mime || bytes.length > ASSET_FILE_LIMIT) throw Error()
+      if (!mime || p.mime && p.mime !== mime || bytes.length > REPLY_IMAGE_MAX_BYTES) throw Error()
       const id = `rim_${createHash('sha256').update(bytes).digest('hex')}`
       if (!files.has(id)) files.set(id, { read, mime })
       return { type: 'image', id, mime, status: 'saved' }

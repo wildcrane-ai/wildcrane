@@ -296,10 +296,10 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     })
   withCreateOptions(withShared(task.command('create')))
     .argument('[request...]', 'what the task should do')
-    .summary('prepare a task from a request or write a local card from a title')
-    .description('Pass a request with --studio to create a Cloud task and start refinement (add --blocked-by or --related as needed). ' +
+    .summary('create a task from a request or write a local card from a title')
+    .description('Pass a request with --studio to create a Cloud task (add --blocked-by or --related as needed). ' +
       'Use --source "#<card-number>" and --slug with a request for a follow-up that inherits the source project and Studio. ' +
-      'Use --title to allocate a number in Cloud and write a local card without starting refinement.')
+      'Use --title to allocate a number in Cloud and write a local card directly.')
     .option('--project <id-or-slug>', 'for a request: the project id or <workspace>/<slug>; default: this folder’s linked one')
     .option('--previews <ids>', 'save comma-separated Preview IDs, or "" for none')
     .option('--preview-definitions-file <path>', 'save a JSON list of custom Preview definitions')
@@ -549,7 +549,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
     withShared(parent.command('transcribe', visibility))
       .argument('<media>', 'the local video or audio file')
       .summary('transcribe the first audio stream in a Runner task')
-      .description('Transcribe the entire first audio stream in a Runner task, keeping recognized filler words, hesitations, and repetitions. The extracted WAV uses the task attachment limit. Transcription costs $0.00517 per minute, billed by the second.')
+      .description('Transcribe the entire first audio stream in a Runner task, keeping recognized filler words, hesitations, and repetitions. The extracted WAV uses an ephemeral upload (up to 100 MiB, separate from task assets). Transcription costs $0.00517 per minute, billed by the second.')
       .option('--language <auto|code>', 'language hint or auto (default)')
       .requiredOption('--out <file>', 'where to write the JSON transcript with word timestamps when available')
       .requiredOption('--vtt <file>', 'where to write WebVTT captions with one cue per segment')
@@ -641,7 +641,7 @@ export function declareRuns(program: Command, cli: AgentCliOptions): void {
       return file
     })
     .option('--preview <file>', 'a page preview outside the folder (up to 8 images, 16 MiB total)', (v: string, all: string[]) => [...all, v], [])
-    .option('--evidence <file>', "a capture of the reference, kept outside the folder; repeat for more", (v: string, all: string[]) => [...all, v], [])
+    .option('--evidence <file>', 'a capture of the reference outside the folder (up to 10 files, 20 MB total; static images auto-compressed to WebP); repeat for more', (v: string, all: string[]) => [...all, v], [])
     .option('--replace', 'replace the template already published under this name')
     .action(async function (this: Command, dir: string) {
       await boardless(this, cli, () => templatePublish(dir, this.opts<Parameters<typeof templatePublish>[1]>()))

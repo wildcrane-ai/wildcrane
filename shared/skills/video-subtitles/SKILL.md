@@ -14,6 +14,7 @@ description: Build and render animated video subtitles locally with HyperFrames.
   ```
 
 - **Timing**: Supply UTF-8 WebVTT/SRT or JSON with a `segments` array. Each segment has `text`, `start_ms`, and `end_ms` in integer milliseconds on the source video clock. Optional `words` use the same fields in reading order. Add `speaker` or `lang` if a template uses them. A cue without usable word timing animates as a whole. For plain captions, use `video-subtitles-static`.
+- **Complement, never echo**: When pairing captions with canvas graphics, let captions carry the full spoken line while the canvas shows focal keywords, numbers, structure, or visual proof instead of repeating the script verbatim; keep captions clear of player controls and platform safe zones.
 - **Style**: For a custom style, use `--css` and override `.subtitle-layer`, `.subtitle-clip`, and `.cue`. Set `--subtitle-color`, `--subtitle-highlight`, `--subtitle-rise`, and `--subtitle-grow` there. Keep fonts local with relative `@font-face` URLs. Edit the generated GSAP timeline when the motion needs further changes.
 - **Style review**: When an animated burn-in style is undecided, select the `subtitle-style` Preview if the Studio offers it. Generate three visibly different styles over the same 3–5 seconds with `--start` and `--duration`. Keep the video, CSS, and fonts in the task assets at the paths used by the compositions. Ask for a style choice before the final render.
 

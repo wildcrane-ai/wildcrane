@@ -60,8 +60,20 @@ export function previewBundleUrl(value: string | undefined) {
   if (!value) return null;
   let url: URL;
   try { url = new URL(value); } catch { return null; }
-  return url.protocol === 'https:' && !url.username && !url.password && !url.port
-    && /^p-[a-f0-9]{48}\.wildcraneusercontent\.com$/.test(url.hostname) ? url : null;
+  if (url.username || url.password) return null;
+  if (url.protocol === 'https:' && !url.port
+    && /^(?:t-[a-z0-9]{20}|p-[a-f0-9]{48})\.wildcraneusercontent\.com$/.test(url.hostname)) {
+    return url;
+  }
+  if (url.protocol === 'https:' && (!url.port || url.port === '47823')
+    && /^t-[a-z0-9]{20}\.(?:lan|ts)\.m-[a-z0-9]{16}\.lan\.wildcraneusercontent\.com$/.test(url.hostname)) {
+    return url;
+  }
+  if (url.protocol === 'http:' && url.port === '47822'
+    && /^t-[a-z0-9]{20}\.localhost$/.test(url.hostname)) {
+    return url;
+  }
+  return null;
 }
 
 export function bundleBaseTag(url: URL) {
@@ -76,4 +88,10 @@ export function motionPreviewDocument(html: string, bundleBase: string | undefin
   const base = previewBundleUrl(bundleBase);
   const view = thumbnail ? `<script>document.documentElement.dataset.motionThumbnail="${loop ? 'loop' : 'still'}"</script>` : '';
   return prependToHead(html, policy(base?.origin) + (base ? bundleBaseTag(base) : '') + view);
+}
+
+/** Inject same-origin CSP and root-relative `<base>` for a compiled motion page served from `t-{sandbox}`. */
+export function motionSandboxDocument(html: string, baseHref: string): string {
+  const escaped = baseHref.replace(/[&"]/g, c => c === '&' ? '&amp;' : '&quot;');
+  return prependToHead(html, policy("'self'") + `<base href="${escaped}">`);
 }

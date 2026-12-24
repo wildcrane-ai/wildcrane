@@ -3,9 +3,9 @@
 ## Hook contract
 
 - **Declaration**: set `buildPreviews` in `STUDIO.md` frontmatter to a shell command for a bundled script, such as `buildPreviews: node scripts/build-previews.mjs`. Put compilation and preview checks in the hook. Use `## Workflow` and skill prompts to guide the creation of source assets and their Preview markup.
-- **Execution**: `akb task validate <id>` runs the command from the Studio root before checking the card. It sets `AKB_TASK_ID` (numeric card ID), `AKB_CARD_FILE` (card path), `AKB_ASSET_DIR` (task Asset folder), and `AKB_STUDIO_DIR` (Studio root).
+- **Execution**: `akb task validate <id>` runs the command from the Studio root before checking the card. It sets `AKB_TASK_ID` (numeric card ID), `AKB_CARD_FILE` (card path), `AKB_ASSET_DIR` (task Asset folder), `AKB_PROJECT_DIR` (project root, read-only), and `AKB_STUDIO_DIR` (Studio root).
 - **Failure and retries**: check source assets and their dependencies. A nonzero exit blocks validation. Report an actionable error on stderr and make repeat builds safe without changing source files.
-- **File access**: read only from `AKB_STUDIO_DIR`, `AKB_CARD_FILE`, and `AKB_ASSET_DIR`. Write outputs in `AKB_ASSET_DIR`. The hook may initialize a Runner-local cache of pinned tools and cache results by input fingerprint. Run preview checks offline without external environment variables or credentials.
+- **File access**: read only from `AKB_STUDIO_DIR`, `AKB_CARD_FILE`, `AKB_ASSET_DIR`, and `AKB_PROJECT_DIR` (for validating `project:<rel-path>` references, emitted verbatim in HTML `src`/`href`/`poster` attributes for Runner gateway rewriting). Write outputs only in `AKB_ASSET_DIR`. The hook may initialize a Runner-local cache of pinned tools and cache results by input fingerprint. Run preview checks offline without external environment variables or credentials.
 
 ## Custom Preview Frames
 

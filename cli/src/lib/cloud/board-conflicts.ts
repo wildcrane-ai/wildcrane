@@ -36,8 +36,7 @@ export async function submitConflict(board: string, id: string, expect: string, 
     })
   } catch (error) {
     const task = process.env.AI4KANBAN_TASK
-    if (task && process.env[SYNC_REPAIR_ENV] && error instanceof BoardError &&
-        ['board-protocol-refused', 'asset_manifest_conflict'].includes(error.kind)) {
+    if (task && process.env[SYNC_REPAIR_ENV] && error instanceof BoardError && error.kind === 'board-protocol-refused') {
       try { markSyncRepairFailed(task, error.message, board) }
       catch (failure) {
         if (!(failure instanceof BoardError) || failure.kind !== 'sync-repair-inactive') throw failure

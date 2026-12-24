@@ -36,11 +36,11 @@ Hover or focus a device icon to see the viewport dimensions, or the width in ful
 
 In fullscreen, the preview starts fitted to the selected device and longer pages scroll inside it. MacBook shows the full viewport width. Pinch or double-tap to zoom, drag to pan, and use Reset to return to the fitted view. Use View landscape to rotate the preview on a phone.
 
-Responsive frames accept `.html`, `.htm`, or `.tsx`. Omit `frame` and canvas size for standalone components or fluid HTML/TSX so they render 1:1 at the container width and auto-fit height (explicit `window.wildcranePreview.resize()` overrides auto-measured height). Also omit `frame` with `bundle=` or a fixed preview canvas (`previewCanvas` / `wildcrane-preview-canvas`).
+Responsive frames accept `.html`, `.htm`, or `.tsx`, including `bundle=` directories (serving `index.html` or `index.htm` when `src` is omitted), and relay up to 5 custom `window.wildcranePreview` toolbar controls alongside the device switcher. Omit `frame` and canvas size for standalone components or fluid HTML/TSX so they render 1:1 at the container width and auto-fit height (explicit `window.wildcranePreview.resize()` overrides auto-measured height). Omit `frame` for a fixed preview canvas (`previewCanvas` / `wildcrane-preview-canvas`).
 
 Use `motion` on an Asset or Compare containing HyperFrames `.html` or `.htm` with a `data-composition-id` root. A Compare may pair the composition with a video, a second composition, or ordinary HTML. The aspect options affect only the compositions. Read `context.sharedState["motion-aspect-ratio"]` and subscribe with `onContext` to adapt a composition's layout live. Fixed compositions fit inside the selected viewport. Use `setControls` for optional settings such as a theme.
 
-Keep nested motion projects in their own folders. WildCrane validates and compiles compositions mounted with `data-composition-src` and syncs the project folder beside the entry HTML so scripts can load local media. Hidden files and directories are skipped. Downloads use the original HTML.
+Keep nested motion projects in their own folders, or pass `bundle="asset:project/"` (with optional `src` for a nested entry) to set the project root. WildCrane validates and compiles compositions mounted with `data-composition-src` and syncs the project folder so scripts can load local media. Hidden files and directories are skipped. Downloads use the original HTML.
 
 Timed audio and video tracks play at the shared timeline's speed. Add `data-has-audio="true"` on a timed video to declare its sound before playback. Keep visual-only tracks marked `muted`. Resync existing motion previews to enable the sound controls.
 
@@ -61,7 +61,7 @@ Any output that needs interactive inspection, custom chrome, or coordinated mult
 
 Real WildCrane Studio examples:
 
-- **Faceless Talking-Head (`media` shot panel)**: compiles `media/shots.yaml`, the locked narration audio, and per-shot images or clips via `buildPreviews` into one interactive bundle (`<Asset bundle="asset:media/" />`) where reviewers read the script, audition any shot inline, and zoom into candidate media.
+- **Programmatic Video (`media` shot panel)**: compiles `media/shots.yaml`, the locked narration audio (when voiced), and per-shot images, clips, or UI captures via `buildPreviews` into one interactive bundle (`<Asset bundle="asset:media/" />`) where reviewers read the script, audition any shot inline, and zoom into candidate media.
 - **WeChat Official Account mobile article frame**: wraps formatted article HTML inside a phone reader shell with realistic header chrome, typography, and reading width so reviewers inspect mobile presentation before publishing.
 - **Spritesheet & 3D diorama inspectors**: Studio viewers built on HTML5 Canvas or Three.js that expose animation-clip dropdowns, playback speed, aspect-ratio switches, or camera presets in the review toolbar through `window.wildcranePreview`.
 
@@ -71,7 +71,7 @@ A custom Preview Frame is a client-side web app running inside an isolated `ifra
 
 - **Isolated sandbox**: single-file HTML previews run in a sandboxed `iframe` (`allow-scripts`), while `bundle` folders run on an isolated origin (`allow-scripts allow-same-origin`) so relative ES modules, stylesheets, JSON, fonts, and media load cleanly. Bring any frontend stack — vanilla HTML/JS, SVG, Canvas, WebGL/Three.js, WebAudio, or prebuilt framework output.
 - **Single HTML vs. `bundle` directory**: use `<Asset src="asset:viewer.html" />` when the viewer is self-contained in one file; use `<Asset bundle="asset:viewer/" />` (serving `index.html` by default, or pass `src` for another entry file) when the viewer loads local data, scripts, or media dynamically.
-- **Offline, local-only assets**: isolated previews enforce a strict Content Security Policy (`default-src 'self'`, `connect-src 'none'`, `base-uri 'none'`, `form-action 'none'`). External CDNs, remote fonts, and network fetches are blocked — keep every script, style, font, image, audio file, and dataset local with relative paths inside the preview folder (or inline `data:` / `blob:` URLs).
+- **Offline, local-only assets**: isolated previews enforce a strict Content Security Policy (`default-src 'none'`, `connect-src 'self' data: blob:` on sandboxed bundle origins or `connect-src data: blob:` in `srcDoc`, `form-action 'none'`). External CDNs, remote fonts, and cross-origin network fetches are blocked — keep every script, style, font, image, audio file, and dataset local with relative paths inside the preview folder (or inline `data:` / `blob:` URLs).
 - **Automatic bridge injection**: WildCrane injects `window.wildcranePreview` before preview scripts execute and relays host events over `postMessage`, so no external SDK package is needed.
 
 ### Sizing, controls, and shared state
@@ -165,6 +165,6 @@ my-studio/
 2. **Choose direct copy or `buildPreviews`**:
    - **Direct copy**: instruct task agents in `STUDIO.md` (or a bundled skill) to copy the viewer folder into the task Asset folder alongside task outputs (such as `data.json` or media) and reference `<Asset bundle="asset:previews/<item>/" />` without `frame`.
    - **Compile with `buildPreviews`**: set `buildPreviews: node scripts/build-previews.mjs` (or another local command) in `STUDIO.md` frontmatter. Task agents write only structured source files (such as YAML manifests and local media), and the hook compiles the HTML bundle automatically.
-3. **Validate with `akb task validate <id>`**: when `buildPreviews` is set, `akb task validate <id>` runs the command from the Studio root before validating the card, passing `AKB_TASK_ID`, `AKB_CARD_FILE`, `AKB_ASSET_DIR`, and `AKB_STUDIO_DIR`. Read only from `AKB_STUDIO_DIR`, `AKB_CARD_FILE`, and `AKB_ASSET_DIR`, write generated files into `AKB_ASSET_DIR`, run offline without external credentials, keep repeat runs safe without mutating source files, and exit nonzero with an actionable error on `stderr` when inputs or referenced local files are invalid.
+3. **Validate with `akb task validate <id>`**: when `buildPreviews` is set, `akb task validate <id>` runs the command from the Studio root before validating the card, passing `AKB_TASK_ID`, `AKB_CARD_FILE`, `AKB_ASSET_DIR`, `AKB_PROJECT_DIR`, and `AKB_STUDIO_DIR`. Read only from those paths (using `AKB_PROJECT_DIR` read-only to validate `project:<rel-path>` references), write generated files into `AKB_ASSET_DIR`, run offline without external credentials, keep repeat runs safe without mutating source files, and exit nonzero with an actionable error on `stderr` when inputs or referenced local files are invalid.
 
 See [STUDIO.md](/docs/studio-md) (`$WILDCRANE_DOCS_DIR/studio-md.md`), [Preview formats](/docs/previews) (`$WILDCRANE_DOCS_DIR/previews.md`), and `$WILDCRANE_DOCS_DIR/components/Asset.md` for complete Studio and component usage.

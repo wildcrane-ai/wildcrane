@@ -41,9 +41,6 @@ A board run carries `KANBAN_RUN` in its environment. Never unset or bypass it (f
 ## Task actions
 
 Open cards use `todo` before implementation and `implementing` during implementation.
-Task requests start refinement on creation. Tasks authorized to execute with no selected
-Previews and no unfinished prerequisites start implementation immediately. In Waiting Review,
-answer open questions in task chat and execute when prerequisites and active work have cleared.
 
 ## Group task
 

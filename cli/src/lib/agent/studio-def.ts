@@ -2,7 +2,7 @@ import { Ajv } from 'ajv'
 import { isMap, isScalar, parseDocument } from 'yaml'
 import { ICON_COLORS, ICON_NAMES } from '../agents/icon.ts'
 import { extractPreviewBlocks, sourcePosition, withoutCode, PREVIEW_ID, type SourceProblem } from '../shared/preview-blocks.ts'
-import { studioDescriptionFor, studioLocale } from '../shared/studio-description.ts'
+import { studioDescriptionFor, studioLocale, type StudioLocalizedText } from '../shared/studio-description.ts'
 
 export interface StudioPreview {
   id: string
@@ -16,10 +16,16 @@ const STUDIO_MATURITIES = ['experimental', 'stable'] as const
 
 export type StudioCategory = typeof STUDIO_CATEGORIES[number]
 export type StudioMaturity = typeof STUDIO_MATURITIES[number]
+export interface StudioPrompt {
+  label: StudioLocalizedText
+  text: StudioLocalizedText
+}
+
 export interface StudioCatalogFields {
   category?: StudioCategory
   maturity?: StudioMaturity
   featuredPreviews?: string[]
+  prompts?: StudioPrompt[]
 }
 
 export interface StudioDef extends StudioCatalogFields {
@@ -59,6 +65,15 @@ export const STUDIO_SCHEMA = {
     category: { type: 'string', enum: STUDIO_CATEGORIES },
     maturity: { type: 'string', enum: STUDIO_MATURITIES },
     featuredPreviews: { type: 'array', minItems: 1, maxItems: 3, uniqueItems: true, items: { type: 'string', pattern: PREVIEW_ID.source } },
+    prompts: {
+      type: 'array', minItems: 1, maxItems: 5, items: {
+        type: 'object', required: ['label', 'text'], additionalProperties: false,
+        properties: {
+          label: { type: ['string', 'object'] },
+          text: { type: ['string', 'object'] },
+        },
+      },
+    },
     entrypoints: { type: 'array', minItems: 1, maxItems: 10, uniqueItems: true, items: { type: 'string', pattern: PREVIEW_ID.source } },
     needsArtifact: { type: 'boolean' }, icon,
     buildPreviews: { type: 'string', pattern: '\\S' },
@@ -204,26 +219,56 @@ export function parseStudioFile(id: string, source: string, from: string, { requ
   }
   if (problems.length) return result()
   const description = raw.description
-  const metadataProblem = (parts: string[], message: string, hint: string) => {
+  const metadataProblem = (parts: (string | number)[], message: string, hint: string) => {
     const node = document.getIn(parts, true) as { range?: number[] } | undefined
     fail(metaOffset + (node?.range?.[0] ?? 0), parts.join('.'), 'studio-schema', message, hint)
+  }
+  const checkLocalizedText = (
+    value: unknown,
+    parts: (string | number)[],
+    label: string,
+    required: boolean,
+    hint: string,
+  ): StudioLocalizedText | undefined => {
+    const isMapValue = value !== null && typeof value === 'object' && !Array.isArray(value)
+    if (isMapValue) {
+      const entries = Object.entries(value)
+      const tags = new Set<string>()
+      if (!entries.length) metadataProblem(parts, `${label} has no translations`, `Add at least one language for ${label.toLowerCase()}.`)
+      const normalized: Record<string, string> = {}
+      for (const [tag, text] of entries) {
+        const canonical = studioLocale(tag)
+        if (!canonical || tags.has(canonical)) metadataProblem([...parts, tag], `Invalid or duplicate language tag ${tag}`, 'Use a unique language tag such as en, es or zh-Hant.')
+        if (canonical) tags.add(canonical)
+        if (typeof text !== 'string' || !text.trim()) metadataProblem([...parts, tag], `${label} must be non-blank text`, `Enter non-blank text for this language.`)
+        else normalized[tag] = text.trim()
+      }
+      return normalized
+    }
+    if (typeof value === 'string') {
+      if (!value.trim()) {
+        if (required) metadataProblem(parts, `${label} must be non-blank text or a map of translations`, hint)
+        return undefined
+      }
+      return value.trim()
+    }
+    if (required) metadataProblem(parts, `${label} must be non-blank text or a map of translations`, hint)
+    return undefined
   }
   const hasMap = description !== null && typeof description === 'object' && !Array.isArray(description)
   if (requireDescription && raw.summaries !== undefined) {
     metadataProblem(['summaries'], 'Unknown metadata field summaries', 'Put translations under description.')
   }
-  if (hasMap) {
-    const entries = Object.entries(description)
-    const tags = new Set<string>()
-    if (!entries.length) metadataProblem(['description'], 'Description has no translations', 'Add at least one language and its description.')
-    for (const [tag, text] of entries) {
-      const canonical = studioLocale(tag)
-      if (!canonical || tags.has(canonical)) metadataProblem(['description', tag], `Invalid or duplicate language tag ${tag}`, 'Use a unique language tag such as en, es or zh-Hant.')
-      if (canonical) tags.add(canonical)
-      if (typeof text !== 'string' || !text.trim()) metadataProblem(['description', tag], 'Description must be non-blank text', 'Enter a non-blank description for this language.')
-    }
-  } else if (requireDescription && (typeof description !== 'string' || !description.trim())) {
-    metadataProblem(['description'], 'Description must be non-blank text or a map of translations', descriptionHint)
+  checkLocalizedText(description, ['description'], 'Description', requireDescription, descriptionHint)
+  let prompts: StudioPrompt[] | undefined
+  if (Array.isArray(raw.prompts)) {
+    const promptHint = 'Use non-blank text or a map of translations keyed by unique language tags.'
+    prompts = raw.prompts.map((entry, index) => {
+      const item = entry as { label?: unknown; text?: unknown }
+      const label = checkLocalizedText(item.label, ['prompts', index, 'label'], 'Prompt label', true, promptHint) ?? ''
+      const text = checkLocalizedText(item.text, ['prompts', index, 'text'], 'Prompt text', true, promptHint) ?? ''
+      return { label, text }
+    })
   }
   const body = source.slice(bodyOffset)
   const map = (raw.previews ?? {}) as Record<string, Omit<StudioPreview, 'id'> & { icon?: unknown }>
@@ -270,6 +315,7 @@ export function parseStudioFile(id: string, source: string, from: string, { requ
     ...(category ? { category } : {}),
     ...(maturity ? { maturity } : {}),
     ...(featuredPreviews ? { featuredPreviews } : {}),
+    ...(prompts?.length ? { prompts } : {}),
     ...(raw.entrypoints ? { entrypoints: raw.entrypoints as string[] } : {}),
     previews, rules: body.trim(),
   } }

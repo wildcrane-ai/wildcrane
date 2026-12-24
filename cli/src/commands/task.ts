@@ -1,10 +1,9 @@
 import { materializeDocs } from '../lib/docs'
-import { cardAssetPath, isPathAssetManifest } from '../../../preview-components/src/internal/task-assets'
 import { hasInPlaceArchiveCommit, landingOf, recordDeliveryArchive } from '../lib/agent/delivery-archive'
 import { cleanupCodingWorkspace } from '../lib/studios/coding-delivery'
 import { isCodingStudio } from '../lib/shared/board-files'
 import { lockDeliveryProject, verifiedDeliveryWorkspace } from '../lib/agent/delivery-workspace'
-import { DELIVERY_ID_ENV, deliveryPhase, insideRun, SAVED_PREVIEW_FILE_ENV } from '../lib/agent/env'
+import { deliveryIdEnv, deliveryPhase, insideRun, readOrcaTurnContext, savedPreviewFile } from '../lib/agent/env'
 import { activeStudioPin, materializeStudio, pinTaskStudio, readVersion } from '../lib/agent/cloud-studios'
 import { buildTaskContext, localTaskRecord, readableFile, readTaskSnapshot, taskDiscussionFile, type ContextAction } from '../lib/agent/context'
 import { promptCommand } from '../lib/agent/command'
@@ -36,7 +35,7 @@ import { withCreationLock } from '../lib/agent/creation-lock'
 import { withBoardLock } from '../lib/lock'
 import { readRemoval, writeRemoval, type TaskOperationResult } from '../lib/cloud/task-operation'
 import type { ArchiveInput } from '../lib/shared/delivery-evidence'
-import { assetsFile, legacyStudioRuleFile, projectConfigFile, studioConfigFile, studioName } from '../lib/shared/board-files'
+import { legacyStudioRuleFile, projectConfigFile, studioConfigFile, studioName } from '../lib/shared/board-files'
 import { withSyncLock } from '../lib/shared/board-conflicts'
 import { cmdResumeBuild } from './run'
 import { cmdRemove, recoveredArchiveHandoff } from './remove'
@@ -76,11 +75,17 @@ export async function cloud<T>(
   const timeout = setTimeout(abort, 30_000)
   try {
     try {
+      const executionHeader = execution
+        ? process.env.AI4KANBAN_EXECUTION ?? (() => {
+            const orca = readOrcaTurnContext()
+            return orca?.jobId && orca.machineId ? JSON.stringify({ job: orca.jobId, machine: orca.machineId }) : undefined
+          })()
+        : undefined
       response = await fetch(`${cloudEndpoints().api}${route}`, {
         method,
         headers: {
           authorization: `Bearer ${token.token}`,
-          ...(execution && process.env.AI4KANBAN_EXECUTION ? { 'x-wildcrane-execution': process.env.AI4KANBAN_EXECUTION } : {}),
+          ...(executionHeader ? { 'x-wildcrane-execution': executionHeader } : {}),
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
           ...(idempotencyKey ? { 'idempotency-key': idempotencyKey } : {}),
         },
@@ -227,7 +232,7 @@ function taskFiles(task: Pick<Task, 'id' | 'project' | 'studio'>, board: string 
     asset_folder: path.join(ASSETS, String(local.number)),
     chat_file,
     discussion_file: taskDiscussionFile(local.board, local.task),
-    approved_inputs_file: current ? readableFile(process.env[SAVED_PREVIEW_FILE_ENV]) : null,
+    approved_inputs_file: current ? readableFile(savedPreviewFile()) : null,
     delivery: delivery ? buildSummary(delivery) : null,
     config_files,
   }
@@ -267,11 +272,7 @@ function showReview(task: Task, card: string) {
   for (const id of previews) {
     say(`- ${id}`)
     for (const source of inputs?.sections?.[id]?.sources ?? []) {
-      const assets = inputs?.assets
-      const path = cardAssetPath(source, '')
-      const pin = isPathAssetManifest(assets) ? path ? assets.entries[path] : undefined : assets?.[source]
-      const version = pin && 'version' in pin ? pin.version : undefined
-      say(`  - ${source}${version === undefined ? '' : ` · current version ${version}`}${pin?.error ? ` · ${pin.error}` : ''}`)
+      say(`  - ${source}`)
     }
     for (const { stage, previews } of approved) {
       if (previews.includes(id)) say(`  - Approved · ${stage.id}`)
@@ -627,8 +628,7 @@ function showTaskReview(review: TaskReview | ReturnType<typeof agentReview>): vo
       const { kind, body, evidence } = stage.snapshot
       say(`  Snapshot${typeof kind === 'string' ? `: ${kind}` : ' saved'}`)
       if (isRecord(evidence) && isRecord(evidence.assets)) {
-        const assets = isPathAssetManifest(evidence.assets) ? evidence.assets.entries : evidence.assets
-        for (const [file, pin] of Object.entries(assets)) {
+        for (const [file, pin] of Object.entries(evidence.assets)) {
           const details = isRecord(pin) ? [pin.artifact, typeof pin.version === 'number' && `version ${pin.version}`, pin.error] : []
           say(`  - ${[file, ...details].filter(hasText).join(' · ')}`)
         }
@@ -648,7 +648,7 @@ function showTaskReview(review: TaskReview | ReturnType<typeof agentReview>): vo
 
 export async function taskUpdateQuestions(id: string, typed: Typed[], location: TaskLocation = {}): Promise<MoveResult> {
   const ops = readQuestionOps(typed)
-  const current = executionOf() ? workspaceTask() : null
+  const current = executionOf() || readOrcaTurnContext() ? workspaceTask() : null
   const board = current ? runnerTaskBoard(location, false) : null
   const localNumber = board && current ? localTaskRecord(board, current)?.number : undefined
   const ref = current && /^\d+$/.test(id.trim()) && Number(id) === localNumber ? current : await taskRef(id, location)
@@ -768,13 +768,11 @@ function archiveReceipt(board: string, task: string): TaskOperationResult | null
     const receipt = base.archiveReceipts?.[task]
     const root = `projects/${runnerProject(board)}/`
     const synced = receipt && base.files?.[root + receipt.path]
-    const manifest = assetsFile(task)
-    const assets = base.files?.[root + manifest]
-    if (synced && synced.seq === receipt.seq && (assets?.seq ?? base.deleted?.[root + manifest] ?? 0) === receipt.assets_seq) {
+    if (synced && synced.seq === receipt.seq) {
       const local = (name: string) => {
         try { return fs.readFileSync(path.join(board, name), 'utf8') } catch { return null }
       }
-      if (synced.content === local(receipt.path) && (assets?.content ?? null) === local(manifest)) return operationStatus(receipt)
+      if (synced.content === local(receipt.path)) return operationStatus(receipt)
     }
     return base.pendingArchives?.[task] ? { status: 'pending' } : null
   } catch { return null }
@@ -788,29 +786,45 @@ function archived(receipt: MoveResult): MoveResult {
 export async function taskArchive(asked: string, location: TaskLocation = {}): Promise<MoveResult> {
   const ref = asked.trim()
   const execution = executionOf()
-  const runnerTask = execution ? workspaceTask() : null
+  const currentTask = workspaceTask()
+  const runnerTask = execution ? currentTask : null
+  const orcaTurn = readOrcaTurnContext()
+  const orcaTask = orcaTurn && currentTask && orcaTurn.taskId === currentTask ? currentTask : null
   const phase = deliveryPhase()
   const checkArchivePhase = (task: string) => {
     if (task === runnerTask && phase !== 'land') refuse('Archive this task during Land.', 'conflict')
+    if (task === currentTask && phase === 'implement') refuse('Archive this task during Land.', 'conflict')
   }
   checkArchivePhase(ref)
   const board = linkedBoard(location, true)
   const current = localTaskTarget(location)
+    ?? (currentTask && board && (phase === 'implement' || orcaTask === currentTask) ? localTaskRecord(board, currentTask) : null)
   const currentRef = current && (ref === current.task || /^\d+$/.test(ref) && Number(ref) === current.number)
   if (currentRef) checkArchivePhase(current.task)
   const session = insideRun()
   const archiveContext = (number: number, land: boolean) => {
     const run = session ? peekRun(session) : undefined
-    const binding = run?.deliveryId ?? process.env[DELIVERY_ID_ENV]
+    const envDeliveryId = deliveryIdEnv()
+    const binding = run?.deliveryId ?? envDeliveryId
     const boundDelivery = land ? binding ?? taskBuild(number)?.deliveryId : undefined
     const requireLocalCard = land || (run?.cardId === number && run.status === 'running' &&
       run.action === 'implement' && !!run.deliveryId)
+    const allowUnmanagedOrcaLand = land
+      && !execution
+      && !binding
+      && !!orcaTurn
+      && orcaTurn.allowUnmanagedLandArchive === true
+      && orcaTurn.deliveryPhase === 'land'
+      && !orcaTurn.deliveryId
+      && orcaTurn.taskId === currentTask
+      && !!board
+      && realPathOf(orcaTurn.board) === realPathOf(board)
     if (!boundDelivery) {
-      if (land) return refuse('Land requires a saved build for this task.', 'conflict')
+      if (land && !allowUnmanagedOrcaLand) return refuse('Land requires a saved build for this task.', 'conflict')
       return { run, boundDelivery, requireLocalCard }
     }
-    if (!taskBuild(number, boundDelivery) || run?.deliveryId && process.env[DELIVERY_ID_ENV] &&
-        run.deliveryId !== process.env[DELIVERY_ID_ENV]) return refuse('The saved build does not match this archive.', 'conflict')
+    if (!taskBuild(number, boundDelivery) || run?.deliveryId && envDeliveryId &&
+        run.deliveryId !== envDeliveryId) return refuse('The saved build does not match this archive.', 'conflict')
     const saved = findDelivery(boundDelivery)
     const active = activeDelivery(number)
     if (!saved || saved.deliveryId !== boundDelivery || saved.cardId !== number ||
@@ -857,7 +871,8 @@ export async function taskArchive(asked: string, location: TaskLocation = {}): P
     }))
   }
   const target = currentRef ? current.task : await taskRef(ref, location)
-  if (runnerTask && phase === 'land' && (!current || target !== runnerTask)) {
+  const landTask = runnerTask ?? (orcaTurn?.deliveryPhase === 'land' ? orcaTask : null)
+  if (landTask && phase === 'land' && (!current || target !== landTask)) {
     return refuse('Land can archive only the task bound to this execution.', 'conflict')
   }
   const archive = async (id: string, input?: ArchiveInput) => {

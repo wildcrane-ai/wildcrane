@@ -28,11 +28,11 @@ import { captureRunnerOutput } from './runner-log'
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js') as typeof import('@modelcontextprotocol/sdk/server/mcp.js')
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js') as typeof import('@modelcontextprotocol/sdk/server/stdio.js')
 
-export type Host = 'claude-code' | 'codex' | 'cursor' | 'dsh' | 'zcode' | 'kimi' | 'grok' | 'opencode' | 'antigravity'
+export type Host = 'claude-code' | 'codex' | 'cursor' | 'orca' | 'dsh' | 'zcode' | 'kimi' | 'grok' | 'opencode' | 'antigravity'
 
 /** ZCode runs the Claude Code plugin and sets both roots; a ZCode root alone was inherited from a ZCode shell. */
 export function hostOf(arg: string | undefined, env: NodeJS.ProcessEnv): Host {
-  if (arg === 'codex' || arg === 'cursor' || arg === 'dsh' || arg === 'kimi' || arg === 'grok' || arg === 'opencode' || arg === 'antigravity') return arg
+  if (arg === 'codex' || arg === 'cursor' || arg === 'orca' || arg === 'dsh' || arg === 'kimi' || arg === 'grok' || arg === 'opencode' || arg === 'antigravity') return arg
   return env.ZCODE_PLUGIN_ROOT && env.ZCODE_PLUGIN_ROOT === env.CLAUDE_PLUGIN_ROOT ? 'zcode' : 'claude-code'
 }
 
@@ -168,15 +168,17 @@ const KIMI_UPDATE = 'run `/plugins` in Kimi Code, update WildCrane, then restart
 const GROK_UPDATE = 'run `grok plugin update wildcrane` in a terminal, then reopen the Grok Build session'
 const OPENCODE_UPDATE = 'run `npx --yes wildcrane-opencode@latest update`, then reopen OpenCode. Pinned versions stay pinned; see the plugin README to change the pin'
 const ANTIGRAVITY_UPDATE = 'run `agy plugin install https://github.com/wildcrane-ai/wildcrane/tree/antigravity-plugin` in a terminal, then reopen Antigravity CLI'
+const ORCA_UPDATE = 'update WildCrane in Orca plugins, then reload Orca'
 const HOST_UPDATE: Partial<Record<Host, string>> = {
   codex: 'run `codex plugin marketplace upgrade wildcrane` in a terminal, then restart Codex',
-  dsh: DSH_UPDATE, kimi: KIMI_UPDATE, grok: GROK_UPDATE, opencode: OPENCODE_UPDATE, antigravity: ANTIGRAVITY_UPDATE,
+  orca: ORCA_UPDATE, dsh: DSH_UPDATE, kimi: KIMI_UPDATE, grok: GROK_UPDATE, opencode: OPENCODE_UPDATE, antigravity: ANTIGRAVITY_UPDATE,
 }
 /** Cloud refused the Runner and it could not update itself; a restart downloads it again. */
 const OUTDATED = {
   'claude-code': "WildCrane's Runner is out of date and could not update, so tasks no longer run on this computer. Tell the user to check the network, then restart Claude Code.",
   codex: "WildCrane's Runner is out of date and could not update, so tasks no longer run on this computer. Tell the user to check the network, then restart Codex.",
   cursor: "WildCrane's Runner is out of date and could not update, so tasks no longer run on this computer. Tell the user to check the network, then restart Cursor.",
+  orca: "WildCrane's Runner is out of date and could not update, so tasks no longer run on this computer. Tell the user to check the network, then reload Orca.",
   zcode: "WildCrane's Runner is out of date and could not update, so tasks no longer run on this computer. Tell the user to check the network, then restart ZCode.",
   dsh: "WildCrane's Runner is out of date and could not update, so tasks no longer run on this computer. Tell the user to check the network, then restart dsh.",
   opencode: "WildCrane's Runner is out of date and could not update. Check the network, then restart OpenCode.",
@@ -198,7 +200,6 @@ const NOT_READY = (found: Connection[], web: string) => {
     .map((c) => `${c.label} is ${c.state === 'signedOut' ? 'signed out' : 'not installed'}${c.command ? ` (run \`${c.command}\`)` : ''}`)
   return `No AI tool is ready on this computer: ${each.join(', ')}. Tell the user, with the sign-in command for the tool they use; a missing one installs from local settings (wildcrane_open_settings). They can finish setup at ${web}.`
 }
-const NOT_ADDED = 'This folder is not a WildCrane project yet. Call wildcrane_open_settings to let the user choose its project folder.'
 
 /** What the signed-in state shows that `next` reads: `refused` is unset when Cloud was not reached. */
 export type Seen = { connections: Connection[]; folder: unknown; refused?: string | null; web: string }
@@ -208,7 +209,6 @@ export function nextOf(as: Host, state: typeof runnerState, plugin: PluginInfo, 
   if (state === 'outdated') return OUTDATED[as]
   if (as === 'claude-code') return null
   if (seen && !seen.connections.some((c) => c.state === 'ready')) return NOT_READY(seen.connections, seen.web)
-  if (seen && seen.folder === null && seen.refused === null) return NOT_ADDED
   return HOST_UPDATE[as] && plugin.version && plugin.latest ? NEWER(as, plugin) : null
 }
 
@@ -284,9 +284,9 @@ export function noticeOf(lang: 'zh' | 'en', state: typeof runnerState, plugin: P
     : `Version ${plugin.latest} is available. Run \`${UPDATE_COMMANDS}\` in a terminal, then /reload-plugins.`
 }
 
-type DiscussionHost = 'dsh' | 'grok' | 'antigravity' | 'opencode'
+type DiscussionHost = 'dsh' | 'grok' | 'antigravity' | 'opencode' | 'orca'
 const discussionHost = (as: Host): as is DiscussionHost =>
-  as === 'dsh' || as === 'grok' || as === 'antigravity' || as === 'opencode'
+  as === 'dsh' || as === 'grok' || as === 'antigravity' || as === 'opencode' || as === 'orca'
 
 type Meta = { threadId?: unknown; 'x-codex-turn-metadata'?: { workspaces?: Record<string, unknown> } } | undefined
 function threadOf(as: DiscussionHost, meta: Meta): string {

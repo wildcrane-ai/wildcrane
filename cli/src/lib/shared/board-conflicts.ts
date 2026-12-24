@@ -7,7 +7,7 @@ import path from 'node:path'
 import { BoardError } from '../io'
 import { tryLock } from '../lock'
 import { migrateProjectState, projectStateDir, stateRootOf } from '../machine/project'
-import { BOARD_FILE_LIMIT, isBoardPath, numberOfCard, taskOfAssets } from './board-files'
+import { BOARD_FILE_LIMIT, isBoardPath, numberOfCard } from './board-files'
 import { boardProtocolRefusal } from './board-sync-refusals'
 import { linkedProject } from '../cloud/tasks'
 import { normalizeCardFrontmatter, parseFrontmatter, STATUSES } from '../frontmatter'
@@ -79,29 +79,6 @@ function isSafePath(p: unknown): p is string {
     && !p.split('/').some(part => !part || part === '.' || part === '..')
 }
 function save(board: string, record: ConflictRecord): void { atomicJson(fileOf(board, record.id), record) }
-export function assetConflictRefusal(record: ConflictRecord): string | undefined {
-  const manifests = record.files.filter(f => f.conflicted && taskOfAssets(f.path))
-  if (manifests.length) {
-    return `Saved conflict ${record.id} includes a task asset manifest conflict (${manifests.map(f => f.path).join(', ')}). Preserve the record and check task attachment sync on the Runner.`
-  }
-}
-
-function contentConflict(record: ConflictRecord): ConflictRecord {
-  const files = record.files.filter(f => !taskOfAssets(f.path))
-  if (files.length === record.files.length || assetConflictRefusal(record)) return record
-  const remotePaths = new Set(files.map(f => f.remotePath))
-  const localPaths = new Set(files.map(f => f.path))
-  const { draft, receipt } = record
-  return {
-    ...record, files,
-    ...(draft && { draft: { ...draft,
-      files: draft.files.filter(f => localPaths.has(f.path)),
-      working: draft.working.filter((_, i) => localPaths.has(record.files[i]?.path ?? '')),
-      writes: draft.writes.filter(w => remotePaths.has(w.path)),
-    } }),
-    receipt: receipt && { ...receipt, files: receipt.files.filter(f => remotePaths.has(f.path)) },
-  }
-}
 
 function read(board: string, id: string): ConflictRecord {
   const file = fileOf(board, id)
@@ -123,9 +100,8 @@ function read(board: string, id: string): ConflictRecord {
       || new Set(r.draft!.writes.map(w => w.path)).size !== r.files.length || r.draft!.working.some(c => c !== null && typeof c !== 'string') || !Array.isArray(r.draft!.files) || typeof r.draft!.revision !== 'string')) throw Error()
     if (r.receipt && (!Number.isSafeInteger(r.receipt.head_seq) || !Array.isArray(r.receipt.files))) throw Error()
     if (r.state === 'resolved' && !r.receipt) throw Error()
-    const projected = contentConflict(r)
-    if (projected.receipt && !projected.files.every(f => projected.receipt!.files.some(v => v.path === f.remotePath && Number.isSafeInteger(v.seq) && v.seq >= 0))) throw Error()
-    return projected
+    if (r.receipt && !r.files.every(f => r.receipt!.files.some(v => v.path === f.remotePath && Number.isSafeInteger(v.seq) && v.seq >= 0))) throw Error()
+    return r
   } catch { throw new BoardError(`Cannot read board conflict ${id}. Preserve its record for recovery.`, { kind: 'cloud-refused', id }) }
 }
 export function conflictRecords(board: string): ConflictRecord[] {
@@ -143,7 +119,6 @@ const workingRevision = (record: ConflictRecord, working: (string | null)[]) =>
 
 export function conflictShow(board: string, id: string) {
   const record = read(board, id)
-  checkAssetConflict(record)
   const files = record.files.map(({ remotePath: _, automatic: _automatic, ...f }) => ({ ...f, working: { content: isBoardPath(f.path) ? boardTextAt(board, f.path) : null } }))
   return { id: record.id, state: record.state, files, receipt: record.receipt,
     revision: workingRevision(record, files.map(f => f.working.content)),
@@ -155,18 +130,15 @@ export function conflictPrompt(board: string, work?: string): string {
   return conflictInstructions(pendingConflicts(board), work)
 }
 export function conflictInstructions(records: ConflictRecord[], work = 'Continue the original work from its saved position; preserve completed work.'): string {
-  const blocked = records.map(assetConflictRefusal).filter(Boolean)
-  if (blocked.length) return blocked.join('\n')
   return records.length ? ['Resolve these saved board content conflicts using `$WILDCRANE_GUIDES_DIR/resolve-conflict.md` before continuing.',
     ...records.map(r => `${r.id}: ${r.files.filter(f => f.conflicted).map(f => f.path).join(', ')}`), work].filter(Boolean).join('\n') : ''
 }
 export function captureConflict(board: string, project: string, files: ConflictFile[], scoped = false): ConflictRecord | undefined {
-  const contentFiles = files.filter(file => !taskOfAssets(file.path))
-  if (!contentFiles.some(file => file.conflicted)) return
-  const paths = new Set(contentFiles.map(file => file.path))
+  if (!files.some(file => file.conflicted)) return
+  const paths = new Set(files.map(file => file.path))
   const pending = pendingConflicts(board).find(record => !scoped || record.files.some(file => paths.has(file.path)))
   if (pending) return pending
-  const record: ConflictRecord = { id: `c_${crypto.randomUUID().replaceAll('-', '')}`, project, state: 'open', files: contentFiles, receipt: null }
+  const record: ConflictRecord = { id: `c_${crypto.randomUUID().replaceAll('-', '')}`, project, state: 'open', files, receipt: null }
   save(board, record)
   return record
 }
@@ -184,10 +156,6 @@ export async function withSyncLock<T>(board: string, work: () => Promise<T>, { m
 }
 function refuse(record: ConflictRecord, message: string, kind = 'conflict'): never {
   throw new BoardError(message, { kind, id: record.id, read: `akb board conflict show ${record.id}` })
-}
-function checkAssetConflict(record: ConflictRecord): void {
-  const reason = assetConflictRefusal(record)
-  if (reason) throw new BoardError(reason, { kind: 'asset_manifest_conflict', id: record.id })
 }
 
 function refuseCloud(record: ConflictRecord, failure: { code?: string; error: string }, kind: string, prefix = ''): never {
@@ -265,7 +233,6 @@ function confirmLocal(board: string, r: ConflictRecord): void {
 }
 export async function resolveConflict(board: string, project: string, id: string, expect: string, value: unknown, transport: ConflictTransport): Promise<{ id: string; state: ConflictRecord['state']; receipt: Receipt | null }> {
   const verifyScope = (r: ConflictRecord) => {
-    checkAssetConflict(r)
     const current = linkedProject(stateRootOf(board))
     if (!current.ok || current.value !== project || r.project !== project) refuse(r, 'The current project binding does not match this conflict.', 'cloud-refused')
     const shared = sharedMemory(board)

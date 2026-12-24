@@ -3,9 +3,15 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, it } from 'node:test'
 
+import { antigravityAcpClient } from '../src/lib/agent/harnesses/antigravity/acp'
+import { antigravityModelSelectionFailure, isKnownAntigravityModel, rememberAntigravityModels } from '../src/lib/agent/harnesses/antigravity/diagnostics'
+import { RpcError } from '../src/lib/agent/harnesses/shared/rpc'
 import { KEEP_LOGS, pruneLogs } from '../src/lib/agent/log'
+import { makeFailure, planRetry } from '../src/lib/agent/retry'
+import { canReplayFromOrigin, closeRun, openResume, openRun } from '../src/lib/agent/sessions'
 import { logPathOf, readStore, runIsLive, withStore } from '../src/lib/agent/store'
 import type { DeliveryRecord, RunRecord } from '../src/lib/agent/types'
 import { migrateProjectState, projectStateDir } from '../src/lib/machine/project'
@@ -185,5 +191,213 @@ it('prunes old log families and expired orphans while keeping live and new sidec
   }
   for (const file of ['1.log', 'preparing.watch.log', 'active.watch.log', 'keep.txt']) {
     assert.equal(fs.existsSync(path.join(SESSIONS_DIR, file)), true, file)
+  }
+})
+
+function startMockAntigravityAcp(models: string[], failModel = false) {
+  const clientIn = new PassThrough()
+  const clientOut = new PassThrough()
+  let buf = ''
+  const send = (msg: Record<string, unknown>) => clientOut.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`)
+  clientIn.setEncoding('utf8').on('data', chunk => {
+    buf += chunk
+    const lines = buf.split('\n')
+    buf = lines.pop() ?? ''
+    for (const line of lines) {
+      if (!line.trim()) continue
+      const req = JSON.parse(line) as { id?: number; method?: string; params?: Record<string, unknown> }
+      if (req.method === 'initialize') {
+        send({
+          id: req.id,
+          result: {
+            protocolVersion: 1,
+            agentInfo: { name: 'antigravity', version: '1.5.21' },
+            agentCapabilities: { sessionCapabilities: { resume: {}, fork: {} } },
+          },
+        })
+      } else if (req.method === 'session/new' || req.method === 'session/fork') {
+        const configOptions = [{
+          id: 'model',
+          type: 'select',
+          currentValue: models[0] ?? '',
+          options: models.map(value => ({ value, name: value })),
+        }]
+        send({ id: req.id, result: { sessionId: req.method === 'session/fork' ? 'forked-1' : 'fresh-1', configOptions } })
+      } else if (req.method === 'session/set_config_option') {
+        const value = String(req.params?.value ?? '')
+        if (failModel || !models.includes(value)) {
+          send({ id: req.id, error: { code: -32602, message: `Unknown model ID: ${value}` } })
+        } else {
+          send({ id: req.id, result: { configOptions: [{ id: 'model', type: 'select', currentValue: value, options: models.map(m => ({ value: m, name: m })) }] } })
+        }
+      } else if (req.method === 'session/prompt') {
+        send({ id: req.id, result: { stopReason: 'end_turn' } })
+      }
+    }
+  })
+  return { stdin: clientIn, stdout: clientOut }
+}
+
+it('distinguishes transient Antigravity model list degradation from invalid model configuration', async () => {
+  const priorHome = process.env.AI4KANBAN_HOME
+  process.env.AI4KANBAN_HOME = path.join(root, 'machine-home')
+  try {
+    // Normal open learns the full model catalog without submitting a prompt.
+    const healthy = startMockAntigravityAcp(['gemini-4-helium', 'gemini-4-neon'])
+    const ok = await antigravityAcpClient(path.join(root, 'conv'), 'gemini-4-neon').turn({
+      stdin: healthy.stdin, stdout: healthy.stdout, prompt: 'hi', cwd: root,
+      log() {}, gotResumeId() {}, gotModel() {},
+    })
+    assert.equal(ok.ok, true)
+    assert.equal(isKnownAntigravityModel('gemini-4-neon'), true)
+    assert.equal(isKnownAntigravityModel('gemini-999-typo'), false)
+
+    // Degraded list missing a known model during fork setup classifies as antigravity_temporary (auto-retryable).
+    const degradedKnown = startMockAntigravityAcp(['gemini-4-helium'])
+    const events: string[] = []
+    let publishedSession: string | undefined
+    const transient = await antigravityAcpClient(path.join(root, 'conv'), 'gemini-4-neon', undefined, undefined, 'source-session').turn({
+      stdin: degradedKnown.stdin, stdout: degradedKnown.stdout, prompt: 'hi', cwd: root,
+      log() {}, gotResumeId(id) { publishedSession = id }, gotModel() {},
+      event(e) { if (e.kind === 'phase') events.push(e.data.phase) },
+    })
+    assert.equal(transient.ok, false)
+    assert.equal(transient.failure?.code, 'antigravity_temporary')
+    assert.equal(publishedSession, undefined)
+    assert.equal(events.includes('submitted'), false)
+    assert.ok('plan' in planRetry(transient.failure!, 1, 0, () => 0, true, 'antigravity'))
+    assert.deepEqual(planRetry(transient.failure!, 5, 0, () => 0, true, 'antigravity'), { pause: 'limit' })
+
+    // Unknown model against a non-empty list classifies as invalid_model (paused, not retried).
+    const degradedUnknown = startMockAntigravityAcp(['gemini-4-helium'])
+    const permanent = await antigravityAcpClient(path.join(root, 'conv'), 'gemini-999-typo', undefined, undefined, 'source-session').turn({
+      stdin: degradedUnknown.stdin, stdout: degradedUnknown.stdout, prompt: 'hi', cwd: root,
+      log() {}, gotResumeId() {}, gotModel() {},
+    })
+    assert.equal(permanent.ok, false)
+    assert.equal(permanent.failure?.code, 'invalid_model')
+    assert.deepEqual(planRetry(permanent.failure!, 1, 0, () => 0, true, 'antigravity'), { pause: 'authorization' })
+
+    // Direct helper check: non-model errors are left untouched for general diagnostics.
+    rememberAntigravityModels(['gemini-4-carbon'])
+    assert.equal(antigravityModelSelectionFailure({
+      modelId: 'gemini-4-carbon',
+      openedModels: ['gemini-4-helium'],
+      error: new RpcError('ACP session/set_config_option timed out.', -32000),
+    }), undefined)
+  } finally {
+    if (priorHome === undefined) delete process.env.AI4KANBAN_HOME
+    else process.env.AI4KANBAN_HOME = priorHome
+  }
+})
+
+it('allows pre-submit setup recovery for Antigravity while preserving post-submit original-session constraints', async () => {
+  const priorHome = process.env.AI4KANBAN_HOME
+  process.env.AI4KANBAN_HOME = path.join(root, 'machine-home')
+  setBoardRoot(root)
+  fs.mkdirSync(path.join(root, 'todo'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'config.md'), '')
+  fs.writeFileSync(path.join(root, 'todo', '1-sample.md'), '---\ntitle: Sample\nstatus: todo\n---\nBody\n')
+  try {
+    const forkPlan = {
+      harness: 'antigravity' as const,
+      argv: ['agy', 'acp'],
+      cwd: root,
+      forkSource: 'discussion-1',
+      resumeId: null,
+      agent: 'planner',
+      install: '',
+    }
+    const opened = openRun(
+      { action: 'clarify', id: 1 },
+      'Original task prompt',
+      [],
+      'pre-submit-fork',
+      { fork: true, continues: 'discussion-1', plan: () => forkPlan },
+    )
+    assert.ok('run' in opened, 'error' in opened ? opened.error : '')
+    fs.mkdirSync(SESSIONS_DIR, { recursive: true })
+    fs.writeFileSync(logPathOf('pre-submit-fork'), '')
+    await closeRun('pre-submit-fork', {
+      status: 'error',
+      code: 1,
+      failure: makeFailure('runtime', 'Unknown model ID: gemini-4-neon', { code: 'invalid_model' }),
+      retryPause: 'authorization',
+      unsubmitted: true,
+    })
+
+    const saved = readStore().runs.find(r => r.sessionId === 'pre-submit-fork')
+    assert.ok(saved)
+    assert.equal(saved.unsubmitted, true)
+    assert.equal(saved.resumeId, undefined)
+    assert.equal(canReplayFromOrigin(saved), true)
+
+    // Manual "Continue execution" (--require-session) rebuilds from the original fork source without deadlocking.
+    const manual = await openResume('pre-submit-fork', { requireSession: true, exact: true })
+    assert.ok('run' in manual, 'error' in manual ? manual.error : '')
+    assert.deepEqual(manual.run.continues, { resumeId: 'discussion-1', fork: true })
+    assert.equal(manual.spec.plan.forkSource, 'discussion-1')
+    assert.equal(manual.spec.prompt, 'Original task prompt')
+
+    // Automatic retry on a pre-submit Antigravity fork failure also replays from the original fork source.
+    fs.writeFileSync(logPathOf(manual.run.sessionId), '')
+    const tempFailure = makeFailure('runtime', 'Unknown model ID: gemini-4-neon', { code: 'antigravity_temporary' })
+    withStore(store => {
+      const current = store.runs.find(r => r.sessionId === manual.run.sessionId)!
+      current.retry = {
+        attempt: 1,
+        of: 4,
+        reason: tempFailure.summary,
+        at: 0,
+        since: Date.now(),
+        pending: { at: 0, of: 4, failure: tempFailure, sessionAction: 'reset_replay' },
+      }
+    })
+    await closeRun(manual.run.sessionId, {
+      status: 'error',
+      code: 1,
+      failure: tempFailure,
+      unsubmitted: true,
+    })
+    const auto = await openResume(manual.run.sessionId, { automatic: true, exact: true })
+    assert.ok('run' in auto, 'error' in auto ? auto.error : '')
+    assert.deepEqual(auto.run.continues, { resumeId: 'discussion-1', fork: true })
+    assert.equal(auto.spec.plan.forkSource, 'discussion-1')
+    assert.equal(auto.spec.prompt, 'Original task prompt')
+
+    // Once the first prompt has been submitted, a missing original session must remain strictly refused.
+    fs.writeFileSync(logPathOf('post-submit'), '')
+    const submittedRun = run('post-submit', 100, {
+      cardId: 1,
+      action: 'clarify',
+      status: 'error',
+      harness: 'antigravity',
+      submitted: true,
+      unsubmitted: true,
+      cwd: root,
+      failure: makeFailure('runtime', 'Upstream failure', { code: 'antigravity_error' }),
+    })
+    withStore(store => { store.runs.push(submittedRun) })
+    const decoded = readStore().runs.find(r => r.sessionId === 'post-submit')!
+    assert.equal(decoded.unsubmitted, undefined)
+    assert.equal(canReplayFromOrigin(decoded), false)
+    const refused = await openResume('post-submit', { requireSession: true, exact: true })
+    assert.ok('error' in refused)
+    assert.equal(refused.reason, 'runNoSession')
+
+    // Land phase and continuing an existing session with missing session stay strictly blocked.
+    assert.equal(canReplayFromOrigin(run('land-setup', 101, {
+      harness: 'antigravity', deliveryPhase: 'land', status: 'error', unsubmitted: true,
+    })), false)
+    assert.equal(canReplayFromOrigin(run('carried-setup', 102, {
+      harness: 'antigravity', status: 'error', unsubmitted: true, continues: { resumeId: 'existing-1' },
+    })), false)
+    assert.equal(canReplayFromOrigin(run('pending-writes', 103, {
+      harness: 'antigravity', status: 'error', unsubmitted: true, pendingWrites: true,
+    })), false)
+  } finally {
+    if (priorHome === undefined) delete process.env.AI4KANBAN_HOME
+    else process.env.AI4KANBAN_HOME = priorHome
+    setBoardRoot(root)
   }
 })

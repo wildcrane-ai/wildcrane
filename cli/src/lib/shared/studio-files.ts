@@ -19,7 +19,7 @@ export const PUBLICATION_FILE = '.publication.json'
 export const STUDIO_CATALOG_FILE = 'catalog.json'
 export const versionText = (id: string, version: number) => `${JSON.stringify({ id, version })}\n`
 
-const catalogFields = ['category', 'maturity', 'featuredPreviews'] as const
+const catalogFields = ['category', 'maturity', 'featuredPreviews', 'prompts'] as const
 
 const sectionAliases = [
   { canonical: 'Workflow', legacy: 'Work' },

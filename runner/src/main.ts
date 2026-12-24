@@ -5,14 +5,17 @@ import './startup'
 import { HARNESS_NAMES } from '../../cli/src/lib/agent/harnesses/names'
 import { readSession } from '../../cli/src/lib/cloud/session'
 import { machineId, machineName, useRunnerHome } from './home'
+import { managedProjectsRoot } from './folders'
 import { status, t } from './i18n'
 import { EXIT_ALREADY_RUNNING, EXIT_OUTDATED, EXIT_REFUSED, EXIT_UPDATE, VERSION } from './protocol'
 import { detectRuntimes } from './runtimes'
 import { startRunner } from './connect'
 import { signIn } from './signin'
 import { settingsAction } from './settings'
-import { openSettings } from './settings-server'
+import { closeSettings, openSettings, openSidebarEntry } from './settings-server'
 import { serveSettingsLink } from './settings-link'
+import { serveFileGateway } from './file-gateway'
+import { setOrcaLinkResolver } from './orca-bridge'
 import { acquireMachine, RunnerAlreadyRunning, type Holder } from './lock'
 import { captureRunnerOutput, errno, logRunner } from './runner-log'
 
@@ -23,7 +26,7 @@ const rejectDuplicate = () => {
 
 async function main(): Promise<void> {
   useRunnerHome()
-  const kind: Holder = ([...HARNESS_NAMES, 'cursor'] as const).find((k) => k === process.env.WILDCRANE_RUNNER_KIND) ?? 'terminal'
+  const kind: Holder = ([...HARNESS_NAMES, 'cursor', 'orca'] as const).find((k) => k === process.env.WILDCRANE_RUNNER_KIND) ?? 'terminal'
   const pluginHost = HARNESS_NAMES.find((h) => h === kind)
   const fields = { version: VERSION, source: process.env.WILDCRANE_RUNNER_KIND ?? kind }
   captureRunnerOutput('runner', fields)
@@ -37,6 +40,7 @@ async function main(): Promise<void> {
     if (duplicate) return rejectDuplicate()
     throw error
   }
+  setOrcaLinkResolver((projectDir) => openSidebarEntry(settingsAction, { projectDir, host: 'orca' }))
   if (!readSession()) {
     const failure = await signIn()
     if (failure) {
@@ -48,17 +52,36 @@ async function main(): Promise<void> {
     status(t.signedIn())
   }
   tell({ type: 'started' })
-  serveSettingsLink(() => openSettings(settingsAction, {}, false))
+  const settingsLink = serveSettingsLink(() => openSettings(settingsAction, {}, false))
+  const fileGateway = serveFileGateway()
+  let localClosed: Promise<void> | null = null
+  const closeLocalServers = (): Promise<void> => {
+    if (localClosed) return localClosed
+    localClosed = Promise.allSettled([
+      settingsLink.close(),
+      new Promise<void>((resolve) => {
+        fileGateway.closeAllConnections()
+        if (!fileGateway.listening) return resolve()
+        fileGateway.close(() => resolve())
+      }),
+      closeSettings(),
+    ]).then(() => undefined)
+    return localClosed
+  }
 
   const id = machineId()
   const runner = startRunner({
-    registration: async () => ({
-      machineId: id,
-      machineName: machineName(),
-      version: VERSION,
-      runtimes: await detectRuntimes(true),
-      ...(pluginHost ? { pluginHost } : {}),
-    }),
+    registration: async () => {
+      const managedRoot = managedProjectsRoot(undefined, true)
+      return {
+        machineId: id,
+        machineName: machineName(),
+        version: VERSION,
+        runtimes: await detectRuntimes(true),
+        ...(pluginHost ? { pluginHost } : {}),
+        ...(managedRoot ? { managedRoot } : {}),
+      }
+    },
     kind,
     onConnected: () => tell({ type: 'connected' }),
     onReconnecting: () => tell({ type: 'reconnecting' }),
@@ -70,7 +93,12 @@ async function main(): Promise<void> {
     if (message.type === 'renew') return runner.renew()
     if (message.type !== 'update') return
     status('正在更新 Runner，重启后自动恢复任务…')
-    void runner.update().then(() => process.exit(EXIT_UPDATE)).catch((error) => { status(String(error)); tell({ type: 'update-deferred' }) })
+    void runner.update()
+      .then(async () => {
+        await closeLocalServers()
+        process.exit(EXIT_UPDATE)
+      })
+      .catch((error) => { status(String(error)); tell({ type: 'update-deferred' }) })
   })
 
   let stopping = false
@@ -78,14 +106,17 @@ async function main(): Promise<void> {
     process.on(signal, () => {
       if (stopping) return
       stopping = true
-      void runner.close().finally(() => {
-        status(t.stopped())
-        process.exit(0)
+      void runner.close().catch(() => {}).finally(() => {
+        void closeLocalServers().finally(() => {
+          status(t.stopped())
+          process.exit(0)
+        })
       })
     })
   }
 
   const stop = await runner.stopped
+  await closeLocalServers()
   if (stop.reason === 'already-running') return rejectDuplicate()
   if (stop.reason === 'outdated') {
     status(t.outdated())

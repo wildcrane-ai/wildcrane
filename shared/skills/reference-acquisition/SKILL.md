@@ -1,9 +1,9 @@
 ---
 name: reference-acquisition
-description: Download reference videos, images, carousels, and post text from a link or delegated source into the task's Asset folder. Skip when usable files are already provided.
+description: Download reference videos, audio/podcasts, images, carousels, and post text from a link or delegated source into the task's Asset folder. Skip when usable files are already provided.
 ---
 
-Save downloaded files into the task's Asset folder (`<dir>`). Default to public, unauthenticated access to protect the user's account from suspension.
+When usable local files already exist in the project directory, read them in place or reference them via `project:<rel-path>` instead of copying them into task assets. Save newly downloaded files into the task's Asset folder (`<dir>`). Default to public, unauthenticated access to protect the user's account from suspension.
 
 - **Setup**: use `yt-dlp`, `gallery-dl`, and `curl` for public downloads; optional browser automation uses any available environment tool (such as `ego-browser` or Playwright).
 
@@ -12,6 +12,11 @@ Save downloaded files into the task's Asset folder (`<dir>`). Default to public,
   ```bash
   yt-dlp --no-playlist --merge-output-format mp4 -o "<dir>/reference.%(ext)s" "<url>"
   ```
+- **Audio / Podcast** (add `--write-description` if show notes are needed):
+  ```bash
+  yt-dlp --no-playlist -o "<dir>/reference.%(ext)s" "<url>"
+  ```
+  For a public RSS feed or an `Unsupported URL` error on a public episode page (never on login, anti-bot, or permission blocks), fetch that URL once with `curl -fsL`, extract only the target episode's direct audio URL (JSON-LD `contentUrl`, `og:audio`, `<audio>`/`<source>`, or RSS `<enclosure>`) for `curl -fL`, or retry `yt-dlp` once on an embedded canonical episode link; never bulk-download a feed. If no static public audio URL exists (e.g., JS-signed stream, paywall, or DRM), stop and ask for a local file or public direct link.
 - **Instagram image / carousel** (numbered in post order; add `--write-info-json` for the caption in `info.json`):
   ```bash
   gallery-dl -D "<dir>/reference" -f "{num:>02}_{filename}.{extension}" "<url>"

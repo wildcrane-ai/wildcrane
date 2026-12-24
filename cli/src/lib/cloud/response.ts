@@ -12,8 +12,8 @@ export const isRecord = (value: unknown): value is Record<string, unknown> =>
 export const hasText = (value: unknown): value is string => typeof value === 'string' && !!value.trim()
 
 export function temporaryCloudFailure({ code, status }: { code?: string; status?: number }): boolean {
-  if (code && ['unauthenticated', 'machine_offline', 'quota_exceeded', 'daily_write_budget_reached', 'storage_limit_reached'].includes(code)) return false
-  return ['unreachable', 'invalid_response', 'idempotency_in_progress', 'service_unavailable', 'artifacts_unavailable', 'upload_pending'].includes(code ?? '')
+  if (code && ['unauthenticated', 'machine_offline', 'quota_exceeded', 'daily_write_budget_reached'].includes(code)) return false
+  return ['unreachable', 'invalid_response', 'idempotency_in_progress', 'service_unavailable'].includes(code ?? '')
     || status === 408 || (status !== undefined ? status >= 500 : !code)
 }
 

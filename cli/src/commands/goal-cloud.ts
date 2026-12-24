@@ -58,7 +58,7 @@ async function studios(workspace: string): Promise<GoalStudio[]> {
   return all
 }
 
-interface Discussion { id: string; workspace: string; project: string | null; version: number; goals: Goal[] }
+interface Discussion { id: string; workspace: string; project: string | null; studio?: string | null; version: number; goals: Goal[] }
 
 const discussionRoute = (id: string) => `/v1/discussions/${encodeURIComponent(id)}`
 
@@ -121,6 +121,44 @@ async function lookupDiscussion(session: NonNullable<ReturnType<typeof hostSessi
   return reply.request === null ? null : discussionReceipt(reply.request)
 }
 
+async function loadGoalStudioContext(
+  selected: GoalStudio,
+  workspace: string,
+  project: string | null,
+  matchingBoard: string | undefined,
+  account: string | undefined,
+  strict: boolean,
+) {
+  const checked = await readWorkspaceStudioRules(workspace)
+  if (!checked.ok) {
+    if (!strict) return undefined
+    throw cloudError({ code: checked.code ?? 'unreachable', message: checked.error, status: checked.status,
+      retryable: checked.retryable ?? temporaryCloudFailure(checked) })
+  }
+  const rule = checked.value.studios.find(row => row.id === selected.id)
+  if (!rule) {
+    if (!strict) return undefined
+    return die(`Studio \`${selected.id}\` is no longer installed in this workspace.`)
+  }
+  const version = isStudioVersion(selected.version) ? selected.version : undefined
+  let published = version === undefined ? null : readVersion(selected.id, version)
+  if (!published) {
+    const fetched = await loadWorkspaceStudio(selected.id, workspace, version)
+    if (!fetched.ok) {
+      if (!strict) return undefined
+      throw cloudError({ code: fetched.code ?? 'unreachable', message: fetched.error, status: fetched.status,
+        retryable: fetched.retryable ?? temporaryCloudFailure(fetched) })
+    }
+    published = fetched.value
+  }
+  if (readSession()?.subject !== account) die('Account changed while reading Studio planning context.')
+  const config = studioConfigContext(selected.id, project, 'discuss-goal', file => {
+    if (!matchingBoard) return undefined
+    try { return fs.readFileSync(path.join(matchingBoard, file), 'utf8') } catch { return undefined }
+  }, rule.rule)
+  return buildGoalStudioContext(published, workspace, config, selected.previews)
+}
+
 export async function goalContext(location: TaskLocation, studio?: string) {
   process.env.AI4KANBAN_HOME ??= runnerHome()
   const account = readSession()?.subject
@@ -144,31 +182,25 @@ export async function goalContext(location: TaskLocation, studio?: string) {
   if (session && readSession()?.subject !== account) die('Account changed while reading the discussion.')
   if (studio === undefined) {
     if (matchingBoard) selectBoard({ board: matchingBoard, root: projectRootOf(matchingBoard), named: !!location.board }, !!location.dir)
-    return buildGoalContext(held?.goals, localHistory, workspace, matchingBoard, catalog, promptCommand(matchingBoard ?? null, location.cwd))
+    const picked = held?.studio && catalog ? catalog.find(row => row.id === held.studio) : undefined
+    const preloaded = picked && workspace && scope
+      ? await loadGoalStudioContext(picked, workspace, scope.project ?? null, matchingBoard, account, false)
+      : undefined
+    return buildGoalContext(
+      held?.goals,
+      localHistory,
+      workspace,
+      matchingBoard,
+      catalog,
+      promptCommand(matchingBoard ?? null, location.cwd),
+      picked ? { studio: picked, context: preloaded } : undefined,
+    )
   }
   if (!scope || !workspace || !catalog) return die('Studio planning context is available only in a WildCrane goal discussion.')
 
   const id = studioOf({ studios: catalog }, studio)
   const selected = catalog.find(row => row.id === id)!
-  const checked = await readWorkspaceStudioRules(workspace)
-  if (!checked.ok) throw cloudError({ code: checked.code ?? 'unreachable', message: checked.error, status: checked.status,
-    retryable: checked.retryable ?? temporaryCloudFailure(checked) })
-  const rule = checked.value.studios.find(row => row.id === id)
-  if (!rule) return die(`Studio \`${studio}\` is no longer installed in this workspace.`)
-  const version = isStudioVersion(selected.version) ? selected.version : undefined
-  let published = version === undefined ? null : readVersion(id, version)
-  if (!published) {
-    const fetched = await loadWorkspaceStudio(id, workspace, version)
-    if (!fetched.ok) throw cloudError({ code: fetched.code ?? 'unreachable', message: fetched.error, status: fetched.status,
-      retryable: fetched.retryable ?? temporaryCloudFailure(fetched) })
-    published = fetched.value
-  }
-  if (readSession()?.subject !== account) die('Account changed while reading Studio planning context.')
-  const config = studioConfigContext(id, scope.project ?? null, 'discuss-goal', file => {
-    if (!matchingBoard) return undefined
-    try { return fs.readFileSync(path.join(matchingBoard, file), 'utf8') } catch { return undefined }
-  }, rule.rule)
-  return buildGoalStudioContext(published, workspace, config, selected.previews)
+  return (await loadGoalStudioContext(selected, workspace, scope.project ?? null, matchingBoard, account, true))!
 }
 
 export async function cloudGoal(move: GoalMove, opts: GoalOptions, cwd: string): Promise<MoveResult> {

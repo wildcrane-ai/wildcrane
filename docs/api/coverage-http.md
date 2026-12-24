@@ -167,7 +167,7 @@ Service: Cloud Worker; verified session except the signed Creem webhook. UI call
 | `GET /v1/pricing` | Read the public hosting, top-up and API catalog | — | Pricing | Public | [billing-catalog.ts](../../cloud/src/billing-catalog.ts) |
 | `GET /v1/billing` | Read plan, renewal price, limits, API balance and pricing | — | Settings/Subscribe | No billing/quota command; G13 | [billing.ts](../../cloud/src/billing.ts) |
 | `POST /v1/billing/trial` | Start trial | — | Settings/Subscribe | No AKB; G13 | [billing.ts](../../cloud/src/billing.ts) |
-| `POST /v1/billing/checkout` | Buy Pro, storage or an API top-up | — | Subscribe/Top up | No AKB; G13 (storage is API-only here) | [billing.ts](../../cloud/src/billing.ts) |
+| `POST /v1/billing/checkout` | Buy Pro or an API top-up | — | Subscribe/Top up | No AKB; G13 | [billing.ts](../../cloud/src/billing.ts) |
 | `POST /v1/billing/confirm` | Confirm checkoutId or subscriptionId | — | Checkout return | No AKB; G13 | [billing.ts](../../cloud/src/billing.ts) |
 | `POST /v1/billing/portal` | Open customer billing portal | — | Settings: manage billing | No AKB; G13 | [billing.ts](../../cloud/src/billing.ts) |
 | `POST /v1/billing/resume` | Undo scheduled subscription cancellation | — | — | API only; no current UI caller | [billing.ts](../../cloud/src/billing.ts) |
@@ -205,7 +205,7 @@ Service: Cloud Worker, consumed by [Runner API](../../runner/src/api.ts). These 
 
 ## Cloud templates and catalog
 
-Service: Cloud Worker. Templates require a verified session; file access may require Pro and publication requires publisher rights. Public catalog permits GET and HEAD (listed separately); its external website is not a current `web/src` UI entry.
+Service: Cloud Worker. Templates require a verified session; all official templates are free to download, and publication requires publisher rights. Public catalog permits GET and HEAD (listed separately); its external website is not a current `web/src` UI entry.
 
 | Method and path | Purpose / access | AKB | UI entry | Coverage / classification | Source |
 | --- | --- | --- | --- | --- | --- |

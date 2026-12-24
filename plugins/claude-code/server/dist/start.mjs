@@ -1,4 +1,4 @@
-// wildcrane-runner 0.6.172 — built by runner/scripts/build.mjs. Do not edit.
+// wildcrane-runner 0.6.177 — built by runner/scripts/build.mjs. Do not edit.
 import { createRequire as __ai4kanbanRequire } from 'node:module'
 const require = __ai4kanbanRequire(import.meta.url)
 var __create = Object.create;
@@ -14853,7 +14853,7 @@ var require_global2 = __commonJS({
     var legacyGlobalDispatcher = /* @__PURE__ */ Symbol.for("undici.globalDispatcher.1");
     var { InvalidArgumentError } = require_errors();
     var Agent = require_agent();
-    if (getGlobalDispatcher2() === void 0) {
+    if (getGlobalDispatcher() === void 0) {
       setGlobalDispatcher2(new Agent());
     }
     function setGlobalDispatcher2(agent) {
@@ -14873,7 +14873,7 @@ var require_global2 = __commonJS({
         configurable: false
       });
     }
-    function getGlobalDispatcher2() {
+    function getGlobalDispatcher() {
       return globalThis[legacyGlobalDispatcher];
     }
     var installedExports = (
@@ -14893,7 +14893,7 @@ var require_global2 = __commonJS({
     );
     module.exports = {
       setGlobalDispatcher: setGlobalDispatcher2,
-      getGlobalDispatcher: getGlobalDispatcher2,
+      getGlobalDispatcher,
       installedExports
     };
   }
@@ -21501,7 +21501,7 @@ var require_fetch = __commonJS({
     var { Readable, pipeline, finished, isErrored, isReadable } = __require("node:stream");
     var { addAbortListener, bufferToLowerCasedHeaderName } = require_util();
     var { dataURLProcessor, serializeAMimeType, minimizeSupportedMimeType } = require_data_url();
-    var { getGlobalDispatcher: getGlobalDispatcher2 } = require_global2();
+    var { getGlobalDispatcher } = require_global2();
     var { webidl } = require_webidl();
     var { STATUS_CODES } = __require("node:http");
     var { bytesMatch } = require_subresource_integrity();
@@ -21669,7 +21669,7 @@ var require_fetch = __commonJS({
       processResponseEndOfBody,
       processResponseConsumeBody,
       useParallelQueue = false,
-      dispatcher = getGlobalDispatcher2(),
+      dispatcher = getGlobalDispatcher(),
       // undici
       requestObject = null
       // Keep alive to prevent AbortController GC, see #4627
@@ -25097,7 +25097,7 @@ var require_websocket = __commonJS({
     var { establishWebSocketConnection, closeWebSocketConnection, failWebsocketConnection } = require_connection();
     var { ByteParser } = require_receiver();
     var { kEnumerableProperty } = require_util();
-    var { getGlobalDispatcher: getGlobalDispatcher2 } = require_global2();
+    var { getGlobalDispatcher } = require_global2();
     var { ErrorEvent, CloseEvent, createFastMessageEvent } = require_events();
     var { SendQueue } = require_sender();
     var { WebsocketFrameSend } = require_frame();
@@ -25533,7 +25533,7 @@ var require_websocket = __commonJS({
       {
         key: "dispatcher",
         converter: webidl.converters.any,
-        defaultValue: () => getGlobalDispatcher2()
+        defaultValue: () => getGlobalDispatcher()
       },
       {
         key: "headers",
@@ -26396,7 +26396,7 @@ var require_eventsource = __commonJS({
     var { isNetworkError } = require_response();
     var { kEnumerableProperty } = require_util();
     var { environmentSettingsObject } = require_util2();
-    var { getGlobalDispatcher: getGlobalDispatcher2 } = require_global2();
+    var { getGlobalDispatcher } = require_global2();
     var experimentalWarned = false;
     var defaultReconnectionTime = 3e3;
     var CONNECTING = 0;
@@ -26676,7 +26676,7 @@ var require_eventsource = __commonJS({
         key: "dispatcher",
         // undici only
         converter: webidl.converters.any,
-        defaultValue: () => getGlobalDispatcher2()
+        defaultValue: () => getGlobalDispatcher()
       },
       {
         key: "node",
@@ -26729,7 +26729,7 @@ var require_undici = __commonJS({
     var SnapshotAgent = require_snapshot_agent();
     var mockErrors = require_mock_errors();
     var RetryHandler = require_retry_handler();
-    var { getGlobalDispatcher: getGlobalDispatcher2, setGlobalDispatcher: setGlobalDispatcher2 } = require_global2();
+    var { getGlobalDispatcher, setGlobalDispatcher: setGlobalDispatcher2 } = require_global2();
     var DecoratorHandler = require_decorator_handler();
     var RedirectHandler = require_redirect_handler();
     Object.assign(Dispatcher.prototype, api);
@@ -26795,7 +26795,7 @@ var require_undici = __commonJS({
           }
           url2 = util.parseURL(url2);
         }
-        const { agent, dispatcher = getGlobalDispatcher2() } = opts;
+        const { agent, dispatcher = getGlobalDispatcher() } = opts;
         if (agent) {
           throw new InvalidArgumentError("unsupported opts.agent. Did you mean opts.client?");
         }
@@ -26808,7 +26808,7 @@ var require_undici = __commonJS({
       };
     }
     module.exports.setGlobalDispatcher = setGlobalDispatcher2;
-    module.exports.getGlobalDispatcher = getGlobalDispatcher2;
+    module.exports.getGlobalDispatcher = getGlobalDispatcher;
     var fetchImpl = require_fetch().fetch;
     var currentFilename = typeof __filename !== "undefined" ? __filename : void 0;
     function appendFetchStackTrace(err, filename) {
@@ -27140,9 +27140,9 @@ var VERSION, AKB_VERSION, AKB_CONTRACT, EXIT_REFUSED, EXIT_OUTDATED, EXIT_UPDATE
 var init_protocol = __esm({
   "src/protocol.ts"() {
     "use strict";
-    VERSION = true ? "0.6.172" : "0.0.0";
-    AKB_VERSION = true ? "0.11.154" : "0.0.0";
-    AKB_CONTRACT = true ? 61 : 0;
+    VERSION = true ? "0.6.177" : "0.0.0";
+    AKB_VERSION = true ? "0.11.159" : "0.0.0";
+    AKB_CONTRACT = true ? 62 : 0;
     EXIT_REFUSED = 10;
     EXIT_OUTDATED = 11;
     EXIT_UPDATE = 12;
@@ -34248,14 +34248,14 @@ var require_parser = __commonJS({
             case "scalar":
             case "single-quoted-scalar":
             case "double-quoted-scalar": {
-              const fs31 = this.flowScalar(this.type);
+              const fs32 = this.flowScalar(this.type);
               if (atNextItem || it.value) {
-                map2.items.push({ start, key: fs31, sep: [] });
+                map2.items.push({ start, key: fs32, sep: [] });
                 this.onKeyLine = true;
               } else if (it.sep) {
-                this.stack.push(fs31);
+                this.stack.push(fs32);
               } else {
-                Object.assign(it, { key: fs31, sep: [] });
+                Object.assign(it, { key: fs32, sep: [] });
                 this.onKeyLine = true;
               }
               return;
@@ -34383,13 +34383,13 @@ var require_parser = __commonJS({
             case "scalar":
             case "single-quoted-scalar":
             case "double-quoted-scalar": {
-              const fs31 = this.flowScalar(this.type);
+              const fs32 = this.flowScalar(this.type);
               if (!it || it.value)
-                fc.items.push({ start: [], key: fs31, sep: [] });
+                fc.items.push({ start: [], key: fs32, sep: [] });
               else if (it.sep)
-                this.stack.push(fs31);
+                this.stack.push(fs32);
               else
-                Object.assign(it, { key: fs31, sep: [] });
+                Object.assign(it, { key: fs32, sep: [] });
               return;
             }
             case "flow-map-end":
@@ -42171,22 +42171,46 @@ function parseStudioFile(id2, source2, from, { requirePreviewCopy = false, requi
     const node2 = document.getIn(parts, true);
     fail(metaOffset + (node2?.range?.[0] ?? 0), parts.join("."), "studio-schema", message, hint2);
   };
+  const checkLocalizedText = (value, parts, label, required2, hint2) => {
+    const isMapValue = value !== null && typeof value === "object" && !Array.isArray(value);
+    if (isMapValue) {
+      const entries = Object.entries(value);
+      const tags = /* @__PURE__ */ new Set();
+      if (!entries.length) metadataProblem(parts, `${label} has no translations`, `Add at least one language for ${label.toLowerCase()}.`);
+      const normalized = {};
+      for (const [tag, text2] of entries) {
+        const canonical = studioLocale(tag);
+        if (!canonical || tags.has(canonical)) metadataProblem([...parts, tag], `Invalid or duplicate language tag ${tag}`, "Use a unique language tag such as en, es or zh-Hant.");
+        if (canonical) tags.add(canonical);
+        if (typeof text2 !== "string" || !text2.trim()) metadataProblem([...parts, tag], `${label} must be non-blank text`, `Enter non-blank text for this language.`);
+        else normalized[tag] = text2.trim();
+      }
+      return normalized;
+    }
+    if (typeof value === "string") {
+      if (!value.trim()) {
+        if (required2) metadataProblem(parts, `${label} must be non-blank text or a map of translations`, hint2);
+        return void 0;
+      }
+      return value.trim();
+    }
+    if (required2) metadataProblem(parts, `${label} must be non-blank text or a map of translations`, hint2);
+    return void 0;
+  };
   const hasMap = description !== null && typeof description === "object" && !Array.isArray(description);
   if (requireDescription && raw.summaries !== void 0) {
     metadataProblem(["summaries"], "Unknown metadata field summaries", "Put translations under description.");
   }
-  if (hasMap) {
-    const entries = Object.entries(description);
-    const tags = /* @__PURE__ */ new Set();
-    if (!entries.length) metadataProblem(["description"], "Description has no translations", "Add at least one language and its description.");
-    for (const [tag, text2] of entries) {
-      const canonical = studioLocale(tag);
-      if (!canonical || tags.has(canonical)) metadataProblem(["description", tag], `Invalid or duplicate language tag ${tag}`, "Use a unique language tag such as en, es or zh-Hant.");
-      if (canonical) tags.add(canonical);
-      if (typeof text2 !== "string" || !text2.trim()) metadataProblem(["description", tag], "Description must be non-blank text", "Enter a non-blank description for this language.");
-    }
-  } else if (requireDescription && (typeof description !== "string" || !description.trim())) {
-    metadataProblem(["description"], "Description must be non-blank text or a map of translations", descriptionHint);
+  checkLocalizedText(description, ["description"], "Description", requireDescription, descriptionHint);
+  let prompts;
+  if (Array.isArray(raw.prompts)) {
+    const promptHint = "Use non-blank text or a map of translations keyed by unique language tags.";
+    prompts = raw.prompts.map((entry, index) => {
+      const item = entry;
+      const label = checkLocalizedText(item.label, ["prompts", index, "label"], "Prompt label", true, promptHint) ?? "";
+      const text2 = checkLocalizedText(item.text, ["prompts", index, "text"], "Prompt text", true, promptHint) ?? "";
+      return { label, text: text2 };
+    });
   }
   const body = source2.slice(bodyOffset);
   const map2 = raw.previews ?? {};
@@ -42245,6 +42269,7 @@ function parseStudioFile(id2, source2, from, { requirePreviewCopy = false, requi
     ...category ? { category } : {},
     ...maturity ? { maturity } : {},
     ...featuredPreviews ? { featuredPreviews } : {},
+    ...prompts?.length ? { prompts } : {},
     ...raw.entrypoints ? { entrypoints: raw.entrypoints } : {},
     previews,
     rules: body.trim()
@@ -42285,6 +42310,20 @@ var init_studio_def = __esm({
         category: { type: "string", enum: STUDIO_CATEGORIES },
         maturity: { type: "string", enum: STUDIO_MATURITIES },
         featuredPreviews: { type: "array", minItems: 1, maxItems: 3, uniqueItems: true, items: { type: "string", pattern: PREVIEW_ID.source } },
+        prompts: {
+          type: "array",
+          minItems: 1,
+          maxItems: 5,
+          items: {
+            type: "object",
+            required: ["label", "text"],
+            additionalProperties: false,
+            properties: {
+              label: { type: ["string", "object"] },
+              text: { type: ["string", "object"] }
+            }
+          }
+        },
         entrypoints: { type: "array", minItems: 1, maxItems: 10, uniqueItems: true, items: { type: "string", pattern: PREVIEW_ID.source } },
         needsArtifact: { type: "boolean" },
         icon,
@@ -42949,7 +42988,7 @@ var init_studio_files = __esm({
     VERSION_FILE = "version.json";
     PUBLICATION_FILE = ".publication.json";
     STUDIO_CATALOG_FILE = "catalog.json";
-    catalogFields = ["category", "maturity", "featuredPreviews"];
+    catalogFields = ["category", "maturity", "featuredPreviews", "prompts"];
     sectionAliases = [
       { canonical: "Workflow", legacy: "Work" },
       { canonical: "Delivery", legacy: "Land" }
@@ -43030,12 +43069,13 @@ var init_frontmatter = __esm({
 });
 
 // ../cli/src/lib/shared/file-limits.ts
-var BOARD_FILE_LIMIT, ASSET_FILE_LIMIT;
+var BOARD_FILE_LIMIT, TEXT_BUFFER_LIMIT, FAST_HASH_THRESHOLD;
 var init_file_limits = __esm({
   "../cli/src/lib/shared/file-limits.ts"() {
     "use strict";
     BOARD_FILE_LIMIT = 10 * 1024 * 1024;
-    ASSET_FILE_LIMIT = 100 * 1024 * 1024;
+    TEXT_BUFFER_LIMIT = 32 * 1024 * 1024;
+    FAST_HASH_THRESHOLD = 32 * 1024 * 1024;
   }
 });
 
@@ -64042,13 +64082,6 @@ var init_chat_content = __esm({
   }
 });
 
-// ../preview-components/src/internal/task-assets.ts
-var init_task_assets = __esm({
-  "../preview-components/src/internal/task-assets.ts"() {
-    "use strict";
-  }
-});
-
 // ../cli/src/lib/shared/dsh-endpoint.ts
 function dshEndpointBaseUrl(value) {
   if (!/^https?:\/\//i.test(value.trim())) return null;
@@ -64117,8 +64150,11 @@ function makeFailure(source2, rawSummary, options) {
     ...typeof options?.retryAfterMs === "number" && Number.isFinite(options.retryAfterMs) && options.retryAfterMs >= 0 ? { retryAfterMs: options.retryAfterMs } : {}
   };
 }
+function antigravityPausedFailure(failure2) {
+  return failure2?.code === "antigravity_error" || failure2?.code === "antigravity_quota_exhausted";
+}
 function antigravityProviderFailure(failure2) {
-  return failure2?.code === "antigravity_error" || failure2?.code === "antigravity_temporary" || failure2?.code === "antigravity_quota_exhausted";
+  return failure2?.code === "antigravity_temporary" || antigravityPausedFailure(failure2);
 }
 function isSessionMissingFailure(failure2) {
   return failure2?.code === "session_not_found" || failure2?.code === "session_mismatch" || failure2?.code === "codex_fork_source_missing";
@@ -64867,6 +64903,7 @@ var SESSION_VARS;
 var init_env = __esm({
   "../cli/src/lib/agent/env.ts"() {
     "use strict";
+    init_project();
     init_runtime_context();
     SESSION_VARS = {
       "claude-code": "CLAUDE_CODE_SESSION_ID",
@@ -65340,13 +65377,14 @@ function createEventCollector() {
     }
   };
 }
-var TOOL_KINDS, isPollingTool, toolOutput, toolKind, isTodoCall, inputTarget, targetIn;
+var TOOL_KINDS, isPollingTool, isWaitTool, toolOutput, toolKind, isTodoCall, inputTarget, targetIn;
 var init_events = __esm({
   "../cli/src/lib/agent/harnesses/shared/events.ts"() {
     "use strict";
     init_json();
     TOOL_KINDS = ["read", "edit", "delete", "move", "search", "execute", "fetch", "other"];
-    isPollingTool = (title) => /^(?:.*\.)?(?:command_status|wait(?:_5_seconds|_agent)?|TaskOutput)$/i.test(title);
+    isPollingTool = (title) => /^(?:.*[.:])?(?:command_status|wait(?:_5_seconds|_agent)?|TaskOutput)$/i.test(title.trim());
+    isWaitTool = (title) => /^(?:.*[.:])?(?:schedule(?:_?wakeup)?|sleep)$/i.test(title.trim());
     toolOutput = (text2) => text2.split(/\r?\n/).map((line) => line.trim()).filter(
       (line) => line && !/^(?:\[?heartbeat\]?(?:\b|\s|$)|(?:status:\s*)?(?:(?:command|task) (?:is )?(?:still )?running|running|in[_ ]progress|pending)[.!]?$)/i.test(line)
     ).join("\n");
@@ -65523,8 +65561,8 @@ var init_package = __esm({
   "../cli/package.json"() {
     package_default = {
       name: "wildcrane",
-      version: "0.11.154",
-      akbContract: 61,
+      version: "0.11.159",
+      akbContract: 62,
       canonicalCommands: true,
       description: "WildCrane's `akb` CLI \u2014 define Personal AI Studios in STUDIO.md, review visual Previews, and run tasks with your local AI agents.",
       keywords: [
@@ -66098,6 +66136,7 @@ async function oneTurn(io, options) {
     }
     currentSession = sessionId;
     if (options.cancelOnAbort && io.signal?.aborted) throw Error("ACP preparation was cancelled.");
+    extensions?.sessionOpened?.(opened);
     let model = (options.modelConfigOnly ? acpSelect(opened, "model").current : "") || modelOf(opened);
     let activeConfig = opened;
     const modelId = options.model;
@@ -66107,10 +66146,17 @@ async function oneTurn(io, options) {
       const picked = listed ? pickedModel(opened, modelId) : void 0;
       const id2 = picked?.modelId ?? modelId;
       const setModel = () => bounded(rpc.call("session/set_model", { sessionId, modelId: id2 }), until - Date.now(), "ACP session/set_model timed out.");
-      const set3 = listed && !useConfig ? await setModel() : await setAcpOption(session, sessionId, "model", id2).catch((error62) => {
-        if (listed && error62 instanceof RpcError && error62.code === -32601) return setModel();
+      let set3;
+      try {
+        set3 = listed && !useConfig ? await setModel() : await setAcpOption(session, sessionId, "model", id2).catch((error62) => {
+          if (listed && error62 instanceof RpcError && error62.code === -32601) return setModel();
+          throw error62;
+        });
+      } catch (error62) {
+        const diagnosed = !io.signal?.aborted ? extensions?.modelSelectionError?.(id2, opened, error62) : void 0;
+        if (diagnosed) throw new ExecutionError(diagnosed);
         throw error62;
-      });
+      }
       model = picked?.name ?? modelOf(set3) ?? modelId;
       activeConfig = set3;
     }
@@ -66310,6 +66356,7 @@ var init_acp = __esm({
 });
 
 // ../cli/src/lib/agent/harnesses/antigravity/diagnostics.ts
+import fs19 from "node:fs";
 import path21 from "node:path";
 function antigravityResumeFailure(mismatch = false) {
   const summary2 = translating() ? "Antigravity \u65E0\u6CD5\u7EED\u63A5\u6307\u5B9A\u4F1A\u8BDD\u3002\u8BF7\u5728\u672C\u673A\u6062\u590D\u539F\u4F1A\u8BDD\u540E\u7EED\u63A5\u3002" : "Antigravity could not resume the requested session. Restore the original conversation on this computer before resuming.";
@@ -66367,7 +66414,62 @@ function antigravityQuotaNotice() {
     }
   };
 }
-function antigravityFailure({ terminal, error: error62, transportLost, submitted = true }) {
+function readKnownAntigravityModels(now) {
+  try {
+    const raw = JSON.parse(fs19.readFileSync(knownModelsFile(), "utf8"));
+    const entries = obj(raw?.models);
+    const active = {};
+    for (const [key, seenAt] of Object.entries(entries)) {
+      const id2 = antigravityBaseModelId(key);
+      if (id2 && typeof seenAt === "number" && Number.isFinite(seenAt) && now - seenAt <= KNOWN_MODEL_TTL_MS) {
+        active[id2] = Math.max(active[id2] ?? 0, seenAt);
+      }
+    }
+    return active;
+  } catch {
+    return {};
+  }
+}
+function rememberAntigravityModels(ids, now = Date.now()) {
+  const normalized = [...new Set([...ids].map(antigravityBaseModelId).filter(Boolean))];
+  if (!normalized.length) return;
+  try {
+    const existing = readKnownAntigravityModels(now);
+    if (normalized.every((id2) => existing[id2] !== void 0 && now - existing[id2] < KNOWN_MODEL_REFRESH_MS)) return;
+    for (const id2 of normalized) existing[id2] = now;
+    const file3 = knownModelsFile();
+    fs19.mkdirSync(path21.dirname(file3), { recursive: true, mode: 448 });
+    const tmp = `${file3}.${process.pid}.tmp`;
+    fs19.writeFileSync(tmp, JSON.stringify({ models: existing }), { mode: 384 });
+    fs19.renameSync(tmp, file3);
+  } catch {
+  }
+}
+function isKnownAntigravityModel(id2, now = Date.now()) {
+  const base = antigravityBaseModelId(id2);
+  if (!base) return false;
+  return readKnownAntigravityModels(now)[base] !== void 0;
+}
+function antigravityModelSelectionFailure({ modelId, openedModels, error: error62, known: known2 }) {
+  const rpc = error62 instanceof RpcError ? error62 : void 0;
+  const data = obj(rpc?.data);
+  const nested = obj(data.error);
+  const details = [data.details, nested.details].flatMap((value) => Array.isArray(value) ? value : []).map(obj);
+  const reasons = details.filter((item) => item["@type"] === "type.googleapis.com/google.rpc.ErrorInfo").map((item) => item.reason);
+  const signals = [data.status, data.code, data.type, nested.status, nested.code, data.reason, nested.reason, ...reasons];
+  const rawMessage = error62 instanceof Error ? error62.message : typeof error62 === "string" ? error62 : "";
+  const message = [str(nested.message), str(data.message), rawMessage].find(Boolean) ?? "";
+  const isModelError = signals.some((value) => MODEL_ERROR_CODES.has(str(value).toUpperCase())) || UNKNOWN_MODEL_MESSAGE.test(message);
+  if (!isModelError) return void 0;
+  const base = antigravityBaseModelId(modelId);
+  const available2 = new Set([...openedModels].map(antigravityBaseModelId).filter(Boolean));
+  const summary2 = shortError(message) || `Unknown model ID: ${modelId}`;
+  if (!available2.has(base) && (available2.size === 0 || (known2 ?? isKnownAntigravityModel(base)))) {
+    return makeFailure("runtime", summary2, { code: "antigravity_temporary", detail: rawMessage || message });
+  }
+  return makeFailure("runtime", summary2, { code: "invalid_model", detail: rawMessage || message });
+}
+function antigravityFailure({ terminal, error: error62 }) {
   const rpc = error62 instanceof RpcError ? error62 : void 0;
   const data = obj(rpc?.data);
   const nested = obj(data.error);
@@ -66387,9 +66489,8 @@ function antigravityFailure({ terminal, error: error62, transportLost, submitted
   const details = [...terminal?.details ?? [], ...[data.details, nested.details].flatMap((value) => Array.isArray(value) ? value : [])].map(obj);
   const reasons = details.filter((item) => item["@type"] === "type.googleapis.com/google.rpc.ErrorInfo").map((item) => item.reason);
   const statuses = new Set([terminal?.status, ...signals].map(httpStatus).filter((status2) => status2 !== void 0));
-  const manual = [...signals, ...reasons].some((value) => MANUAL_STATUS.has(str(value).toUpperCase()));
-  const temporary = statuses.size === 1 && TEMPORARY_HTTP2.has([...statuses][0]);
-  const transient = !manual && (transportLost && !terminal || submitted && temporary);
+  const manual = [...signals, ...reasons].some((value) => MANUAL_STATUS.has(str(value).toUpperCase())) || [...statuses].some(isManualHttp);
+  const transient = !manual;
   const headers = obj(data.headers);
   const waits = details.filter((item) => item["@type"] === "type.googleapis.com/google.rpc.RetryInfo").map((item) => str(item.retryDelay)).filter((delay3) => /^\d+(?:\.\d{1,9})?s$/.test(delay3)).map((delay3) => Math.min(Number(delay3.slice(0, -1)) * 1e3, Number.MAX_SAFE_INTEGER));
   const wait = Math.max(retryAfterMs(headers["retry-after"] ?? headers["Retry-After"]) ?? -1, ...waits);
@@ -66429,17 +66530,18 @@ function antigravityImageReads(cwd, files) {
     }
   };
 }
-var ANTIGRAVITY_ACP_VERSION, TEMPORARY_HTTP2, MANUAL_STATUS, QUOTA_NOTICE, permissionDenied;
+var ANTIGRAVITY_ACP_VERSION, isManualHttp, MANUAL_STATUS, QUOTA_NOTICE, EFFORT_SUFFIX, KNOWN_MODEL_TTL_MS, KNOWN_MODEL_REFRESH_MS, MODEL_ERROR_CODES, UNKNOWN_MODEL_MESSAGE, antigravityBaseModelId, knownModelsFile, permissionDenied;
 var init_diagnostics = __esm({
   "../cli/src/lib/agent/harnesses/antigravity/diagnostics.ts"() {
     "use strict";
+    init_home();
     init_language();
     init_retry();
     init_failures();
     init_json();
     init_rpc();
     ANTIGRAVITY_ACP_VERSION = "1.5.21";
-    TEMPORARY_HTTP2 = /* @__PURE__ */ new Set([502, 503, 504, 529]);
+    isManualHttp = (status2) => status2 >= 400 && status2 < 500 && status2 !== 408;
     MANUAL_STATUS = /* @__PURE__ */ new Set([
       "VALIDATION_REQUIRED",
       "LOGIN_REQUIRED",
@@ -66464,6 +66566,13 @@ var init_diagnostics = __esm({
       "RATE_LIMIT_ERROR"
     ]);
     QUOTA_NOTICE = /^(?:\r?\n)?(?:⚠️? )?Individual quota reached\. Please upgrade your subscription to increase your limits\. Resets in (?=\d)(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.(?:\r?\n)?$/u;
+    EFFORT_SUFFIX = /-(?:low|medium|high|xhigh|max)$/i;
+    KNOWN_MODEL_TTL_MS = 30 * 24 * 60 * 6e4;
+    KNOWN_MODEL_REFRESH_MS = 60 * 6e4;
+    MODEL_ERROR_CODES = /* @__PURE__ */ new Set(["INVALID_MODEL", "MODEL_NOT_FOUND"]);
+    UNKNOWN_MODEL_MESSAGE = /\b(?:unknown|invalid|unsupported)\s+model(?:\s+id)?\b|\bmodel(?:\s+id)?\b[^.\n]*\b(?:not\s+found|unknown|unavailable|invalid)\b/i;
+    antigravityBaseModelId = (id2) => id2.trim().replace(EFFORT_SUFFIX, "");
+    knownModelsFile = () => path21.join(machineHome(), "antigravity-known-models.json");
     permissionDenied = (text2) => /permission[_ ](?:denied|error)|permission check failed|denied permission|(?:denied|blocked) by (?:the )?(?:user|policy|permission)|deny rule|soft.den|user rejected/i.test(text2);
   }
 });
@@ -66877,6 +66986,10 @@ function isAntigravityMissingSession(error62) {
   const { code, status: status2, statusCode, httpStatus: httpStatus2, error: nested } = obj(error62.data);
   return code === "session_not_found" || status2 === void 0 && statusCode === void 0 && httpStatus2 === void 0 && code === void 0 && nested === void 0 && (error62.code === void 0 || error62.code < 0) && (error62.code === -32002 || /^(?:failed to read session|invalid session id)\b/i.test(error62.message) || sessionMissingMessage(error62.message));
 }
+function openedModelIds(opened) {
+  const { current: current2, choices } = acpSelect(opened, "model");
+  return [current2, ...choices.map((choice) => choice.value)].filter(Boolean);
+}
 function antigravityAcpClient(conversations, wanted, effort, systemPrompt, forkSource, pollMs = SUBAGENT_POLL_MS) {
   const variant = wanted && /^(.*)-(low|medium|high|xhigh|max)$/i.exec(wanted);
   const client = createAcpClient({
@@ -66921,6 +67034,12 @@ function antigravityAcpClient(conversations, wanted, effort, systemPrompt, forkS
             return { antigravity: { systemPrompt: { append: systemPrompt } } };
           }
           log(translating() ? "[board] \u6B64\u7248\u672C\u7684 Antigravity CLI \u4E0D\u652F\u6301\u8FFD\u52A0\u7CFB\u7EDF\u63D0\u793A\u8BCD\uFF0C\u672C\u6B21\u6CBF\u7528\u9879\u76EE\u5DF2\u6709\u89C4\u5219\u3002\n" : "[board] This Antigravity CLI does not advertise system prompt append. This run uses the existing project rules.\n");
+        },
+        sessionOpened(opened) {
+          rememberAntigravityModels(openedModelIds(opened));
+        },
+        modelSelectionError(modelId, opened, error62) {
+          return antigravityModelSelectionFailure({ modelId, openedModels: openedModelIds(opened), error: error62 });
         },
         async resume({ rpc, cwd, until }, sessionId, meta3) {
           try {
@@ -66996,7 +67115,7 @@ function antigravityAcpClient(conversations, wanted, effort, systemPrompt, forkS
           imageReads?.update(change, reason);
           const id2 = str(change.toolCallId);
           const name = str(change.name);
-          if (isPollingTool(name)) change.title = name;
+          if (isPollingTool(name) || isWaitTool(name)) change.title = name;
           const input2 = obj(change.rawInput ?? change.args);
           change.rawInput = {
             ...input2,
@@ -67136,6 +67255,7 @@ var init_antigravity = __esm({
     init_types2();
     init_language();
     init_acp2();
+    init_diagnostics();
     init_failures();
     init_retry();
     EFFORT_ID = /-(low|medium|high|xhigh|max)$/i;
@@ -67241,7 +67361,11 @@ var init_antigravity = __esm({
       }],
       discoverModels({ allowProbe, signal, binary }) {
         if (!allowProbe) return { models: [] };
-        return output2(binary ?? installedCommand(ANTIGRAVITY).argv[0], ["models"], signal, { env: ANTIGRAVITY.probeEnv() }).then((text2) => ({ models: antigravityModels(text2) }));
+        return output2(binary ?? installedCommand(ANTIGRAVITY).argv[0], ["models"], signal, { env: ANTIGRAVITY.probeEnv() }).then((text2) => {
+          const models = antigravityModels(text2);
+          if (models.length) rememberAntigravityModels(models.map((model) => model.id));
+          return { models };
+        });
       },
       env: () => ({ ...process.env }),
       probeEnv: () => suppressAutoUpdate({ ...process.env }),
@@ -67252,7 +67376,11 @@ var init_antigravity = __esm({
         status(stdout, stderr) {
           const out = `${stdout}
 ${stderr}`;
-          if (antigravityModels(out).length > 0) return true;
+          const models = antigravityModels(out);
+          if (models.length > 0) {
+            rememberAntigravityModels(models.map((model) => model.id));
+            return true;
+          }
           if (/authentication required|not (?:logged|signed) in|please (?:log|sign) in/i.test(out)) return false;
         },
         login: "agy"
@@ -67638,7 +67766,7 @@ var init_stream2 = __esm({
 });
 
 // ../cli/src/lib/agent/harnesses/claude-code/index.ts
-import fs19 from "node:fs";
+import fs20 from "node:fs";
 import path24 from "node:path";
 function claudeStreamArgs(argv) {
   if (argv.includes("--output-format")) return [];
@@ -67661,13 +67789,13 @@ function claudeOnWindows() {
 function claudeModels(dir) {
   let files;
   try {
-    files = fs19.readdirSync(dir).filter((f) => f.endsWith(".json"));
+    files = fs20.readdirSync(dir).filter((f) => f.endsWith(".json"));
   } catch {
     return [];
   }
   const catalogs = files.flatMap((f) => {
     try {
-      const data = obj2(JSON.parse(fs19.readFileSync(path24.join(dir, f), "utf8")));
+      const data = obj2(JSON.parse(fs20.readFileSync(path24.join(dir, f), "utf8")));
       const catalog = obj2(data.catalog);
       const surface = str2(catalog.surface);
       return surface === "cc" || surface === "ccd" ? [{ surface, at: Number(data.fetchedAt) || 0, config: obj2(catalog.config) }] : [];
@@ -69528,7 +69656,7 @@ var init_worktree = __esm({
 });
 
 // ../cli/src/lib/agent/harnesses/codex/index.ts
-import fs20 from "node:fs";
+import fs21 from "node:fs";
 import path25 from "node:path";
 function codexExtraArgs(argv, cwd = REPO_ROOT) {
   const extra = [];
@@ -69571,7 +69699,7 @@ function envRoot(name) {
 }
 function modified(file3) {
   try {
-    return fs20.statSync(file3).mtimeMs;
+    return fs21.statSync(file3).mtimeMs;
   } catch {
     return 0;
   }
@@ -69697,7 +69825,7 @@ var init_codex = __esm({
       systemPrompt(text2, argv, env2) {
         if (namesFlag(argv, ["developer_instructions", "model_instructions_file"])) return {};
         try {
-          const config2 = fs20.readFileSync(path25.join(env2.CODEX_HOME || home(".codex"), "config.toml"), "utf8");
+          const config2 = fs21.readFileSync(path25.join(env2.CODEX_HOME || home(".codex"), "config.toml"), "utf8");
           if (/^\s*(?:developer_instructions|model_instructions_file)\s*=/m.test(config2)) return {};
         } catch {
         }
@@ -69819,7 +69947,7 @@ var init_codex = __esm({
       discoverModels() {
         try {
           const file3 = path25.join(process.env.CODEX_HOME || home(".codex"), "models_cache.json");
-          const models = arr(obj2(JSON.parse(fs20.readFileSync(file3, "utf8"))).models).map(obj2).filter((model) => str2(model.visibility) !== "hide" && !!str2(model.slug)).sort((a, b) => num2(a.priority) - num2(b.priority)).map((model) => {
+          const models = arr(obj2(JSON.parse(fs21.readFileSync(file3, "utf8"))).models).map(obj2).filter((model) => str2(model.visibility) !== "hide" && !!str2(model.slug)).sort((a, b) => num2(a.priority) - num2(b.priority)).map((model) => {
             const id2 = str2(model.slug);
             const reasoning = Array.isArray(model.supported_reasoning_levels) ? model.supported_reasoning_levels.map(obj2).flatMap((level) => {
               const value = str2(level.effort);
@@ -69874,7 +70002,7 @@ ${stderr}`;
 
 // ../cli/src/lib/agent/harnesses/dsh/models.ts
 import { readFileSync as readFileSync3 } from "node:fs";
-import fs21 from "node:fs/promises";
+import fs22 from "node:fs/promises";
 import os7 from "node:os";
 import path26 from "node:path";
 function lastDshModels() {
@@ -69888,14 +70016,14 @@ function lastDshModels() {
 async function saveCatalog(catalog) {
   const file3 = catalogFile();
   const text2 = JSON.stringify(catalog);
-  if (text2 === await fs21.readFile(file3, "utf8").catch(() => void 0)) return;
+  if (text2 === await fs22.readFile(file3, "utf8").catch(() => void 0)) return;
   const temp = `${file3}.${process.pid}.tmp`;
-  await fs21.mkdir(path26.dirname(file3), { recursive: true, mode: 448 });
+  await fs22.mkdir(path26.dirname(file3), { recursive: true, mode: 448 });
   try {
-    await fs21.writeFile(temp, text2, { mode: 384 });
-    await fs21.rename(temp, file3);
+    await fs22.writeFile(temp, text2, { mode: 384 });
+    await fs22.rename(temp, file3);
   } finally {
-    await fs21.rm(temp, { force: true }).catch(() => {
+    await fs22.rm(temp, { force: true }).catch(() => {
     });
   }
 }
@@ -69906,10 +70034,10 @@ async function dshModels(harness, signal, binary) {
   return catalog;
 }
 async function probeDshModels(harness, signal, binary) {
-  const cwd = await fs21.mkdtemp(path26.join(os7.tmpdir(), "wildcrane-dsh-models-"));
+  const cwd = await fs22.mkdtemp(path26.join(os7.tmpdir(), "wildcrane-dsh-models-"));
   try {
-    await fs21.writeFile(path26.join(cwd, "package.json"), '{"dsh":{"bundle":{"patch":"probe.yml"}}}');
-    await fs21.writeFile(path26.join(cwd, "probe.yml"), `- id: session-persistence-jsonl
+    await fs22.writeFile(path26.join(cwd, "package.json"), '{"dsh":{"bundle":{"patch":"probe.yml"}}}');
+    await fs22.writeFile(path26.join(cwd, "probe.yml"), `- id: session-persistence-jsonl
   config:
     root: ${JSON.stringify(path26.join(cwd, "sessions"))}
 `);
@@ -69950,7 +70078,7 @@ async function probeDshModels(harness, signal, binary) {
       clearTimeout(stop);
     }
   } finally {
-    await fs21.rm(cwd, { recursive: true, force: true });
+    await fs22.rm(cwd, { recursive: true, force: true });
   }
 }
 async function catalogOf(session) {
@@ -70306,12 +70434,12 @@ var init_acp3 = __esm({
 });
 
 // ../cli/src/lib/agent/harnesses/dsh/runtime.ts
-import fs22 from "node:fs";
+import fs23 from "node:fs";
 import path27 from "node:path";
 function dshScriptDir(file3) {
   try {
-    const shim = /\.cmd$/i.test(file3) ? shimTarget(fs22.readFileSync(file3, "utf8"), file3) : void 0;
-    return path27.dirname(fs22.realpathSync(shim?.script ?? file3));
+    const shim = /\.cmd$/i.test(file3) ? shimTarget(fs23.readFileSync(file3, "utf8"), file3) : void 0;
+    return path27.dirname(fs23.realpathSync(shim?.script ?? file3));
   } catch {
   }
 }
@@ -70320,14 +70448,14 @@ function dshPathEntries(name, env2, cwd) {
   return /[/\\]/.test(name) ? names.map((file3) => path27.resolve(cwd, file3)) : (env2.PATH ?? "").split(path27.delimiter).filter(Boolean).flatMap((dir) => names.map((file3) => path27.resolve(cwd, dir, file3)));
 }
 function dshBridgeRuntime(binary, env2, cwd) {
-  const file3 = dshPathEntries(binary, env2, cwd).find((candidate) => fs22.existsSync(candidate));
+  const file3 = dshPathEntries(binary, env2, cwd).find((candidate) => fs23.existsSync(candidate));
   let dir = file3 && dshScriptDir(file3);
   while (dir) {
     try {
-      const manifest = JSON.parse(fs22.readFileSync(path27.join(dir, "package.json"), "utf8"));
+      const manifest = JSON.parse(fs23.readFileSync(path27.join(dir, "package.json"), "utf8"));
       if (manifest.name !== "@openma/deepseek-harness-acp") break;
       const standalone = typeof manifest.version === "string" && (compareVersions(manifest.version, "0.4.43") ?? -1) >= 0;
-      const bundled = !standalone && (process.platform === "win32" ? [".cmd", ".exe"] : [""]).some((ext) => fs22.existsSync(path27.join(dir, "node_modules", ".bin", "dsh" + ext)));
+      const bundled = !standalone && (process.platform === "win32" ? [".cmd", ".exe"] : [""]).some((ext) => fs23.existsSync(path27.join(dir, "node_modules", ".bin", "dsh" + ext)));
       return { standalone, home: bundled ? dir : void 0 };
     } catch {
     }
@@ -70346,7 +70474,7 @@ var init_runtime = __esm({
 });
 
 // ../cli/src/lib/agent/harnesses/dsh/credentials.ts
-import fs23 from "node:fs";
+import fs24 from "node:fs";
 import { createRequire } from "node:module";
 import os8 from "node:os";
 import path28 from "node:path";
@@ -70366,7 +70494,7 @@ function credentialFormat(explicit, env2, cwd) {
     }
     try {
       const file3 = require2.resolve("@deepseek-ai/dsh-credentials-local/package.json");
-      const { version: version2 } = JSON.parse(fs23.readFileSync(file3, "utf8"));
+      const { version: version2 } = JSON.parse(fs24.readFileSync(file3, "utf8"));
       const match = /^(\d+)\.(\d+)\./.exec(version2);
       if (match) return match[1] === "0" && Number(match[2]) < 2 ? "flat" : "versioned";
     } catch {
@@ -70377,13 +70505,13 @@ function credentialFormat(explicit, env2, cwd) {
 function readPrivate(file3) {
   let fd;
   try {
-    fd = fs23.openSync(file3, fs23.constants.O_RDONLY | (fs23.constants.O_NONBLOCK ?? 0));
-    const stat = fs23.fstatSync(fd);
+    fd = fs24.openSync(file3, fs24.constants.O_RDONLY | (fs24.constants.O_NONBLOCK ?? 0));
+    const stat = fs24.fstatSync(fd);
     if (!stat.isFile()) throw new Error(DSH_CREDENTIAL_ERRORS.format);
     if (process.platform !== "win32" && (stat.uid !== process.geteuid?.() || stat.mode & 63 || !(stat.mode & 256))) {
       throw new Error(DSH_CREDENTIAL_ERRORS.permissions);
     }
-    return fs23.readFileSync(fd, "utf8");
+    return fs24.readFileSync(fd, "utf8");
   } catch (error62) {
     const code = error62.code;
     if (code === "ENOENT") return void 0;
@@ -70391,7 +70519,7 @@ function readPrivate(file3) {
     if (error62 instanceof Error && error62.message === DSH_CREDENTIAL_ERRORS.permissions) throw error62;
     throw new Error(DSH_CREDENTIAL_ERRORS.format);
   } finally {
-    if (fd !== void 0) fs23.closeSync(fd);
+    if (fd !== void 0) fs24.closeSync(fd);
   }
 }
 function entriesOf2(value) {
@@ -70486,10 +70614,10 @@ export function apply(ctx, { text }) {
         }
       }
       const persona = flagValue(argv, ["--persona"]) ?? env2.DSH_SYSTEM_PROMPT;
-      const dir = fs23.mkdtempSync(path28.join(process.platform === "win32" ? os8.homedir() : os8.tmpdir(), "wildcrane-dsh-"));
-      const clean = () => fs23.rmSync(dir, { recursive: true, force: true });
+      const dir = fs24.mkdtempSync(path28.join(process.platform === "win32" ? os8.homedir() : os8.tmpdir(), "wildcrane-dsh-"));
+      const clean = () => fs24.rmSync(dir, { recursive: true, force: true });
       try {
-        const write = (name2, value) => fs23.writeFileSync(path28.join(dir, name2), value, { mode: 384, flag: "wx" });
+        const write = (name2, value) => fs24.writeFileSync(path28.join(dir, name2), value, { mode: 384, flag: "wx" });
         if (credentials !== void 0) {
           write("credentials.yaml", credentials);
           patches.push({ id: "credentials", config: { path: path28.join(dir, "credentials.yaml") } });
@@ -70513,18 +70641,18 @@ export function apply(ctx, { text }) {
 });
 
 // ../cli/src/lib/agent/harnesses/dsh/index.ts
-import fs24 from "node:fs";
+import fs25 from "node:fs";
 import path29 from "node:path";
 function endpointHome() {
   const home3 = path29.resolve(machineHome(), "dsh-endpoint");
   const patch = path29.join(home3, "cordis.patch.yml");
-  fs24.mkdirSync(home3, { recursive: true, mode: 448 });
+  fs25.mkdirSync(home3, { recursive: true, mode: 448 });
   const temporary = `${patch}.${process.pid}.tmp`;
   try {
-    fs24.writeFileSync(temporary, ENDPOINT_PATCH, { mode: 384 });
-    fs24.renameSync(temporary, patch);
+    fs25.writeFileSync(temporary, ENDPOINT_PATCH, { mode: 384 });
+    fs25.renameSync(temporary, patch);
   } finally {
-    fs24.rmSync(temporary, { force: true });
+    fs25.rmSync(temporary, { force: true });
   }
   return home3;
 }
@@ -72139,7 +72267,7 @@ var init_stop = __esm({
 });
 
 // ../cli/src/lib/agent/harnesses/zcode/app-server.ts
-import fs25 from "node:fs";
+import fs26 from "node:fs";
 import path31 from "node:path";
 function whereHint2(input2, title) {
   const named = obj(input2);
@@ -72532,7 +72660,7 @@ async function oneTurn2(io, options) {
     const attachments = [];
     const pathFiles = [];
     for (const file3 of files) {
-      const bytes = fs25.readFileSync(file3);
+      const bytes = fs26.readFileSync(file3);
       const mimeType = imageMime(bytes);
       if (mimeType) attachments.push({ kind: "image", filename: path31.basename(file3), mimeType, dataBase64: bytes.toString("base64") });
       else pathFiles.push(file3);
@@ -72665,11 +72793,11 @@ var init_app_server2 = __esm({
 });
 
 // ../cli/src/lib/agent/harnesses/zcode/index.ts
-import fs26 from "node:fs/promises";
+import fs27 from "node:fs/promises";
 import os9 from "node:os";
 import path32 from "node:path";
 async function probeModels(signal, binary) {
-  const cwd = await fs26.mkdtemp(path32.join(os9.tmpdir(), "wildcrane-zcode-models-"));
+  const cwd = await fs27.mkdtemp(path32.join(os9.tmpdir(), "wildcrane-zcode-models-"));
   try {
     const command = binary ? [binary, ...splitCommand(ZCODE.command).slice(1)] : installedCommand(ZCODE).argv;
     const launch2 = planHarness(ZCODE, {
@@ -72710,7 +72838,7 @@ async function probeModels(signal, binary) {
       clearTimeout(stop);
     }
   } finally {
-    await fs26.rm(cwd, { recursive: true, force: true });
+    await fs27.rm(cwd, { recursive: true, force: true });
   }
 }
 var ZCODE;
@@ -72885,6 +73013,14 @@ var init_secrets = __esm({
   }
 });
 
+// src/gateway-keys.ts
+var init_gateway_keys = __esm({
+  "src/gateway-keys.ts"() {
+    "use strict";
+    init_home2();
+  }
+});
+
 // src/sync-debug.ts
 import { monitorEventLoopDelay } from "node:perf_hooks";
 function logSync(event2, fields2 = {}) {
@@ -72920,13 +73056,11 @@ var init_sync_debug = __esm({
 });
 
 // src/api.ts
-var import_undici2, FILE_TIMEOUT_MS;
+var FILE_TIMEOUT_MS;
 var init_api2 = __esm({
   "src/api.ts"() {
     "use strict";
     init_chat_content();
-    init_task_assets();
-    import_undici2 = __toESM(require_undici(), 1);
     init_studio_package();
     init_config();
     init_session();
@@ -72934,6 +73068,7 @@ var init_api2 = __esm({
     init_response();
     init_protocol();
     init_secrets();
+    init_gateway_keys();
     init_names();
     init_sync_debug();
     FILE_TIMEOUT_MS = 10 * 6e4;
@@ -72952,12 +73087,12 @@ var init_folders = __esm({
 
 // src/cache.ts
 import crypto5 from "node:crypto";
-import fs27 from "node:fs";
+import fs28 from "node:fs";
 import path33 from "node:path";
 function hold(dir) {
   dir = realpath(dir);
-  fs27.mkdirSync(holdsDir(), { recursive: true, mode: 448 });
-  fs27.writeFileSync(holdFile(dir), "", { mode: 384 });
+  fs28.mkdirSync(holdsDir(), { recursive: true, mode: 448 });
+  fs28.writeFileSync(holdFile(dir), "", { mode: 384 });
   holds.set(dir, (holds.get(dir) ?? 0) + 1);
   let held2 = true;
   return () => {
@@ -72967,7 +73102,7 @@ function hold(dir) {
     if (left) holds.set(dir, left);
     else {
       holds.delete(dir);
-      fs27.rmSync(holdFile(dir), { force: true });
+      fs28.rmSync(holdFile(dir), { force: true });
     }
   };
 }
@@ -72976,12 +73111,12 @@ function busy(dir) {
   if (holds.has(dir)) return true;
   const prefix = path33.basename(holdFile(dir)).split(".")[0] + ".";
   try {
-    return fs27.readdirSync(holdsDir()).filter((file3) => file3.startsWith(prefix)).some((file3) => {
+    return fs28.readdirSync(holdsDir()).filter((file3) => file3.startsWith(prefix)).some((file3) => {
       try {
         process.kill(Number(file3.split(".")[1]), 0);
         return true;
       } catch {
-        fs27.rmSync(path33.join(holdsDir(), file3), { force: true });
+        fs28.rmSync(path33.join(holdsDir(), file3), { force: true });
         return false;
       }
     });
@@ -72991,7 +73126,7 @@ function busy(dir) {
 }
 function realpath(p) {
   try {
-    return fs27.realpathSync(p);
+    return fs28.realpathSync(p);
   } catch {
     return p;
   }
@@ -73029,52 +73164,52 @@ __export(runner_log_exports, {
   registrationFailure: () => registrationFailure,
   startRunnerLogMaintenance: () => startRunnerLogMaintenance
 });
-import fs28 from "node:fs";
+import fs29 from "node:fs";
 import path34 from "node:path";
 function logDay(file3, stat) {
   const prefix = Buffer.alloc(20);
-  const fd = fs28.openSync(file3, fs28.constants.O_RDONLY | NO_FOLLOW);
+  const fd = fs29.openSync(file3, fs29.constants.O_RDONLY | NO_FOLLOW);
   try {
-    fs28.readSync(fd, prefix);
+    fs29.readSync(fd, prefix);
   } finally {
-    fs28.closeSync(fd);
+    fs29.closeSync(fd);
   }
   return /^\{"time":"(\d{4}-\d{2}-\d{2})T/.exec(prefix.toString())?.[1] ?? utcDay(stat.mtimeMs);
 }
 function append(file3, bytes, size) {
-  const fd = fs28.openSync(file3, fs28.constants.O_WRONLY | fs28.constants.O_CREAT | fs28.constants.O_APPEND | NO_FOLLOW, 384);
+  const fd = fs29.openSync(file3, fs29.constants.O_WRONLY | fs29.constants.O_CREAT | fs29.constants.O_APPEND | NO_FOLLOW, 384);
   try {
-    if (fs28.writeSync(fd, bytes) !== bytes.length) {
-      fs28.ftruncateSync(fd, size);
+    if (fs29.writeSync(fd, bytes) !== bytes.length) {
+      fs29.ftruncateSync(fd, size);
       throw new Error("Incomplete Runner log write");
     }
   } finally {
-    fs28.closeSync(fd);
+    fs29.closeSync(fd);
   }
 }
 function maintain(dir, now, line) {
   const current2 = path34.join(dir, "runner.log");
   const today = utcDay(+now);
   const oldest = utcDay(+now - 6 * DAY_MS);
-  const stat = fs28.lstatSync(current2, { throwIfNoEntry: false });
+  const stat = fs29.lstatSync(current2, { throwIfNoEntry: false });
   if (stat && !stat.isFile()) throw new Error("Invalid Runner log file");
   const day = stat?.size ? logDay(current2, stat) : today;
   const size = stat?.size ?? 0;
   const rotate = size > 0 && (day !== today || size + (line?.length ?? 0) > MAX_BYTES);
-  const archives = fs28.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+  const archives = fs29.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const match = entry.isFile() && ARCHIVE_NAME.exec(entry.name);
     return match ? [{ file: path34.join(dir, entry.name), day: match[1], seq: Number(match[2]) }] : [];
   });
   if (rotate) {
     const seq = archives.reduce((last2, archive) => archive.day === day ? Math.max(last2, archive.seq) : last2, 0) + 1;
     const file3 = `${current2}.${day}.${seq}`;
-    fs28.renameSync(current2, file3);
+    fs29.renameSync(current2, file3);
     archives.push({ file: file3, day, seq });
   }
   let kept2 = 0;
   for (const archive of archives.sort((a, b) => b.day.localeCompare(a.day) || b.seq - a.seq)) {
     if (kept2 >= ARCHIVES || archive.day < oldest) {
-      fs28.unlinkSync(archive.file);
+      fs29.unlinkSync(archive.file);
     } else kept2++;
   }
   if (line) append(current2, line, rotate ? 0 : size);
@@ -73082,8 +73217,8 @@ function maintain(dir, now, line) {
 function withLogLock(write) {
   try {
     const dir = path34.join(runnerHome(), "logs");
-    fs28.mkdirSync(dir, { recursive: true, mode: 448 });
-    if (!fs28.lstatSync(dir).isDirectory()) throw new Error("Invalid Runner log directory");
+    fs29.mkdirSync(dir, { recursive: true, mode: 448 });
+    if (!fs29.lstatSync(dir).isDirectory()) throw new Error("Invalid Runner log directory");
     const deadline = performance.now() + 150;
     do {
       const unlock = tryLock(path34.join(dir, "runner.log.lock"));
@@ -73102,7 +73237,7 @@ function withLogLock(write) {
   if (performance.now() - lastWarning >= MAINTENANCE_MS) {
     lastWarning = performance.now();
     try {
-      fs28.writeSync(2, "WildCrane could not write its local Runner log.\n");
+      fs29.writeSync(2, "WildCrane could not write its local Runner log.\n");
     } catch {
     }
   }
@@ -73163,7 +73298,6 @@ function logRunner(component, event2, fields2 = {}) {
     stage: allowed(STAGES, fields2.stage),
     task: integer2(fields2.task, 1, Number.MAX_SAFE_INTEGER),
     job: matches(component === "task" ? JOB_ID : UUID2, fields2.job),
-    derivation: matches(UUID2, fields2.derivation),
     pid: integer2(fields2.pid, 1, Number.MAX_SAFE_INTEGER),
     code: fields2.code === void 0 ? void 0 : allowed(CODES, fields2.code) ?? "unknown_error",
     status: integer2(fields2.status, 100, 599),
@@ -73181,15 +73315,15 @@ function logRunner(component, event2, fields2 = {}) {
 }
 function registrationFailure() {
   try {
-    const fd = fs28.openSync(path34.join(runnerHome(), "logs", "runner.log"), fs28.constants.O_RDONLY | NO_FOLLOW);
+    const fd = fs29.openSync(path34.join(runnerHome(), "logs", "runner.log"), fs29.constants.O_RDONLY | NO_FOLLOW);
     let lines;
     try {
-      const size = fs28.fstatSync(fd).size;
+      const size = fs29.fstatSync(fd).size;
       const buffer = Buffer.alloc(Math.min(size, 64 * 1024));
-      const read2 = fs28.readSync(fd, buffer, 0, buffer.length, size - buffer.length);
+      const read2 = fs29.readSync(fd, buffer, 0, buffer.length, size - buffer.length);
       lines = buffer.subarray(0, read2).toString().trim().split("\n").reverse();
     } finally {
-      fs28.closeSync(fd);
+      fs29.closeSync(fd);
     }
     for (const line of lines) {
       if (!line.startsWith("{")) continue;
@@ -73216,7 +73350,7 @@ var init_runner_log = __esm({
     DAY_MS = 864e5;
     MAINTENANCE_MS = 6e4;
     ARCHIVE_NAME = /^runner\.log\.(\d{4}-\d{2}-\d{2})\.([1-9]\d*)$/;
-    NO_FOLLOW = fs28.constants.O_NOFOLLOW ?? 0;
+    NO_FOLLOW = fs29.constants.O_NOFOLLOW ?? 0;
     waitWord = new Int32Array(new SharedArrayBuffer(4));
     EVENTS = {
       launcher: ["starting", "startup_failed", "connected", "exited", "update_ready", "update_failed", "update_deferred", "rollback"],
@@ -73226,7 +73360,7 @@ var init_runner_log = __esm({
       board: ["failed"],
       preview: ["failed", "optional_asset_missing"]
     };
-    SOURCES = /* @__PURE__ */ new Set(["terminal", "codex", "claude-code", "cursor", "dsh", "zcode", "kimi", "grok", "opencode", "antigravity"]);
+    SOURCES = /* @__PURE__ */ new Set(["terminal", "codex", "claude-code", "cursor", "orca", "dsh", "zcode", "kimi", "grok", "opencode", "antigravity"]);
     STAGES = /* @__PURE__ */ new Set([
       "plugin_entry",
       "spawn",
@@ -73237,22 +73371,10 @@ var init_runner_log = __esm({
       "registration",
       "realtime",
       "pull",
-      "push",
-      "create_artifact",
-      "create_upload",
-      "upload",
-      "complete_upload",
-      "commit_version",
-      "derivation",
-      "asset_manifest",
-      "claim_upload",
-      "upload_part",
-      "finish_derivation",
-      "report_derivation"
+      "push"
     ]);
     CODES = /* @__PURE__ */ new Set([
       "already_running",
-      "artifacts_unavailable",
       "bad_request",
       "board_content_conflict",
       "conflict",
@@ -73281,7 +73403,6 @@ var init_runner_log = __esm({
       "send_failed",
       "service_unavailable",
       "signed_out",
-      "storage_limit_reached",
       "system",
       "task_finished",
       "timeout",
@@ -73289,13 +73410,8 @@ var init_runner_log = __esm({
       "unavailable",
       "unreachable",
       "version_conflict",
-      "asset_transfer_failed",
-      "derivation_failed",
-      "legacy_derivation_retired",
       "not_yours",
       "payload_too_large",
-      "upload_failed",
-      "upload_pending",
       "EACCES",
       "EADDRINUSE",
       "EIO",
@@ -73353,7 +73469,7 @@ var init_docs = __esm({
 var studio_md_default;
 var init_studio_md = __esm({
   "../cli/src/docs/studio-md.md"() {
-    studio_md_default = '# STUDIO.md\n\nA Studio is a reusable workbench for one kind of recurring deliverable, defined in a plain folder centered on `STUDIO.md`.\n\nWhile an **Agent Skill** (`SKILL.md`) defines how to automate a procedure, a **Studio** composes scoped Skills, references, scripts, and visual **Preview** checkpoints into an end-to-end human-in-the-loop workflow \u2014 so you inspect real intermediate or finished outputs and refine them in chat instead of answering abstract terminal questions. Browse real examples in the [Studio Gallery](https://wildcrane.ai/studios).\n\n## Directory layout\n\nKeep a Studio in its own folder with `STUDIO.md` at the root. All other files are optional and referenced by relative path:\n\n```text\nmy-studio/\n\u251C\u2500\u2500 STUDIO.md                   # Required: metadata, workflow, and Preview guidance\n\u251C\u2500\u2500 skills/<name>/SKILL.md      # Scoped Agent Skills (agentskills.io specification)\n\u251C\u2500\u2500 references/                 # Linked guides, schemas, rubrics, and examples\n\u251C\u2500\u2500 scripts/                    # Standalone scripts and optional buildPreviews hook\n\u251C\u2500\u2500 frames/<viewer>/            # Reusable custom HTML Preview Frame (offline bundle)\n\u251C\u2500\u2500 art/                        # Optional Studio cover and OG artwork\n\u2514\u2500\u2500 package.json                # Optional wildcrane.cover and wildcrane.ogImage paths\n```\n\nWildCrane accepts up to 500 files per Studio, 2 MiB per file, and 10 MiB total using safe relative UTF-8 paths (no `..` segments or reserved names).\n\n## Create the definition\n\nPut `STUDIO.md` at the root of the Studio folder. YAML frontmatter declares metadata and optional Previews (YAML key order sets Preview order); Markdown H2 sections define how tasks run, what reviewers check, and how outputs are delivered.\n\n```markdown\n---\nname: Release notes\ndescription:\n  en: Draft release notes from changes shipping with a release.\n  zh: \u6839\u636E\u672C\u6B21\u53D1\u5E03\u53D8\u66F4\u8D77\u8349\u5E76\u5BA1\u9605\u53D1\u5E03\u8BF4\u660E\u3002\nneedsArtifact: true\npreviews:\n  draft:\n    title:\n      en: Release notes draft\n      zh: \u53D1\u5E03\u8BF4\u660E\u8349\u7A3F\n    description:\n      en: Review the draft before delivery.\n      zh: \u4EA4\u4ED8\u524D\u5BA1\u9605\u6B63\u6587\u3002\n---\n\n## Workflow\n\nRead the changes shipping with this release and group user-visible changes by topic.\n\n## Delivery\n\nSave the approved draft to `release-notes.md` in the project folder and record its path.\n\n## Previews\n\n### draft\n\nShow the complete Markdown draft as an `<Asset>` with links to the changes it describes. Check that breaking changes and user impact are accurate.\n```\n\nIf a Studio needs no Previews, omit `previews` and the `## Previews` section.\n\n### Frontmatter fields\n\nFrontmatter uses a strict schema \u2014 only declared keys are accepted, and YAML aliases are not supported.\n\n| Field | Required | Format & purpose |\n| --- | --- | --- |\n| `name` | Yes | Non-empty display name of the Studio. |\n| `description` | Yes (new Studios) | What this Studio delivers. Write a plain string in the user\'s language by default, or a map keyed by unique BCP 47 language tags (`en`, `zh`, `es`, \u2026) for translations. |\n| `names` | No | Map of BCP 47 language tags to localized display names (for example `{ zh: \u65E0\u8138\u53E3\u64AD }`). |\n| `previews` | No | Ordered map of outputs needing human judgment. Each key is a stable Preview ID (lowercase letters, digits, and dashes) with localized `title` and `description` maps (`en` and `zh` required for workspace Studios). |\n| `buildPreviews` | No | Local shell command (for example `node scripts/build-previews.mjs`) run from the Studio root during `akb task validate <id>` to compile structured outputs into HTML Preview bundles. |\n| `needsArtifact` | No | Boolean (default `false`). When `true`, delivery records each final delivered file or folder path. |\n| `category`, `maturity`, `featuredPreviews` | No | Optional gallery catalog fields: `category` (`writing`, `audio-video`, `software-web`, `games-interactive`, `platform-tools`), `maturity` (`experimental` or `stable`), and `featuredPreviews` (1\u20133 declared Preview IDs). |\n\n### Markdown sections\n\n- **`## Workflow`** (Required): Describe the workflow, bundled Skills or scripts, hosted AI tools (`akb tool`), and when to use each. Must appear once and be non-empty.\n- **`## Delivery`** (Required): State final verification checks, where to deliver finished files (the requested destination or a project subdirectory by default), and paths or rebuild commands to record. Must appear once and be non-empty.\n- **`## Previews`** (Optional): Define Previews only for outputs needing human judgment, not every intermediate step. Write one `### <preview-id>` subsection per declared Preview stating what to show, which [Preview components](/docs/previews) or [Preview frames](/docs/preview-frames) to use, what the reviewer should check, and any optional Preview Memory policy.\n- **`## Setup`** (Optional): Omit unless the Studio has real prerequisites. Document required choices, optional defaults, and local tool or credential checks. Loaded on demand.\n- **`## Planning`** (Optional): Omit for simple Studios. Define when to split independent deliverables into a Group Task (pilot first, `blocked_by` to parallel subtasks) versus keeping a coupled deliverable in one task, how to select `--previews` by starting point (creating from scratch vs. revising an existing artifact, skipping upstream drafts unless redoing upstream choices), and when dependent Previews require `--mode confirm`.\n- **`## Follow-up`** (Optional): Omit by default \u2014 omitting it disables follow-up proposals and post-archive reflection. Place after `## Delivery` (before `## Previews`, if any) with `Allow:` and `Avoid:` lists for domain-specific admission rules. Read on demand and excluded from normal task and planning context.\n\nExisting Studios using `## Work` and `## Land` remain compatible during transition, but do not mix `## Workflow`/`## Work` or `## Delivery`/`## Land` in the same file.\n\n## Add supporting files\n\n- **References and scripts**: Link guides, schemas, or examples with relative paths inside the Studio folder. Put standalone operations in `scripts/`.\n- **Scoped Agent Skills (`skills/<name>/SKILL.md`)**: Bundle task-specific Skills under `skills/<name>/SKILL.md` following the [Agent Skills specification](https://agentskills.io/specification) \u2014 `name` must match the folder name (1\u201364 lowercase letters, digits, and single hyphens), with `description` and optional `license`, `compatibility`, `metadata`, and `allowed-tools`. Each Studio loads only its own Skills instead of crowding one global context. When importing a third-party Skill, copy it at a fixed revision and record its source URL and revision in `metadata`.\n- **Hosted AI tools (`akb tool`)**: WildCrane provides built-in image, voice, and audio tools without separate provider keys. Run `akb tool --help` and `akb tool <command> --help` to see available commands and document when to call them in `## Workflow`.\n- **Built-in Previews and custom Preview Frames**: Start with built-in [Preview components](/docs/previews) (`Asset`, `Set`, `Compare`, `Storyboard`) and preset frames (`responsive`, `responsive-full`, `motion`). When review needs domain-specific UI (such as a shot-by-shot script and audio panel), bundle an offline HTML viewer in the Studio using `window.wildcranePreview` (see [Preview frames](/docs/preview-frames)) and optionally separate structured data from UI with `buildPreviews`. During `akb task validate <id>`, the hook runs from the Studio root with `AKB_TASK_ID`, `AKB_CARD_FILE`, `AKB_ASSET_DIR`, and `AKB_STUDIO_DIR`; read only from those paths, write outputs to `AKB_ASSET_DIR`, run offline without external credentials, keep repeat runs safe without mutating source files, and exit nonzero with an actionable error on `stderr` when inputs are invalid.\n- **Preview Memory**: Leave memory out by default. When confirmed lasting preferences improve future tasks, add a short [Preview Memory](/docs/memory#preview-memory) policy under `## Previews` or `### <preview-id>` using `previews/<studio-id>/<preview-id>/{project,workspace}/` (see `$WILDCRANE_DOCS_DIR/memory.md`). Ordinary tasks only read memory on demand; background conversation review retains confirmed rules.\n- **Offline session cache paths**: Inside WildCrane agent sessions, read bundled Studio files from `$WILDCRANE_STUDIO_DIR`, product docs and Preview Component guides from `$WILDCRANE_DOCS_DIR`, and board guides from `$WILDCRANE_GUIDES_DIR`.\n\n## Add cover and OG images\n\nSet optional `wildcrane.cover` and `wildcrane.ogImage` fields in the Studio\'s root `package.json`. Use a single path for all languages, or map language tags to paths.\n\n```json\n{\n  "wildcrane": {\n    "cover": "art/cover.webp",\n    "ogImage": {\n      "en": "art/og.en.png",\n      "zh": "art/og.zh.png"\n    }\n  }\n}\n```\n\n- **Cover (`wildcrane.cover`)**: shown inside Studio cards in the App and website gallery. Recommended `16:10` (for example `1280 \xD7 800`); a single language-neutral visual works across locales.\n- **OG image (`wildcrane.ogImage`)**: used for `og:image` and `twitter:image` on Studio detail pages. Recommended `1200 \xD7 630` (`1.91:1`); when omitted, link previews fall back to `cover`, then the site default share image.\n- **Files**: use regular PNG, JPEG (`.jpg` or `.jpeg`), or WebP files already in the Studio package. Use paths relative to the Studio root with forward slashes and no `.` or `..` components. Both fields may point to the same file.\n- **Size**: up to 1 MiB per image and 4,096 pixels per side. The Studio\'s overall package limits also apply.\n- **Languages**: use a nonempty map of unique BCP 47 tags. WildCrane tries the exact locale, its base language, English (including English variants), then the first listed image.\n\n## Validate and publish\n\nRun these commands from a project connected to the workspace where you want to use the Studio.\n\nCreate a new Studio:\n\n```sh\nakb studio validate ./release-notes\nakb studio create ./release-notes --request-id create-release-notes\nakb studio list\n```\n\nUpdate an existing Studio (keep the `version.json` file written by `pull` unchanged; publishing updates the workspace Studio while existing tasks retain their pinned version):\n\n```sh\nakb studio pull <studio-id> ./release-notes\n# edit files in ./release-notes\nakb studio validate ./release-notes\nakb studio push ./release-notes --request-id update-release-notes\n```\n\n> [!TIP]\n> To start from an existing definition, run `akb studio clone <studio-id> <folder>` and edit the copy. You can also use the built-in **Studio Builder** in the Web Console to design, draft, run a sample trial, and publish a Studio interactively.\n';
+    studio_md_default = '# STUDIO.md\n\nA Studio is a reusable workbench for one kind of recurring deliverable, defined in a plain folder centered on `STUDIO.md`.\n\nWhile an **Agent Skill** (`SKILL.md`) defines how to automate a procedure, a **Studio** composes scoped Skills, references, scripts, and visual **Preview** checkpoints into an end-to-end human-in-the-loop workflow \u2014 so you inspect real intermediate or finished outputs and refine them in chat instead of answering abstract terminal questions. Browse real examples in the [Studio Gallery](https://wildcrane.ai/studios).\n\n## Directory layout\n\nKeep a Studio in its own folder with `STUDIO.md` at the root. All other files are optional and referenced by relative path:\n\n```text\nmy-studio/\n\u251C\u2500\u2500 STUDIO.md                   # Required: metadata, workflow, and Preview guidance\n\u251C\u2500\u2500 skills/<name>/SKILL.md      # Scoped Agent Skills (agentskills.io specification)\n\u251C\u2500\u2500 references/                 # Linked guides, schemas, rubrics, and examples\n\u251C\u2500\u2500 scripts/                    # Standalone scripts and optional buildPreviews hook\n\u251C\u2500\u2500 frames/<viewer>/            # Reusable custom HTML Preview Frame (offline bundle)\n\u251C\u2500\u2500 art/                        # Optional Studio cover and OG artwork\n\u2514\u2500\u2500 package.json                # Optional wildcrane.cover and wildcrane.ogImage paths\n```\n\nWildCrane accepts up to 500 files per Studio, 2 MiB per file, and 10 MiB total using safe relative UTF-8 paths (no `..` segments or reserved names).\n\n## Create the definition\n\nPut `STUDIO.md` at the root of the Studio folder. YAML frontmatter declares metadata and optional Previews (YAML key order sets Preview order); Markdown H2 sections define how tasks run, what reviewers check, and how outputs are delivered.\n\n```markdown\n---\nname: Release notes\ndescription:\n  en: Draft release notes from changes shipping with a release.\n  zh: \u6839\u636E\u672C\u6B21\u53D1\u5E03\u53D8\u66F4\u8D77\u8349\u5E76\u5BA1\u9605\u53D1\u5E03\u8BF4\u660E\u3002\nneedsArtifact: true\npreviews:\n  draft:\n    title:\n      en: Release notes draft\n      zh: \u53D1\u5E03\u8BF4\u660E\u8349\u7A3F\n    description:\n      en: Review the draft before delivery.\n      zh: \u4EA4\u4ED8\u524D\u5BA1\u9605\u6B63\u6587\u3002\n---\n\n## Workflow\n\nRead the changes shipping with this release and group user-visible changes by topic.\n\n## Delivery\n\nSave the approved draft to `release-notes.md` in the project folder and record its path.\n\n## Previews\n\n### draft\n\nShow the complete Markdown draft as an `<Asset>` with links to the changes it describes. Check that breaking changes and user impact are accurate.\n```\n\nIf a Studio needs no Previews, omit `previews` and the `## Previews` section.\n\n### Frontmatter fields\n\nFrontmatter uses a strict schema \u2014 only declared keys are accepted, and YAML aliases are not supported.\n\n| Field | Required | Format & purpose |\n| --- | --- | --- |\n| `name` | Yes | Non-empty display name of the Studio. |\n| `description` | Yes (new Studios) | What this Studio delivers. Write a plain string in the user\'s language by default, or a map keyed by unique BCP 47 language tags (`en`, `zh`, `es`, \u2026) for translations. |\n| `names` | No | Map of BCP 47 language tags to localized display names (for example `{ zh: \u7F16\u7A0B\u5316\u89C6\u9891 }`). |\n| `previews` | No | Ordered map of outputs needing human judgment. Each key is a stable Preview ID (lowercase letters, digits, and dashes) with localized `title` and `description` maps (`en` and `zh` required for workspace Studios). |\n| `buildPreviews` | No | Local shell command (for example `node scripts/build-previews.mjs`) run from the Studio root during `akb task validate <id>` to compile structured outputs into HTML Preview bundles. |\n| `needsArtifact` | No | Boolean (default `false`). When `true`, delivery records each final delivered file or folder path. |\n| `category`, `maturity`, `featuredPreviews` | No | Optional gallery catalog fields: `category` (`writing`, `audio-video`, `software-web`, `games-interactive`, `platform-tools`), `maturity` (`experimental` or `stable`), and `featuredPreviews` (1\u20133 declared Preview IDs). |\n| `prompts` | No | Optional list of 1\u20135 starter prompt templates shown when starting a goal in this Studio. Each item declares non-blank `label` and `text` as a plain string or BCP 47 language tag map; bracketed `[placeholder]` text is auto-selected on click. |\n\n### Markdown sections\n\n- **`## Workflow`** (Required): Describe the workflow, bundled Skills or scripts, hosted AI tools (`akb tool`), and when to use each. Must appear once and be non-empty.\n- **`## Delivery`** (Required): State final verification checks, where to deliver finished files (the requested destination or a project subdirectory by default), and paths or rebuild commands to record. Must appear once and be non-empty.\n- **`## Previews`** (Optional): Define Previews only for outputs needing human judgment, not every intermediate step. Write one `### <preview-id>` subsection per declared Preview stating what to show, which [Preview components](/docs/previews) or [Preview frames](/docs/preview-frames) to use, what the reviewer should check, and any optional Preview Memory policy.\n- **`## Setup`** (Optional): Omit unless the Studio has real prerequisites. Document required choices, optional defaults, and local tool or credential checks. Loaded on demand.\n- **`## Planning`** (Optional): Omit for simple Studios. Define when to split independent deliverables into a Group Task (pilot first, `blocked_by` to parallel subtasks) versus keeping a coupled deliverable in one task, how to select `--previews` by starting point (creating from scratch vs. revising an existing artifact, skipping upstream drafts unless redoing upstream choices), and when dependent Previews require `--mode confirm`.\n- **`## Follow-up`** (Optional): Omit by default \u2014 omitting it disables follow-up proposals and post-archive reflection. Place after `## Delivery` (before `## Previews`, if any) with `Allow:` and `Avoid:` lists for domain-specific admission rules. Read on demand and excluded from normal task and planning context.\n\nExisting Studios using `## Work` and `## Land` remain compatible during transition, but do not mix `## Workflow`/`## Work` or `## Delivery`/`## Land` in the same file.\n\n## Add supporting files\n\n- **References and scripts**: Link guides, schemas, or examples with relative paths inside the Studio folder. Put standalone operations in `scripts/`.\n- **Scoped Agent Skills (`skills/<name>/SKILL.md`)**: Bundle task-specific Skills under `skills/<name>/SKILL.md` following the [Agent Skills specification](https://agentskills.io/specification) \u2014 `name` must match the folder name (1\u201364 lowercase letters, digits, and single hyphens), with `description` and optional `license`, `compatibility`, `metadata`, and `allowed-tools`. Each Studio loads only its own Skills instead of crowding one global context. When importing a third-party Skill, copy it at a fixed revision and record its source URL and revision in `metadata`.\n- **Hosted AI tools (`akb tool`)**: WildCrane provides built-in image, voice, and audio tools without separate provider keys. Run `akb tool --help` and `akb tool <command> --help` to see available commands and document when to call them in `## Workflow`.\n- **Built-in Previews and custom Preview Frames**: Start with built-in [Preview components](/docs/previews) (`Asset`, `Set`, `Compare`, `Storyboard`) and preset frames (`responsive`, `responsive-full`, `motion`). When review needs domain-specific UI (such as a shot-by-shot script and audio panel), bundle an offline HTML viewer in the Studio using `window.wildcranePreview` (see [Preview frames](/docs/preview-frames)) and optionally separate structured data from UI with `buildPreviews`. During `akb task validate <id>`, the hook runs from the Studio root with `AKB_TASK_ID`, `AKB_CARD_FILE`, `AKB_ASSET_DIR`, `AKB_PROJECT_DIR`, and `AKB_STUDIO_DIR`; read only from those paths (using `AKB_PROJECT_DIR` read-only to validate `project:<rel-path>` references), write outputs to `AKB_ASSET_DIR`, run offline without external credentials, keep repeat runs safe without mutating source files, and exit nonzero with an actionable error on `stderr` when inputs are invalid.\n- **Preview Memory**: Leave memory out by default. When confirmed lasting preferences improve future tasks, add a short [Preview Memory](/docs/memory#preview-memory) policy under `## Previews` or `### <preview-id>` using `previews/<studio-id>/<preview-id>/{project,workspace}/` (see `$WILDCRANE_DOCS_DIR/memory.md`). Ordinary tasks only read memory on demand; background conversation review retains confirmed rules.\n- **Offline session cache paths**: Inside WildCrane agent sessions, read bundled Studio files from `$WILDCRANE_STUDIO_DIR`, product docs and Preview Component guides from `$WILDCRANE_DOCS_DIR`, and board guides from `$WILDCRANE_GUIDES_DIR`.\n\n## Add cover and OG images\n\nSet optional `wildcrane.cover` and `wildcrane.ogImage` fields in the Studio\'s root `package.json`. Use a single path for all languages, or map language tags to paths.\n\n```json\n{\n  "wildcrane": {\n    "cover": "art/cover.webp",\n    "ogImage": {\n      "en": "art/og.en.png",\n      "zh": "art/og.zh.png"\n    }\n  }\n}\n```\n\n- **Cover (`wildcrane.cover`)**: shown inside Studio cards in the App and website gallery. Recommended `16:10` (for example `1280 \xD7 800`); a single language-neutral visual works across locales.\n- **OG image (`wildcrane.ogImage`)**: used for `og:image` and `twitter:image` on Studio detail pages. Recommended `1200 \xD7 630` (`1.91:1`); when omitted, link previews fall back to `cover`, then the site default share image.\n- **Files**: use regular PNG, JPEG (`.jpg` or `.jpeg`), or WebP files already in the Studio package. Use paths relative to the Studio root with forward slashes and no `.` or `..` components. Both fields may point to the same file.\n- **Size**: up to 1 MiB per image and 4,096 pixels per side. The Studio\'s overall package limits also apply.\n- **Languages**: use a nonempty map of unique BCP 47 tags. WildCrane tries the exact locale, its base language, English (including English variants), then the first listed image.\n\n## Validate and publish\n\nRun these commands from a project connected to the workspace where you want to use the Studio.\n\nCreate a new Studio:\n\n```sh\nakb studio validate ./release-notes\nakb studio create ./release-notes --request-id create-release-notes\nakb studio list\n```\n\nUpdate an existing Studio (keep the `version.json` file written by `pull` unchanged; publishing updates the workspace Studio while existing tasks retain their pinned version):\n\n```sh\nakb studio pull <studio-id> ./release-notes\n# edit files in ./release-notes\nakb studio validate ./release-notes\nakb studio push ./release-notes --request-id update-release-notes\n```\n\n> [!TIP]\n> To start from an existing definition, run `akb studio clone <studio-id> <folder>` and edit the copy. You can also use the built-in **Studio Builder** in the Web Console to design, draft, run a sample trial, and publish a Studio interactively.\n';
   }
 });
 
@@ -73377,7 +73493,7 @@ var init_previews = __esm({
 var preview_frames_default;
 var init_preview_frames = __esm({
   "../cli/src/docs/preview-frames.md"() {
-    preview_frames_default = '# Preview frames\n\nUse a Preview Frame to review websites and motion compositions in built-in stages, or run your own sandboxed HTML viewer with toolbar controls, shared state, and playback.\n\nThe offline copy is `$WILDCRANE_DOCS_DIR/preview-frames.md`.\n\n## How a Preview fits together\n\n| Layer | What it does |\n| --- | --- |\n| Output | The web page, rendered TSX, email, slide, or other file you want to review. Download always returns the original file. |\n| Preview Frame | Sets up the viewing area, reports height, and declares toolbar controls through the Preview Frame SDK. Choose a built-in frame or build an HTML viewer that uses the SDK. |\n| Preview component | `Asset`, `Set`, `Compare`, or `Storyboard` handles layout, toolbar, shared state, and fullscreen. |\n\n## Use a built-in frame\n\nRead `$WILDCRANE_DOCS_DIR/components/index.md` to see the current list of built-in frames, supported formats, and components.\n\n- `responsive` \u2014 fixed viewports for MacBook (1470 \xD7 956, default), landscape iPad (1180 \xD7 820), unfolded foldable (890 \xD7 626), and portrait iPhone (402 \xD7 874). Longer pages scroll inside the device. MacBook has no bezel, iPad and foldable have a slim rounded bezel, and iPhone has phone chrome and safe areas. On MacBook, isolated content with large surrounding margins auto-fits in the card up to 1:1.\n- `responsive-full` \u2014 expands to the full content height in the card at the same four widths without device chrome, including after layout changes, with the same MacBook auto-fit behavior.\n- `motion` \u2014 plays HyperFrames in 16:9 (1920 \xD7 1080) or 9:16 (1080 \xD7 1920). The stage auto-selects portrait or landscape from the composition\'s declared size (or paired video in Compare), starts muted and looping, and provides a playback bar.\n\n```markdown\n<Asset src="asset:home.tsx" label="Home page" frame="responsive" />\n\n<Compare a="asset:hero/design.html" b="asset:hero/reference.html" label="Hero section" frame="responsive-full" />\n\n<Storyboard src="asset:storyboard.yaml" label="Page sequence" />\n\n<Asset src="asset:scene.html" label="Scene" frame="motion" />\n\n<Compare a="asset:original.mp4" b="asset:scene.htm" label="Original and scene" frame="motion" shots="asset:shots.yaml" />\n```\n\nHover or focus a device icon to see the viewport dimensions, or the width in full-height mode. The selected device carries across previews on the same task, including Set items, Compare sides, Storyboard items, and fullscreen. Screenshots keep their original layout. Set `frame` on each eligible Asset in a Set or Storyboard (e.g. `frame: responsive` in the YAML list). Automated render checks use MacBook and iPhone, or the declared size for a fixed canvas.\n\nIn fullscreen, the preview starts fitted to the selected device and longer pages scroll inside it. MacBook shows the full viewport width. Pinch or double-tap to zoom, drag to pan, and use Reset to return to the fitted view. Use View landscape to rotate the preview on a phone.\n\nResponsive frames accept `.html`, `.htm`, or `.tsx`. Omit `frame` and canvas size for standalone components or fluid HTML/TSX so they render 1:1 at the container width and auto-fit height (explicit `window.wildcranePreview.resize()` overrides auto-measured height). Also omit `frame` with `bundle=` or a fixed preview canvas (`previewCanvas` / `wildcrane-preview-canvas`).\n\nUse `motion` on an Asset or Compare containing HyperFrames `.html` or `.htm` with a `data-composition-id` root. A Compare may pair the composition with a video, a second composition, or ordinary HTML. The aspect options affect only the compositions. Read `context.sharedState["motion-aspect-ratio"]` and subscribe with `onContext` to adapt a composition\'s layout live. Fixed compositions fit inside the selected viewport. Use `setControls` for optional settings such as a theme.\n\nKeep nested motion projects in their own folders. WildCrane validates and compiles compositions mounted with `data-composition-src` and syncs the project folder beside the entry HTML so scripts can load local media. Hidden files and directories are skipped. Downloads use the original HTML.\n\nTimed audio and video tracks play at the shared timeline\'s speed. Add `data-has-audio="true"` on a timed video to declare its sound before playback. Keep visual-only tracks marked `muted`. Resync existing motion previews to enable the sound controls.\n\nTo migrate an older `.hf.html` preview, add `frame="motion"` to its Asset or Compare. Resync existing motion previews to generate their compiled HTML. Unframed HTML uses the regular web preview.\n\n## Build a custom frame\n\nWhen built-in `Asset` renderers and preset frames (`responsive`, `responsive-full`, `motion`) cannot present a domain output the way a reviewer evaluates it, ship your own HTML viewer as a custom Preview Frame. Omit `frame` on `Asset` so your viewer owns the stage while WildCrane still handles `Set`, `Compare`, `Storyboard`, fullscreen, and original-file downloads.\n\n### When a custom frame helps\n\nAny output that needs interactive inspection, custom chrome, or coordinated multi-modal review is a fit for a custom frame:\n\n- **CAD, mechanical & architectural viewers**: inspect assemblies, schematics, or floor plans with layer toggles, cross-sections, measurement overlays, or exploded views.\n- **Sheet music & multi-track audio review**: render notation, waveforms, or stems with mute/solo controls and a playhead synced to the host playback bar.\n- **Mobile & social article shells**: check newsletters, social cards, or platform-specific posts inside an accurate mobile reader shell, dark-mode toggle, or feed crop.\n- **Interactive data & technical reports**: let reviewers filter tables, toggle chart series, or inspect annotations on papers and benchmarks directly in the review card.\n\nReal WildCrane Studio examples:\n\n- **Faceless Talking-Head (`media` shot panel)**: compiles `media/shots.yaml`, the locked narration audio, and per-shot images or clips via `buildPreviews` into one interactive bundle (`<Asset bundle="asset:media/" />`) where reviewers read the script, audition any shot inline, and zoom into candidate media.\n- **WeChat Official Account mobile article frame**: wraps formatted article HTML inside a phone reader shell with realistic header chrome, typography, and reading width so reviewers inspect mobile presentation before publishing.\n- **Spritesheet & 3D diorama inspectors**: Studio viewers built on HTML5 Canvas or Three.js that expose animation-clip dropdowns, playback speed, aspect-ratio switches, or camera presets in the review toolbar through `window.wildcranePreview`.\n\n### Sandboxed iframe architecture\n\nA custom Preview Frame is a client-side web app running inside an isolated `iframe` managed by WildCrane:\n\n- **Isolated sandbox**: single-file HTML previews run in a sandboxed `iframe` (`allow-scripts`), while `bundle` folders run on an isolated origin (`allow-scripts allow-same-origin`) so relative ES modules, stylesheets, JSON, fonts, and media load cleanly. Bring any frontend stack \u2014 vanilla HTML/JS, SVG, Canvas, WebGL/Three.js, WebAudio, or prebuilt framework output.\n- **Single HTML vs. `bundle` directory**: use `<Asset src="asset:viewer.html" />` when the viewer is self-contained in one file; use `<Asset bundle="asset:viewer/" />` (serving `index.html` by default, or pass `src` for another entry file) when the viewer loads local data, scripts, or media dynamically.\n- **Offline, local-only assets**: isolated previews enforce a strict Content Security Policy (`default-src \'self\'`, `connect-src \'none\'`, `base-uri \'none\'`, `form-action \'none\'`). External CDNs, remote fonts, and network fetches are blocked \u2014 keep every script, style, font, image, audio file, and dataset local with relative paths inside the preview folder (or inline `data:` / `blob:` URLs).\n- **Automatic bridge injection**: WildCrane injects `window.wildcranePreview` before preview scripts execute and relays host events over `postMessage`, so no external SDK package is needed.\n\n### Sizing, controls, and shared state\n\nUse `window.wildcranePreview` to coordinate sizing, native toolbar controls, and reviewer state with the host:\n\n- **Auto-fit height vs. fixed canvas**: fluid viewers render 1:1 at the container width and auto-measure height. Call `resize(height)` with the rendered height in CSS pixels whenever dynamic layout height changes to take explicit control (the host manages sizing in fullscreen). For fixed-aspect canvases that should scale proportionally, omit `frame` and declare `<meta name="wildcrane-preview-canvas" content="<width>x<height>">` in `<head>` (or `export const previewCanvas = { width, height }` in TSX).\n- **Toolbar controls**: call `setControls(controls)` to register up to 6 controls in the host review bar \u2014 `segmented` (2\u20135 options), single-select `dropdown` (1\u201320 options), and `button` (`pressed`, `disabled`) \u2014 and subscribe with `onControl((id, value) => ...)`. Use unique IDs (`^[A-Za-z0-9_-]{1,64}$`), labels up to 80 chars, and option values up to 128 chars.\n- **Host context & cross-item shared state**: read `context` (`locale`: `en` or `zh`; `mode`: `card`, `set`, `compare`, `storyboard`, or `fullscreen`; and `sharedState`) and subscribe with `onContext(listener)`. Set `shared: true` on selectors to preserve choices across `Set` and `Storyboard` items or sync matching selectors across both sides of `Compare`. Both `onControl` and `onContext` return an unsubscribe function.\n\n```html\n<main id="preview"><p style="color: #2463a1">Preview output</p></main>\n<script>\n  const sdk = window.wildcranePreview;\n  const content = document.querySelector(\'#preview\');\n  if (sdk) {\n    const id = \'view\';\n    const options = [{ value: \'color\', label: \'Color\' }, { value: \'gray\', label: \'Grayscale\' }];\n    let value = \'color\';\n    function show(next) {\n      if (!options.some(option => option.value === next)) return;\n      value = next;\n      content.style.filter = value === \'gray\' ? \'grayscale(1)\' : \'\';\n      sdk.setControls([{ type: \'segmented\', id, label: \'View\', options, value, shared: true }]);\n    }\n    sdk.onControl((key, next) => { if (key === id) show(next); });\n    sdk.onContext(({ sharedState }) => {\n      if (sharedState[id] !== undefined && sharedState[id] !== value) show(sharedState[id]);\n    });\n    show(sdk.context.sharedState[id] ?? value);\n    const resize = () => sdk.resize(Math.ceil(content.getBoundingClientRect().height));\n    new ResizeObserver(resize).observe(content);\n    resize();\n  }\n</script>\n```\n\nSupported control icons: `desktop`, `mobile`, `tablet`, `laptop`, `tablet-landscape`, `foldable`, `code`, `eye`, `layers`, `grid`, `landscape`, `portrait`, `sun`, `moon`, `play`, `pause`, `refresh`, `sliders`, `zoom-in`, `zoom-out`.\n\n### Playback\n\nA custom viewer can share the host\'s playback bar and Compare timeline:\n\n```ts\ntype PreviewPlayback = {\n  duration: number;\n  time: number;\n  paused: boolean;\n  ready?: boolean;\n  failed?: boolean;\n  loop?: boolean;\n  rate?: number;\n  muted?: boolean;\n  hasAudio?: boolean;\n};\n\ntype PreviewPlaybackAction =\n  | { type: "play" }\n  | { type: "pause" }\n  | { type: "seek"; time: number }\n  | { type: "rate"; rate: number }\n  | { type: "muted"; muted: boolean };\n\ninterface PreviewFrameApi {\n  setPlayback(state: PreviewPlayback | null): void;\n  onPlayback(listener: (action: PreviewPlaybackAction) => void): () => void;\n}\n```\n\nRegister the initial state and report updates as the timeline plays or responds to a command. Report finite seconds for `time` and `duration`, use `ready: false` while loading, and set `failed: true` if playback cannot initialize. Call `setPlayback(null)` to unregister. `onPlayback` returns an unsubscribe function. Handle seek and rate changes without starting a paused timeline. At the end, report the duration as the final time and set `paused: true` so the host can restart the shared loop. A viewer that provides audio should report both `muted` and `hasAudio` and support the `muted` action.\n\n### Reuse and validate in a Studio\n\nTo reuse a custom Preview Frame across every task in a Studio, bundle the viewer inside the Studio folder and teach task agents how to populate it:\n\n```text\nmy-studio/\n\u251C\u2500\u2500 STUDIO.md                   # declares buildPreviews (optional) and card tag rules\n\u251C\u2500\u2500 frames/viewer/              # reusable HTML viewer using window.wildcranePreview\n\u2502   \u251C\u2500\u2500 index.html\n\u2502   \u2514\u2500\u2500 viewer.js\n\u2514\u2500\u2500 scripts/build-previews.mjs  # optional compiler & validator run during akb task validate\n\n<AKB_ASSET_DIR>/previews/<item>/  # task output mounted with <Asset bundle="asset:previews/<item>/" />\n\u251C\u2500\u2500 index.html\n\u251C\u2500\u2500 viewer.js\n\u2514\u2500\u2500 data.json\n```\n\n1. **Author the viewer in the Studio**: keep the reusable HTML frame (and any local helper libraries) inside the Studio folder with relative paths only.\n2. **Choose direct copy or `buildPreviews`**:\n   - **Direct copy**: instruct task agents in `STUDIO.md` (or a bundled skill) to copy the viewer folder into the task Asset folder alongside task outputs (such as `data.json` or media) and reference `<Asset bundle="asset:previews/<item>/" />` without `frame`.\n   - **Compile with `buildPreviews`**: set `buildPreviews: node scripts/build-previews.mjs` (or another local command) in `STUDIO.md` frontmatter. Task agents write only structured source files (such as YAML manifests and local media), and the hook compiles the HTML bundle automatically.\n3. **Validate with `akb task validate <id>`**: when `buildPreviews` is set, `akb task validate <id>` runs the command from the Studio root before validating the card, passing `AKB_TASK_ID`, `AKB_CARD_FILE`, `AKB_ASSET_DIR`, and `AKB_STUDIO_DIR`. Read only from `AKB_STUDIO_DIR`, `AKB_CARD_FILE`, and `AKB_ASSET_DIR`, write generated files into `AKB_ASSET_DIR`, run offline without external credentials, keep repeat runs safe without mutating source files, and exit nonzero with an actionable error on `stderr` when inputs or referenced local files are invalid.\n\nSee [STUDIO.md](/docs/studio-md) (`$WILDCRANE_DOCS_DIR/studio-md.md`), [Preview formats](/docs/previews) (`$WILDCRANE_DOCS_DIR/previews.md`), and `$WILDCRANE_DOCS_DIR/components/Asset.md` for complete Studio and component usage.\n';
+    preview_frames_default = '# Preview frames\n\nUse a Preview Frame to review websites and motion compositions in built-in stages, or run your own sandboxed HTML viewer with toolbar controls, shared state, and playback.\n\nThe offline copy is `$WILDCRANE_DOCS_DIR/preview-frames.md`.\n\n## How a Preview fits together\n\n| Layer | What it does |\n| --- | --- |\n| Output | The web page, rendered TSX, email, slide, or other file you want to review. Download always returns the original file. |\n| Preview Frame | Sets up the viewing area, reports height, and declares toolbar controls through the Preview Frame SDK. Choose a built-in frame or build an HTML viewer that uses the SDK. |\n| Preview component | `Asset`, `Set`, `Compare`, or `Storyboard` handles layout, toolbar, shared state, and fullscreen. |\n\n## Use a built-in frame\n\nRead `$WILDCRANE_DOCS_DIR/components/index.md` to see the current list of built-in frames, supported formats, and components.\n\n- `responsive` \u2014 fixed viewports for MacBook (1470 \xD7 956, default), landscape iPad (1180 \xD7 820), unfolded foldable (890 \xD7 626), and portrait iPhone (402 \xD7 874). Longer pages scroll inside the device. MacBook has no bezel, iPad and foldable have a slim rounded bezel, and iPhone has phone chrome and safe areas. On MacBook, isolated content with large surrounding margins auto-fits in the card up to 1:1.\n- `responsive-full` \u2014 expands to the full content height in the card at the same four widths without device chrome, including after layout changes, with the same MacBook auto-fit behavior.\n- `motion` \u2014 plays HyperFrames in 16:9 (1920 \xD7 1080) or 9:16 (1080 \xD7 1920). The stage auto-selects portrait or landscape from the composition\'s declared size (or paired video in Compare), starts muted and looping, and provides a playback bar.\n\n```markdown\n<Asset src="asset:home.tsx" label="Home page" frame="responsive" />\n\n<Compare a="asset:hero/design.html" b="asset:hero/reference.html" label="Hero section" frame="responsive-full" />\n\n<Storyboard src="asset:storyboard.yaml" label="Page sequence" />\n\n<Asset src="asset:scene.html" label="Scene" frame="motion" />\n\n<Compare a="asset:original.mp4" b="asset:scene.htm" label="Original and scene" frame="motion" shots="asset:shots.yaml" />\n```\n\nHover or focus a device icon to see the viewport dimensions, or the width in full-height mode. The selected device carries across previews on the same task, including Set items, Compare sides, Storyboard items, and fullscreen. Screenshots keep their original layout. Set `frame` on each eligible Asset in a Set or Storyboard (e.g. `frame: responsive` in the YAML list). Automated render checks use MacBook and iPhone, or the declared size for a fixed canvas.\n\nIn fullscreen, the preview starts fitted to the selected device and longer pages scroll inside it. MacBook shows the full viewport width. Pinch or double-tap to zoom, drag to pan, and use Reset to return to the fitted view. Use View landscape to rotate the preview on a phone.\n\nResponsive frames accept `.html`, `.htm`, or `.tsx`, including `bundle=` directories (serving `index.html` or `index.htm` when `src` is omitted), and relay up to 5 custom `window.wildcranePreview` toolbar controls alongside the device switcher. Omit `frame` and canvas size for standalone components or fluid HTML/TSX so they render 1:1 at the container width and auto-fit height (explicit `window.wildcranePreview.resize()` overrides auto-measured height). Omit `frame` for a fixed preview canvas (`previewCanvas` / `wildcrane-preview-canvas`).\n\nUse `motion` on an Asset or Compare containing HyperFrames `.html` or `.htm` with a `data-composition-id` root. A Compare may pair the composition with a video, a second composition, or ordinary HTML. The aspect options affect only the compositions. Read `context.sharedState["motion-aspect-ratio"]` and subscribe with `onContext` to adapt a composition\'s layout live. Fixed compositions fit inside the selected viewport. Use `setControls` for optional settings such as a theme.\n\nKeep nested motion projects in their own folders, or pass `bundle="asset:project/"` (with optional `src` for a nested entry) to set the project root. WildCrane validates and compiles compositions mounted with `data-composition-src` and syncs the project folder so scripts can load local media. Hidden files and directories are skipped. Downloads use the original HTML.\n\nTimed audio and video tracks play at the shared timeline\'s speed. Add `data-has-audio="true"` on a timed video to declare its sound before playback. Keep visual-only tracks marked `muted`. Resync existing motion previews to enable the sound controls.\n\nTo migrate an older `.hf.html` preview, add `frame="motion"` to its Asset or Compare. Resync existing motion previews to generate their compiled HTML. Unframed HTML uses the regular web preview.\n\n## Build a custom frame\n\nWhen built-in `Asset` renderers and preset frames (`responsive`, `responsive-full`, `motion`) cannot present a domain output the way a reviewer evaluates it, ship your own HTML viewer as a custom Preview Frame. Omit `frame` on `Asset` so your viewer owns the stage while WildCrane still handles `Set`, `Compare`, `Storyboard`, fullscreen, and original-file downloads.\n\n### When a custom frame helps\n\nAny output that needs interactive inspection, custom chrome, or coordinated multi-modal review is a fit for a custom frame:\n\n- **CAD, mechanical & architectural viewers**: inspect assemblies, schematics, or floor plans with layer toggles, cross-sections, measurement overlays, or exploded views.\n- **Sheet music & multi-track audio review**: render notation, waveforms, or stems with mute/solo controls and a playhead synced to the host playback bar.\n- **Mobile & social article shells**: check newsletters, social cards, or platform-specific posts inside an accurate mobile reader shell, dark-mode toggle, or feed crop.\n- **Interactive data & technical reports**: let reviewers filter tables, toggle chart series, or inspect annotations on papers and benchmarks directly in the review card.\n\nReal WildCrane Studio examples:\n\n- **Programmatic Video (`media` shot panel)**: compiles `media/shots.yaml`, the locked narration audio (when voiced), and per-shot images, clips, or UI captures via `buildPreviews` into one interactive bundle (`<Asset bundle="asset:media/" />`) where reviewers read the script, audition any shot inline, and zoom into candidate media.\n- **WeChat Official Account mobile article frame**: wraps formatted article HTML inside a phone reader shell with realistic header chrome, typography, and reading width so reviewers inspect mobile presentation before publishing.\n- **Spritesheet & 3D diorama inspectors**: Studio viewers built on HTML5 Canvas or Three.js that expose animation-clip dropdowns, playback speed, aspect-ratio switches, or camera presets in the review toolbar through `window.wildcranePreview`.\n\n### Sandboxed iframe architecture\n\nA custom Preview Frame is a client-side web app running inside an isolated `iframe` managed by WildCrane:\n\n- **Isolated sandbox**: single-file HTML previews run in a sandboxed `iframe` (`allow-scripts`), while `bundle` folders run on an isolated origin (`allow-scripts allow-same-origin`) so relative ES modules, stylesheets, JSON, fonts, and media load cleanly. Bring any frontend stack \u2014 vanilla HTML/JS, SVG, Canvas, WebGL/Three.js, WebAudio, or prebuilt framework output.\n- **Single HTML vs. `bundle` directory**: use `<Asset src="asset:viewer.html" />` when the viewer is self-contained in one file; use `<Asset bundle="asset:viewer/" />` (serving `index.html` by default, or pass `src` for another entry file) when the viewer loads local data, scripts, or media dynamically.\n- **Offline, local-only assets**: isolated previews enforce a strict Content Security Policy (`default-src \'none\'`, `connect-src \'self\' data: blob:` on sandboxed bundle origins or `connect-src data: blob:` in `srcDoc`, `form-action \'none\'`). External CDNs, remote fonts, and cross-origin network fetches are blocked \u2014 keep every script, style, font, image, audio file, and dataset local with relative paths inside the preview folder (or inline `data:` / `blob:` URLs).\n- **Automatic bridge injection**: WildCrane injects `window.wildcranePreview` before preview scripts execute and relays host events over `postMessage`, so no external SDK package is needed.\n\n### Sizing, controls, and shared state\n\nUse `window.wildcranePreview` to coordinate sizing, native toolbar controls, and reviewer state with the host:\n\n- **Auto-fit height vs. fixed canvas**: fluid viewers render 1:1 at the container width and auto-measure height. Call `resize(height)` with the rendered height in CSS pixels whenever dynamic layout height changes to take explicit control (the host manages sizing in fullscreen). For fixed-aspect canvases that should scale proportionally, omit `frame` and declare `<meta name="wildcrane-preview-canvas" content="<width>x<height>">` in `<head>` (or `export const previewCanvas = { width, height }` in TSX).\n- **Toolbar controls**: call `setControls(controls)` to register up to 6 controls in the host review bar \u2014 `segmented` (2\u20135 options), single-select `dropdown` (1\u201320 options), and `button` (`pressed`, `disabled`) \u2014 and subscribe with `onControl((id, value) => ...)`. Use unique IDs (`^[A-Za-z0-9_-]{1,64}$`), labels up to 80 chars, and option values up to 128 chars.\n- **Host context & cross-item shared state**: read `context` (`locale`: `en` or `zh`; `mode`: `card`, `set`, `compare`, `storyboard`, or `fullscreen`; and `sharedState`) and subscribe with `onContext(listener)`. Set `shared: true` on selectors to preserve choices across `Set` and `Storyboard` items or sync matching selectors across both sides of `Compare`. Both `onControl` and `onContext` return an unsubscribe function.\n\n```html\n<main id="preview"><p style="color: #2463a1">Preview output</p></main>\n<script>\n  const sdk = window.wildcranePreview;\n  const content = document.querySelector(\'#preview\');\n  if (sdk) {\n    const id = \'view\';\n    const options = [{ value: \'color\', label: \'Color\' }, { value: \'gray\', label: \'Grayscale\' }];\n    let value = \'color\';\n    function show(next) {\n      if (!options.some(option => option.value === next)) return;\n      value = next;\n      content.style.filter = value === \'gray\' ? \'grayscale(1)\' : \'\';\n      sdk.setControls([{ type: \'segmented\', id, label: \'View\', options, value, shared: true }]);\n    }\n    sdk.onControl((key, next) => { if (key === id) show(next); });\n    sdk.onContext(({ sharedState }) => {\n      if (sharedState[id] !== undefined && sharedState[id] !== value) show(sharedState[id]);\n    });\n    show(sdk.context.sharedState[id] ?? value);\n    const resize = () => sdk.resize(Math.ceil(content.getBoundingClientRect().height));\n    new ResizeObserver(resize).observe(content);\n    resize();\n  }\n</script>\n```\n\nSupported control icons: `desktop`, `mobile`, `tablet`, `laptop`, `tablet-landscape`, `foldable`, `code`, `eye`, `layers`, `grid`, `landscape`, `portrait`, `sun`, `moon`, `play`, `pause`, `refresh`, `sliders`, `zoom-in`, `zoom-out`.\n\n### Playback\n\nA custom viewer can share the host\'s playback bar and Compare timeline:\n\n```ts\ntype PreviewPlayback = {\n  duration: number;\n  time: number;\n  paused: boolean;\n  ready?: boolean;\n  failed?: boolean;\n  loop?: boolean;\n  rate?: number;\n  muted?: boolean;\n  hasAudio?: boolean;\n};\n\ntype PreviewPlaybackAction =\n  | { type: "play" }\n  | { type: "pause" }\n  | { type: "seek"; time: number }\n  | { type: "rate"; rate: number }\n  | { type: "muted"; muted: boolean };\n\ninterface PreviewFrameApi {\n  setPlayback(state: PreviewPlayback | null): void;\n  onPlayback(listener: (action: PreviewPlaybackAction) => void): () => void;\n}\n```\n\nRegister the initial state and report updates as the timeline plays or responds to a command. Report finite seconds for `time` and `duration`, use `ready: false` while loading, and set `failed: true` if playback cannot initialize. Call `setPlayback(null)` to unregister. `onPlayback` returns an unsubscribe function. Handle seek and rate changes without starting a paused timeline. At the end, report the duration as the final time and set `paused: true` so the host can restart the shared loop. A viewer that provides audio should report both `muted` and `hasAudio` and support the `muted` action.\n\n### Reuse and validate in a Studio\n\nTo reuse a custom Preview Frame across every task in a Studio, bundle the viewer inside the Studio folder and teach task agents how to populate it:\n\n```text\nmy-studio/\n\u251C\u2500\u2500 STUDIO.md                   # declares buildPreviews (optional) and card tag rules\n\u251C\u2500\u2500 frames/viewer/              # reusable HTML viewer using window.wildcranePreview\n\u2502   \u251C\u2500\u2500 index.html\n\u2502   \u2514\u2500\u2500 viewer.js\n\u2514\u2500\u2500 scripts/build-previews.mjs  # optional compiler & validator run during akb task validate\n\n<AKB_ASSET_DIR>/previews/<item>/  # task output mounted with <Asset bundle="asset:previews/<item>/" />\n\u251C\u2500\u2500 index.html\n\u251C\u2500\u2500 viewer.js\n\u2514\u2500\u2500 data.json\n```\n\n1. **Author the viewer in the Studio**: keep the reusable HTML frame (and any local helper libraries) inside the Studio folder with relative paths only.\n2. **Choose direct copy or `buildPreviews`**:\n   - **Direct copy**: instruct task agents in `STUDIO.md` (or a bundled skill) to copy the viewer folder into the task Asset folder alongside task outputs (such as `data.json` or media) and reference `<Asset bundle="asset:previews/<item>/" />` without `frame`.\n   - **Compile with `buildPreviews`**: set `buildPreviews: node scripts/build-previews.mjs` (or another local command) in `STUDIO.md` frontmatter. Task agents write only structured source files (such as YAML manifests and local media), and the hook compiles the HTML bundle automatically.\n3. **Validate with `akb task validate <id>`**: when `buildPreviews` is set, `akb task validate <id>` runs the command from the Studio root before validating the card, passing `AKB_TASK_ID`, `AKB_CARD_FILE`, `AKB_ASSET_DIR`, `AKB_PROJECT_DIR`, and `AKB_STUDIO_DIR`. Read only from those paths (using `AKB_PROJECT_DIR` read-only to validate `project:<rel-path>` references), write generated files into `AKB_ASSET_DIR`, run offline without external credentials, keep repeat runs safe without mutating source files, and exit nonzero with an actionable error on `stderr` when inputs or referenced local files are invalid.\n\nSee [STUDIO.md](/docs/studio-md) (`$WILDCRANE_DOCS_DIR/studio-md.md`), [Preview formats](/docs/previews) (`$WILDCRANE_DOCS_DIR/previews.md`), and `$WILDCRANE_DOCS_DIR/components/Asset.md` for complete Studio and component usage.\n';
   }
 });
 
@@ -73486,7 +73602,7 @@ var init_asset_formats = __esm({
 var Asset_default;
 var init_Asset = __esm({
   "../cli/src/components/Asset.md"() {
-    Asset_default = '# Asset\n\n`<Asset src="asset:home.en.html" label="Home" />`\n\n- Keep `label` short, without angle brackets or the enclosing quote.\n- Use `variants=\'{"English":"asset:home.en.html","\u4E2D\u6587":"asset:home.zh.html"}\'` for versions of the same item (include `src` as the default). Show alternatives as separate Assets.\n- Read `$WILDCRANE_DOCS_DIR/components/index.md` for supported formats and built-in `frame` options. Originals are downloadable from the Asset menu.\n\n### HTML & TSX\n\n- **Built-in frames**: use `frame="responsive"` for multi-device or full-page screens, or `frame="responsive-full"` for full content height. Both offer MacBook, landscape iPad, unfolded foldable, and portrait iPhone (`$WILDCRANE_DOCS_DIR/preview-frames.md`).\n- **Fluid & standalone components**: omit `frame` and canvas size to render 1:1 at the container width with automatic height fitting \u2014 preferred for standalone components and partial UI that do not need device viewports. Use `bundle="asset:site/"` without `src` (pass `src` only for a non-`index.html` entry) for directories with relative dynamic imports or other runtime assets. Follow `$WILDCRANE_DOCS_DIR/preview-frames.md` for custom `window.wildcranePreview` height reporting and toolbar controls.\n- **Fixed canvas**: omit `frame` and declare `<meta name="wildcrane-preview-canvas" content="<width>x<height>">` in `<head>` or `export const previewCanvas = { width, height }` in TSX only for fixed-size designs that scale proportionally.\n\n### Images\n\n- Set `alt` to the image\'s intended alternative text.\n\n### Video, audio & HyperFrames\n\n- Add `loop` for muted, control-free looping of a video.\n- Use `<Asset src="asset:scene.html" label="Scene" frame="motion" shots="asset:shots.yaml" />` for a HyperFrames composition with optional shots. Each language variant must be a HyperFrames `.html` or `.htm` file. The preview supplies GSAP, starts a muted loop matching the composition\'s orientation (16:9 or 9:16), and lets reviewers switch aspect ratio in the header. Use the bar to play, pause, seek, change speed, or unmute a composition with sound.\n- Add `captions="asset:clip.vtt"` (UTF-8 SRT or WebVTT) on audio or video; with `variants`, pass a JSON map keyed by exact variant label.\n- Add `shots="asset:shots.yaml"` on video or motion to mark segments (`.yaml`, `.yml`, or `.json`). With `variants`, use one shared list or a JSON map keyed by exact variant label. Each shot has `start` and `end` in seconds (`0 \u2264 start < end \u2264 duration`), plus optional `name`, Markdown `notes`, and `id`. Keep shots in order without overlaps. Click a marker to jump to its shot. Motion plays through the cuts and shows the current shot\'s numbered title and notes below the bar. For video, use \u2190 / \u2192 to change shots or turn on **Play full video** to keep playing through shot boundaries. Video shots can be used with captions and overlays.\n- Add `overlay="asset:overlay.html"` (or a JSON variant map) on video for timed layers at the video\'s original dimensions using relative paths (no scripts). Set `data-overlay-start` and `data-overlay-end` in seconds (start inclusive, end exclusive):\n\n```html\n<div data-overlay-start="1.25" data-overlay-end="3.5">New chapter</div>\n<audio src="audio/line-01.mp3" data-overlay-start="1.25" data-overlay-end="3.5"\n       data-overlay-volume="0.8" data-overlay-offset="0.15"></audio>\n```\n\nAudio clips require a task file and both times (`data-overlay-volume` 0\u20131 and `data-overlay-offset` in seconds are optional) and mix into preview playback.\n';
+    Asset_default = '# Asset\n\n`<Asset src="asset:home.en.html" label="Home" />`\n\n- Keep `label` short, without angle brackets or the enclosing quote.\n- Use `variants=\'{"English":"asset:home.en.html","\u4E2D\u6587":"asset:home.zh.html"}\'` for versions of the same item (include `src` as the default). Show alternatives as separate Assets.\n- Use `project:<rel-path>` in `src`, `variants`, `captions`, or `shots` to reference existing project files read-only without copying into task assets (no 100 MB cap; Runner streams large or non-native media on demand while blocking symlinks and sensitive paths).\n- Read `$WILDCRANE_DOCS_DIR/components/index.md` for supported formats and built-in `frame` options. Originals are downloadable from the Asset menu.\n\n### HTML & TSX\n\n- **Built-in frames**: use `frame="responsive"` for multi-device or full-page screens, or `frame="responsive-full"` for full content height. Both work with single HTML/TSX files or `bundle="asset:site/"` directories, offer MacBook, landscape iPad, unfolded foldable, and portrait iPhone, and relay custom `window.wildcranePreview` toolbar controls (`$WILDCRANE_DOCS_DIR/preview-frames.md`).\n- **Fluid & standalone components**: omit `frame` and canvas size to render 1:1 at the container width with automatic height fitting \u2014 preferred for standalone components and partial UI that do not need device viewports. Use `bundle="asset:site/"` (with or without `frame`; pass `src` only for a non-`index.html` entry) for directories with relative dynamic imports or runtime assets. Follow `$WILDCRANE_DOCS_DIR/preview-frames.md` for custom `window.wildcranePreview` height reporting and toolbar controls.\n- **Fixed canvas**: omit `frame` and declare `<meta name="wildcrane-preview-canvas" content="<width>x<height>">` in `<head>` or `export const previewCanvas = { width, height }` in TSX only for fixed-size designs that scale proportionally.\n\n### Images\n\n- Set `alt` to the image\'s intended alternative text.\n\n### Video, audio & HyperFrames\n\n- Add `loop` for muted, control-free looping of a video.\n- Use `<Asset src="asset:scene.html" label="Scene" frame="motion" shots="asset:shots.yaml" />` (or `bundle="asset:project/"` with optional `src` to set the project root) for a HyperFrames composition with optional shots. Each language variant must be a HyperFrames `.html` or `.htm` file. The preview supplies GSAP, starts a muted loop matching the composition\'s orientation (16:9 or 9:16), and lets reviewers switch aspect ratio in the header. Use the bar to play, pause, seek, change speed, or unmute a composition with sound.\n- Add `captions="asset:clip.vtt"` (UTF-8 SRT or WebVTT) on audio or video; with `variants`, pass a JSON map keyed by exact variant label.\n- Add `shots="asset:shots.yaml"` on video or motion to mark segments (`.yaml`, `.yml`, or `.json`). With `variants`, use one shared list or a JSON map keyed by exact variant label. Each shot has `start` and `end` in seconds (`0 \u2264 start < end \u2264 duration`), plus optional `name`, Markdown `notes`, and `id`. Keep shots in order without overlaps. Click a marker to jump to its shot. Motion plays through the cuts and shows the current shot\'s numbered title and notes below the bar. For video, use \u2190 / \u2192 to change shots or turn on **Play full video** to keep playing through shot boundaries. Video shots can be used with captions and overlays.\n- Add `overlay="asset:overlay.html"` (or a JSON variant map) on video for timed layers at the video\'s original dimensions using relative paths (no scripts). Set `data-overlay-start` and `data-overlay-end` in seconds (start inclusive, end exclusive):\n\n```html\n<div data-overlay-start="1.25" data-overlay-end="3.5">New chapter</div>\n<audio src="audio/line-01.mp3" data-overlay-start="1.25" data-overlay-end="3.5"\n       data-overlay-volume="0.8" data-overlay-offset="0.15"></audio>\n```\n\nAudio clips require a task file and both times (`data-overlay-volume` 0\u20131 and `data-overlay-offset` in seconds are optional) and mix into preview playback.\n';
   }
 });
 
@@ -73494,7 +73610,7 @@ var init_Asset = __esm({
 var Compare_default;
 var init_Compare = __esm({
   "../cli/src/components/Compare.md"() {
-    Compare_default = '# Compare\n\n`<Compare a="asset:sections/hero/design.html" b="asset:sections/hero/reference.html" label="Hero" a-label="Current design" b-label="Reference" />`\n\n- Reference the two source files directly. Optional `label`, `a-label`, and `b-label` override default titles.\n- Nested Compare previews are unsupported. Other files use their Asset viewers.\n\n### HTML & TSX\n\n- Sizing, `frame`, and SDK rules follow `$WILDCRANE_DOCS_DIR/components/Asset.md` and `$WILDCRANE_DOCS_DIR/preview-frames.md`.\n- Matching `shared: true` controls (including a `frame` applied to two web sides) move to the shared Compare header and sync both sides. With one web side and one screenshot, `frame` applies only to the web side.\n\n### Images\n\n- Two images share a synchronized viewer.\n\n### Video & motion\n\n- Two playable sources share one playback bar. Use `frame="motion"` to play one or two HyperFrames compositions, optionally beside a video or an HTML viewer that implements the playback SDK. Either side can hold the composition. The aspect selector resizes the HyperFrames sides. Select a side\'s speaker to hear it.\n- The video supplies the clock when present. For two SDK viewers, A supplies the clock. A shorter side holds its last frame until the shared loop restarts. Audible sides have a sound toggle in their own header.\n- For two videos or `frame="motion"`, `shots="asset:shots.yaml"` accepts a YAML or JSON list. Each entry has a unique `id`, `start`, `end` and `name`. Optional Markdown `notes` appear below the shared playback bar. Use contiguous times from 0 seconds for two videos. Motion allows gaps and numbers shot titles in playback order.\n';
+    Compare_default = '# Compare\n\n`<Compare a="asset:sections/hero/design.html" b="asset:sections/hero/reference.html" label="Hero" a-label="Current design" b-label="Reference" />`\n\n- Reference the two source files directly with `asset:<path>` or read-only `project:<rel-path>` (for existing project originals). Optional `label`, `a-label`, and `b-label` override default titles.\n- Nested Compare previews are unsupported. Other files use their Asset viewers.\n\n### HTML & TSX\n\n- Sizing, `frame`, and SDK rules follow `$WILDCRANE_DOCS_DIR/components/Asset.md` and `$WILDCRANE_DOCS_DIR/preview-frames.md`.\n- Matching `shared: true` controls (including a `frame` applied to two web sides) move to the shared Compare header and sync both sides. With one web side and one screenshot, `frame` applies only to the web side.\n\n### Images\n\n- Two images share a synchronized viewer.\n\n### Video & motion\n\n- Two playable sources share one playback bar. Use `frame="motion"` to play one or two HyperFrames compositions, optionally beside a video or an HTML viewer that implements the playback SDK. Either side can hold the composition. The aspect selector resizes the HyperFrames sides. Select a side\'s speaker to hear it.\n- The video supplies the clock when present. For two SDK viewers, A supplies the clock. A shorter side holds its last frame until the shared loop restarts. Audible sides have a sound toggle in their own header.\n- For two videos or `frame="motion"`, `shots="asset:shots.yaml"` accepts a YAML or JSON list. Each entry has a unique `id`, `start`, `end` and `name`. Optional Markdown `notes` appear below the shared playback bar. Use contiguous times from 0 seconds for two videos. Motion allows gaps and numbers shot titles in playback order.\n';
   }
 });
 
@@ -73510,7 +73626,7 @@ var init_Set = __esm({
 var Storyboard_default;
 var init_Storyboard = __esm({
   "../cli/src/components/Storyboard.md"() {
-    Storyboard_default = '# Storyboard\n\n`<Storyboard src="asset:storyboard.yaml" label="..." />`\n\nWrite a non-empty YAML list (`.yaml` or `.yml`) in display order. Each item accepts only Asset parameters (`$WILDCRANE_DOCS_DIR/components/Asset.md`). Use YAML booleans and mappings. Keep paths relative to the YAML file within the task\'s asset folder.\n\n```yaml\n- src: cover.png\n  label: Cover\n  alt: A crane above a lake\n- src: demo.mp4\n  label: Demo\n  loop: true\n- src: home.tsx\n  label: Home\n  frame: responsive\n```\n\nThe tag\'s `label` is optional. Shared SDK controls carry across items and into fullscreen.\n';
+    Storyboard_default = '# Storyboard\n\n`<Storyboard src="asset:storyboard.yaml" label="..." />`\n\nWrite a non-empty YAML list (`.yaml` or `.yml`) in display order. Each item accepts only Asset parameters (`$WILDCRANE_DOCS_DIR/components/Asset.md`). Use YAML booleans and mappings. Keep task-asset paths relative to the YAML file, or use `project:<rel-path>` to reference existing project files read-only without copying.\n\n```yaml\n- src: cover.png\n  label: Cover\n  alt: A crane above a lake\n- src: demo.mp4\n  label: Demo\n  loop: true\n- src: home.tsx\n  label: Home\n  frame: responsive\n```\n\nThe tag\'s `label` is optional. Shared SDK controls carry across items and into fullscreen.\n';
   }
 });
 
@@ -73518,7 +73634,7 @@ var init_Storyboard = __esm({
 var shared_default;
 var init_shared = __esm({
   "../cli/src/components/shared.md"() {
-    shared_default = "A Studio is the workbench for one kind of work. Preview Components display draft or finished work for review.\n\nPut each Preview component in its own top-level block in the task card body. Inline and fenced tags stay text. Use ordinary Markdown images in other Markdown files.\n\nUse `asset:<file>` in the card and paths relative to the containing file inside Preview files.\n";
+    shared_default = "A Studio is the workbench for one kind of work. Preview Components display draft or finished work for review.\n\nPut each Preview component in its own top-level block in the task card body. Inline and fenced tags stay text. Use ordinary Markdown images in other Markdown files.\n\nUse `asset:<file>` for task assets and `project:<rel-path>` to reference existing project files read-only without copying (cards, storyboards, and HTML/CSS previews; symlinks and sensitive paths are blocked). Use paths relative to the containing file for task files inside Preview files.\n";
   }
 });
 
@@ -73661,7 +73777,7 @@ var init_docs2 = __esm({
 var add_task_default;
 var init_add_task = __esm({
   "../cli/src/guide/add-task.md"() {
-    add_task_default = '# Add tasks\n\nCreate new work with `akb task create "<request>" --studio <id>` (add `--related` to link an existing card; read `--help` for other options). Use `--title "<title>"` only when drafting the card file yourself in this session without starting planning.\n\n- **Previews**: follow "Preview selection" in `$WILDCRANE_GUIDES_DIR/board.md` for the new task\'s Studio. Pass the selected IDs with `--previews` (use `""` for none) and use `--preview-definitions-file` for custom Previews. Check `akb task review <id>` before reporting them as saved.\n- **Dependencies**: create prerequisites first and pass their IDs with `--blocked-by` for grouped or standalone tasks. Prerequisites hold execution while refinement proceeds.\n- **Project context**: read relevant project files and `docs/kanban/memory/agents/planner/planning.md` before drafting.\n\n## Group tasks\n\nUse a group when several tasks deliver one larger outcome; otherwise keep them independent.\n\n- **Creation**: create the root first, then its subtasks.\n- **Relationships**: link group members with `related`.\n- **Layout**: once their cards are prepared, place the root at `todo/<id>-<slug>/root.md`\n  and the subtask files beside it; update their paths in `todo/README.md`.\n- **Tracking**: the root\'s `## Todo` lists its subtasks, one line each ending in `#<subid>`.\n- **Final delivery**: put consolidation or publication in a subtask and link its prerequisites with `blocked_by`.\n\nFollow `$WILDCRANE_GUIDES_DIR/writing.md` when editing a card.\n';
+    add_task_default = '# Add tasks\n\nCreate new work with `akb task create "<request>" --studio <id>` (add `--related` to link an existing card; read `--help` for other options). Use `--title "<title>"` only when drafting the card file yourself in this session.\n\n- **Previews**: follow "Preview selection" in `$WILDCRANE_GUIDES_DIR/board.md` for the new task\'s Studio. Pass the selected IDs with `--previews` (use `""` for none) and use `--preview-definitions-file` for custom Previews. Check `akb task review <id>` before reporting them as saved.\n- **Dependencies**: create prerequisites first and pass their IDs with `--blocked-by` for grouped or standalone tasks.\n- **Project context**: read relevant project files and `docs/kanban/memory/agents/planner/planning.md` before drafting.\n\n## Group tasks\n\nUse a group when several tasks deliver one larger outcome; otherwise keep them independent.\n\n- **Creation**: create the root first, then its subtasks.\n- **Relationships**: link group members with `related`.\n- **Layout**: once their cards are prepared, place the root at `todo/<id>-<slug>/root.md`\n  and the subtask files beside it; update their paths in `todo/README.md`.\n- **Tracking**: the root\'s `## Todo` lists its subtasks, one line each ending in `#<subid>`.\n- **Final delivery**: put consolidation or publication in a subtask and link its prerequisites with `blocked_by`.\n\nFollow `$WILDCRANE_GUIDES_DIR/writing.md` when editing a card.\n';
   }
 });
 
@@ -73677,7 +73793,7 @@ var init_archive = __esm({
 var board_default;
 var init_board = __esm({
   "../cli/src/guide/board.md"() {
-    board_default = "# How this board works\n\nThese rules apply to every card studio. Read them once; each studio's guide covers\nthe remaining details.\n\n## Layout\n\n```\ndocs/kanban/\n\u251C\u2500\u2500 todo/           open tasks\n\u2502   \u251C\u2500\u2500 README.md   the index \u2014 read it first\n\u2502   \u2514\u2500\u2500 <id>-<slug>.md\n\u2502                   one card per file; a group keeps its cards in one folder\n\u251C\u2500\u2500 rules/          `config.md` \u2014 project defaults; `studios/<studio>/config.md` \u2014 Studio configuration\n\u2502                   `<agent>.md` \u2014 project background-task instructions, set with\n\u2502                   `akb studio instructions`\n\u2514\u2500\u2500 memory/agents/planner/planning.md \u2014 planning decisions, rejections and redesign lessons\n```\n\n## Task ID\n\nEvery task's id is the number at the front of its filename (`04-plan-cap-enforcement.md` \u2192\nid 4): its Cloud task's number (`WC-4`). Only Cloud assigns one.\n\n## Never hand-write a card's frontmatter\n\nEdit the card body directly. Use `akb task update` for card fields,\n`akb task update-questions` for questions, and `akb task review` for the review plan.\n\nFind commands with `akb help`, then read the matching subcommand's `--help`.\n\n## Content conflicts\n\nFor synchronization conflicts, follow `$WILDCRANE_GUIDES_DIR/resolve-conflict.md`.\n\n## Inside a board run\n\nA board run carries `KANBAN_RUN` in its environment. Never unset or bypass it (for example\n`env -u KANBAN_RUN`): when a command only prints a flow, follow the printed flow.\n\n## Task actions\n\nOpen cards use `todo` before implementation and `implementing` during implementation.\nTask requests start refinement on creation. Tasks authorized to execute with no selected\nPreviews and no unfinished prerequisites start implementation immediately. In Waiting Review,\nanswer open questions in task chat and execute when prerequisites and active work have cleared.\n\n## Group task\n\nA group lives in `todo/<id>-<slug>/`: `root.md` tracks the whole job and each subtask is its\nown card beside it; `$WILDCRANE_GUIDES_DIR/add-task.md` says how to build one. The root's `## Todo` lists the\nsubtasks, one line each ending in `#<subid>`. Archiving a subtask ticks its line and rejecting\none strikes it through.\n\n## Task context\n\nUse the supplied card, Review, Studio instructions, shared rules and configuration. Re-read the card\non disk before editing. For missing context, use `akb task context <id> --action <action>`.\nUse the supplied `Project`, `Asset folder`, and custom Preview definitions. Use `akb task show <id>`\nonly for missing task details.\nRead applicable Studio Preview definitions, files under `$WILDCRANE_DOCS_DIR/components`, and memory as needed.\nWrite results in matching Preview blocks and preserve unrelated work. Match scoped preferences to\nthe current action and `Project`.\n\nSave task assets in the `Asset folder` and reference them by their path within it, for example\n`asset:home.html`.\n\nReread configuration before Land and after a Setup answer. Studio preferences override project\ndefaults for the same key. Ask through `$WILDCRANE_GUIDES_DIR/update-questions.md` when a required Setup choice\nfirst matters. Pause the dependent action and use declared defaults for optional choices.\nCheck required credentials on the executing Runner without printing secrets. Use a read-only\ncheck when available. If missing or invalid, ask the user to configure them locally or follow\nthe Studio's fallback. Keep credentials out of cards, configuration, synced files and logs. Do not write memory in task runs.\n\n## Preview selection\n\n- **Read the Studio first**: follow the target Studio's instructions, configuration, and only the linked files needed for this choice; skip re-reading `STUDIO.md` when it is already in context.\n- **Built-in Previews first**: match deliverables that need review to the Studio's built-in Previews; never replace a built-in Preview with a custom one or mix a built-in Preview's deliverable into a custom Preview.\n- **Custom Previews as fallback**: define a custom Preview only when built-in Previews cannot cover a deliverable that needs review, and leave general task plans in the card or goal body unless the Studio defines a Preview for them.\n";
+    board_default = "# How this board works\n\nThese rules apply to every card studio. Read them once; each studio's guide covers\nthe remaining details.\n\n## Layout\n\n```\ndocs/kanban/\n\u251C\u2500\u2500 todo/           open tasks\n\u2502   \u251C\u2500\u2500 README.md   the index \u2014 read it first\n\u2502   \u2514\u2500\u2500 <id>-<slug>.md\n\u2502                   one card per file; a group keeps its cards in one folder\n\u251C\u2500\u2500 rules/          `config.md` \u2014 project defaults; `studios/<studio>/config.md` \u2014 Studio configuration\n\u2502                   `<agent>.md` \u2014 project background-task instructions, set with\n\u2502                   `akb studio instructions`\n\u2514\u2500\u2500 memory/agents/planner/planning.md \u2014 planning decisions, rejections and redesign lessons\n```\n\n## Task ID\n\nEvery task's id is the number at the front of its filename (`04-plan-cap-enforcement.md` \u2192\nid 4): its Cloud task's number (`WC-4`). Only Cloud assigns one.\n\n## Never hand-write a card's frontmatter\n\nEdit the card body directly. Use `akb task update` for card fields,\n`akb task update-questions` for questions, and `akb task review` for the review plan.\n\nFind commands with `akb help`, then read the matching subcommand's `--help`.\n\n## Content conflicts\n\nFor synchronization conflicts, follow `$WILDCRANE_GUIDES_DIR/resolve-conflict.md`.\n\n## Inside a board run\n\nA board run carries `KANBAN_RUN` in its environment. Never unset or bypass it (for example\n`env -u KANBAN_RUN`): when a command only prints a flow, follow the printed flow.\n\n## Task actions\n\nOpen cards use `todo` before implementation and `implementing` during implementation.\n\n## Group task\n\nA group lives in `todo/<id>-<slug>/`: `root.md` tracks the whole job and each subtask is its\nown card beside it; `$WILDCRANE_GUIDES_DIR/add-task.md` says how to build one. The root's `## Todo` lists the\nsubtasks, one line each ending in `#<subid>`. Archiving a subtask ticks its line and rejecting\none strikes it through.\n\n## Task context\n\nUse the supplied card, Review, Studio instructions, shared rules and configuration. Re-read the card\non disk before editing. For missing context, use `akb task context <id> --action <action>`.\nUse the supplied `Project`, `Asset folder`, and custom Preview definitions. Use `akb task show <id>`\nonly for missing task details.\nRead applicable Studio Preview definitions, files under `$WILDCRANE_DOCS_DIR/components`, and memory as needed.\nWrite results in matching Preview blocks and preserve unrelated work. Match scoped preferences to\nthe current action and `Project`.\n\nSave task assets in the `Asset folder` and reference them by their path within it, for example\n`asset:home.html`.\n\nReread configuration before Land and after a Setup answer. Studio preferences override project\ndefaults for the same key. Ask through `$WILDCRANE_GUIDES_DIR/update-questions.md` when a required Setup choice\nfirst matters. Pause the dependent action and use declared defaults for optional choices.\nCheck required credentials on the executing Runner without printing secrets. Use a read-only\ncheck when available. If missing or invalid, ask the user to configure them locally or follow\nthe Studio's fallback. Keep credentials out of cards, configuration, synced files and logs. Do not write memory in task runs.\n\n## Preview selection\n\n- **Read the Studio first**: follow the target Studio's instructions, configuration, and only the linked files needed for this choice; skip re-reading `STUDIO.md` when it is already in context.\n- **Built-in Previews first**: match deliverables that need review to the Studio's built-in Previews; never replace a built-in Preview with a custom one or mix a built-in Preview's deliverable into a custom Preview.\n- **Custom Previews as fallback**: define a custom Preview only when built-in Previews cannot cover a deliverable that needs review, and leave general task plans in the card or goal body unless the Studio defines a Preview for them.\n";
   }
 });
 
@@ -73725,7 +73841,7 @@ var init_describe_project = __esm({
 var discuss_goal_default;
 var init_discuss_goal = __esm({
   "../cli/src/guide/discuss-goal.md"() {
-    discuss_goal_default = '# Discuss a goal\n\nResearch how to achieve the requested outcome and explain viable approaches and key tradeoffs. Unless the user authorizes in-session delivery, proactively create, update, or drop unstarted Goals in the same turn based on your recommendation once the intended change is clear, without waiting for confirmation.\n\n- **Investigations**: finish checks and diagnosis here; save a change only when findings establish it. Report unverified work plainly.\n- **Existing tasks**: inspect an existing task and its asset folder with `akb task show <id>` (and `akb task chat <id>` for history) instead of browsing board internals.\n- **Goals**: save independent deliverables separately. Use `akb goal list` for current IDs and `akb goal show <id>` to recover details. Update or drop existing unstarted Goals rather than duplicating or leaving obsolete ones.\n- **Ordered or direct tasks**: handle requests to create tasks directly or in dependency order entirely through `$WILDCRANE_GUIDES_DIR/add-task.md`.\n- **Studio**: prefer the user\'s choice or choose from the supplied installed Studios.\n- **Select Previews**: after choosing the target Studio, read only that Studio\'s planning context once with `akb goal context --studio <id>` and follow its Preview selection rules. Define a custom Preview with `--preview-definitions-file` when needed.\n- **Previews**: pass selected Preview IDs with `--previews` (`""` when no Preview is needed). Omit `--previews` only to keep a saved Goal\'s Previews on update or when Previews are still undecided.\n- **Decisions**: ask only about choices the user must make, and recommend an option.\n- **Save**: create with `akb goal new --studio <id> --previews "<ids>" --title "<title>" --body "<markdown>"` (or `--body-file`), and update or remove with `akb goal save|drop --id <id>`. After a version conflict, reread the Goal before editing again. Report confirmed changes and any failures in the same reply.\n- **Start**: call `akb goal start --id <id>` only when the user asks to start the Goal. It starts immediately.\n- **In-session delivery**: if the user explicitly authorizes it, follow the selected Studio\'s applicable Workflow and Delivery instructions to deliver in this session, including required reviews and verification.\n- **Goal cleanup**: after verified in-session delivery, use `akb goal drop --id <goal>` for unstarted Goals in this discussion that the delivery fully covers. Use `akb goal save --id <goal>` to keep only the remaining scope and acceptance criteria of those it covers in part.\n- **Communication**: use plain words, omitting internal paths, commands, and tools.\n\n## Goal format\n\nStay within the scope the user requested or confirmed. A Goal has a one-line `--title` and a Markdown body with the outcome and `## Done when` criteria; omit unchanged fields on `akb goal save`. Pass the body below as one literal `--body` argument with its line breaks, or use `--body-file` for an existing file:\n\n```markdown\n<The requested outcome in at most 150 words.>\n\n## Done when\n\n- <A verifiable condition for the requested outcome.>\n```\n\n\n## Custom Preview definitions\n\nPass a JSON array with `--preview-definitions-file`. Use a stable ID, English and Chinese titles, and concise requirements. Omit the file to keep definitions, or pass `[]` to clear them.\n\n```json\n[{\n  "id": "accessibility-report",\n  "title": {"en": "Accessibility report", "zh": "\u65E0\u969C\u788D\u68C0\u67E5\u62A5\u544A"},\n  "instructions": "Check keyboard navigation, visible focus and contrast. Include steps to reproduce issues."\n}]\n```\n';
+    discuss_goal_default = '# Discuss a goal\n\nResearch how to achieve the requested outcome and explain viable approaches and key tradeoffs. Unless the user authorizes in-session delivery, proactively create, update, or drop unstarted Goals in the same turn based on your recommendation once the intended change is clear, without waiting for confirmation.\n\n- **Investigations**: finish checks and diagnosis here; save a change only when findings establish it. Report unverified work plainly.\n- **Existing tasks**: inspect an existing task and its asset folder with `akb task show <id>` (and `akb task chat <id>` for history) instead of browsing board internals.\n- **Goals**: save independent deliverables separately. Use `akb goal list` for current IDs and `akb goal show <id>` to recover details. Update or drop existing unstarted Goals rather than duplicating or leaving obsolete ones.\n- **Ordered or direct tasks**: handle requests to create tasks directly or in dependency order entirely through `$WILDCRANE_GUIDES_DIR/add-task.md`.\n- **Studio**: use the supplied selected Studio unless the user asks for another; otherwise prefer the user\'s choice or choose from the supplied installed Studios.\n- **Select Previews**: after choosing the target Studio, skip reading if its planning context is already supplied; otherwise read it once with `akb goal context --studio <id>` and follow its Preview selection rules. Define a custom Preview with `--preview-definitions-file` when needed.\n- **Previews**: pass selected Preview IDs with `--previews` (`""` when no Preview is needed). Omit `--previews` only to keep a saved Goal\'s Previews on update or when Previews are still undecided.\n- **Decisions**: ask only about choices the user must make, and recommend an option.\n- **Save**: create with `akb goal new --studio <id> --previews "<ids>" --title "<title>" --body "<markdown>"` (or `--body-file`), and update or remove with `akb goal save|drop --id <id>`. After a version conflict, reread the Goal before editing again. Report confirmed changes and any failures in the same reply.\n- **Start**: call `akb goal start --id <id>` only when the user asks to start the Goal. It starts immediately.\n- **In-session delivery**: if the user explicitly authorizes it, follow the selected Studio\'s applicable Workflow and Delivery instructions to deliver in this session, including required reviews and verification.\n- **Goal cleanup**: after verified in-session delivery, use `akb goal drop --id <goal>` for unstarted Goals in this discussion that the delivery fully covers. Use `akb goal save --id <goal>` to keep only the remaining scope and acceptance criteria of those it covers in part.\n- **Communication**: use plain words, omitting internal paths, commands, and tools.\n\n## Goal format\n\nStay within the scope the user requested or confirmed. A Goal has a one-line `--title` and a Markdown body with the outcome and `## Done when` criteria; omit unchanged fields on `akb goal save`. Pass the body below as one literal `--body` argument with its line breaks, or use `--body-file` for an existing file:\n\n```markdown\n<The requested outcome in at most 150 words.>\n\n## Done when\n\n- <A verifiable condition for the requested outcome.>\n```\n\n\n## Custom Preview definitions\n\nPass a JSON array with `--preview-definitions-file`. Use a stable ID, English and Chinese titles, and concise requirements. Omit the file to keep definitions, or pass `[]` to clear them.\n\n```json\n[{\n  "id": "accessibility-report",\n  "title": {"en": "Accessibility report", "zh": "\u65E0\u969C\u788D\u68C0\u67E5\u62A5\u544A"},\n  "instructions": "Check keyboard navigation, visible focus and contrast. Include steps to reproduce issues."\n}]\n```\n';
   }
 });
 
@@ -73805,7 +73921,7 @@ var init_resolve = __esm({
 var resolve_conflict_default;
 var init_resolve_conflict = __esm({
   "../cli/src/guide/resolve-conflict.md"() {
-    resolve_conflict_default = "# Resolve board content conflicts\n\n- **Read**: use `akb board conflict list`, then `akb board conflict show <id>` to read the saved three-way versions, current local work and affected content batch. Follow the files' ownership rules. The Runner syncs task asset manifests separately.\n- **Decide**: reconcile the intended meaning using the task and relevant decisions; use `$WILDCRANE_GUIDES_DIR/update-questions.md` only for a material choice the evidence cannot settle.\n- **Submit**: write a temporary JSON resolution with one `path` and final `content` for each conflicting file, using `null` for deletion, then run `akb board conflict resolve <id> --expect <revision> --file <path>` with the revision just read.\n- **Changed facts**: if the command reports changed versions, read the conflict again and reconsider the result; do not refresh away local work or blindly repeat the old resolution.\n- **Continue**: after confirmed synchronization, continue from the saved position and preserve completed work.\n- **Blocked**: follow upgrade or retired-path instructions before retrying. If resolution or confirmation stays blocked, preserve the content, draft, ID, reason and next check; report the obstacle and honor a user stop.\n";
+    resolve_conflict_default = "# Resolve board content conflicts\n\n- **Read**: use `akb board conflict list`, then `akb board conflict show <id>` to read the saved three-way versions, current local work and affected content batch. Follow the files' ownership rules.\n- **Decide**: reconcile the intended meaning using the task and relevant decisions; use `$WILDCRANE_GUIDES_DIR/update-questions.md` only for a material choice the evidence cannot settle.\n- **Submit**: write a temporary JSON resolution with one `path` and final `content` for each conflicting file, using `null` for deletion, then run `akb board conflict resolve <id> --expect <revision> --file <path>` with the revision just read.\n- **Changed facts**: if the command reports changed versions, read the conflict again and reconsider the result; do not refresh away local work or blindly repeat the old resolution.\n- **Continue**: after confirmed synchronization, continue from the saved position and preserve completed work.\n- **Blocked**: follow upgrade or retired-path instructions before retrying. If resolution or confirmation stays blocked, preserve the content, draft, ID, reason and next check; report the obstacle and honor a user stop.\n";
   }
 });
 
@@ -73953,28 +74069,28 @@ var init_cache_context = __esm({
 });
 
 // src/akb.ts
-import fs29 from "node:fs";
+import fs30 from "node:fs";
 import path35 from "node:path";
 import { fileURLToPath as fileURLToPath2, pathToFileURL } from "node:url";
 function akbArgs(entry, dist = HERE) {
   const preload = path35.join(dist, "akb-proxy.mjs");
-  return fs29.existsSync(preload) ? ["--import", pathToFileURL(preload).href, entry] : [entry];
+  return fs30.existsSync(preload) ? ["--import", pathToFileURL(preload).href, entry] : [entry];
 }
 function writeShim(file3, text2) {
   try {
-    if (fs29.readFileSync(file3, "utf8") === text2) {
-      fs29.accessSync(file3, fs29.constants.X_OK);
+    if (fs30.readFileSync(file3, "utf8") === text2) {
+      fs30.accessSync(file3, fs30.constants.X_OK);
       return;
     }
   } catch {
   }
-  fs29.mkdirSync(path35.dirname(file3), { recursive: true });
+  fs30.mkdirSync(path35.dirname(file3), { recursive: true });
   const staged = `${file3}.${process.pid}.tmp`;
   try {
-    fs29.writeFileSync(staged, text2, { mode: 493 });
-    fs29.renameSync(staged, file3);
+    fs30.writeFileSync(staged, text2, { mode: 493 });
+    fs30.renameSync(staged, file3);
   } finally {
-    fs29.rmSync(staged, { force: true });
+    fs30.rmSync(staged, { force: true });
   }
 }
 function writeAkbShim(akb, dir = akb.shim) {
@@ -74032,11 +74148,11 @@ __export(launcher_exports, {
   standaloneAkb: () => standaloneAkb
 });
 import { spawn as spawn5 } from "node:child_process";
-import fs30 from "node:fs";
+import fs31 from "node:fs";
 import path36 from "node:path";
 function readState() {
   try {
-    const { verified, good, retry: retry2, alpha, rollbackAt } = JSON.parse(fs30.readFileSync(stateFile(), "utf8"));
+    const { verified, good, retry: retry2, alpha, rollbackAt } = JSON.parse(fs31.readFileSync(stateFile(), "utf8"));
     const last2 = verified === void 0 && Array.isArray(good) ? good[0] : verified;
     return { verified: isVersion(last2) ? last2 : null, retry: retry2, alpha, rollbackAt };
   } catch {
@@ -74045,10 +74161,10 @@ function readState() {
 }
 function writeState(state) {
   const staged = `${stateFile()}.${process.pid}.tmp`;
-  fs30.mkdirSync(versionsDir(), { recursive: true });
-  fs30.writeFileSync(staged, `${JSON.stringify(state, null, 2)}
+  fs31.mkdirSync(versionsDir(), { recursive: true });
+  fs31.writeFileSync(staged, `${JSON.stringify(state, null, 2)}
 `);
-  fs30.renameSync(staged, stateFile());
+  fs31.renameSync(staged, stateFile());
 }
 function verify(candidate) {
   const state = readState();
@@ -74059,8 +74175,8 @@ function verify(candidate) {
   writeState(state);
   standaloneAkb(path36.dirname(candidate.entry));
   if (!changed) return;
-  for (const version2 of fs30.readdirSync(versionsDir()).filter(isVersion)) {
-    if (version2 !== candidate.version && !busy(versionDir(version2))) fs30.rmSync(versionDir(version2), { recursive: true, force: true });
+  for (const version2 of fs31.readdirSync(versionsDir()).filter(isVersion)) {
+    if (version2 !== candidate.version && !busy(versionDir(version2))) fs31.rmSync(versionDir(version2), { recursive: true, force: true });
   }
 }
 function cooling(version2) {
@@ -74101,7 +74217,7 @@ function verifiedCandidate() {
   const { verified } = readState();
   if (!verified) return null;
   const entry = entryOf(versionDir(verified));
-  return fs30.existsSync(entry) ? { version: verified, entry } : null;
+  return fs31.existsSync(entry) ? { version: verified, entry } : null;
 }
 function provenNewer(own2) {
   const verified = verifiedCandidate();
@@ -74110,8 +74226,8 @@ function provenNewer(own2) {
 function standaloneAkb(dist) {
   const proven = dist ? null : provenNewer(VERSION);
   let akb = bundledAkb(dist ?? (proven ? path36.resolve(versionDir(proven), "dist") : void 0));
-  if (proven && !fs30.existsSync(akb.args.at(-1))) akb = bundledAkb();
-  if (!fs30.existsSync(akb.args.at(-1))) return null;
+  if (proven && !fs31.existsSync(akb.args.at(-1))) akb = bundledAkb();
+  if (!fs31.existsSync(akb.args.at(-1))) return null;
   try {
     const entry = writeAkbShim(akb, path36.join(runnerCwd(), "bin", "cli"));
     try {
@@ -74131,7 +74247,7 @@ async function findUpdate(own2, current2, source2, online = false) {
   if (version2 === current2.version) return { ...current2, target: desired };
   if (cooling(version2)) return null;
   let entry = own2.entry;
-  if (version2 !== own2.version || !fs30.existsSync(entry)) {
+  if (version2 !== own2.version || !fs31.existsSync(entry)) {
     const got = await install2(version2);
     if (!got.ok) {
       logRunner("launcher", "update_failed", { version: version2, source: source2, stage: "download", code: got.why });
@@ -74151,10 +74267,10 @@ async function pluginEntry(source2, bundled) {
   const { verified, retry: retry2 } = readState();
   let names = [];
   try {
-    names = fs30.readdirSync(versionsDir());
+    names = fs31.readdirSync(versionsDir());
   } catch {
   }
-  const installed = names.filter((v) => isVersion(v) && fs30.existsSync(pluginOf(versionDir(v)))).sort((a, b) => a === verified ? -1 : b === verified ? 1 : compare(b, a)).filter((v) => retry2?.version !== v || retry2.after <= Date.now());
+  const installed = names.filter((v) => isVersion(v) && fs31.existsSync(pluginOf(versionDir(v)))).sort((a, b) => a === verified ? -1 : b === verified ? 1 : compare(b, a)).filter((v) => retry2?.version !== v || retry2.after <= Date.now());
   const current2 = installed.find((v) => !bundled || compare(v, bundled) >= 0);
   if (current2) return pluginOf(versionDir(current2));
   const target = await askTarget(launcherMachineId());
@@ -74166,7 +74282,7 @@ async function pluginEntry(source2, bundled) {
       logRunner("launcher", "update_failed", { version: version2, source: source2, stage: "download", code: got.why });
       continue;
     }
-    if (fs30.existsSync(pluginOf(got.dir))) {
+    if (fs31.existsSync(pluginOf(got.dir))) {
       logRunner("launcher", "update_ready", { version: version2, source: source2, stage: "download" });
       return pluginOf(got.dir);
     }

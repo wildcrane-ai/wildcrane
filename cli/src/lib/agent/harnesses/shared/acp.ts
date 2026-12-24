@@ -182,6 +182,8 @@ interface AcpExtensions {
   validate?(initialized: Json, capabilities: Json): void
   authenticate?(session: AcpSession, initialized: Json): Promise<void>
   sessionMeta?(capabilities: Json, log: (line: string) => void): Json | undefined
+  sessionOpened?(opened: Json): void
+  modelSelectionError?(modelId: string, opened: Json, error: unknown): ExecutionFailure | undefined
   resume?(session: AcpSession, id: string, meta?: Json): Promise<Json>
   isMissingSession?(error: RpcError): boolean
   configure?(session: AcpSession, id: string, activeConfig: Json, initialized: Json, log: (line: string) => void): Promise<void>
@@ -437,6 +439,7 @@ async function oneTurn(io: ClientTurn, options: AcpOptions): Promise<TurnEnd> {
     }
     currentSession = sessionId
     if (options.cancelOnAbort && io.signal?.aborted) throw Error('ACP preparation was cancelled.')
+    extensions?.sessionOpened?.(opened)
 
     let model = (options.modelConfigOnly ? acpSelect(opened, 'model').current : '') || modelOf(opened)
     let activeConfig = opened
@@ -447,10 +450,17 @@ async function oneTurn(io: ClientTurn, options: AcpOptions): Promise<TurnEnd> {
       const picked = listed ? pickedModel(opened, modelId) : undefined
       const id = picked?.modelId ?? modelId
       const setModel = () => bounded(rpc.call('session/set_model', { sessionId, modelId: id }), until - Date.now(), 'ACP session/set_model timed out.')
-      const set = listed && !useConfig ? await setModel() : await setAcpOption(session, sessionId, 'model', id).catch(error => {
-        if (listed && error instanceof RpcError && error.code === -32601) return setModel()
+      let set: Json
+      try {
+        set = listed && !useConfig ? await setModel() : await setAcpOption(session, sessionId, 'model', id).catch(error => {
+          if (listed && error instanceof RpcError && error.code === -32601) return setModel()
+          throw error
+        })
+      } catch (error) {
+        const diagnosed = !io.signal?.aborted ? extensions?.modelSelectionError?.(id, opened, error) : undefined
+        if (diagnosed) throw new ExecutionError(diagnosed)
         throw error
-      })
+      }
       model = picked?.name ?? modelOf(set) ?? modelId
       activeConfig = set
     }

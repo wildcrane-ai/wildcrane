@@ -8,7 +8,8 @@ import { strFromU8, unzipSync } from 'fflate'
 import { PDFDocument } from 'pdf-lib'
 import { SaxesParser } from 'saxes'
 import type { OfficeExtension } from '../../preview-components/src/internal/document'
-import { ASSET_FILE_LIMIT } from '../../cli/src/lib/shared/file-limits'
+
+export const OFFICE_PREVIEW_MAX_BYTES = 100 * 1024 * 1024
 
 const formats = {
   '.docx': { part: 'word/document.xml', input: 'Office Open XML Text', output: 'writer_pdf_Export' },
@@ -41,13 +42,16 @@ export function installedOffice(): string {
 }
 
 function checkPackage(bytes: Uint8Array, mainPart: string) {
+  if (bytes.byteLength === 0 || bytes.byteLength > OFFICE_PREVIEW_MAX_BYTES) {
+    throw Error('Office package exceeds the preview size limit')
+  }
   let hasMainPart = false
   let expanded = 0
   let relationshipSize = 0
   const relationships = unzipSync(bytes, { filter: entry => {
     hasMainPart ||= entry.name === mainPart && entry.originalSize > 0
     expanded += entry.originalSize
-    if (expanded > 5 * ASSET_FILE_LIMIT) throw Error('Office package exceeds the preview size limit')
+    if (expanded > 5 * OFFICE_PREVIEW_MAX_BYTES) throw Error('Office package exceeds the preview size limit')
     if (!/\.rels$/i.test(entry.name)) return false
     relationshipSize += entry.originalSize
     if (relationshipSize > 4 * 1024 * 1024) throw Error('Office relationships exceed the preview size limit')
@@ -99,7 +103,7 @@ export async function renderOfficePdf(bytes: Uint8Array, ext: OfficeExtension, c
     ], timeout)
     const output = path.join(dir, 'source.pdf')
     const { size } = await stat(output)
-    if (!size || size > ASSET_FILE_LIMIT) throw Error('Invalid Office preview size')
+    if (!size || size > OFFICE_PREVIEW_MAX_BYTES) throw Error('Invalid Office preview size')
     const pdf = await readFile(output)
     const document = await PDFDocument.load(pdf, { throwOnInvalidObject: true, updateMetadata: false })
     if (!document.getPageCount()) throw Error('Office preview has no pages')

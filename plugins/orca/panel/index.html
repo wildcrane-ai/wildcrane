@@ -1,0 +1,2045 @@
+<!doctype html>
+<html lang="en" data-embed-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WildCrane</title>
+  <style>
+    :root,
+    :root[data-embed-theme="dark"] {
+      color-scheme: dark;
+      --wc-embed-sidebar: var(--orca-sidebar, #161618);
+      --wc-embed-bg: var(--orca-background, #141416);
+      --wc-embed-card: var(--orca-card, #1d1d21);
+      --wc-embed-accent: var(--orca-accent, #242429);
+      --wc-embed-border: var(--orca-border, rgba(255, 255, 255, 0.08));
+      --wc-embed-border-strong: var(--orca-border-strong, rgba(255, 255, 255, 0.13));
+      --wc-embed-fg: var(--orca-foreground, #e4e4e7);
+      --wc-embed-fg-strong: var(--orca-foreground-strong, #f4f4f5);
+      --wc-embed-muted: var(--orca-muted-foreground, #8a8a93);
+      --wc-ember: #e55322;
+      --wc-ember-text: #ffffff;
+      --wc-mint-ink: #5fd39b;
+      --wc-mint-soft: rgba(52, 184, 122, 0.14);
+      --wc-peach-ink: #f4a273;
+      --wc-peach-soft: rgba(232, 141, 90, 0.14);
+      --wc-backdrop: rgba(20, 20, 22, 0.72);
+    }
+
+    :root[data-embed-theme="light"] {
+      color-scheme: light;
+      --wc-embed-sidebar: var(--orca-sidebar, #f6f6f7);
+      --wc-embed-bg: var(--orca-background, #ffffff);
+      --wc-embed-card: var(--orca-card, #ffffff);
+      --wc-embed-accent: var(--orca-accent, #ececef);
+      --wc-embed-border: var(--orca-border, rgba(24, 24, 27, 0.08));
+      --wc-embed-border-strong: var(--orca-border-strong, rgba(24, 24, 27, 0.14));
+      --wc-embed-fg: var(--orca-foreground, #27272a);
+      --wc-embed-fg-strong: var(--orca-foreground-strong, #18181b);
+      --wc-embed-muted: var(--orca-muted-foreground, #63636b);
+      --wc-ember: #e55322;
+      --wc-ember-text: #ffffff;
+      --wc-mint-ink: #15803d;
+      --wc-mint-soft: rgba(21, 128, 61, 0.1);
+      --wc-peach-ink: #b45309;
+      --wc-peach-soft: rgba(217, 119, 6, 0.12);
+      --wc-backdrop: rgba(255, 255, 255, 0.72);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--wc-embed-sidebar);
+      color: var(--wc-embed-fg);
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, textarea {
+      font: inherit;
+      color: inherit;
+    }
+
+    .wc-embed-root {
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: var(--wc-embed-sidebar);
+      color: var(--wc-embed-fg);
+      position: relative;
+    }
+
+    .wc-embed-root.is-surface-bg {
+      background: var(--wc-embed-bg);
+    }
+
+    .wc-embed-header {
+      height: 40px;
+      padding: 0 8px 0 12px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      border-bottom: 1px solid var(--wc-embed-border);
+      background: var(--wc-embed-sidebar);
+      flex-shrink: 0;
+    }
+
+    .wc-brand {
+      display: inline-flex;
+      height: 19px;
+      flex-shrink: 0;
+      align-items: center;
+    }
+
+    .wc-brand svg {
+      display: block;
+      height: 19px;
+      width: auto;
+    }
+
+    .wc-spacer {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .wc-embed-title {
+      flex: 1;
+      min-width: 0;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--wc-embed-fg-strong);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .wc-embed-icon-btn {
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border-radius: 6px;
+      border: 0;
+      background: transparent;
+      color: var(--wc-embed-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+
+    .wc-embed-icon-btn:hover:not(:disabled) {
+      background: var(--wc-embed-accent);
+      color: var(--wc-embed-fg-strong);
+    }
+
+    .wc-embed-icon-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .wc-embed-ghost-btn {
+      height: 24px;
+      padding: 0 7px;
+      border-radius: 6px;
+      border: 1px solid var(--wc-embed-border-strong);
+      background: transparent;
+      color: var(--wc-embed-fg);
+      font-size: 11.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+
+    .wc-embed-ghost-btn:hover {
+      background: var(--wc-embed-accent);
+      color: var(--wc-embed-fg-strong);
+    }
+
+    .wc-embed-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .wc-embed-section-label {
+      padding: 4px 8px 6px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--wc-embed-muted);
+    }
+
+    .wc-embed-row {
+      height: 32px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 0;
+      background: transparent;
+      width: 100%;
+      text-align: left;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 400;
+      color: var(--wc-embed-fg);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .wc-embed-row:hover {
+      background: var(--wc-embed-accent);
+    }
+
+    .wc-embed-row-unread {
+      color: var(--wc-embed-fg-strong);
+      font-weight: 500;
+    }
+
+    .wc-embed-row-title {
+      min-width: 0;
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .wc-embed-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--wc-ember);
+      flex-shrink: 0;
+    }
+
+    .wc-embed-empty {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 10px;
+      padding: 24px 12px;
+    }
+
+    .wc-embed-empty-text {
+      font-size: 12.5px;
+      color: var(--wc-embed-muted);
+    }
+
+    .wc-embed-setup {
+      flex: 1;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 10px;
+      background: var(--wc-embed-sidebar);
+    }
+
+    .wc-embed-setup-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--wc-embed-fg-strong);
+    }
+
+    .wc-embed-setup-desc {
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--wc-embed-muted);
+      margin-bottom: 4px;
+    }
+
+    .wc-embed-cta {
+      width: 100%;
+      height: 32px;
+      border-radius: 6px;
+      border: 0;
+      background: var(--wc-ember);
+      color: var(--wc-ember-text);
+      font-size: 12.5px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+
+    .wc-embed-cta:hover {
+      filter: brightness(1.06);
+    }
+
+    .wc-center-status {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--wc-embed-muted);
+    }
+
+    /* New goal & chat workspace */
+    .wc-new-wrap {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      padding: 12px;
+      position: relative;
+    }
+
+    .wc-chat-shell {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+      background: var(--wc-embed-bg);
+    }
+
+    .wc-messages {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px 12px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .wc-msg {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .wc-msg-user {
+      align-items: flex-end;
+    }
+
+    .wc-msg-user-bubble {
+      max-width: 88%;
+      padding: 8px 11px;
+      border-radius: 10px;
+      background: var(--wc-embed-card);
+      border: 1px solid var(--wc-embed-border);
+      color: var(--wc-embed-fg-strong);
+      font-size: 12.5px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .wc-msg-assistant {
+      align-items: flex-start;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--wc-embed-fg);
+      overflow-wrap: anywhere;
+    }
+
+    .wc-md p {
+      margin: 0 0 8px;
+    }
+    .wc-md p:last-child {
+      margin-bottom: 0;
+    }
+    .wc-md h1, .wc-md h2, .wc-md h3 {
+      margin: 10px 0 4px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--wc-embed-fg-strong);
+    }
+    .wc-md ul, .wc-md ol {
+      margin: 4px 0 8px;
+      padding-left: 18px;
+    }
+    .wc-md li {
+      margin: 2px 0;
+    }
+    .wc-md code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11.5px;
+      background: var(--wc-embed-accent);
+      padding: 1px 4px;
+      border-radius: 4px;
+    }
+    .wc-md pre {
+      margin: 6px 0;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: var(--wc-embed-card);
+      border: 1px solid var(--wc-embed-border);
+      overflow-x: auto;
+      font-size: 11.5px;
+      line-height: 1.45;
+    }
+    .wc-md pre code {
+      background: transparent;
+      padding: 0;
+    }
+
+    .wc-msg-attachments {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 2px;
+    }
+
+    .wc-msg-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--wc-embed-accent);
+      color: var(--wc-embed-muted);
+      font-size: 11px;
+      max-width: 180px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .wc-replying-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--wc-embed-muted);
+      padding: 2px 0;
+    }
+
+    .wc-elsewhere {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 24px;
+      text-align: center;
+    }
+
+    .wc-elsewhere-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: var(--wc-embed-accent);
+      color: var(--wc-embed-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 4px;
+    }
+
+    .wc-elsewhere-badge {
+      padding: 0 6px;
+      line-height: 18px;
+      border-radius: 5px;
+      background: var(--wc-embed-accent);
+      color: var(--wc-embed-muted);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .wc-elsewhere-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--wc-embed-fg-strong);
+    }
+
+    .wc-elsewhere-desc {
+      margin: 0;
+      max-width: 280px;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--wc-embed-muted);
+    }
+
+    /* Bottom GoalCard & GoalBar (exact W-2099 narrow layout) */
+    .wc-chat-dock {
+      flex-shrink: 0;
+      padding: 0 12px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .wc-goal-summary {
+      border-radius: 12px;
+      background: var(--wc-embed-card);
+      border: 1px solid var(--wc-embed-border-strong);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .wc-goal-title-btn {
+      width: 100%;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      text-align: left;
+      font-size: 13.5px;
+      font-weight: 700;
+      line-height: 1.4;
+      color: var(--wc-embed-fg-strong);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      cursor: pointer;
+    }
+
+    .wc-goal-summary-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .wc-goal-expand-btn {
+      height: 26px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: var(--wc-embed-muted);
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+    }
+
+    .wc-goal-expand-btn:hover {
+      color: var(--wc-embed-fg-strong);
+    }
+
+    .wc-goal-bar {
+      width: 100%;
+      height: 38px;
+      padding: 0 10px;
+      border-radius: 10px;
+      border: 1px solid var(--wc-embed-border-strong);
+      background: var(--wc-embed-card);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .wc-goal-bar:hover {
+      background: var(--wc-embed-accent);
+    }
+
+    .wc-goal-bar-text {
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--wc-embed-fg-strong);
+    }
+
+    .wc-goal-bar-sub {
+      font-weight: 500;
+      color: var(--wc-embed-muted);
+    }
+
+    .wc-start-btn {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 0;
+      background: var(--wc-ember);
+      color: var(--wc-ember-text);
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .wc-start-btn:hover:not(:disabled) {
+      filter: brightness(1.08);
+    }
+
+    .wc-start-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .wc-started-btn {
+      height: 26px;
+      padding: 0 6px;
+      border-radius: 6px;
+      border: 0;
+      background: transparent;
+      color: var(--wc-mint-ink);
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .wc-started-btn:hover {
+      background: var(--wc-mint-soft);
+    }
+
+    /* Expanded GoalCard / GoalList overlay */
+    .wc-overlay-backdrop {
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      background: var(--wc-backdrop);
+    }
+
+    .wc-overlay-sheet {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: 8px;
+      z-index: 21;
+      max-height: calc(100% - 16px);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      border-radius: 12px;
+      background: var(--wc-embed-card);
+      border: 1px solid var(--wc-embed-border-strong);
+    }
+
+    .wc-sheet-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 12px;
+      height: 40px;
+      border-bottom: 1px solid var(--wc-embed-border);
+      flex-shrink: 0;
+    }
+
+    .wc-sheet-fold-btn {
+      flex: 1;
+      height: 100%;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--wc-embed-muted);
+      cursor: pointer;
+    }
+
+    .wc-sheet-fold-btn:hover {
+      color: var(--wc-embed-fg-strong);
+    }
+
+    .wc-sheet-switcher {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      height: 40px;
+    }
+
+    .wc-sheet-switcher-btn {
+      height: 40px;
+      padding: 0 4px;
+      border: 0;
+      background: transparent;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--wc-embed-fg-strong);
+      cursor: pointer;
+      position: relative;
+    }
+
+    .wc-sheet-switcher-btn::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -1px;
+      height: 2px;
+      background: var(--wc-ember);
+    }
+
+    .wc-sheet-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px 16px;
+    }
+
+    .wc-sheet-goal-title {
+      margin: 0 0 8px;
+      font-size: 15px;
+      font-weight: 800;
+      line-height: 1.35;
+      color: var(--wc-embed-fg-strong);
+      overflow-wrap: anywhere;
+    }
+
+    .wc-sheet-goal-foot {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--wc-embed-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .wc-sheet-studio {
+      color: var(--wc-embed-muted);
+      font-weight: 500;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .wc-goal-list-row {
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border-top: 1px solid var(--wc-embed-border);
+    }
+
+    .wc-goal-list-row:first-child {
+      border-top: 0;
+    }
+
+    .wc-goal-list-open {
+      flex: 1;
+      min-width: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      text-align: left;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--wc-embed-fg-strong);
+      cursor: pointer;
+    }
+
+    .wc-goal-list-open span {
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    /* Composer panel (W-2099 .nb-panel hairline flat) */
+    .wc-composer {
+      border: 1px solid var(--wc-embed-border-strong);
+      border-radius: 8px;
+      background: var(--wc-embed-card);
+      padding: 8px 10px 7px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      position: relative;
+    }
+
+    .wc-composer.is-dragover {
+      border-color: var(--wc-ember);
+    }
+
+    .wc-staged {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      max-height: 80px;
+      overflow-y: auto;
+    }
+
+    .wc-staged-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--wc-embed-accent);
+      border: 1px solid var(--wc-embed-border);
+      font-size: 11px;
+      color: var(--wc-embed-fg);
+      max-width: 180px;
+    }
+
+    .wc-staged-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .wc-staged-rm {
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: var(--wc-embed-muted);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .wc-staged-rm:hover {
+      color: var(--wc-embed-fg-strong);
+    }
+
+    .wc-textarea {
+      width: 100%;
+      min-height: 44px;
+      max-height: 160px;
+      padding: 0;
+      border: 0;
+      outline: none;
+      resize: none;
+      background: transparent;
+      color: var(--wc-embed-fg-strong);
+      font-size: 12.5px;
+      line-height: 1.45;
+      overflow-y: auto;
+    }
+
+    .wc-textarea.is-new {
+      min-height: 60px;
+    }
+
+    .wc-textarea::placeholder {
+      color: var(--wc-embed-muted);
+    }
+
+    .wc-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 26px;
+    }
+
+    .wc-runtime-wrap {
+      position: relative;
+      min-width: 0;
+    }
+
+    .wc-runtime-btn {
+      height: 24px;
+      padding: 0 6px;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--wc-embed-muted);
+      font-size: 11.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      max-width: 150px;
+    }
+
+    .wc-runtime-btn:hover:not(:disabled) {
+      background: var(--wc-embed-accent);
+      color: var(--wc-embed-fg-strong);
+    }
+
+    .wc-runtime-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .wc-menu {
+      position: absolute;
+      left: 0;
+      bottom: calc(100% + 6px);
+      min-width: 190px;
+      max-width: 240px;
+      max-height: 200px;
+      overflow-y: auto;
+      border-radius: 8px;
+      background: var(--wc-embed-card);
+      border: 1px solid var(--wc-embed-border-strong);
+      padding: 4px;
+      z-index: 40;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+    }
+
+    .wc-menu.is-down {
+      bottom: auto;
+      top: calc(100% + 4px);
+    }
+
+    .wc-menu-item {
+      width: 100%;
+      padding: 6px 8px;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--wc-embed-fg);
+      font-size: 12px;
+      text-align: left;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+
+    .wc-menu-item:hover {
+      background: var(--wc-embed-accent);
+      color: var(--wc-embed-fg-strong);
+    }
+
+    .wc-menu-item-name {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .wc-menu-badge {
+      font-size: 10.5px;
+      color: var(--wc-peach-ink);
+      background: var(--wc-peach-soft);
+      padding: 1px 5px;
+      border-radius: 4px;
+      flex-shrink: 0;
+    }
+
+    .wc-menu-sep {
+      height: 1px;
+      margin: 4px 0;
+      background: var(--wc-embed-border);
+    }
+
+    .wc-send-btn {
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border: 0;
+      border-radius: 6px;
+      background: var(--wc-ember);
+      color: #ffffff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .wc-send-btn:hover:not(:disabled) {
+      filter: brightness(1.08);
+    }
+
+    .wc-send-btn:disabled {
+      background: var(--wc-embed-accent);
+      color: var(--wc-embed-muted);
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .wc-banner {
+      padding: 7px 10px;
+      border-radius: 6px;
+      background: var(--wc-peach-soft);
+      color: var(--wc-peach-ink);
+      font-size: 11.5px;
+      line-height: 1.45;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .wc-spin {
+      animation: wc-spin 1s linear infinite;
+    }
+
+    @keyframes wc-spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="wc-embed-root"></div>
+  <input id="file-input" type="file" multiple hidden accept="image/*,.txt,.md,.json,.ts,.tsx,.js,.jsx,.mjs,.cjs,.py,.go,.rs,.yaml,.yml,.toml,.sh,.css,.html,.sql,.log,.csv" />
+  <script>
+    (function () {
+      const orca = window.orca || null;
+      const appEl = document.getElementById('app');
+      const fileInput = document.getElementById('file-input');
+
+      const LOCALE = (orca && typeof orca.locale === 'string' && orca.locale) || navigator.language || 'en';
+      const LANG = /^zh\b/i.test(LOCALE) ? 'zh' : 'en';
+
+      const COPY = LANG === 'zh' ? {
+        newGoal: '新目标',
+        board: '看板',
+        discussions: '目标讨论',
+        settings: '设置',
+        back: '返回',
+        empty: '还没有目标讨论',
+        startFirst: '新建目标讨论',
+        setupTitle: '连接当前项目',
+        setupDesc: '登录后即可在此讨论目标并打开看板。',
+        setupCta: '登录并绑定项目',
+        runnerOfflineTitle: '正在启动本机 Runner',
+        runnerOfflineDesc: '未连接到本机 WildCrane Runner，请重试或前往本机设置。',
+        retry: '重试',
+        loading: '正在连接…',
+        offline: '暂时无法连接 WildCrane 云端。',
+        composerPlaceholder: '描述你的想法或目标…',
+        askShort: '回复，或说「做吧」',
+        goal: '目标',
+        goals: '目标',
+        count: (n) => `${n} 个目标`,
+        notStarted: (n) => `${n} 个未发起`,
+        allStarted: '全部已发起',
+        expandDetails: '展开详情',
+        collapseDetails: '收起目标详情',
+        start: '开始',
+        started: '已发起',
+        replying: '正在回复…',
+        attach: '添加附件',
+        send: '发送',
+        manageRuntimes: '管理 Runtime',
+        unavailable: '不可用',
+        fromHost: (h) => `来自 ${h}`,
+        elsewhere: (h) => `回到 ${h} 继续澄清`,
+        elsewhereBody: (h) => `这段对话在 ${h} 里进行。目标在这里查看和发起。`,
+        fileTooLarge: '单个附件不能超过 4 MB。',
+        tooManyFiles: '每条消息最多添加 5 个附件。',
+        sendFailed: '发送失败，请重试。',
+        startFailed: '发起任务失败，请重试。',
+      } : {
+        newGoal: 'New goal',
+        board: 'Board',
+        discussions: 'Goal discussions',
+        settings: 'Settings',
+        back: 'Back',
+        empty: 'No goal discussions yet',
+        startFirst: 'Start a goal discussion',
+        setupTitle: 'Connect this repository',
+        setupDesc: 'Sign in to discuss goals here and open your board.',
+        setupCta: 'Sign in & bind repo',
+        runnerOfflineTitle: 'Starting local Runner',
+        runnerOfflineDesc: 'Could not reach the local WildCrane Runner. Retry or open local settings.',
+        retry: 'Retry',
+        loading: 'Connecting…',
+        offline: 'Could not reach WildCrane Cloud.',
+        composerPlaceholder: 'Describe your idea or goal…',
+        askShort: 'Reply, or say “go ahead”',
+        goal: 'Goal',
+        goals: 'Goals',
+        count: (n) => `${n} goals`,
+        notStarted: (n) => `${n} not started`,
+        allStarted: 'all started',
+        expandDetails: 'Expand details',
+        collapseDetails: 'Collapse goal details',
+        start: 'Start',
+        started: 'Started',
+        replying: 'Replying…',
+        attach: 'Attach file',
+        send: 'Send',
+        manageRuntimes: 'Manage runtimes',
+        unavailable: 'Unavailable',
+        fromHost: (h) => `From ${h}`,
+        elsewhere: (h) => `Continue in ${h}`,
+        elsewhereBody: (h) => `This chat happens in ${h}. Review and start its goals here.`,
+        fileTooLarge: 'Each attachment must be 4 MB or smaller.',
+        tooManyFiles: 'Up to 5 attachments per message.',
+        sendFailed: 'Failed to send. Please try again.',
+        startFailed: 'Could not start task. Please try again.',
+      };
+
+      const HOST_LABELS = {
+        'claude-code': 'Claude Code',
+        codex: 'Codex',
+        cursor: 'Cursor',
+        orca: 'Orca',
+        dsh: 'DSH',
+        kimi: 'Kimi',
+        grok: 'Grok',
+        opencode: 'OpenCode',
+        antigravity: 'Antigravity',
+      };
+
+      const MAX_FILE_BYTES = 4 * 1024 * 1024;
+      const MAX_ATTACHMENTS = 5;
+
+      function brandLogoSvg(theme) {
+        const ink = theme === 'dark' ? '#ffffff' : '#24231f';
+        return `<span class="wc-brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="69 74.7 843.6 195.3" role="img" aria-label="WildCrane"><path d="M73.0 265.6 C73.0 265.4 75.5 263.2 78.6 260.6 L84.2 256.0 L89.7 256.0 L95.2 256.0 L111.0 244.3 C119.7 237.8 126.7 232.4 126.5 232.2 C126.4 232.0 122.1 232.6 117.0 233.5 C111.9 234.4 107.6 235.0 107.5 234.8 C107.3 234.6 109.3 231.1 111.8 226.9 L116.5 219.3 L131.7 213.4 C140.1 210.2 146.9 207.3 146.9 207.0 C146.9 206.7 142.8 203.3 137.9 199.5 C123.4 188.3 113.3 177.1 105.1 163.2 L102.0 157.9 L103.9 158.5 C105.0 158.8 112.7 162.2 121.1 166.0 C129.5 169.9 136.5 172.8 136.7 172.6 C136.9 172.4 129.8 167.6 121.0 161.9 C112.1 156.3 104.0 150.5 103.1 149.1 C98.9 143.2 92.0 127.1 92.0 123.3 C92.0 122.6 102.0 128.7 114.2 136.8 C126.5 145.0 137.2 152.0 138.0 152.4 C139.7 153.3 139.1 152.7 116.1 132.6 L99.0 117.6 L96.9 112.1 C93.7 103.4 91.0 91.0 91.0 84.6 L91.0 78.7 L99.8 87.1 C111.6 98.5 122.1 107.2 151.1 129.8 C164.7 140.4 176.2 149.6 176.7 150.3 C177.3 150.9 180.5 159.7 183.8 169.8 L189.9 188.1 L195.1 192.8 C201.7 198.8 203.3 199.4 199.2 194.4 L196.0 190.5 L200.2 189.4 C207.4 187.6 211.2 185.1 219.8 176.4 L228.0 168.0 L232.4 168.6 C234.9 169.0 238.0 169.0 239.4 168.6 L242.0 168.0 L242.0 166.0 L242.0 164.0 L244.2 164.0 C245.5 164.0 247.2 163.6 248.0 163.0 L249.4 162.1 L250.5 163.0 C251.1 163.5 256.9 164.6 263.4 165.4 C269.9 166.2 275.3 167.0 275.6 167.2 C275.8 167.4 271.2 168.2 265.4 168.9 C259.6 169.6 250.3 171.5 244.8 173.1 C239.3 174.7 234.4 176.0 233.9 176.0 C233.4 176.0 225.9 183.1 217.3 191.8 C201.8 207.2 190.4 216.3 177.4 223.6 L171.3 227.0 L159.8 229.3 L148.2 231.7 L118.6 248.8 L89.0 266.0 L81.0 266.0 C76.6 266.0 73.0 265.8 73.0 265.6Z" fill="${ink}"/><path d="M228.6 163.1 C227.3 161.1 234.4 157.0 239.1 157.0 C242.2 157.0 249.0 160.4 249.0 162.0 C249.0 163.8 229.7 165.0 228.6 163.1Z" fill="#dd4f1e"/><path d="M337.7 213.6 319.3 131.1H338.8L350.9 197.7H352L366.1 131.1H388.6L402.8 197.7H404L416.2 131.1H434.7L416.1 213.6H391L377.5 147.4H376.6L363.1 213.6ZM442.1 213.6V148H460V213.6ZM451 139.3Q445.8 139.3 443 137.1Q440.2 134.9 440.2 130.6Q440.2 126.3 443 124.1Q445.8 121.9 451 121.9Q456.4 121.9 459.2 124.2Q461.9 126.4 461.9 130.6Q461.9 134.8 459.2 137Q456.4 139.3 451 139.3ZM472.3 213.6V125H490V213.6ZM526 215.3Q518 215.3 512 211.2Q506 207.1 502.6 199.3Q499.2 191.6 499.2 180.6Q499.2 170.2 502.2 162.5Q505.2 154.9 511 150.6Q516.8 146.4 525.1 146.4Q531.5 146.4 535.8 148.8Q540.2 151.2 543 156Q545.8 160.7 547.3 167.7H549.7Q548.9 163.5 548.3 159.6Q547.6 155.6 547.2 152.1Q546.8 148.5 546.8 145.6V125H564.9V183.5V213.6H549.7L549.8 194.1H547.7Q546.3 201.2 543.4 205.9Q540.6 210.7 536.2 213Q531.8 215.3 526 215.3ZM532 200.7Q535.7 200.7 538.5 199Q541.3 197.3 543.2 194.5Q545.1 191.7 546 188.4Q546.9 185.1 546.9 181.8V179.8Q546.9 177.2 546.3 174.5Q545.6 171.9 544.3 169.4Q543.1 167 541.2 165.1Q539.3 163.2 537 162.2Q534.6 161.1 531.7 161.1Q527.3 161.1 524.3 163.6Q521.2 166.1 519.5 170.6Q517.8 175.1 517.8 181Q517.8 186.7 519.6 191.2Q521.3 195.7 524.5 198.2Q527.6 200.7 532 200.7ZM615.5 215.3Q605.8 215.3 598.3 212.4Q590.8 209.6 585.7 204.1Q580.5 198.6 577.9 190.8Q575.3 183 575.3 173.1Q575.3 163 578 154.9Q580.7 146.9 585.8 141.1Q590.9 135.4 598.1 132.4Q605.4 129.4 614.5 129.4Q621.9 129.4 627.8 131.4Q633.7 133.4 637.9 137Q642.1 140.6 644.3 145.7Q646.6 150.7 646.5 156.9L629.9 160.7Q629.9 155.2 627.7 151.6Q625.6 148 622 146.1Q618.4 144.1 613.9 144.1Q610.1 144.1 606.5 145.7Q602.9 147.3 600.1 150.6Q597.4 154 595.7 159.2Q594 164.5 594 172.1Q594 181.8 596.8 188.1Q599.5 194.5 604.5 197.5Q609.5 200.6 615.9 200.6Q622.5 200.6 626.3 197.8Q630.1 195 631.8 190.4Q633.5 185.8 633.5 180.5L649.5 182.8Q649.6 189.6 647.8 195.5Q646 201.3 641.9 205.8Q637.8 210.3 631.4 212.8Q624.9 215.3 615.5 215.3ZM657.6 213.6V181.1V148H672.7L672.6 171.6H674.7Q675.6 162.7 677.9 157.2Q680.3 151.6 684.4 149.1Q688.5 146.5 694.5 146.5Q695.9 146.5 697.5 146.7Q699 146.9 700.9 147.5L700.2 166.7Q698 165.7 695.7 165.3Q693.4 164.9 691.7 164.9Q686.9 164.9 683.5 167.2Q680.2 169.5 678.2 173.9Q676.2 178.3 675.6 184.8V213.6ZM722 215.3Q716.8 215.3 712.5 213.2Q708.1 211.2 705.6 207.1Q703.1 203.1 703.1 196.8Q703.1 191.3 705.3 187.6Q707.4 184 711.4 181.7Q715.4 179.3 720.9 178Q726.5 176.6 733.2 175.5Q738 174.7 740.7 174.1Q743.5 173.5 744.7 172.3Q746 171.1 746 168.7Q746 165 743.4 162.5Q740.7 160.1 735.4 160.1Q732 160.1 728.9 161.4Q725.9 162.6 723.8 165.2Q721.6 167.7 721 171.9L705 168Q706.1 162.2 708.9 158.1Q711.6 154 715.7 151.4Q719.8 148.8 724.9 147.5Q730.1 146.3 735.9 146.3Q745.4 146.3 751.5 149.4Q757.6 152.6 760.6 159.1Q763.6 165.6 763.6 175.5V186.8Q763.6 191.2 763.7 195.7Q763.8 200.2 764.1 204.7Q764.3 209.2 764.7 213.6H748.9Q748.5 209.9 748.2 205.7Q747.9 201.4 747.7 196.9H745.9Q744.5 202.1 741.2 206.3Q738 210.4 733.1 212.9Q728.2 215.3 722 215.3ZM729.5 202.2Q732 202.2 734.5 201.3Q737 200.4 739.3 198.7Q741.6 196.9 743.5 194.3Q745.4 191.6 746.2 188L746.1 179.6L749 179.8Q747.1 181.5 744.2 182.4Q741.4 183.3 738.2 183.9Q735 184.5 731.9 185Q728.7 185.6 726.2 186.6Q723.6 187.6 722.1 189.3Q720.6 191.1 720.6 194.1Q720.6 197.9 723.1 200.1Q725.6 202.2 729.5 202.2ZM775.1 213.6V174.8V148H789.9L789.8 169.9H791.8Q793.2 161.9 796.1 156.6Q798.9 151.4 803.5 148.8Q808.2 146.3 814.7 146.3Q825.9 146.3 831.6 154.1Q837.4 161.9 837.4 178.3V213.6H819.4V180.3Q819.4 170.5 816.5 166Q813.7 161.5 807.9 161.5Q803.2 161.5 799.9 164.5Q796.6 167.6 794.8 173Q793.1 178.5 793.1 185.8V213.6ZM879.3 215.3Q871 215.3 864.7 212.9Q858.4 210.6 854.1 206.3Q849.9 201.9 847.7 195.8Q845.5 189.6 845.5 182Q845.5 174.3 847.6 167.9Q849.7 161.4 853.9 156.5Q858 151.6 864.1 148.9Q870.2 146.3 878 146.3Q885.7 146.3 891.6 148.8Q897.4 151.4 901.3 156.2Q905.1 161.1 906.7 168.1Q908.4 175.1 907.7 183.8L857.1 184.3V174.5L896.4 174L891.1 179.2Q891.8 172.8 890.3 168.6Q888.7 164.4 885.5 162.3Q882.3 160.2 878.2 160.2Q873.3 160.2 869.9 162.8Q866.5 165.4 864.6 170.1Q862.7 174.8 862.7 181.5Q862.7 192.1 867.2 197.1Q871.6 202.1 879.3 202.1Q882.8 202.1 885.2 201.1Q887.6 200.2 889.1 198.6Q890.7 197.1 891.5 195.1Q892.3 193.1 892.7 191.1L908.6 193.8Q907.9 198.3 905.9 202.3Q903.9 206.2 900.4 209.1Q896.8 211.9 891.6 213.6Q886.5 215.3 879.3 215.3Z" fill="${ink}"/></svg></span>`;
+      }
+
+      const ICONS = {
+        back: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>',
+        plus: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+        settings: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+        refresh: '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>',
+        external: '<svg width="10.5" height="10.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:.75"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
+        arrowUpRight: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>',
+        arrowUp: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>',
+        loader: '<svg class="wc-spin" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="7.76" y2="7.76"/><line x1="16.24" y1="16.24" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="7.76" y2="16.24"/><line x1="16.24" y1="7.76" x2="19.07" y2="4.93"/></svg>',
+        paperclip: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>',
+        chevDown: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>',
+        chevUp: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>',
+        chevRight: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>',
+        check: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
+        x: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+        terminal: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
+        fileText: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
+        layers: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
+      };
+
+      const store = {
+        theme: detectTheme(),
+        phase: 'loading', // 'loading' | 'setup' | 'ready' | 'error'
+        errorText: '',
+        state: {
+          runnerConnected: false,
+          signedIn: false,
+          bound: false,
+          orcaDispatch: 'auto',
+          projectId: null,
+          projectName: null,
+          projectDir: null,
+          workspaceId: null,
+          boardUrl: null,
+          settingsUrl: 'http://127.0.0.1:47821/settings',
+          runtimes: [],
+          discussions: [],
+        },
+        view: { kind: 'list' }, // { kind: 'list' } | { kind: 'new' } | { kind: 'chat', id, title }
+        discussion: null,
+        loadingDiscussion: false,
+        goalOverlay: null, // null | { kind: 'list' } | { kind: 'detail', goalId }
+        goalSwitcherOpen: false,
+        startingGoalId: null,
+        goalError: '',
+        draftText: '',
+        attachments: [], // Array<{ id, name, mimeType, dataBase64 }>
+        selectedRuntimeId: null,
+        runtimeMenuOpen: false,
+        sending: false,
+        composerError: '',
+      };
+
+      function detectTheme() {
+        const html = document.documentElement;
+        if (html.classList.contains('light')) return 'light';
+        if (html.classList.contains('dark')) return 'dark';
+        const attr = html.getAttribute('data-theme') || html.getAttribute('data-orca-theme');
+        if (attr === 'light' || attr === 'dark') return attr;
+        return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      }
+
+      function applyTheme(next) {
+        store.theme = next === 'light' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-embed-theme', store.theme);
+      }
+
+      function esc(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function renderInlineMarkdown(text) {
+        let out = esc(text);
+        out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+        out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+        out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+        return out;
+      }
+
+      function renderMarkdown(raw) {
+        const text = String(raw || '').replace(/\r\n/g, '\n');
+        const parts = text.split(/```/);
+        let html = '';
+        for (let i = 0; i < parts.length; i++) {
+          if (i % 2 === 1) {
+            const firstNl = parts[i].indexOf('\n');
+            const code = firstNl >= 0 ? parts[i].slice(firstNl + 1) : parts[i];
+            html += `<pre><code>${esc(code.replace(/\n$/, ''))}</code></pre>`;
+            continue;
+          }
+          const blocks = parts[i].split(/\n{2,}/);
+          for (const block of blocks) {
+            const trimmed = block.trim();
+            if (!trimmed) continue;
+            const lines = trimmed.split('\n');
+            if (lines.every((l) => /^\s*[-*]\s+/.test(l))) {
+              html += `<ul>${lines.map((l) => `<li>${renderInlineMarkdown(l.replace(/^\s*[-*]\s+/, ''))}</li>`).join('')}</ul>`;
+            } else if (lines.every((l) => /^\s*\d+\.\s+/.test(l))) {
+              html += `<ol>${lines.map((l) => `<li>${renderInlineMarkdown(l.replace(/^\s*\d+\.\s+/, ''))}</li>`).join('')}</ol>`;
+            } else if (lines.length === 1 && /^#{1,3}\s+/.test(trimmed)) {
+              const level = trimmed.match(/^(#{1,3})/)[1].length;
+              html += `<h${level}>${renderInlineMarkdown(trimmed.replace(/^#{1,3}\s+/, ''))}</h${level}>`;
+            } else {
+              html += `<p>${lines.map((l) => renderInlineMarkdown(l)).join('<br>')}</p>`;
+            }
+          }
+        }
+        return html || `<p>${esc(text)}</p>`;
+      }
+
+      function uuid() {
+        if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+        return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      }
+
+      async function pluginRequest(name, input) {
+        if (!orca || !orca.plugin || typeof orca.plugin.request !== 'function') {
+          throw new Error('Orca plugin bridge is unavailable.');
+        }
+        return orca.plugin.request(name, input);
+      }
+
+      function openExternal(url) {
+        if (!url) return;
+        if (orca && orca.shell && typeof orca.shell.openExternal === 'function') {
+          void orca.shell.openExternal(url).catch(() => {});
+        }
+      }
+
+      function applyState(next) {
+        if (!next || typeof next !== 'object') return;
+        store.state = { ...store.state, ...next };
+        if (!store.selectedRuntimeId && Array.isArray(store.state.runtimes) && store.state.runtimes.length > 0) {
+          const preferred = store.state.runtimes.find((r) => r.available) || store.state.runtimes[0];
+          store.selectedRuntimeId = preferred ? preferred.id : null;
+        }
+        if (!store.state.runnerConnected || !store.state.signedIn || !store.state.bound) {
+          store.phase = 'setup';
+        } else {
+          store.phase = 'ready';
+        }
+        render();
+      }
+
+      async function loadState(refresh = false) {
+        if (store.phase === 'error') {
+          store.phase = 'loading';
+          render();
+        }
+        try {
+          const next = await pluginRequest('wildcrane.state', { refresh });
+          applyState(next);
+        } catch (err) {
+          store.phase = 'error';
+          store.errorText = (err && err.message) || COPY.offline;
+          render();
+        }
+      }
+
+      async function openDiscussion(id, title) {
+        store.view = { kind: 'chat', id, title: title || '' };
+        store.discussion = null;
+        store.loadingDiscussion = true;
+        store.goalOverlay = null;
+        store.goalSwitcherOpen = false;
+        store.goalError = '';
+        store.composerError = '';
+        store.draftText = '';
+        store.attachments = [];
+        store.runtimeMenuOpen = false;
+        render();
+
+        try {
+          await pluginRequest('wildcrane.discussion.subscribe', { id });
+          const data = await pluginRequest('wildcrane.discussion.get', { id });
+          if (store.view.kind === 'chat' && store.view.id === id) {
+            store.discussion = data;
+            if (data.title) store.view.title = data.title;
+            if (data.runtimeId) store.selectedRuntimeId = data.runtimeId;
+            store.loadingDiscussion = false;
+            render({ scrollBottom: true });
+          }
+        } catch (err) {
+          if (store.view.kind === 'chat' && store.view.id === id) {
+            store.loadingDiscussion = false;
+            store.composerError = (err && err.message) || COPY.offline;
+            render();
+          }
+        }
+      }
+
+      function leaveChat() {
+        void pluginRequest('wildcrane.discussion.subscribe', { id: null }).catch(() => {});
+        store.view = { kind: 'list' };
+        store.discussion = null;
+        store.goalOverlay = null;
+        store.goalSwitcherOpen = false;
+        store.goalError = '';
+        store.composerError = '';
+        store.draftText = '';
+        store.attachments = [];
+        store.runtimeMenuOpen = false;
+        render();
+        void loadState(false);
+      }
+
+      function openNewGoal() {
+        void pluginRequest('wildcrane.discussion.subscribe', { id: null }).catch(() => {});
+        store.view = { kind: 'new' };
+        store.discussion = null;
+        store.goalOverlay = null;
+        store.composerError = '';
+        store.draftText = '';
+        store.attachments = [];
+        store.runtimeMenuOpen = false;
+        render({ focusInput: true });
+      }
+
+      async function refreshActiveDiscussion(scrollBottom = false) {
+        if (store.view.kind !== 'chat') return;
+        const id = store.view.id;
+        try {
+          const data = await pluginRequest('wildcrane.discussion.get', { id });
+          if (store.view.kind === 'chat' && store.view.id === id) {
+            store.discussion = data;
+            if (data.title) store.view.title = data.title;
+            render({ scrollBottom });
+          }
+        } catch {}
+      }
+
+      function currentRuntime() {
+        const list = store.state.runtimes || [];
+        return list.find((r) => r.id === store.selectedRuntimeId) || list[0] || null;
+      }
+
+      async function addFiles(fileList) {
+        const incoming = Array.from(fileList || []);
+        if (!incoming.length) return;
+        store.composerError = '';
+        for (const file of incoming) {
+          if (store.attachments.length >= MAX_ATTACHMENTS) {
+            store.composerError = COPY.tooManyFiles;
+            break;
+          }
+          if (file.size > MAX_FILE_BYTES) {
+            store.composerError = COPY.fileTooLarge;
+            continue;
+          }
+          const dataBase64 = await readFileBase64(file);
+          if (!dataBase64) continue;
+          store.attachments.push({
+            id: uuid(),
+            name: file.name || 'attachment',
+            mimeType: file.type || 'text/plain',
+            dataBase64,
+          });
+        }
+        render();
+      }
+
+      function readFileBase64(file) {
+        return new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const result = typeof reader.result === 'string' ? reader.result : '';
+            const idx = result.indexOf(',');
+            resolve(idx >= 0 ? result.slice(idx + 1) : '');
+          };
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(file);
+        });
+      }
+
+      async function submitComposer() {
+        const body = store.draftText.trim();
+        if (store.sending || (!body && store.attachments.length === 0)) return;
+        const rt = currentRuntime();
+        const runtimeId = rt ? rt.id : undefined;
+        const attachments = store.attachments.map(({ name, mimeType, dataBase64 }) => ({ name, mimeType, dataBase64 }));
+        const idempotencyKey = uuid();
+
+        store.sending = true;
+        store.composerError = '';
+        render();
+
+        try {
+          if (store.view.kind === 'new') {
+            const created = await pluginRequest('wildcrane.discussion.create', {
+              body,
+              ...(runtimeId ? { runtimeId } : {}),
+              ...(attachments.length ? { attachments } : {}),
+              idempotencyKey,
+            });
+            store.sending = false;
+            store.draftText = '';
+            store.attachments = [];
+            if (created && created.id) {
+              await openDiscussion(created.id, '');
+            } else {
+              leaveChat();
+            }
+          } else if (store.view.kind === 'chat') {
+            const id = store.view.id;
+            const optimisticMsg = {
+              id: `local-${idempotencyKey}`,
+              role: 'user',
+              text: body,
+              createdAt: new Date().toISOString(),
+            };
+            if (store.discussion) {
+              store.discussion.messages = [...(store.discussion.messages || []), optimisticMsg];
+              store.discussion.state = 'replying';
+            }
+            store.draftText = '';
+            store.attachments = [];
+            render({ scrollBottom: true });
+
+            await pluginRequest('wildcrane.discussion.reply', {
+              id,
+              body,
+              ...(runtimeId ? { runtimeId } : {}),
+              ...(attachments.length ? { attachments } : {}),
+              idempotencyKey,
+            });
+            store.sending = false;
+            await refreshActiveDiscussion(true);
+          }
+        } catch (err) {
+          store.sending = false;
+          store.composerError = (err && err.message) || COPY.sendFailed;
+          render();
+        }
+      }
+
+      async function startGoal(goalId) {
+        if (!store.discussion || store.startingGoalId) return;
+        const discussionId = store.discussion.id;
+        store.startingGoalId = goalId;
+        store.goalError = '';
+        render();
+        try {
+          const started = await pluginRequest('wildcrane.goal.start', { discussionId, goalId });
+          if (store.discussion && store.discussion.id === discussionId) {
+            store.discussion.goals = (store.discussion.goals || []).map((g) => (
+              g.id === goalId
+                ? { ...g, status: 'started', taskKey: started.taskKey, taskUrl: started.taskUrl }
+                : g
+            ));
+          }
+        } catch (err) {
+          store.goalError = (err && err.message) || COPY.startFailed;
+        } finally {
+          store.startingGoalId = null;
+          render();
+        }
+      }
+
+      function renderComposer(isNew) {
+        const rt = currentRuntime();
+        const canSend = !store.sending && (Boolean(store.draftText.trim()) || store.attachments.length > 0) && (!rt || rt.available);
+        const placeholder = isNew ? COPY.composerPlaceholder : COPY.askShort;
+        const runtimes = store.state.runtimes || [];
+        return `
+          ${store.composerError ? `<div class="wc-banner">${esc(store.composerError)}</div>` : ''}
+          <div class="wc-composer" id="composer-box">
+            ${store.attachments.length ? `
+              <div class="wc-staged">
+                ${store.attachments.map((att) => `
+                  <span class="wc-staged-item">
+                    <span class="wc-staged-name">${esc(att.name)}</span>
+                    <button type="button" class="wc-staged-rm" data-action="remove-att" data-id="${esc(att.id)}" aria-label="Remove">${ICONS.x}</button>
+                  </span>
+                `).join('')}
+              </div>
+            ` : ''}
+            <textarea
+              id="composer-input"
+              class="wc-textarea ${isNew ? 'is-new' : ''}"
+              rows="${isNew ? '3' : '2'}"
+              placeholder="${esc(placeholder)}"
+              ${store.sending ? 'disabled' : ''}
+            >${esc(store.draftText)}</textarea>
+            <div class="wc-toolbar">
+              ${rt ? `
+                <div class="wc-runtime-wrap">
+                  <button type="button" class="wc-runtime-btn" data-action="toggle-runtime" ${store.sending ? 'disabled' : ''}>
+                    <span class="wc-runtime-label">${esc(rt.name)}</span>
+                    ${!rt.available ? `<span class="wc-menu-badge">${esc(COPY.unavailable)}</span>` : ''}
+                    ${ICONS.chevDown}
+                  </button>
+                  ${store.runtimeMenuOpen ? `
+                    <div class="wc-menu">
+                      ${runtimes.map((item) => `
+                        <button type="button" class="wc-menu-item" data-action="pick-runtime" data-id="${esc(item.id)}">
+                          <span class="wc-menu-item-name">${esc(item.name)}</span>
+                          ${!item.available ? `<span class="wc-menu-badge">${esc(COPY.unavailable)}</span>` : ''}
+                          ${item.id === rt.id ? ICONS.check : ''}
+                        </button>
+                      `).join('')}
+                      <div class="wc-menu-sep"></div>
+                      <button type="button" class="wc-menu-item" data-action="open-settings">
+                        <span class="wc-menu-item-name">${esc(COPY.manageRuntimes)}</span>
+                        ${ICONS.external}
+                      </button>
+                    </div>
+                  ` : ''}
+                </div>
+              ` : ''}
+              <span class="wc-spacer"></span>
+              <button type="button" class="wc-embed-icon-btn" data-action="attach" title="${esc(COPY.attach)}" aria-label="${esc(COPY.attach)}" ${store.sending ? 'disabled' : ''}>
+                ${ICONS.paperclip}
+              </button>
+              <button type="button" class="wc-send-btn" data-action="send" title="${esc(COPY.send)}" aria-label="${esc(COPY.send)}" ${canSend ? '' : 'disabled'}>
+                ${store.sending ? ICONS.loader : ICONS.arrowUp}
+              </button>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderGoalAction(goal) {
+        if (goal.status === 'started') {
+          const label = goal.taskKey ? `${COPY.started} ${goal.taskKey}` : COPY.started;
+          return `
+            <button type="button" class="wc-started-btn" data-action="open-task" data-url="${esc(goal.taskUrl || store.state.boardUrl || '')}">
+              ${ICONS.check}
+              <span>${esc(label)}</span>
+              ${ICONS.arrowUpRight}
+            </button>
+          `;
+        }
+        const busy = store.startingGoalId !== null || store.discussion?.state === 'replying';
+        return `
+          <button type="button" class="wc-start-btn" data-action="start-goal" data-id="${esc(goal.id)}" ${busy ? 'disabled' : ''}>
+            ${store.startingGoalId === goal.id ? ICONS.loader : ''}
+            <span>${esc(COPY.start)}</span>
+          </button>
+        `;
+      }
+
+      function renderGoalDock(goals) {
+        if (!goals || goals.length === 0 || store.goalOverlay) return '';
+        if (goals.length === 1) {
+          const g = goals[0];
+          return `
+            <div class="wc-goal-summary">
+              <button type="button" class="wc-goal-title-btn" data-action="open-goal-detail" data-id="${esc(g.id)}">${esc(g.title)}</button>
+              <div class="wc-goal-summary-row">
+                <button type="button" class="wc-goal-expand-btn" data-action="open-goal-detail" data-id="${esc(g.id)}">
+                  <span>${esc(COPY.expandDetails)}</span>
+                  ${ICONS.chevUp}
+                </button>
+                ${renderGoalAction(g)}
+              </div>
+              ${store.goalError ? `<div class="wc-banner">${esc(store.goalError)}</div>` : ''}
+            </div>
+          `;
+        }
+        const waiting = goals.filter((g) => g.status !== 'started').length;
+        return `
+          <button type="button" class="wc-goal-bar" data-action="open-goal-list">
+            ${ICONS.fileText}
+            <span class="wc-goal-bar-text">
+              ${esc(COPY.count(goals.length))}
+              <span class="wc-goal-bar-sub"> · ${esc(waiting ? COPY.notStarted(waiting) : COPY.allStarted)}</span>
+            </span>
+            ${ICONS.chevUp}
+          </button>
+        `;
+      }
+
+      function renderGoalOverlay(goals) {
+        if (!store.goalOverlay || !goals || goals.length === 0) return '';
+        if (store.goalOverlay.kind === 'list') {
+          return `
+            <div class="wc-overlay-backdrop" data-action="close-overlay"></div>
+            <section class="wc-overlay-sheet" aria-label="${esc(COPY.goals)}">
+              <div class="wc-sheet-head">
+                <button type="button" class="wc-sheet-fold-btn" data-action="close-overlay">
+                  <span>${esc(COPY.goals)}</span>
+                  <span style="opacity:.5">${goals.length}</span>
+                  <span class="wc-spacer"></span>
+                  ${ICONS.chevDown}
+                </button>
+              </div>
+              <div style="overflow-y:auto;min-height:0">
+                ${goals.map((g) => `
+                  <div class="wc-goal-list-row">
+                    <button type="button" class="wc-goal-list-open" data-action="open-goal-detail" data-id="${esc(g.id)}">
+                      <span>${esc(g.title)}</span>
+                      ${ICONS.chevRight}
+                    </button>
+                    ${renderGoalAction(g)}
+                  </div>
+                `).join('')}
+              </div>
+              ${store.goalError ? `<div style="padding:8px 12px"><div class="wc-banner">${esc(store.goalError)}</div></div>` : ''}
+            </section>
+          `;
+        }
+        const idx = Math.max(0, goals.findIndex((g) => g.id === store.goalOverlay.goalId));
+        const goal = goals[idx] || goals[0];
+        const multiple = goals.length > 1;
+        return `
+          <div class="wc-overlay-backdrop" data-action="close-overlay"></div>
+          <section class="wc-overlay-sheet" aria-label="${esc(COPY.goals)}">
+            <div class="wc-sheet-head">
+              ${multiple ? `
+                <div class="wc-sheet-switcher">
+                  <button type="button" class="wc-sheet-switcher-btn" data-action="toggle-goal-switcher">
+                    ${ICONS.layers}
+                    <span>${esc(COPY.goal)}</span>
+                    <span>${idx + 1} <span style="opacity:.55;font-weight:500">/ ${goals.length}</span></span>
+                    ${ICONS.chevDown}
+                  </button>
+                  ${store.goalSwitcherOpen ? `
+                    <div class="wc-menu is-down">
+                      ${goals.map((g) => `
+                        <button type="button" class="wc-menu-item" data-action="select-goal" data-id="${esc(g.id)}">
+                          <span class="wc-menu-item-name">${esc(g.title)}</span>
+                          ${g.id === goal.id ? ICONS.check : ''}
+                        </button>
+                      `).join('')}
+                    </div>
+                  ` : ''}
+                </div>
+                <span class="wc-spacer"></span>
+                <button type="button" class="wc-embed-icon-btn" data-action="close-overlay" aria-label="${esc(COPY.collapseDetails)}">${ICONS.x}</button>
+              ` : `
+                <button type="button" class="wc-sheet-fold-btn" data-action="close-overlay" aria-label="${esc(COPY.collapseDetails)}">
+                  <span>${esc(COPY.goals)}</span>
+                  <span class="wc-spacer"></span>
+                  ${ICONS.chevDown}
+                </button>
+              `}
+            </div>
+            <div class="wc-sheet-body">
+              <h2 class="wc-sheet-goal-title">${esc(goal.title)}</h2>
+              <div class="wc-md">${renderMarkdown(goal.body || '')}</div>
+              ${store.goalError ? `<div class="wc-banner" style="margin-top:10px">${esc(store.goalError)}</div>` : ''}
+              <div class="wc-sheet-goal-foot">
+                <span class="wc-sheet-studio">${esc(goal.studioName || '')}</span>
+                ${renderGoalAction(goal)}
+              </div>
+            </div>
+          </section>
+        `;
+      }
+
+      function render(opts = {}) {
+        const prevInput = document.getElementById('composer-input');
+        const wasFocused = prevInput && document.activeElement === prevInput;
+        const selStart = wasFocused ? prevInput.selectionStart : null;
+        const selEnd = wasFocused ? prevInput.selectionEnd : null;
+
+        const isSurfaceBg = store.phase === 'ready' && (store.view.kind === 'new' || store.view.kind === 'chat');
+        appEl.className = isSurfaceBg ? 'wc-embed-root is-surface-bg' : 'wc-embed-root';
+
+        if (store.phase === 'loading') {
+          appEl.innerHTML = `
+            <header class="wc-embed-header">${brandLogoSvg(store.theme)}</header>
+            <div class="wc-center-status">${ICONS.loader}<span>${esc(COPY.loading)}</span></div>
+          `;
+          return;
+        }
+
+        if (store.phase === 'setup') {
+          const offline = !store.state.runnerConnected;
+          appEl.innerHTML = `
+            <header class="wc-embed-header">
+              ${brandLogoSvg(store.theme)}
+              <span class="wc-spacer"></span>
+              <button type="button" class="wc-embed-icon-btn" data-action="retry" title="${esc(COPY.retry)}" aria-label="${esc(COPY.retry)}">${ICONS.refresh}</button>
+              <button type="button" class="wc-embed-icon-btn" data-action="open-settings" title="${esc(COPY.settings)}" aria-label="${esc(COPY.settings)}">${ICONS.settings}</button>
+            </header>
+            <div class="wc-embed-setup">
+              <div class="wc-embed-setup-title">${esc(offline ? COPY.runnerOfflineTitle : COPY.setupTitle)}</div>
+              <div class="wc-embed-setup-desc">${esc(offline ? COPY.runnerOfflineDesc : COPY.setupDesc)}</div>
+              <button type="button" class="wc-embed-cta" data-action="open-settings">
+                <span>${esc(COPY.setupCta)}</span>
+                ${ICONS.external}
+              </button>
+            </div>
+          `;
+          return;
+        }
+
+        if (store.phase === 'error') {
+          appEl.innerHTML = `
+            <header class="wc-embed-header">${brandLogoSvg(store.theme)}</header>
+            <div class="wc-embed-setup">
+              <div class="wc-embed-setup-desc">${esc(store.errorText || COPY.offline)}</div>
+              <button type="button" class="wc-embed-cta" data-action="retry">
+                ${ICONS.refresh}
+                <span>${esc(COPY.retry)}</span>
+              </button>
+            </div>
+          `;
+          return;
+        }
+
+        if (store.view.kind === 'new') {
+          appEl.innerHTML = `
+            <header class="wc-embed-header">
+              <button type="button" class="wc-embed-icon-btn" data-action="back" title="${esc(COPY.back)}" aria-label="${esc(COPY.back)}">${ICONS.back}</button>
+              <span class="wc-embed-title">${esc(COPY.newGoal)}</span>
+            </header>
+            <div class="wc-new-wrap">
+              ${renderComposer(true)}
+            </div>
+          `;
+          restoreInput(wasFocused || opts.focusInput, selStart, selEnd);
+          return;
+        }
+
+        if (store.view.kind === 'chat') {
+          const d = store.discussion;
+          const activeRow = (store.state.discussions || []).find((r) => r.id === store.view.id);
+          const headerTitle = (d && d.title) || store.view.title || (activeRow && activeRow.title) || COPY.discussions;
+          const goals = (d && d.goals) || [];
+          const externalHost = d && d.external ? (HOST_LABELS[d.host] || d.host || 'Terminal') : null;
+
+          appEl.innerHTML = `
+            <header class="wc-embed-header">
+              <button type="button" class="wc-embed-icon-btn" data-action="back" title="${esc(COPY.back)}" aria-label="${esc(COPY.back)}">${ICONS.back}</button>
+              <span class="wc-embed-title">${esc(headerTitle)}</span>
+              <button type="button" class="wc-embed-ghost-btn" data-action="open-board">
+                <span>${esc(COPY.board)}</span>
+                ${ICONS.external}
+              </button>
+            </header>
+            <div class="wc-chat-shell">
+              ${store.loadingDiscussion ? `
+                <div class="wc-center-status">${ICONS.loader}<span>${esc(COPY.loading)}</span></div>
+              ` : externalHost ? `
+                <div class="wc-elsewhere">
+                  <span class="wc-elsewhere-icon">${ICONS.terminal}</span>
+                  <span class="wc-elsewhere-badge">${esc(COPY.fromHost(externalHost))}</span>
+                  <h2 class="wc-elsewhere-title">${esc(COPY.elsewhere(externalHost))}</h2>
+                  <p class="wc-elsewhere-desc">${esc(COPY.elsewhereBody(externalHost))}</p>
+                </div>
+                ${goals.length ? `<div class="wc-chat-dock">${renderGoalDock(goals)}</div>` : ''}
+              ` : `
+                <div class="wc-messages" id="messages-list">
+                  ${(d && d.messages ? d.messages : []).map((m) => {
+                    const chips = [
+                      ...((m.imageNames || []).map((n) => `<span class="wc-msg-chip">${esc(n)}</span>`)),
+                      ...((m.textAttachments || []).map((t) => `<span class="wc-msg-chip">${esc(t.name)}</span>`)),
+                    ].join('');
+                    if (m.role === 'user') {
+                      return `
+                        <div class="wc-msg wc-msg-user">
+                          <div class="wc-msg-user-bubble">${esc(m.text)}</div>
+                          ${chips ? `<div class="wc-msg-attachments">${chips}</div>` : ''}
+                        </div>
+                      `;
+                    }
+                    return `
+                      <div class="wc-msg wc-msg-assistant">
+                        <div class="wc-md">${renderMarkdown(m.text)}</div>
+                      </div>
+                    `;
+                  }).join('')}
+                  ${d && d.state === 'replying' ? `
+                    <div class="wc-replying-row">${ICONS.loader}<span>${esc(COPY.replying)}</span></div>
+                  ` : ''}
+                  ${d && d.failure ? `<div class="wc-banner">${esc(d.failure)}</div>` : ''}
+                </div>
+                <div class="wc-chat-dock">
+                  ${renderGoalDock(goals)}
+                  ${renderComposer(false)}
+                </div>
+              `}
+              ${renderGoalOverlay(goals)}
+            </div>
+          `;
+          if (opts.scrollBottom) {
+            const list = document.getElementById('messages-list');
+            if (list) list.scrollTop = list.scrollHeight;
+          }
+          restoreInput(wasFocused, selStart, selEnd);
+          return;
+        }
+
+        // Default: Discussions list view (1:1 W-2099)
+        const discussions = store.state.discussions || [];
+        appEl.innerHTML = `
+          <header class="wc-embed-header">
+            ${brandLogoSvg(store.theme)}
+            <span class="wc-spacer"></span>
+            <button type="button" class="wc-embed-ghost-btn" data-action="open-board">
+              <span>${esc(COPY.board)}</span>
+              ${ICONS.external}
+            </button>
+            <button type="button" class="wc-embed-icon-btn" data-action="new-goal" title="${esc(COPY.newGoal)}" aria-label="${esc(COPY.newGoal)}">${ICONS.plus}</button>
+            <button type="button" class="wc-embed-icon-btn" data-action="open-settings" title="${esc(COPY.settings)}" aria-label="${esc(COPY.settings)}">${ICONS.settings}</button>
+          </header>
+          <div class="wc-embed-body">
+            <div class="wc-embed-section-label">${esc(COPY.discussions)}</div>
+            ${discussions.length === 0 ? `
+              <div class="wc-embed-empty">
+                <div class="wc-embed-empty-text">${esc(COPY.empty)}</div>
+                <button type="button" class="wc-embed-cta" data-action="new-goal">
+                  ${ICONS.plus}
+                  <span>${esc(COPY.startFirst)}</span>
+                </button>
+              </div>
+            ` : discussions.map((item) => {
+              const waiting = item.state === 'waiting_you';
+              const replying = item.state === 'replying';
+              const hostLabel = item.host ? (HOST_LABELS[item.host] || item.host) : '';
+              return `
+                <button type="button" class="wc-embed-row ${waiting ? 'wc-embed-row-unread' : ''}" data-action="open-discussion" data-id="${esc(item.id)}" data-title="${esc(item.title)}">
+                  <span class="wc-embed-row-title">${esc(item.title)}</span>
+                  ${hostLabel ? `<span style="opacity:.6;display:inline-flex" title="${esc(hostLabel)}">${ICONS.terminal}</span>` : ''}
+                  ${replying ? `<span style="opacity:.7;display:inline-flex">${ICONS.loader}</span>` : ''}
+                  ${waiting ? '<span class="wc-embed-dot"></span>' : ''}
+                </button>
+              `;
+            }).join('')}
+          </div>
+        `;
+      }
+
+      function restoreInput(shouldFocus, selStart, selEnd) {
+        const input = document.getElementById('composer-input');
+        if (!input) return;
+        input.style.height = 'auto';
+        input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
+        if (shouldFocus) {
+          input.focus();
+          if (typeof selStart === 'number' && typeof selEnd === 'number') {
+            try { input.setSelectionRange(selStart, selEnd); } catch {}
+          }
+        }
+      }
+
+      // Event delegation
+      appEl.addEventListener('click', (e) => {
+        const target = e.target.closest('[data-action]');
+        if (!target) {
+          if (store.runtimeMenuOpen || store.goalSwitcherOpen) {
+            store.runtimeMenuOpen = false;
+            store.goalSwitcherOpen = false;
+            render();
+          }
+          return;
+        }
+        const action = target.getAttribute('data-action');
+        if (action === 'retry') {
+          void loadState(true);
+        } else if (action === 'open-settings') {
+          store.runtimeMenuOpen = false;
+          openExternal(store.state.settingsUrl || 'http://127.0.0.1:47821/settings');
+        } else if (action === 'open-board') {
+          openExternal(store.state.boardUrl || store.state.settingsUrl || 'https://app.wildcrane.ai');
+        } else if (action === 'open-task') {
+          openExternal(target.getAttribute('data-url'));
+        } else if (action === 'new-goal') {
+          openNewGoal();
+        } else if (action === 'back') {
+          leaveChat();
+        } else if (action === 'open-discussion') {
+          void openDiscussion(target.getAttribute('data-id'), target.getAttribute('data-title'));
+        } else if (action === 'attach') {
+          fileInput.value = '';
+          fileInput.click();
+        } else if (action === 'remove-att') {
+          const id = target.getAttribute('data-id');
+          store.attachments = store.attachments.filter((a) => a.id !== id);
+          render();
+        } else if (action === 'toggle-runtime') {
+          store.runtimeMenuOpen = !store.runtimeMenuOpen;
+          render();
+        } else if (action === 'pick-runtime') {
+          store.selectedRuntimeId = target.getAttribute('data-id');
+          store.runtimeMenuOpen = false;
+          render();
+        } else if (action === 'send') {
+          void submitComposer();
+        } else if (action === 'start-goal') {
+          void startGoal(target.getAttribute('data-id'));
+        } else if (action === 'open-goal-list') {
+          store.goalOverlay = { kind: 'list' };
+          store.goalSwitcherOpen = false;
+          render();
+        } else if (action === 'open-goal-detail') {
+          store.goalOverlay = { kind: 'detail', goalId: target.getAttribute('data-id') };
+          store.goalSwitcherOpen = false;
+          render();
+        } else if (action === 'select-goal') {
+          store.goalOverlay = { kind: 'detail', goalId: target.getAttribute('data-id') };
+          store.goalSwitcherOpen = false;
+          render();
+        } else if (action === 'toggle-goal-switcher') {
+          store.goalSwitcherOpen = !store.goalSwitcherOpen;
+          render();
+        } else if (action === 'close-overlay') {
+          store.goalOverlay = null;
+          store.goalSwitcherOpen = false;
+          render();
+        }
+      });
+
+      appEl.addEventListener('input', (e) => {
+        if (e.target && e.target.id === 'composer-input') {
+          store.draftText = e.target.value;
+          e.target.style.height = 'auto';
+          e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
+          const sendBtn = appEl.querySelector('[data-action="send"]');
+          if (sendBtn) {
+            const rt = currentRuntime();
+            const canSend = !store.sending && (Boolean(store.draftText.trim()) || store.attachments.length > 0) && (!rt || rt.available);
+            sendBtn.disabled = !canSend;
+          }
+        }
+      });
+
+      appEl.addEventListener('keydown', (e) => {
+        if (e.target && e.target.id === 'composer-input' && !e.isComposing && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          void submitComposer();
+        }
+      });
+
+      appEl.addEventListener('paste', (e) => {
+        if (store.view.kind !== 'new' && store.view.kind !== 'chat') return;
+        const files = e.clipboardData && e.clipboardData.files;
+        if (files && files.length > 0) {
+          e.preventDefault();
+          void addFiles(files);
+        }
+      });
+
+      appEl.addEventListener('dragover', (e) => {
+        if (store.view.kind !== 'new' && store.view.kind !== 'chat') return;
+        if (e.dataTransfer && e.dataTransfer.types && e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          const box = document.getElementById('composer-box');
+          if (box) box.classList.add('is-dragover');
+        }
+      });
+
+      appEl.addEventListener('dragleave', () => {
+        const box = document.getElementById('composer-box');
+        if (box) box.classList.remove('is-dragover');
+      });
+
+      appEl.addEventListener('drop', (e) => {
+        const box = document.getElementById('composer-box');
+        if (box) box.classList.remove('is-dragover');
+        if (store.view.kind !== 'new' && store.view.kind !== 'chat') return;
+        const files = e.dataTransfer && e.dataTransfer.files;
+        if (files && files.length > 0) {
+          e.preventDefault();
+          void addFiles(files);
+        }
+      });
+
+      fileInput.addEventListener('change', () => {
+        if (fileInput.files && fileInput.files.length > 0) {
+          void addFiles(fileInput.files);
+        }
+      });
+
+      // Orca theme & Worker push event subscriptions
+      applyTheme(store.theme);
+      if (orca && typeof orca.on === 'function') {
+        orca.on('theme', (ev) => {
+          if (ev && (ev.colorScheme === 'light' || ev.colorScheme === 'dark')) {
+            applyTheme(ev.colorScheme);
+            render();
+          }
+        });
+      }
+
+      const observer = new MutationObserver(() => {
+        const next = detectTheme();
+        if (next !== store.theme) {
+          applyTheme(next);
+          render();
+        }
+      });
+      observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-orca-theme'] });
+
+      if (orca && orca.plugin && typeof orca.plugin.on === 'function') {
+        orca.plugin.on('wildcrane.state.changed', (next) => {
+          applyState(next);
+        });
+        orca.plugin.on('wildcrane.discussion.delta', (delta) => {
+          if (!delta || store.view.kind !== 'chat' || delta.id !== store.view.id) return;
+          if (delta.appendText && store.discussion) {
+            store.discussion.state = delta.state || store.discussion.state;
+            const msgs = store.discussion.messages || [];
+            const idx = delta.messageId ? msgs.findIndex((m) => m.id === delta.messageId) : -1;
+            if (idx >= 0) {
+              msgs[idx] = { ...msgs[idx], text: (msgs[idx].text || '') + delta.appendText };
+            } else {
+              msgs.push({
+                id: delta.messageId || `stream-${Date.now()}`,
+                role: 'assistant',
+                text: delta.appendText,
+                createdAt: new Date().toISOString(),
+              });
+            }
+            store.discussion.messages = msgs;
+            render({ scrollBottom: true });
+          }
+          if (delta.refresh) {
+            void refreshActiveDiscussion(true);
+          }
+        });
+      }
+
+      render();
+      void loadState(true);
+    })();
+  </script>
+</body>
+</html>

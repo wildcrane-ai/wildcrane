@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -27,12 +26,15 @@ import {
 } from '../src/cache'
 import { adoptLegacy, allow, allowedProjects } from '../src/folders'
 import { machineId } from '../src/home'
-import { clearLocalAssetTicketCache, registerLocalAsset } from '../src/local-assets'
 import { keepSecrets, secretsOf } from '../src/secrets'
-import { addFolder, removeFolder } from '../src/settings'
-import { stopExecutors } from '../src/settings-control'
-import { serveSettingsLink } from '../src/settings-link'
+import { addFolder, removeFolder, settingsAction } from '../src/settings'
+import { accountGeneration, stopExecutors } from '../src/settings-control'
+import { closeSettings, openSidebarEntry, startSettingsServer } from '../src/settings-server'
+import { acquireMachine } from '../src/lock'
+import { isOrcaOnlineFor, resetOrcaBridgeForTests } from '../src/orca-bridge'
 import { openTaskFolder, pushBoard } from '../src/task-folder'
+import net from 'node:net'
+import { createInterface } from 'node:readline'
 
 const ACCOUNT_A = '11111111-1111-4111-8111-111111111111'
 const ACCOUNT_B = '22222222-2222-4222-8222-222222222222'
@@ -276,157 +278,149 @@ function loopbackRequest(port: number, method: string, target: string, headers: 
   })
 }
 
-it('caches local asset ticket verification with coalescing, CORS max-age, and strict auth/integrity invalidation', async (t) => {
+it('isolates sidebar auth proxy sessions and Orca bridge connections across account switches', async (t) => {
   const { root } = setupEnv(t)
-  clearLocalAssetTicketCache()
-  const server = serveSettingsLink(async () => ({ url: 'http://127.0.0.1/' }), 0)
-  let incomingRequests = 0
-  server.on('request', () => { incomingRequests++ })
-  await new Promise<void>((resolve) => server.once('listening', resolve))
-  const port = (server.address() as { port: number }).port
+  const dir = path.join(root, 'repo-orca')
+  fs.mkdirSync(dir, { recursive: true })
+
+  const cloudAuth: string[] = []
+  const cloud = http.createServer((req, res) => {
+    cloudAuth.push(String(req.headers.authorization ?? ''))
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(req.url?.startsWith('/v1/runner/folders')
+      ? { folders: [{ project: 'prj_a', slug: 'repo-orca', workspace_slug: 'ws-a', name: 'repo-orca', path: dir, notify: true }] }
+      : { ok: true }))
+  })
+  await new Promise<void>((resolve) => cloud.listen(0, '127.0.0.1', resolve))
+  const cloudPort = (cloud.address() as { port: number }).port
+  process.env.AI4KANBAN_CLOUD_URL = `http://127.0.0.1:${cloudPort}`
+
+  signInAs(ACCOUNT_A)
+  const releaseLock = await acquireMachine('orca')
   t.after(async () => {
-    clearLocalAssetTicketCache()
-    await new Promise<void>((resolve) => server.close(() => resolve()))
+    resetOrcaBridgeForTests()
+    await closeSettings()
+    await releaseLock()
+    cloud.close()
   })
 
-  let now = Date.now()
-  t.mock.method(Date, 'now', () => now)
-
-  signInAs(ACCOUNT_A)
-  const machineA = machineId()
-  const file = path.join(root, 'sample.mp4')
-  const payload = Buffer.from('0123456789abcdef-local-media-payload')
-  fs.writeFileSync(file, payload)
-  const sha256 = createHash('sha256').update(payload).digest('hex')
-  const handle = await registerLocalAsset(file, sha256, payload.length)
-
-  const origin = 'https://app.wildcrane.ai'
-  const ticket1 = 'a'.repeat(48)
-  const ticket2 = 'b'.repeat(48)
-  const ticket3 = 'c'.repeat(48)
-  let resolveCalls = 0
-  let expiredTickets = new Set<string>()
-  let releaseInFlight: (() => void) | null = null
-  let holdNextResolve = false
-
-  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
-    const parsed = new URL(url)
-    if (parsed.pathname === '/v1/runner/asset-tickets/resolve' && init?.method === 'POST') {
-      resolveCalls++
-      const auth = new Headers(init.headers).get('authorization')
-      const body = JSON.parse(String(init.body)) as { machine_id: string; handle: string; ticket: string; origin: string }
-      if (holdNextResolve) {
-        holdNextResolve = false
-        await new Promise<void>((resolve) => { releaseInFlight = resolve })
-      }
-      if (
-        auth === `Bearer token-${ACCOUNT_A}` &&
-        body.machine_id === machineA &&
-        body.handle === handle &&
-        body.origin === origin &&
-        !expiredTickets.has(body.ticket)
-      ) {
-        return Response.json({ sha256, size: payload.length, content_type: 'video/mp4', revision: 7 })
-      }
-      return Response.json({ error: 'forbidden' }, { status: 403 })
-    }
-    return Response.json({ error: 'not_found' }, { status: 404 })
+  // Sidebar session for Account A injects Account A's Bearer token, blocks non-/v1/ routes,
+  // and is invalidated immediately on account switch.
+  const entry = await openSidebarEntry(settingsAction, { projectDir: dir, host: 'orca' })
+  const url = new URL(entry.sidebarUrl)
+  const ticket = new URLSearchParams(url.hash.slice(1)).get('ticket')
+  const exchanged = await fetch(`${url.origin}/embed/session`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: url.origin },
+    body: JSON.stringify({ ticket, projectDir: dir }),
   })
+  assert.equal(exchanged.status, 200)
+  const { token } = await exchanged.json() as { token: string }
+  assert.notEqual(token, `token-${ACCOUNT_A}`)
 
-  const assetPath = (ticket: string, rev = '7') => `/v1/task-assets/${handle}?rev=${rev}&ticket=${ticket}`
+  assert.equal((await fetch(`${url.origin}/proxy/api/v1/session`, { headers: { 'x-wildcrane-sidebar': token } })).status, 200)
+  assert.equal(cloudAuth.at(-1), `Bearer token-${ACCOUNT_A}`)
+  assert.equal((await fetch(`${url.origin}/proxy/api/auth/v1/logout`, { method: 'POST', headers: { 'x-wildcrane-sidebar': token, origin: url.origin } })).status, 403)
 
-  // 1. Preflight verifies once and includes Access-Control-Max-Age; subsequent HEAD, GET, and Range GET reuse cache.
-  const preflight = await loopbackRequest(port, 'OPTIONS', assetPath(ticket1), { origin })
-  assert.equal(preflight.status, 204)
-  assert.equal(preflight.headers['access-control-allow-origin'], origin)
-  assert.equal(preflight.headers['access-control-max-age'], '600')
-  assert.equal(resolveCalls, 1)
+  // Orca bridge rejects mismatched subject/generation and drops access after account switch.
+  const connectOrca = async (subject: string, generation: string) => {
+    const sock = net.connect(path.join(process.env.WILDCRANE_HOME!, 'runner.sock'))
+    const lines = createInterface({ input: sock })
+    await new Promise<void>((resolve) => lines.once('line', () => resolve()))
+    sock.write(`${JSON.stringify({ type: 'orca.register', subject, generation, projectDirs: [dir], sessions: {} })}\n`)
+    return { sock, lines }
+  }
+  const wrong = await connectOrca(ACCOUNT_B, accountGeneration())
+  await new Promise((r) => setTimeout(r, 40))
+  assert.equal(isOrcaOnlineFor(dir), false)
+  wrong.lines.close()
+  wrong.sock.destroy()
 
-  const head = await loopbackRequest(port, 'HEAD', assetPath(ticket1), { origin })
-  assert.equal(head.status, 200)
-  assert.equal(head.headers['content-length'], String(payload.length))
+  const valid = await connectOrca(ACCOUNT_A, accountGeneration())
+  t.after(() => { valid.lines.close(); valid.sock.destroy() })
+  for (let i = 0; i < 30 && !isOrcaOnlineFor(dir); i++) await new Promise((r) => setTimeout(r, 20))
+  assert.equal(isOrcaOnlineFor(dir), true)
 
-  const full = await loopbackRequest(port, 'GET', assetPath(ticket1), { origin })
-  assert.equal(full.status, 200)
-  assert.deepEqual(full.body, payload)
-
-  const range1 = await loopbackRequest(port, 'GET', assetPath(ticket1), { origin, range: 'bytes=0-9' })
-  assert.equal(range1.status, 206)
-  assert.equal(range1.body.toString(), '0123456789')
-
-  const range2 = await loopbackRequest(port, 'GET', assetPath(ticket1), { origin, range: 'bytes=10-15' })
-  assert.equal(range2.status, 206)
-  assert.equal(range2.body.toString(), 'abcdef')
-  assert.equal(resolveCalls, 1)
-
-  // 2. Mismatched rev and mismatched origin are still rejected with 403.
-  const badRev = await loopbackRequest(port, 'GET', assetPath(ticket1, '8'), { origin })
-  assert.equal(badRev.status, 403)
-  assert.equal(resolveCalls, 1)
-
-  const badOrigin = await loopbackRequest(port, 'GET', assetPath(ticket1), { origin: 'https://evil.example' })
-  assert.equal(badOrigin.status, 403)
-  assert.equal(resolveCalls, 2)
-
-  // 3. Concurrent requests for the same ticket coalesce into a single cloud verification call.
-  const beforeConcurrent = incomingRequests
-  holdNextResolve = true
-  const concurrent = Promise.all([
-    loopbackRequest(port, 'HEAD', assetPath(ticket2), { origin }),
-    loopbackRequest(port, 'GET', assetPath(ticket2), { origin, range: 'bytes=0-3' }),
-    loopbackRequest(port, 'GET', assetPath(ticket2), { origin, range: 'bytes=4-7' }),
-  ])
-  while (!releaseInFlight || incomingRequests < beforeConcurrent + 3) await new Promise((resolve) => setTimeout(resolve, 5))
-  ;(releaseInFlight as () => void)()
-  releaseInFlight = null
-  const [cHead, cRange1, cRange2] = await concurrent
-  assert.equal(cHead.status, 200)
-  assert.equal(cRange1.status, 206)
-  assert.equal(cRange1.body.toString(), '0123')
-  assert.equal(cRange2.status, 206)
-  assert.equal(cRange2.body.toString(), '4567')
-  assert.equal(resolveCalls, 3)
-
-  // 4. Sign-out and account switch immediately reject cached tickets.
-  clearSession()
-  const afterSignOut = await loopbackRequest(port, 'GET', assetPath(ticket1), { origin })
-  assert.equal(afterSignOut.status, 403)
-  assert.equal(resolveCalls, 3)
-
+  // Switch to Account B: both Account A's sidebar proxy token and Account A's Orca bridge are immediately rejected.
   signInAs(ACCOUNT_B)
-  const afterSwitch = await loopbackRequest(port, 'GET', assetPath(ticket1), { origin })
-  assert.equal(afterSwitch.status, 403)
-  assert.equal(resolveCalls, 4)
-
-  // 5. Mid-flight sign-out rejects pending verification and never caches it.
-  signInAs(ACCOUNT_A)
-  holdNextResolve = true
-  const inFlightReq = loopbackRequest(port, 'HEAD', assetPath(ticket3), { origin })
-  while (!releaseInFlight) await new Promise((resolve) => setTimeout(resolve, 5))
-  clearSession()
-  ;(releaseInFlight as () => void)()
-  releaseInFlight = null
-  assert.equal((await inFlightReq).status, 403)
-  assert.equal(resolveCalls, 5)
-
-  // 6. Account generation bump (sign-out/re-sign-in for same account) invalidates cache.
-  signInAs(ACCOUNT_A)
-  assert.equal((await loopbackRequest(port, 'HEAD', assetPath(ticket1), { origin })).status, 200)
-  assert.equal(resolveCalls, 6)
   await stopExecutors()
-  assert.equal((await loopbackRequest(port, 'HEAD', assetPath(ticket1), { origin })).status, 200)
-  assert.equal(resolveCalls, 7)
+  assert.equal((await fetch(`${url.origin}/proxy/api/v1/session`, { headers: { 'x-wildcrane-sidebar': token } })).status, 401)
+  assert.equal(isOrcaOnlineFor(dir), false)
+})
 
-  // 7. TTL expiration re-verifies against Cloud and rejects expired tickets.
-  expiredTickets.add(ticket1)
-  now += 61_000
-  assert.equal((await loopbackRequest(port, 'HEAD', assetPath(ticket1), { origin })).status, 403)
-  assert.equal(resolveCalls, 8)
+it('allows cross-site top-level navigation only for GET / on settings-server while blocking subresources and POST endpoints', async (t) => {
+  setupEnv(t)
+  const srv = await startSettingsServer(async () => ({ ok: true }))
+  t.after(() => srv.close())
 
-  // 8. Local file fingerprint tampering is still rejected even when ticket verification is cached.
-  assert.equal((await loopbackRequest(port, 'HEAD', assetPath(ticket2), { origin })).status, 200)
-  assert.equal(resolveCalls, 9)
-  fs.writeFileSync(file, Buffer.from('tampered-local-media-payload-content'))
-  assert.equal((await loopbackRequest(port, 'GET', assetPath(ticket2), { origin })).status, 404)
-  assert.equal(resolveCalls, 9)
+  // Allowed read-only top-level document navigations on GET /.
+  for (const fetchSite of ['cross-site', 'same-site'] as const) {
+    const res = await loopbackRequest(srv.port, 'GET', '/', {
+      'sec-fetch-site': fetchSite,
+      'sec-fetch-mode': 'navigate',
+      'sec-fetch-dest': 'document',
+    })
+    assert.equal(res.status, 200)
+    assert.match(String(res.headers['content-type']), /^text\/html/)
+  }
+  assert.equal((await loopbackRequest(srv.port, 'GET', '/', { 'sec-fetch-site': 'none' })).status, 200)
+  assert.equal((await loopbackRequest(srv.port, 'GET', '/', { 'sec-fetch-site': 'same-origin' })).status, 200)
+
+  // Blocked GET / variants: subresource fetch, iframe embed, or any Origin header present.
+  assert.equal((await loopbackRequest(srv.port, 'GET', '/', {
+    'sec-fetch-site': 'cross-site',
+    'sec-fetch-mode': 'cors',
+    'sec-fetch-dest': 'empty',
+  })).status, 403)
+  assert.equal((await loopbackRequest(srv.port, 'GET', '/', {
+    'sec-fetch-site': 'cross-site',
+    'sec-fetch-mode': 'navigate',
+    'sec-fetch-dest': 'iframe',
+  })).status, 403)
+  assert.equal((await loopbackRequest(srv.port, 'GET', '/', {
+    origin: 'https://app.wildcrane.ai',
+    'sec-fetch-site': 'cross-site',
+    'sec-fetch-mode': 'navigate',
+    'sec-fetch-dest': 'document',
+  })).status, 403)
+  assert.equal((await loopbackRequest(srv.port, 'GET', '/', {
+    origin: srv.origin,
+    'sec-fetch-site': 'cross-site',
+    'sec-fetch-mode': 'navigate',
+    'sec-fetch-dest': 'document',
+  })).status, 403)
+
+  // /settings-client.js remains strictly same-origin / none.
+  assert.equal((await loopbackRequest(srv.port, 'GET', '/settings-client.js', {
+    'sec-fetch-site': 'cross-site',
+    'sec-fetch-mode': 'navigate',
+    'sec-fetch-dest': 'document',
+  })).status, 403)
+  assert.equal((await loopbackRequest(srv.port, 'GET', '/settings-client.js', {
+    'sec-fetch-site': 'same-site',
+    'sec-fetch-mode': 'no-cors',
+    'sec-fetch-dest': 'script',
+  })).status, 403)
+  assert.equal((await loopbackRequest(srv.port, 'GET', '/settings-client.js', {
+    'sec-fetch-site': 'same-origin',
+  })).status, 200)
+
+  // All POST endpoints remain blocked for cross-site/same-site or missing Origin.
+  assert.equal((await loopbackRequest(srv.port, 'POST', '/session', {
+    'sec-fetch-site': 'cross-site',
+    'sec-fetch-mode': 'navigate',
+    'sec-fetch-dest': 'document',
+  })).status, 403)
+  assert.equal((await loopbackRequest(srv.port, 'POST', '/api/status', {
+    origin: srv.origin,
+    'sec-fetch-site': 'same-site',
+  })).status, 403)
+  assert.equal((await loopbackRequest(srv.port, 'POST', '/control/ping', {
+    'sec-fetch-site': 'cross-site',
+    'sec-fetch-mode': 'navigate',
+    'sec-fetch-dest': 'document',
+  })).status, 403)
+  assert.equal((await loopbackRequest(srv.port, 'POST', '/session', {
+    'sec-fetch-site': 'same-origin',
+  })).status, 403)
 })

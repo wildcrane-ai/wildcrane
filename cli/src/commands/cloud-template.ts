@@ -9,7 +9,7 @@ import { accessToken, CLOUD_ACCESS_HINTS } from '../lib/cloud/session'
 import { BoardError, say } from '../lib/io'
 import { cloudBytes, cloudError, cloudProblem, hasText, invalidResponse, isRecord, readCloudJson, requireResponse, type CloudProblem } from '../lib/cloud/response'
 import { die } from '../lib/paths'
-import { prepareTemplatePoster } from '../lib/template-poster-compress'
+import { prepareTemplateEvidenceBatch, prepareTemplatePoster } from '../lib/template-poster-compress'
 import type { MoveResult } from '../lib/types'
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -319,13 +319,13 @@ export async function templatePublish(
   const files = walk(root)
   const total = files.reduce((sum, f) => sum + fs.statSync(path.join(root, f)).size, 0)
   if (total > MAX_BYTES) refuse('The template’s files exceed 50 MB.')
+  const realRoot = fs.realpathSync(root)
   const poster = opts.poster
   let preparedPoster: { bytes: Buffer; filename: string } | undefined
   if (poster !== undefined) {
     const stat = fs.statSync(poster, { throwIfNoEntry: false })
     if (!stat?.isFile()) refuse(`${poster} must be a file.`)
-    const relative = path.relative(fs.realpathSync(root), fs.realpathSync(poster))
-    if (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) {
+    if (isInsideDir(realRoot, poster)) {
       refuse(`${poster} is inside the template folder. Move the poster outside it.`)
     }
     const prepared = prepareTemplatePoster(poster)
@@ -333,14 +333,18 @@ export async function templatePublish(
     preparedPoster = prepared
   }
   for (const extra of [...opts.preview, ...opts.evidence]) {
-    if (!fs.existsSync(extra)) refuse(`${extra} does not exist.`)
-    if (path.resolve(extra).startsWith(root + path.sep)) {
+    const stat = fs.statSync(extra, { throwIfNoEntry: false })
+    if (!stat) refuse(`${extra} does not exist.`)
+    if (!stat.isFile()) refuse(`${extra} must be a file.`)
+    if (isInsideDir(realRoot, extra)) {
       refuse(`${extra} is inside the template folder. Move the previews and evidence outside it.`)
     }
   }
   if (meta.source.original !== true && opts.evidence.length === 0) {
     refuse('A template cloned from a reference needs its captured evidence, via --evidence.')
   }
+  const preparedEvidence = prepareTemplateEvidenceBatch(opts.evidence)
+  if (!preparedEvidence.ok) refuse(preparedEvidence.message)
 
   const form = new FormData()
   form.set('meta', JSON.stringify({ ...meta, replace: !!opts.replace }))
@@ -349,7 +353,9 @@ export async function templatePublish(
   if (preparedPoster) form.set('poster', new Blob([new Uint8Array(preparedPoster.bytes)]), preparedPoster.filename)
   for (const f of files) add('files', f, path.join(root, f))
   for (const f of opts.preview) add('previews', path.basename(f), f)
-  for (const f of opts.evidence) add('evidence', path.basename(f), f)
+  for (const item of preparedEvidence.files) {
+    form.append(`evidence:${item.filename}`, new Blob([new Uint8Array(item.bytes)]), item.filename)
+  }
 
   const done = requireResponse(await asJson<{ name: string; replaced: boolean; poster?: string | null }>(await ask('', { method: 'POST', body: form })),
     'a template publication receipt', value => value.name === meta.name && typeof value.replaced === 'boolean'
@@ -475,6 +481,11 @@ export async function templateShowcase(name: string, dir: string): Promise<MoveR
   return { name, files: done.files }
 }
 
+function isInsideDir(realRoot: string, filePath: string): boolean {
+  const relative = path.relative(realRoot, fs.realpathSync(filePath))
+  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)
+}
+
 function uniqueUploadName(preferred: string, used: Set<string>): string {
   if (!used.has(preferred)) return preferred
   const ext = path.extname(preferred)
@@ -527,7 +538,7 @@ export function readTemplateMeta(text: string): PublishMeta {
   const tags = [...new Set((rawTags as Yaml[]).map(String))]
   const bad = tags.filter((t) => !SLUG.test(t))
   if (bad.length > 0) refuse(`tag ${bad.join(', ')}: use lowercase words joined by hyphens.`)
-  const access = fm.access === undefined || fm.access === '' ? 'pro' : fm.access
+  const access = fm.access === undefined || fm.access === '' ? 'free' : fm.access
   if (access !== 'free' && access !== 'pro') return refuse('access must be free or pro.')
   // An absent source means original; the creator answers for that.
   const source = fm.source === undefined || fm.source === '' ? { original: true } : fm.source

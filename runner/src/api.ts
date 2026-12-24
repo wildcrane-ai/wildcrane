@@ -1,12 +1,6 @@
-import { CHAT_JOB_BASE64_CHARS, type ChatTextFile } from '../../cli/src/lib/shared/chat-content'
-import type { TaskAssetManifest } from '../../preview-components/src/internal/task-assets'
-import type { AssetTransferApi } from '../../cli/src/lib/cloud/path-assets-transfer'
-import { TASK_ASSET_SYNC, type TaskAssetRef } from '../../preview-components/src/internal/task-assets'
-import type { DerivationClaim } from '../../preview-components/src/internal/asset-store'
-import { createWriteStream } from 'node:fs'
+import fs from 'node:fs'
 import { Readable } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
-import { getGlobalDispatcher } from 'undici'
+import { CHAT_JOB_BASE64_CHARS, type ChatTextFile } from '../../cli/src/lib/shared/chat-content'
 import { machineId } from './home'
 import { readStudioDownload } from '../../cli/src/lib/shared/studio-package'
 import type { ArchiveCompletion, ArchiveCompletionReceipt } from '../../cli/src/lib/shared/delivery-evidence'
@@ -24,6 +18,7 @@ import { cloudProblem, invalidResponse, isRecord, readCloudJson } from '../../cl
 export { temporaryCloudFailure } from '../../cli/src/lib/cloud/response'
 import { AKB_CONTRACT } from './protocol'
 import { removeSecrets, secretsSet } from './secrets'
+import { updateGatewayKeys } from './gateway-keys'
 import type { ModelChoice } from '../../cli/src/lib/agent/harnesses/models'
 import { HARNESS_NAMES, type HarnessName } from '../../cli/src/lib/agent/harnesses/names'
 import { logSync } from './sync-debug'
@@ -184,7 +179,7 @@ export interface SettingDecl {
 
 /** Raised by Cloud when it no longer takes this Runner's protocol. 9 keeps keys (#2135); 10 stops
  *  a flow job, pausing its board runs (#2128); 11 holds the computer's lock (#2161); 14 shares local settings and account revocation; 18 says Studio (#645). */
-export const PROTOCOL = 35
+export const PROTOCOL = 36
 
 const TIMEOUT_MS = 20_000
 
@@ -209,15 +204,11 @@ async function send(method: Method, route: string, body: unknown, signedIn: bool
   const raw = body instanceof Uint8Array
   if (body !== undefined) headers['content-type'] = raw ? type ?? 'application/octet-stream' : 'application/json'
   try {
-    const dispatcher = headersTimeout === undefined ? undefined : getGlobalDispatcher().compose(
-      dispatch => (options, handler) => dispatch({ ...options, headersTimeout }, handler),
-    )
     const response = await fetch(`${cloudEndpoints().api}${route}`, {
       method,
       headers,
       body: body === undefined ? undefined : raw ? (body as Uint8Array<ArrayBuffer>) : JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms),
-      ...(dispatcher ? { dispatcher } : {}),
     })
     logSync('http.headers', { method, endpoint, ms: Math.round(performance.now() - started), status: response.status })
     return { ok: true, value: response }
@@ -281,26 +272,61 @@ export interface Registration {
   version: string
   runtimes: RuntimeReport[]
   pluginHost?: HarnessName
-  derivationProfiles?: string[]
+  managedRoot?: string
   /** 兼容既有 Runner 的通知协议；当前客户端不发送。 */
   notify?: boolean
 }
 
 export async function register(r: Registration) {
   const secrets = secretsSet()
-  const result = await request<{ runner: { machineName: string; derivationsReady?: boolean }; akb?: { version: string | null }; removeSecrets?: string[] }>(
+  const result = await request<{ runner: { machineName: string }; akb?: { version: string | null }; removeSecrets?: string[]; gatewayKeys?: Record<string, string> }>(
     'POST', '/v1/runner', { ...r, secrets, protocol: PROTOCOL, akbContract: AKB_CONTRACT })
-  if (result.ok && Array.isArray(result.value.removeSecrets)) {
-    try {
-      removeSecrets(result.value.removeSecrets.filter(id => Object.hasOwn(secrets, id)))
-    } catch {
-      console.warn('Could not remove unused runtime credentials.')
+  if (result.ok) {
+    if (result.value.gatewayKeys) updateGatewayKeys(result.value.gatewayKeys)
+    if (Array.isArray(result.value.removeSecrets)) {
+      try {
+        removeSecrets(result.value.removeSecrets.filter(id => Object.hasOwn(secrets, id)))
+      } catch {
+        console.warn('Could not remove unused runtime credentials.')
+      }
     }
   }
   return result
 }
 
 export const readRunner = () => request<{ runner: { machineName: string; connected: boolean; protocol?: number; machineId?: string } | null }>('GET', '/v1/runner')
+
+export async function fetchGatewayKeys() {
+  const result = await request<{ gatewayKeys?: Record<string, string> }>('GET', '/v1/runner/gateway-keys')
+  if (result.ok && result.value.gatewayKeys) updateGatewayKeys(result.value.gatewayKeys)
+  return result
+}
+
+export const readDirectConfig = (machineId: string) =>
+  request<{ enabled: boolean; slug?: string; domain?: string; domains?: string[]; port?: number }>(
+    'GET',
+    `/v1/runner/direct?machine=${q(machineId)}`,
+  )
+
+export const reportDirectNetwork = (body: {
+  machineId: string
+  lanIp: string | null
+  tailscaleIp: string | null
+  tlsReady: boolean
+  port?: number
+}) =>
+  request<{ enabled: boolean; synced: boolean; slug?: string; domain?: string; port?: number }>(
+    'POST',
+    '/v1/runner/direct',
+    body,
+  )
+
+export async function requestDirectCert(machineId: string, csrPem: string) {
+  const sent = await send('POST', '/v1/runner/direct/cert', { machineId, csrPem }, true, 90_000)
+  return sent.ok
+    ? answerOf<{ certPem: string; slug: string; domain: string; domains: string[]; port: number }>(sent.value)
+    : sent
+}
 
 export const release = (machineId: string) => request<{ released: boolean }>('POST', '/v1/runner/release', { machineId })
 
@@ -348,6 +374,14 @@ export async function downloadJobAttachment(machine: string, job: string, index:
   }
 }
 
+export async function ackJobAttachments(machine: string, job: string, count: number, signal?: AbortSignal): Promise<Call<void>> {
+  const route = `/v1/runner/jobs/${q(job)}/attachments/ack?machine=${q(machine)}`
+  const sent = await send('POST', route, { count }, true, TIMEOUT_MS, undefined, {}, signal)
+  if (!sent.ok) return sent
+  if (sent.value.status === 204) return { ok: true, value: undefined }
+  return answerOf<void>(sent.value)
+}
+
 export const readReplyHistory = (machineId: string, job: string) =>
   request<{ messages: ReplyHistoryMessage[] }>('GET', `/v1/runner/jobs/${q(job)}/history?machine=${q(machineId)}`)
 
@@ -388,6 +422,23 @@ export async function openPresence(machineId: string): Promise<WebSocket | null>
 
 /** The presence route read over plain HTTP: `not_found` on a Cloud from before it. */
 export const presenceRoute = (machineId: string) => request('GET', `/v1/runner/presence?machine=${encodeURIComponent(machineId)}`)
+
+/** The file gateway streaming tunnel (#2091), or null when no token can be had. */
+export async function openTunnel(
+  machineId: string,
+  options?: { gen?: string; lane?: 'control' | 'bulk'; slot?: number },
+): Promise<WebSocket | null> {
+  const token = await accessToken()
+  if (!token.ok) return null
+  const params = new URLSearchParams({ machine: machineId })
+  if (options?.gen) params.set('gen', options.gen)
+  if (options?.lane) params.set('lane', options.lane)
+  if (options?.slot !== undefined) params.set('slot', String(options.slot))
+  return new WebSocket(`${cloudEndpoints().api.replace(/^http/, 'ws')}/v1/runner/tunnel?${params}`, ['bearer', token.token])
+}
+
+/** The tunnel route read over plain HTTP: `not_found` on a Cloud from before it. */
+export const tunnelRoute = (machineId: string) => request('GET', `/v1/runner/tunnel?machine=${encodeURIComponent(machineId)}`)
 
 /** What the agent said and where its session stands. */
 /** Tokens: fresh input, cache writes, cache reads, output. */
@@ -527,6 +578,7 @@ export interface Folder {
   workspace_slug?: string
   name: string
   path: string
+  managed?: boolean
   notify: boolean
 }
 
@@ -563,7 +615,6 @@ export const removeFolder = (machineId: string, project: string) =>
 
 // --- a task's folder (#2037) ----------------------------------------------------
 
-export type Assets = Record<string, TaskAssetRef>
 
 /** One file of a workspace's board (#2081, #2114), by its path there; `content` null for a deleted one. */
 export interface BoardFile {
@@ -589,7 +640,7 @@ export const completeArchives = (project: string, machine: string, cards: Archiv
 /** A refused commit is atomic. Preview diagnostics name board-relative card files. */
 export async function commitBoard(project: string, job: string | null, machine: string, files: BoardWrite[]):
   Promise<Call<{ head_seq: number; files: { path: string; seq: number; content?: string | null }[] }> & { files?: BoardFile[]; previewProblems?: SourceProblem[] }> {
-  const sent = await send('POST', `/v1/projects/${q(project)}/board/commits`, { job, machine, files, asset_sync: files.some(f => f.content?.trimStart().startsWith('{') && /"base_revision"\s*:/.test(f.content)) ? 2 : TASK_ASSET_SYNC }, true, TIMEOUT_MS)
+  const sent = await send('POST', `/v1/projects/${q(project)}/board/commits`, { job, machine, files }, true, TIMEOUT_MS)
   if (!sent.ok) return sent
   if (sent.value.status !== 409 && sent.value.status !== 400) return answerOf(sent.value)
   const status = sent.value.status
@@ -606,7 +657,7 @@ export async function commitBoard(project: string, job: string | null, machine: 
 
 export interface StudioCatalog { account: string; version: string }
 export interface TaskRecovery {
-  code: 'recovering' | 'folder' | 'login' | 'storage' | 'allowance' | 'claim'
+  code: 'recovering' | 'folder' | 'login' | 'allowance' | 'claim'
   attempt?: number
   at?: number
   step?: 'sync'
@@ -643,62 +694,187 @@ export const readTask = (task: string) =>
 
 export const readProject = (project: string) => request<{ workspace?: string }>('GET', `/v1/projects/${q(project)}`)
 
+// --- share snapshots (#2094) ---------------------------------------------------
 
-export async function readTaskAssetManifest(task: string, signal?: AbortSignal): Promise<Call<TaskAssetManifest & { transferScope?: string }>> {
-  const sent = await send('GET', `/v1/tasks/${q(task)}/assets/manifest`, undefined, true, TIMEOUT_MS, undefined, {}, signal)
-  if (!sent.ok) return sent
-  const answer = await answerOf<TaskAssetManifest>(sent.value)
-  if (!answer.ok) return answer
-  const scope = sent.value.headers.get('x-asset-transfer-scope')
-  return { ok: true, value: { ...answer.value, ...(scope ? { transferScope: scope } : {}) } }
+export interface ShareSnapshotClaim {
+  id: string
+  share_link_id: string
+  task_id: string
+  project_id: string
+  task_number: number
+  card_path?: string | null
+  preview_names?: Record<string, Record<string, string>>
+  version: number
+  lease_expires_at: string
 }
 
-async function assetRequest<T>(method: Method, url: string, body: unknown, signal: AbortSignal): Promise<Call<T>> {
-  if (!/^\/v1\/(tasks|uploads)\//.test(url)) return { ok: false, error: 'Invalid asset transfer URL.', code: 'invalid_response' }
-  const headersTimeout = method === 'PUT' ? FILE_TIMEOUT_MS : undefined
-  const sent = await send(method, url, body, true, headersTimeout ?? TIMEOUT_MS, undefined, {}, signal, headersTimeout)
-  return sent.ok ? answerOf<T>(sent.value) : sent
+export type ShareSnapshotBlobCheckResult =
+  | { sha256: string; state: 'ready' }
+  | {
+      sha256: string
+      state: 'missing'
+      upload: {
+        method: 'PUT' | 'POST'
+        url: string
+        expires_at: string
+        parts?: { count: number; size: number; url: string }
+      }
+    }
+
+export async function claimShareSnapshot(machineId: string, signal?: AbortSignal): Promise<Call<{ snapshot: ShareSnapshotClaim | null }>> {
+  const sent = await send('POST', '/v1/runner/share-snapshots/claim', { machine_id: machineId }, true, TIMEOUT_MS, undefined, {}, signal)
+  return sent.ok ? answerOf(sent.value) : sent
 }
 
-export const pathAssetTransfers: AssetTransferApi = {
-  check: (task, blobs, signal, derivation) => assetRequest('POST', `/v1/tasks/${q(task)}/assets/uploads`, { blobs, derivation }, signal),
-  claim: (url, signal) => assetRequest('POST', url, undefined, signal),
-  put: (url, bytes, signal) => assetRequest('PUT', url, bytes, signal),
-  complete: (url, signal) => assetRequest('POST', url, undefined, signal),
+export async function renewShareSnapshot(id: string, machineId: string, signal?: AbortSignal): Promise<Call<{ lease_expires_at: string }>> {
+  const sent = await send('POST', `/v1/runner/share-snapshots/${q(id)}/renew`, { machine_id: machineId }, true, TIMEOUT_MS, undefined, {}, signal)
+  return sent.ok ? answerOf(sent.value) : sent
 }
 
-export const readArtifact = (artifact: string) => request<{ latest_version: number | null; type: import('../../preview-components/src/internal/references').Kind }>('GET', `/v1/artifacts/${q(artifact)}`)
-
-export const readVersion = (artifact: string, version: number) =>
-  request<{ content: unknown; file: { url: string } | null; asset?: import('../../preview-components/src/internal/asset-store').AssetInfo }>('GET', `/v1/artifacts/${q(artifact)}/versions/${version}`)
-
-export async function claimAssetDerivation(machine: string, profiles: string[], lease?: string, signal?: AbortSignal): Promise<Call<DerivationClaim | null>> {
-  const sent = await send('POST', '/v1/runner/asset-derivations/claim', { machine_id: machine, profiles, lease }, true, TIMEOUT_MS, undefined, {}, signal)
-  if (!sent.ok) return sent
-  if (sent.value.status === 204) return { ok: true, value: null }
-  return answerOf(sent.value)
+export async function checkShareSnapshotBlobs(
+  id: string,
+  blobs: Array<{ sha256: string; size: number; content_type: string }>,
+  signal?: AbortSignal,
+): Promise<Call<{ results: ShareSnapshotBlobCheckResult[] }>> {
+  const sent = await send('POST', `/v1/runner/share-snapshots/${q(id)}/blobs/check`, { blobs }, true, TIMEOUT_MS, undefined, {}, signal)
+  return sent.ok ? answerOf(sent.value) : sent
 }
 
-export async function finishAssetDerivation(id: string, body: unknown, signal?: AbortSignal): Promise<Call<number | null>> {
-  const sent = await send('POST', `/v1/runner/asset-derivations/${q(id)}/finish`, body, true, TIMEOUT_MS, undefined, {}, signal)
-  if (!sent.ok) return sent
-  if (sent.value.status !== 204) return answerOf(sent.value)
-  const retryAfter = Number(sent.value.headers.get('Retry-After'))
-  return { ok: true, value: Number.isInteger(retryAfter) && retryAfter > 0 ? retryAfter : null }
+export async function putShareSnapshotBlob(
+  url: string,
+  bytes: Uint8Array,
+  contentType: string,
+  signal?: AbortSignal,
+): Promise<Call<Record<string, unknown>>> {
+  if (!/^\/v1\/runner\/share-snapshots\/blobs\//.test(url)) {
+    return { ok: false, error: 'Invalid snapshot blob URL.', code: 'invalid_response' }
+  }
+  const sent = await send('PUT', url, bytes, true, FILE_TIMEOUT_MS, contentType, {
+    'content-length': String(bytes.byteLength),
+  }, signal, FILE_TIMEOUT_MS)
+  return sent.ok ? answerOf(sent.value) : sent
 }
 
-export async function downloadAssetSource(url: string, file: string, signal?: AbortSignal) {
-  const source = new URL(url)
-  if (!/^\/v1\/tasks\/task_[a-z0-9_]+\/assets\/file$/.test(source.pathname)) throw new Error('Invalid derivation source.')
-  const sent = await send('GET', source.pathname + source.search, undefined, true, FILE_TIMEOUT_MS, undefined, {}, signal)
-  if (!sent.ok || !sent.value.ok || !sent.value.body) throw new Error('Could not read the asset source.')
-  const stream = Readable.fromWeb(sent.value.body as import('node:stream/web').ReadableStream)
-  await pipeline(stream, createWriteStream(file, { flags: 'wx' }), { signal })
+export async function completeShareSnapshotBlob(url: string, signal?: AbortSignal): Promise<Call<Record<string, unknown>>> {
+  if (!/^\/v1\/runner\/share-snapshots\/blobs\/[a-f0-9]{64}\/complete$/.test(url)) {
+    return { ok: false, error: 'Invalid snapshot blob complete URL.', code: 'invalid_response' }
+  }
+  const sent = await send('POST', url, undefined, true, FILE_TIMEOUT_MS, undefined, {}, signal, FILE_TIMEOUT_MS)
+  return sent.ok ? answerOf(sent.value) : sent
 }
 
-export const resolveLocalAsset = (machine: string, handle: string, ticket: string, origin: string) =>
-  request<{ sha256: string; size: number; content_type: string; revision?: number }>('POST', '/v1/runner/asset-tickets/resolve',
-    { machine_id: machine, handle, ticket, origin })
+export async function commitShareSnapshot(
+  id: string,
+  body:
+    | { card_body: string; preview_names: Record<string, Record<string, string>>; manifest: Record<string, unknown>; total_bytes: number }
+    | { error: { code: string; message: string } },
+  signal?: AbortSignal,
+): Promise<Call<{ snapshot: Record<string, unknown> }>> {
+  const sent = await send('POST', `/v1/runner/share-snapshots/${q(id)}/commit`, body, true, TIMEOUT_MS, undefined, {}, signal)
+  return sent.ok ? answerOf(sent.value) : sent
+}
+
+// --- preview hot cache (#2146) -------------------------------------------------
+
+export async function checkPreviewCacheBlobs(
+  task: string,
+  blobs: Array<{ sha256: string; size: number }>,
+  uploadToken?: string,
+  signal?: AbortSignal,
+): Promise<Call<{ enabled: boolean; upload_token: string | null; missing: string[] }>> {
+  const sent = await send(
+    'POST',
+    '/v1/runner/preview-cache/check',
+    { task, blobs, ...(uploadToken ? { upload_token: uploadToken } : {}) },
+    true,
+    TIMEOUT_MS,
+    undefined,
+    {},
+    signal,
+  )
+  return sent.ok ? answerOf(sent.value) : sent
+}
+
+export async function putPreviewCacheBlob(
+  sha256: string,
+  uploadToken: string,
+  payload: Uint8Array | { filePath: string },
+  size: number,
+  contentType: string,
+  signal?: AbortSignal,
+): Promise<Call<{ stored: boolean; sha256?: string; size?: number }>> {
+  if (!/^[a-f0-9]{64}$/.test(sha256)) {
+    return { ok: false, error: 'Invalid preview cache blob digest.', code: 'invalid_response' }
+  }
+  const route = `/v1/runner/preview-cache/blobs/${sha256}`
+  if (payload instanceof Uint8Array) {
+    const sent = await send(
+      'PUT',
+      route,
+      payload,
+      true,
+      FILE_TIMEOUT_MS,
+      contentType,
+      {
+        'content-length': String(size),
+        'x-wildcrane-upload-token': uploadToken,
+      },
+      signal,
+      FILE_TIMEOUT_MS,
+    )
+    return sent.ok ? answerOf(sent.value) : sent
+  }
+  const token = await accessToken()
+  if (!token.ok) {
+    return token.reason === 'unreachable'
+      ? { ok: false, error: token.error }
+      : { ok: false, error: 'Sign in again.', code: 'unauthenticated' }
+  }
+  let stream: fs.ReadStream | null = null
+  try {
+    stream = fs.createReadStream(payload.filePath)
+    const webStream = Readable.toWeb(stream) as unknown as BodyInit
+    const response = await fetch(`${cloudEndpoints().api}${route}`, {
+      method: 'PUT',
+      headers: {
+        accept: 'application/json',
+        authorization: `Bearer ${token.token}`,
+        'content-type': contentType,
+        'content-length': String(size),
+        'x-wildcrane-upload-token': uploadToken,
+      },
+      body: webStream,
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(FILE_TIMEOUT_MS)]) : AbortSignal.timeout(FILE_TIMEOUT_MS),
+      ...({ duplex: 'half' } as Record<string, unknown>),
+    })
+    return await answerOf(response)
+  } catch (e) {
+    stream?.destroy()
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+export async function putPreviewCacheManifest(
+  task: string,
+  uploadToken: string,
+  manifest: Record<string, unknown>,
+  signal?: AbortSignal,
+  options?: { rev?: number | null },
+): Promise<Call<{ stored: boolean; task?: string; rev?: number; target?: 'latest' | 'rev' }>> {
+  const rev = options?.rev
+  const query = rev !== undefined && rev !== null && Number.isSafeInteger(rev) && rev >= 0 ? `?rev=${rev}` : ''
+  const sent = await send(
+    'PUT',
+    `/v1/runner/preview-cache/manifests/${q(task)}${query}`,
+    manifest,
+    true,
+    TIMEOUT_MS,
+    undefined,
+    { 'x-wildcrane-upload-token': uploadToken },
+    signal,
+  )
+  return sent.ok ? answerOf(sent.value) : sent
+}
 
 // --- rejection review (#2067) -----------------------------------
 
@@ -732,7 +908,7 @@ export interface Discussion {
 }
 
 /** Without a project, the discussion is the personal workspace's, in no project. */
-export const openDiscussion = (project: string | null, requestId: string, host: 'claude-code' | 'codex' | 'cursor' | 'dsh' | 'kimi' | 'grok' | 'opencode' | 'antigravity' = 'claude-code') =>
+export const openDiscussion = (project: string | null, requestId: string, host: 'claude-code' | 'codex' | 'cursor' | 'orca' | 'dsh' | 'kimi' | 'grok' | 'opencode' | 'antigravity' = 'claude-code') =>
   request<Discussion>('POST', '/v1/discussions/external', { ...(project ? { project } : {}), requestId, host })
 
 export const readDiscussion = (id: string) =>

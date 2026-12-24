@@ -25,6 +25,7 @@
   <a href="#完整架构与多端同步">系统架构</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#开源范围与仓库结构">开源范围</a> ·
+  <a href="#路线图">路线图</a> ·
   <a href="#常见问题">常见问题</a>
 </p>
 
@@ -79,41 +80,41 @@ WildCrane 把这套通用的**人机协作运行时与任务底座（Studio Runt
 </p>
 
 <details>
-<summary><strong>看看真实 <code>STUDIO.md</code> 长什么样（官方「无脸口播」Studio 节选）</strong></summary>
+<summary><strong>看看真实 <code>STUDIO.md</code> 长什么样（官方「编程化视频」Studio 节选）</strong></summary>
 
-完整源码见 [`official/studios/faceless-talking-head/STUDIO.md`](official/studios/faceless-talking-head/STUDIO.md)。它声明了三个递进的审阅节点（`config`、`media`、`video`），并用 `buildPreviews` 把口播数据自动编译成专属预览页：
+完整源码见 [`official/studios/programmatic-video/STUDIO.md`](official/studios/programmatic-video/STUDIO.md)。它声明了三个递进的审阅节点（`config`、`media`、`video`），并用 `buildPreviews` 把分镜与口播数据自动编译成专属预览页：
 
 ```markdown
 ---
-name: Faceless Talking-Head
-names: { zh: 无脸口播 }
+name: Programmatic Video
+names: { zh: 编程化视频 }
 buildPreviews: node scripts/build-previews.mjs
 previews:
   config:
-    title: { en: Narration and style, zh: 口播与基调 }
-    description: { en: Review the script, short voice auditions, one visual sample, and cost estimate., zh: 审阅口播稿、短音色试听、一张基调样帧和费用估算。 }
+    title: { en: Script and style, zh: 脚本与风格 }
+    description: { en: Confirm style direction, aspect ratio, narration script and voice (when narrated), or paid budget., zh: 确认风格方案、画幅、口播稿与音色（含口播时）或付费预算。 }
   media:
-    title: { en: Shot media, zh: 逐镜素材 }
-    description: { en: Review the continuous shot-by-shot script and media panel with per-shot audio playback., zh: 在连续口播分镜面板中逐镜审阅选定素材与对应文字稿，并支持单句试听。 }
+    title: { en: Shots and media, zh: 逐镜分镜与素材 }
+    description: { en: Review the shot-by-shot storyboard, selected media or UI captures, and inline audio when narrated., zh: 逐镜审阅分镜文案、选定素材或真实界面采集，口播视频支持单句试听。 }
   video:
     title: { en: Video, zh: 成片 }
-    description: { en: Review the live HyperFrames composition with approved audio and shot media., zh: 基于已确认的音频和素材审阅实时 HyperFrames 成片。 }
+    description: { en: Review the live playable HyperFrames composition., zh: 审阅可播放的实时 HyperFrames 成片。 }
 ---
 
 ## Workflow
-- 确认 `config` 后锁定完整口播音轨与时间码，切分连续镜头并写入 `media/shots.yaml`。
-- 校验任务时由 `buildPreviews` 自动编译 `media/index.html` 审阅包。
-- 审阅通过后，使用本 Studio 绑定的 HyperFrames Skill 合成实时动效成片。
+- 按需使用剪辑、口播与录屏 Skill 完成风格搭配、素材准备与音频制作。
+- 选择 `media` 时写入 `media/shots.yaml`，校验任务时由 `buildPreviews` 自动编译 `media/index.html` 审阅包。
+- 在 `video/` 中构建或编辑与 `media/shots.yaml` 对齐的实时 HyperFrames 成片，并复用已确认音频。
 
 ## Delivery
 在 `video` 审阅通过后本地渲染并校验 MP4 成片，导出到目标目录并记录交付路径。
 
 ## Previews
 ### media
-使用 `<Asset bundle="asset:media/" label="逐镜素材" />` 挂载编译后的口播分镜面板。
+使用 `<Asset bundle="asset:media/" label="逐镜分镜与素材" />` 审阅分镜顺序、文案或口播，以及选定素材或真实界面采集。
 
 ### video
-使用带镜头标记的 HyperFrames `<Asset frame="motion">` 审阅动效、转场与字幕同步。
+使用 `<Asset src="asset:video/index.html" frame="motion" shots="asset:video/shots.yaml" />` 审阅动效、配乐与字幕同步。
 ```
 
 </details>
@@ -134,7 +135,7 @@ previews:
   <img src="brand/readme/preview-frame.png" alt="Studio 输出按需接入内置预览或隔离源自定义 HTML Preview Frame，经 window.wildcranePreview 桥接融入 WildCrane 宿主界面" width="880">
 </p>
 
-平台不可能为每一种细分业务写死专用界面。比如上面的[无脸口播 Studio](official/studios/faceless-talking-head/STUDIO.md) 需要一个**口播脚本与逐镜素材联审面板**——一边通读连续口播稿，一边单句试听配音并核对每个镜头的画面素材。WildCrane 并不内置这种专用视图，所以这个 Studio 自己附带了一个轻量的 HTML 预览页：
+平台不可能为每一种细分业务写死专用界面。比如上面的[编程化视频 Studio](official/studios/programmatic-video/STUDIO.md) 需要一个**分镜脚本与逐镜素材联审面板**——一边通读连续口播稿或分镜文案，一边单句试听配音并核对每个镜头的画面素材或真实界面采集。WildCrane 并不内置这种专用视图，所以这个 Studio 自己附带了一个轻量的 HTML 预览页：
 
 - **数据与视图分离（`buildPreviews`）**：任务 Agent 只管产出结构化数据（如 `media/shots.yaml`）和音视频素材；Studio 的构建脚本在校验时自动把它们打包成离线预览目录，用 `<Asset bundle="asset:media/" />` 直接挂载。
 - **隔离沙箱运行**：自定义预览页跑在隔离的 `iframe` 中，默认离线运行且禁止外部网络请求，全部加载本地相对路径资源；里面可以自由使用原生 HTML/JS、Canvas、WebGL/Three.js 等任意前端技术。
@@ -229,6 +230,12 @@ akb studio create ./my-studio --request-id create-my-studio
 | [`docs/api/`](docs/api/) | Studio 定义规范、Agent Harness 契约与资产存储公开 API 文档 |
 
 WildCrane Cloud、托管网页控制台与官网为闭源服务，本机运行时全部通过公开 API 与 Cloud 通信。[网页控制台](https://app.wildcrane.ai) · [官网](https://wildcrane.ai/zh) · [文档](https://wildcrane.ai/docs)
+
+---
+
+## 路线图
+
+- **常驻团队 Runner**：支持将 Runner 部署在团队共享服务器或云主机上持续运行，不再把项目文件与任务资产绑定在个人电脑上，确保成员离线或交接时预览仍可持续访问、任务资产不断档。
 
 ---
 

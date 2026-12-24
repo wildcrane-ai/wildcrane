@@ -2,7 +2,7 @@
 
 `<Compare a="asset:sections/hero/design.html" b="asset:sections/hero/reference.html" label="Hero" a-label="Current design" b-label="Reference" />`
 
-- Reference the two source files directly. Optional `label`, `a-label`, and `b-label` override default titles.
+- Reference the two source files directly with `asset:<path>` or read-only `project:<rel-path>` (for existing project originals). Optional `label`, `a-label`, and `b-label` override default titles.
 - Nested Compare previews are unsupported. Other files use their Asset viewers.
 
 ### HTML & TSX

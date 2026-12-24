@@ -17,53 +17,40 @@ import { openSyncRepair, readSyncRepairFailure, SYNC_REPAIR_ENV } from '../src/l
 const project = 'prj_test'
 const task = 'task_abc'
 const remote = (file: string) => `projects/${project}/${file}`
-const manifest = 'assets/task_abc.json'
-const manifestText = '{"revision":4,"entries":{}}\n'
 const fact = (file: string, conflicted: boolean): ConflictFile => ({
   path: file, remotePath: remote(file), conflicted, reason: null,
   base: { seq: 1, content: 'base' }, local: { content: 'local' }, remote: { seq: 2, content: 'remote' },
 })
 const content = fact('todo/notes.md', true)
 const other = fact('todo/summary.md', false)
-const asset = { ...fact(manifest, false), local: { content: manifestText } }
 const resolution = { files: [{ path: content.path, content: 'merged' }] }
 
 function fixture(t: TestContext) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'board-conflict-')))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   const board = path.join(root, '.akb/kanban')
-  for (const file of [content, other, asset]) {
+  for (const file of [content, other]) {
     const local = path.join(board, file.path)
     fs.mkdirSync(path.dirname(local), { recursive: true })
     fs.writeFileSync(local, file.local.content!)
   }
   const baseFile = path.join(root, '.akb/base.json')
-  atomicJson(baseFile, { project, files: { [asset.remotePath]: { seq: 4, content: manifestText } } })
+  atomicJson(baseFile, { project, files: {} })
   const base = () => JSON.parse(fs.readFileSync(baseFile, 'utf8')).files
-  const assetLocal = () => fs.readFileSync(path.join(board, manifest), 'utf8')
   const fileOf = (record: ConflictRecord) => path.join(projectStateDir(board), 'conflicts', `${record.id}.json`)
-  const legacy = () => {
-    const record = captureConflict(board, project, [content, other])!
-    record.files.splice(1, 0, asset)
-    atomicJson(fileOf(record), record)
-    return record
-  }
-  return { root, board, fileOf, base, assetLocal, legacy }
+  return { root, board, fileOf, base }
 }
 
-it('filters manifests before checking conflict scope and resolves legacy rejected batches by content path', async t => {
-  const { board, base, assetLocal, legacy, fileOf } = fixture(t)
-  assert.equal(captureConflict(board, project, [{ ...asset, conflicted: true }, other]), undefined)
-  const saved = legacy()
+it('captures and resolves content conflicts without touching unrelated batches', async t => {
+  const { board, base } = fixture(t)
+  const saved = captureConflict(board, project, [content, other])!
   const unrelated = fact('memory/unrelated.md', true)
-  const captured = captureConflict(board, project, [asset, unrelated], true)!
+  const captured = captureConflict(board, project, [unrelated], true)!
   assert.notEqual(captured.id, saved.id)
   assert.deepEqual(captured.files, [unrelated])
 
   const shown = conflictShow(board, saved.id)
   assert.deepEqual(shown.files.map(f => f.path), [content.path, other.path])
-  fs.writeFileSync(path.join(board, manifest), '{"revision":5,"entries":{}}\n')
-  assert.equal(conflictShow(board, saved.id).revision, shown.revision)
   const result = await resolveConflict(board, project, saved.id, shown.revision, resolution, {
     held: async () => true,
     read: async () => ({ ok: true, value: { head_seq: 2, files: saved.files.map(f => ({ path: f.remotePath, ...f.remote })) } }),
@@ -77,40 +64,30 @@ it('filters manifests before checking conflict scope and resolves legacy rejecte
   assert.equal(result.state, 'resolved')
   assert.deepEqual(base()[content.remotePath], { seq: 7, content: 'merged' })
   assert.deepEqual(base()[other.remotePath], { seq: 6, content: 'local' })
-  assert.deepEqual(base()[asset.remotePath], { seq: 4, content: manifestText })
-  assert.match(assetLocal(), /"revision":5/)
-
-  captured.files.push({ ...asset, conflicted: true })
-  atomicJson(fileOf(captured), captured)
-  assert.throws(() => conflictShow(board, captured.id), /check task attachment sync/)
-  assert.deepEqual(JSON.parse(fs.readFileSync(fileOf(captured), 'utf8')), captured)
 })
 
-it('confirms old drafts by content versions or receipt and preserves ambiguous drafts', async t => {
-  for (const mode of ['ambiguous', 'observed', 'receipt', 'content-receipt'] as const) {
-    const { board, base, assetLocal, legacy, fileOf } = fixture(t)
-    const record = legacy()
+it('confirms unconfirmed drafts by observed versions or receipt and preserves ambiguous drafts', async t => {
+  for (const mode of ['ambiguous', 'observed', 'receipt'] as const) {
+    const { board, fileOf } = fixture(t)
+    const record = captureConflict(board, project, [content, other])!
     record.state = 'unconfirmed'
     record.draft = {
-      revision: 'old-revision', files: resolution.files, working: ['local', manifestText, 'local'],
+      revision: 'old-revision', files: resolution.files, working: ['local', 'local'],
       writes: [
         { path: other.remotePath, content: 'other result', base_seq: 2 },
         { path: content.remotePath, content: 'merged', base_seq: 2 },
-        { path: asset.remotePath, content: '{"base_revision":4,"entries":{}}', base_seq: 4 },
       ],
     }
     const files = [
-      { path: asset.remotePath, seq: 8, content: '{"revision":8,"entries":{}}' },
       { path: content.remotePath, seq: mode === 'ambiguous' ? 2 : 7, content: 'merged' },
       { path: other.remotePath, seq: 7, content: 'other result' },
     ]
-    if (mode.endsWith('receipt')) record.receipt = { head_seq: 8,
-      files: files.filter(f => mode !== 'content-receipt' || f.path !== asset.remotePath).map(({ path, seq }) => ({ path, seq })) }
+    if (mode === 'receipt') record.receipt = { head_seq: 8, files: files.map(({ path, seq }) => ({ path, seq })) }
     atomicJson(fileOf(record), record)
     const result = resolveConflict(board, project, record.id, conflictShow(board, record.id).revision, resolution, {
       held: async () => true,
       read: async () => {
-        assert.ok(!mode.endsWith('receipt'))
+        assert.notEqual(mode, 'receipt')
         return { ok: true, value: { head_seq: 8, files } }
       },
       commit: async () => assert.fail('An unconfirmed draft must never be resubmitted'),
@@ -122,15 +99,11 @@ it('confirms old drafts by content versions or receipt and preserves ambiguous d
       assert.equal((await result).state, 'resolved')
       assert.equal(fs.readFileSync(path.join(board, other.path), 'utf8'), 'other result')
     }
-    assert.deepEqual(base()[asset.remotePath], { seq: 4, content: manifestText })
-    assert.equal(assetLocal(), manifestText)
   }
 })
 
 it('reports explicit Cloud protocol refusals to active Runner repair and preserves uncertain submissions', async t => {
   const cases = [
-    { status: 410, code: 'asset_protocol_retired', error: 'Use the current asset manifest.', terminal: /Update the Runner and CLI/ },
-    { status: 400, code: 'bad_request', error: 'Upgrade your client to write the current task asset manifest.', terminal: /Update the Runner and CLI/ },
     { status: 400, code: 'bad_request', error: 'This board path has been retired.', terminal: /move them to supported board paths/ },
     { status: 400, code: 'bad_request', error: 'A card field is invalid.' },
     { status: 409, code: 'version_conflict', error: 'The card changed again.' },

@@ -37,8 +37,16 @@ export function turnSubmitted(event: RunEvent): boolean {
 
 export type EventCollector = ReturnType<typeof createEventCollector>
 
+const WRITE_TOOL_KINDS = new Set<ToolKind>(['edit', 'delete', 'move', 'execute'])
+
 export const isPollingTool = (title: string): boolean =>
-  /^(?:.*\.)?(?:command_status|wait(?:_5_seconds|_agent)?|TaskOutput)$/i.test(title)
+  /^(?:.*[.:])?(?:command_status|wait(?:_5_seconds|_agent)?|TaskOutput)$/i.test(title.trim())
+
+export const isWaitTool = (title: string): boolean =>
+  /^(?:.*[.:])?(?:schedule(?:_?wakeup)?|sleep)$/i.test(title.trim())
+
+export const isNonWritingWaitTool = (title: string, kind?: ToolKind): boolean =>
+  isPollingTool(title) || (!kind || !WRITE_TOOL_KINDS.has(kind)) && isWaitTool(title)
 
 export const toolOutput = (text: string): string => text.split(/\r?\n/).map(line => line.trim()).filter(line =>
   line && !/^(?:\[?heartbeat\]?(?:\b|\s|$)|(?:status:\s*)?(?:(?:command|task) (?:is )?(?:still )?running|running|in[_ ]progress|pending)[.!]?$)/i.test(line),

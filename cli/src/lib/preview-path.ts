@@ -1,11 +1,18 @@
-import { isTaskAssetRef, taskAssetPath } from '../../../preview-components/src/internal/task-assets'
+import { isProjectRef, isTaskAssetRef, projectAssetPath, taskAssetPath } from '../../../preview-components/src/internal/task-assets'
 
-/** Check a task reference and the extension the component expects. */
-export function assetName(src: string, cardId: number, exts: readonly string[]): { name: string } | { expected: string; actual: string } {
-  const expected = `asset:<path>${!exts.length ? '' : `.${exts.length === 1 ? exts[0] : `{${exts.join(',')}}`}`} in this task's asset folder`
-  const name = taskAssetPath(src, cardId)
+/** Check a task reference (or project: reference when allowed) and the extension the component expects. */
+export function assetName(
+  src: string,
+  cardId: number,
+  exts: readonly string[],
+  allowProject = false,
+): { name: string } | { expected: string; actual: string } {
+  const prefixHint = allowProject ? 'asset:<path> or project:<path>' : 'asset:<path>'
+  const expected = `${prefixHint}${!exts.length ? '' : `.${exts.length === 1 ? exts[0] : `{${exts.join(',')}}`}`}`
+  const name = (allowProject ? projectAssetPath(src) : null) ?? taskAssetPath(src, cardId)
   if (name === null) {
-    const actual = !isTaskAssetRef(src) && /^[a-z][\w+.-]*:/i.test(src) ? `an external address ${JSON.stringify(src)}` : JSON.stringify(src)
+    const external = !isTaskAssetRef(src) && !(allowProject && isProjectRef(src)) && /^[a-z][\w+.-]*:/i.test(src)
+    const actual = external ? `an external address ${JSON.stringify(src)}` : JSON.stringify(src)
     return { expected, actual }
   }
   const ext = name.split('.').pop()!.toLowerCase()

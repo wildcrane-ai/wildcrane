@@ -1,7 +1,7 @@
 import type { Previews } from './previews';
 import { assetRequiredProblem, assetSources, assetVariantsProblem, isObject } from './references';
 import { assetTag, type MockupTag } from './tags';
-import { decodeFilePath } from './task-assets';
+import { decodeFilePath, isProjectRef, projectAssetPath } from './task-assets';
 import { storyboardMigration } from './format/storyboard';
 
 export type StoryboardView = { items: MockupTag[]; previews: Previews };
@@ -77,6 +77,12 @@ export function readStoryboard(text: string, readYaml: ReadStoryboardYaml) {
       if (attrs.shots !== undefined && !tag.shots) problem('Use a .yaml, .yml or .json path for shots, or a mapping matching the variant labels.', 'shots');
       if (typeof attrs.bundle === 'string' && !attrs.bundle.endsWith('/')) problem('bundle must name a directory ending with /.', 'bundle');
       for (const ref of assetSources(attrs)) {
+        if (isProjectRef(ref.src)) {
+          if (!projectAssetPath(ref.src.split(/[?#]/, 1)[0]!)) {
+            problem(`"${ref.src}" is not a valid project: path.`);
+          }
+          continue;
+        }
         if (/^(?:[a-z][\w+.-]*:|\/|#)|[\\\u0000-\u001f]/i.test(decodeFilePath(ref.src))) {
           problem(`"${ref.src}" must be a path relative to the Storyboard.`);
         }

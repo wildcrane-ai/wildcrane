@@ -8,12 +8,12 @@ import { resolveAssetBundle } from './cloud/asset-bundle'
 import fs from 'node:fs'
 import { collectSources, MissingAssetFile, type CollectorHost } from '../../../preview-components/src/internal/collect'
 import { splitFileReference } from '../../../preview-components/src/internal/file-references'
-import { isLegacyAssetRef, isTaskAssetRef } from '../../../preview-components/src/internal/task-assets'
+import { isLegacyAssetRef, isProjectRef, isTaskAssetRef } from '../../../preview-components/src/internal/task-assets'
 import { bodyReferences } from '../../../preview-components/src/internal/references'
 import { referenceText } from './draw-mockup'
 import { resolveBoardAsset } from './machine/asset-path'
 import { compileMotionPreview, motionPreviewError } from './motion-preview'
-import { InvalidBoardStatePath, realPathOf } from './machine/project'
+import { InvalidBoardStatePath, realPathOf, runnerBoardRoot, stateRootOf } from './machine/project'
 import { BOARD_STATE, KANBAN, rel } from './paths'
 import type { ContractError } from './spec-contract'
 
@@ -26,7 +26,7 @@ export async function validatePreviewFiles(card: string, id: number, text: strin
     if (!lines.has(file)) lines.set(file, new Set())
     lines.get(file)!.add(line)
   })
-  const bundles = new Set<string>()
+  const bundles = new Map<string, string>()
   const warnings = new Set<string>()
   const fileLines = new Map<string, string[]>()
   const lineOf = (file: string, source: string) => {
@@ -50,7 +50,7 @@ export async function validatePreviewFiles(card: string, id: number, text: strin
           if (src !== bundle && !resolved) throw Error('The bundle entrypoint must be a task Asset')
           const manifest = resolveAssetBundle(root, bundle, resolved, dependency ? owner : undefined)
           const entry = manifest.files.get(manifest.entrypoint)!
-          bundles.add(entry)
+          bundles.set(entry, manifest.dir)
           return entry
         })() : resolved
         if (!file) return null
@@ -72,7 +72,7 @@ export async function validatePreviewFiles(card: string, id: number, text: strin
         }
         const rule = error instanceof InvalidBoardStatePath ? error.kind : 'asset-reference'
         const message = error instanceof Error ? error.message : String(error)
-        if (rule !== 'asset-reference' || isTaskAssetRef(src) || /^absolute path:/.test(message)) {
+        if (rule !== 'asset-reference' || isTaskAssetRef(src) || isProjectRef(src) || /^absolute path:/.test(message)) {
           for (const line of lines.get(src) ?? []) errors.push({ file: rel(card), line, rule, message: `${src}: ${message}. Fix the reference or add the file.` })
           lines.delete(src)
         }
@@ -91,11 +91,12 @@ export async function validatePreviewFiles(card: string, id: number, text: strin
     errors.push({ file: rel(problem.file ?? card), line: problem.line, rule: 'preview-frame', message: `${problem.column ? `Column ${problem.column}. ` : ''}${problem.at}: ${problem.message}` })
   }
   const assetRoot = path.join(realPathOf(BOARD_STATE), 'assets', String(id))
+  const projectRoot = realPathOf(runnerBoardRoot(KANBAN) ?? stateRootOf(KANBAN))
   for (const node of graph) {
     const file = rel(node.file ?? card)
     if (node.file && frames.motionFiles.has(node.key)) {
       try {
-        await compileMotionPreview(node.file, { assetRoot })
+        await compileMotionPreview(node.file, { assetRoot, bundleRoot: bundles.get(node.key), projectRoot })
       } catch (error) {
         const problem = motionPreviewError(error, node.file)
         errors.push({ file: rel(problem.file), line: problem.line, rule: 'motion-preview', message: problem.message })

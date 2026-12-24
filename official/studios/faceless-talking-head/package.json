@@ -1,8 +1,0 @@
-{
-  "scripts": {
-    "prepack": "node ../../scripts/pack-skills.mjs hyperframes segmented-tts speech-rough-cut video-overlay-burn-in video-subtitles video-subtitles-static"
-  },
-  "wildcrane": {
-    "cover": "art/cover.webp"
-  }
-}

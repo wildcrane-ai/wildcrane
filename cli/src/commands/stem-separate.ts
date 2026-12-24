@@ -3,23 +3,27 @@ import { mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { isTaskAssetPath } from '../../../preview-components/src/internal/task-assets'
-import { readTaskAssetManifest, taskAssetRoute } from '../lib/cloud/path-assets-api'
 import { audioCloudCall, uploadAudio } from '../lib/cloud/audio-assets'
 import { audioOutputPath, encodeMp3, prepareAudio } from '../lib/cloud/audio-file'
 import { invalidResponse, requireResponse } from '../lib/cloud/response'
 import { call, workspaceTask } from '../lib/cloud/tasks'
 import { BoardError, say } from '../lib/io'
-import { STEM_MAX_BYTES, STEM_MAX_SECONDS, type AudioFile, type StemSeparationJob } from '../lib/shared/stem-separation'
+import { STEM_MAX_BYTES, STEM_MAX_SECONDS, type StemSeparationJob, type StemTrackFile } from '../lib/shared/stem-separation'
 
 type Options = { job?: string; vocals: string; background: string }
 
 const jobId = /^stem_[0-9a-z_]{1,64}$/
+const trackNames = new Set(['vocals', 'background', 'drums', 'bass', 'other'])
 const route = '/v1/stem-separations'
 const fail = (message: string, code = 'bad_request', retryable?: boolean) =>
   new BoardError(message, { code, kind: code, retryable })
-const isAudioFile = (value: AudioFile | undefined) =>
-  !!value && /^task_[0-9a-z_]{1,64}$/.test(value.task) && isTaskAssetPath(value.path) && /^[0-9a-f]{64}$/.test(value.sha256)
+const isTrackFile = (value: StemTrackFile | undefined) =>
+  !!value
+  && trackNames.has(value.track)
+  && /^[0-9a-f]{64}$/.test(value.sha256)
+  && Number.isSafeInteger(value.size) && value.size > 0
+  && typeof value.content_type === 'string' && value.content_type.length > 0
+  && typeof value.url === 'string' && value.url.startsWith(`${route}/`)
 
 async function poll(id: string): Promise<Extract<StemSeparationJob, { status: 'done' }>> {
   const deadline = Date.now() + 35 * 60_000
@@ -32,13 +36,18 @@ async function poll(id: string): Promise<Extract<StemSeparationJob, { status: 'd
         const { code, message, retryable } = job.error
         throw new BoardError(message, { id, code, kind: code, retryable })
       }
-      if (job.id === id && job.status === 'done' && isAudioFile(job.result?.vocals)
+      if (job.id === id && job.status === 'done' && isTrackFile(job.result?.vocals)
         && Number.isSafeInteger(job.result.duration_ms) && job.result.duration_ms > 0
         && job.result.duration_ms <= STEM_MAX_SECONDS * 1000
         && typeof job.usage?.apiCharge?.amountUsd === 'string'
-        && (job.result.background !== undefined ? isAudioFile(job.result.background) : (Array.isArray(job.result.background_stems)
+        && (job.result.background !== undefined ? isTrackFile(job.result.background) : (Array.isArray(job.result.background_stems)
           && job.result.background_stems.length > 0 && job.result.background_stems.length <= 3
-          && job.result.background_stems.every(isAudioFile)))) return job
+          && job.result.background_stems.every(isTrackFile)))) {
+        if (job.result.outputs_available === false) {
+          throw fail('The separated audio has already been removed or expired.', 'tool_output_expired', false)
+        }
+        return job
+      }
       if (job.id !== id || (job.status !== 'queued' && job.status !== 'running')) {
         throw fail(invalidResponse('a valid stem separation job').message, 'invalid_response', true)
       }
@@ -51,12 +60,14 @@ async function poll(id: string): Promise<Extract<StemSeparationJob, { status: 'd
   throw fail('Stem separation did not finish in time.', 'stem_separation_timeout', true)
 }
 
-async function download(audio: AudioFile, target: string): Promise<void> {
-  const manifest = await audioCloudCall(() => readTaskAssetManifest(audio.task))
-  const query = new URLSearchParams({ path: audio.path, rev: String(manifest.revision), variant: 'original', sha256: audio.sha256 })
-  const url = taskAssetRoute(audio.task) + '/file?' + query
-  const bytes = await audioCloudCall(() => call<Uint8Array>('GET', url, undefined, undefined, { maxDownloadBytes: STEM_MAX_BYTES }))
-  if (createHash('sha256').update(bytes).digest('hex') !== audio.sha256) throw fail('The separated audio changed.', 'invalid_response')
+async function download(track: StemTrackFile, target: string): Promise<void> {
+  const bytes = await audioCloudCall(
+    () => call<Uint8Array>('GET', track.url, undefined, undefined, { maxDownloadBytes: STEM_MAX_BYTES }),
+    2,
+  )
+  if (bytes.byteLength !== track.size || createHash('sha256').update(bytes).digest('hex') !== track.sha256) {
+    throw fail('The separated audio changed.', 'invalid_response')
+  }
   await writeFile(target, bytes)
 }
 
@@ -84,9 +95,9 @@ export async function cmdStemSeparate(media: string | undefined, options: Option
         const { file, size, contentType } = await prepareAudio(input, scratch, {
           maxBytes: STEM_MAX_BYTES, minSeconds: 0, maxSeconds: STEM_MAX_SECONDS,
         })
-        const audio = await uploadAudio(task, file, size, 'stem-separate', key, contentType)
+        const uploadId = await uploadAudio(task, file, size, 'stem_separation', contentType)
         const job = requireResponse(await audioCloudCall(() =>
-          call<{ id: string }>('POST', route, { audio }, `stem-separate-${key}`), 3),
+          call<{ id: string }>('POST', route, { task, upload_id: uploadId }, `stem-separate-${key}`), 3),
         'a stem separation job id', value => jobId.test(value.id))
         id = job.id
       }
@@ -107,9 +118,16 @@ export async function cmdStemSeparate(media: string | undefined, options: Option
       }
       await rename(vocalsTemp, vocalsPath)
       await rename(backgroundTemp, backgroundPath)
+      await audioCloudCall(() => call<void>('DELETE', `${route}/${id}/tracks`), 2).catch(() => {})
       say(`Vocals: ${vocalsPath}\nBackground: ${backgroundPath} (WildCrane API $${usage.apiCharge.amountUsd})`)
-      return { id, duration_ms: result.duration_ms, vocals: { ...result.vocals, ...( 'path' in result.vocals ? { assetPath: result.vocals.path } : {}), path: vocalsPath },
-        background: { ...result.background, ...(result.background && 'path' in result.background ? { assetPath: result.background.path } : {}), path: backgroundPath } }
+      return {
+        id,
+        duration_ms: result.duration_ms,
+        vocals: { ...result.vocals, path: vocalsPath },
+        background: result.background
+          ? { ...result.background, path: backgroundPath }
+          : { path: backgroundPath },
+      }
     } finally {
       await Promise.allSettled([rm(scratch, { recursive: true, force: true }), rm(vocalsTemp, { force: true }), rm(backgroundTemp, { force: true })])
     }

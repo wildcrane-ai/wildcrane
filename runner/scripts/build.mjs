@@ -22,7 +22,8 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(PKG_DIR, 'package.json'), '
 const CLI_DIR = path.join(PKG_DIR, '..', 'cli')
 const { version: CLI_VERSION, akbContract: AKB_CONTRACT } = JSON.parse(fs.readFileSync(path.join(CLI_DIR, 'package.json'), 'utf8'))
 const PLUGINS_DIR = path.join(PKG_DIR, '..', 'plugins')
-const PLUGIN_DISTS = Object.keys(SKILLS).map((host) => path.join(PLUGINS_DIR, host, 'server', 'dist'))
+const PLUGIN_HOSTS = [...new Set([...Object.keys(SKILLS), 'orca'])]
+const PLUGIN_DISTS = PLUGIN_HOSTS.map((host) => path.join(PLUGINS_DIR, host, 'server', 'dist'))
 fs.rmSync(path.join(PKG_DIR, 'dist'), { recursive: true, force: true })
 for (const dir of PLUGIN_DISTS) fs.rmSync(dir, { recursive: true, force: true })
 copySkills(PLUGINS_DIR)

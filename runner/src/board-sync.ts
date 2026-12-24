@@ -51,6 +51,26 @@ export async function coordinateBoard<T>(request: () => unknown, stopped: Stoppe
   return cancelled
 }
 
+export async function handleBoardSyncMessage(
+  peer: net.Socket,
+  message: { subject?: unknown; generation?: unknown; request?: unknown },
+  run: (request: unknown, stopped: Stopped, bindStudio: BindStudio) => Promise<unknown>,
+) {
+  try {
+    const { subject, generation, request } = message
+    const valid = () => typeof subject === 'string' && !!subject && account() === subject && accountGeneration() === generation
+    if (!valid()) return void peer.destroy()
+    const value = await run(request, () => peer.destroyed || !valid(), studioSnapshot => {
+      if (!peer.destroyed) send(peer, { studioSnapshot })
+    })
+    if (!peer.destroyed) send(peer, { value })
+  } catch (error) {
+    const held = error as { code?: string; kind?: string; path?: string; details?: { code?: string } } | null
+    if (!peer.destroyed) send(peer, { error: error instanceof Error ? error.message : String(error),
+      code: held?.details?.code ?? held?.code ?? held?.kind, path: held?.path })
+  }
+}
+
 export function serveBoardSync(peer: net.Socket, run: (request: unknown, stopped: Stopped, bindStudio: BindStudio) => Promise<unknown>) {
   const lines = createInterface({ input: peer })
   lines.on('error', () => peer.destroy())
@@ -58,17 +78,9 @@ export function serveBoardSync(peer: net.Socket, run: (request: unknown, stopped
   lines.once('line', async line => {
     lines.close()
     try {
-      const { subject, generation, request } = JSON.parse(line)
-      const valid = () => !!subject && account() === subject && accountGeneration() === generation
-      if (!valid()) return void peer.destroy()
-      const value = await run(request, () => peer.destroyed || !valid(), studioSnapshot => {
-        if (!peer.destroyed) send(peer, { studioSnapshot })
-      })
-      if (!peer.destroyed) send(peer, { value })
+      await handleBoardSyncMessage(peer, JSON.parse(line), run)
     } catch (error) {
-      const held = error as { code?: string; kind?: string; path?: string; details?: { code?: string } } | null
-      if (!peer.destroyed) send(peer, { error: error instanceof Error ? error.message : String(error),
-        code: held?.details?.code ?? held?.code ?? held?.kind, path: held?.path })
+      if (!peer.destroyed) send(peer, { error: error instanceof Error ? error.message : String(error) })
     }
   })
 }

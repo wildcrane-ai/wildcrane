@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { readSession } from '../../cli/src/lib/cloud/session'
-import { adoptLegacyAccountState, allowedRunnerProjects, readLegacyOwner, readRunnerGrants as readGrants, runnerGrantsFile as projectsFile, runnerGrantsFor } from '../../cli/src/lib/machine/runner'
+import { adoptLegacyAccountState, allowedRunnerProjects, readLegacyOwner, readRunnerGrants as readGrants, runnerGrantsFile as projectsFile, runnerGrantsFor, scopedStateDir } from '../../cli/src/lib/machine/runner'
 import { runnerHome } from './home'
 
 function realpath(p: string): string | null {
@@ -68,6 +68,101 @@ export function adoptLegacy(): void {
 
 export function allowedProjects(subject = readSession(runnerHome())?.subject): string[] {
   return allowedRunnerProjects(runnerHome(), subject)
+}
+
+const MANAGED_PROJECT_ID = /^prj_[A-Za-z0-9_-]{1,80}$/
+
+function normPath(p: string): string {
+  const n = path.normalize(p).replace(/[\\/]+$/, '') || path.sep
+  return process.platform === 'win32' ? n.toLowerCase() : n
+}
+
+function withinPath(target: string, root: string): boolean {
+  const [t, r] = [normPath(target), normPath(root)]
+  return t === r || t.startsWith(r.endsWith(path.sep) ? r : r + path.sep)
+}
+
+/** Account-scoped root for Runner-managed project folders (`~/.wildcrane/accounts/<account>/projects`). */
+export function managedProjectsRoot(subject = readSession(runnerHome())?.subject, create = false): string | null {
+  const state = scopedStateDir(runnerHome(), subject)
+  if (!state) return null
+  const root = path.join(state, 'projects')
+  if (create) {
+    if (fs.lstatSync(root, { throwIfNoEntry: false })?.isSymbolicLink()) return null
+    fs.mkdirSync(root, { recursive: true, mode: 0o700 })
+  }
+  const stat = fs.lstatSync(root, { throwIfNoEntry: false })
+  if (stat?.isSymbolicLink()) return null
+  return realpath(root) ?? path.resolve(root)
+}
+
+/** Exact managed folder path for a single project ID under the active account's managed root. */
+export function managedProjectDir(project: string, subject = readSession(runnerHome())?.subject): string | null {
+  if (!MANAGED_PROJECT_ID.test(project)) return null
+  const root = managedProjectsRoot(subject, false)
+  if (!root) return null
+  return path.join(root, project)
+}
+
+/** Existing managed project directories on disk for the active account. */
+export function existingManagedProjects(subject = readSession(runnerHome())?.subject): string[] {
+  const root = managedProjectsRoot(subject, false)
+  if (!root) return []
+  let entries: fs.Dirent[]
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const out: string[] = []
+  for (const entry of entries) {
+    if (entry.isSymbolicLink() || !entry.isDirectory() || !MANAGED_PROJECT_ID.test(entry.name)) continue
+    const real = realpath(path.join(root, entry.name))
+    if (real && withinPath(real, root) && normPath(path.dirname(real)) === normPath(root)) out.push(real)
+  }
+  return out
+}
+
+/** Whether `dir` is an exact managed folder (or subpath inside it) for `project` (or an existing managed project). */
+export function isManagedProjectPath(dir: string, project?: string | null, subject = readSession(runnerHome())?.subject): boolean {
+  const real = realpath(dir)
+  if (!real) return false
+  const root = managedProjectsRoot(subject, false)
+  if (!root || !withinPath(real, root) || normPath(real) === normPath(root)) return false
+  if (project) {
+    if (!MANAGED_PROJECT_ID.test(project)) return false
+    const expected = path.join(root, project)
+    const stat = fs.lstatSync(expected, { throwIfNoEntry: false })
+    if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return false
+    const expectedReal = realpath(expected)
+    return Boolean(expectedReal && normPath(path.dirname(expectedReal)) === normPath(root) && withinPath(real, expectedReal))
+  }
+  return existingManagedProjects(subject).some((managed) => withinPath(real, managed))
+}
+
+/** Lazily create and authorize only the exact `<managedRoot>/<projectId>` folder. */
+export function ensureManagedProjectFolder(dir: string | null | undefined, project: string | null | undefined, subject = readSession(runnerHome())?.subject): string | null {
+  if (!dir || !project || !MANAGED_PROJECT_ID.test(project)) return null
+  const root = managedProjectsRoot(subject, true)
+  if (!root) return null
+  const expected = path.join(root, project)
+  if (normPath(path.resolve(dir)) !== normPath(expected)) return null
+  const stat = fs.lstatSync(expected, { throwIfNoEntry: false })
+  if (stat && (stat.isSymbolicLink() || !stat.isDirectory())) return null
+  if (!stat) fs.mkdirSync(expected, { recursive: true, mode: 0o700 })
+  const real = realpath(expected)
+  if (!real || normPath(path.dirname(real)) !== normPath(root)) return null
+  return real
+}
+
+/** Resolve and verify `dir` against explicit user grants or the exact managed folder for `project`. */
+export function isAuthorizedProjectPath(dir: string | null | undefined, project?: string | null, subject = readSession(runnerHome())?.subject): string | null {
+  if (!dir) return null
+  const real = realpath(dir)
+  if (!real) return null
+  if (allowedProjects(subject).some((root) => withinPath(real, root))) return real
+  if (isManagedProjectPath(real, project, subject)) return real
+  return null
 }
 
 export function otherAccountProjects(subject?: string): string[] {

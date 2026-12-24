@@ -6,12 +6,19 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { setTimeout as delay } from 'node:timers/promises'
 import { after, beforeEach, describe, it, type TestContext } from 'node:test'
 
+import { DEFAULT_IDLE_TIMEOUT_MS } from '../../cli/src/lib/agent/idle'
+import { protocolTransport } from '../../cli/src/lib/agent/harnesses/transport'
+import { makeFailure } from '../../cli/src/lib/agent/retry'
 import { akbVersionDir, currentAkb, followAkb, readAkbState } from '../src/akb-version'
+import { startRunner, type Runner } from '../src/connect'
 import { runnerHome, useRunnerHome } from '../src/home'
+import { defaultDeps } from '../src/jobs'
 import { launch, readState } from '../src/launcher'
 import { AKB_CONTRACT, AKB_VERSION } from '../src/protocol'
+import { checkpointEvent, readCheckpoint, settleCheckpointPending, type Checkpoint } from '../src/recovery'
 import { setTestRegistry, versionDir } from '../src/update'
 
 // The launcher against a stand-in registry and Cloud. Each fake Runner version records that it
@@ -307,5 +314,216 @@ describe('on-demand AKB', () => {
     assert.equal(currentAkb().version, AKB_VERSION)
     assert.deepEqual(readAkbState(), { current: null, bad: [] })
     assert.ok(!fs.existsSync(akbVersionDir(version)))
+  })
+})
+
+async function until(check: () => boolean, failure: string): Promise<void> {
+  const deadline = Date.now() + 5000
+  while (!check()) {
+    assert.ok(Date.now() < deadline, failure)
+    await delay(25)
+  }
+}
+
+describe('hot update recovery', () => {
+  async function runHotUpdateScenario(options: {
+    jobId: string
+    sessionId: string
+    mode: 'schedule_wait' | 'cancel_settle'
+  }) {
+    const account = 'a0a0a0a0-2131-4131-8131-000000000001'
+    const machine = 'b0b0b0b0-2131-4131-8131-000000000001'
+    const previousCloudUrl = process.env.AI4KANBAN_CLOUD_URL
+    const previousSupabaseUrl = process.env.AI4KANBAN_SUPABASE_URL
+    const supabaseUrl = 'http://127.0.0.1:9'
+    process.env.AI4KANBAN_SUPABASE_URL = supabaseUrl
+    fs.writeFileSync(path.join(runnerHome(), 'session.json'), JSON.stringify({
+      version: 1, supabaseUrl, accessToken: 'test', refreshToken: 'test', expiresAt: Date.now() + 86_400_000, subject: account,
+    }))
+    fs.writeFileSync(path.join(runnerHome(), 'projects.json'), JSON.stringify({ projects: [] }))
+
+    let jobState: 'waiting' | 'claimed' | 'finished' = 'waiting'
+    let jobOutcome: string | undefined
+    let jobReason: string | undefined
+    let savedSession: string | null = null
+    const finishes: string[] = []
+    const resumes: (string | null | undefined)[] = []
+    const currentJob = () => ({
+      id: options.jobId,
+      state: jobState,
+      outcome: jobOutcome,
+      reason: jobReason,
+      runtime: 'antigravity' as const,
+      prompt: 'Wait for release check and continue.',
+      attachments: [],
+      discussion: { id: 'disc_2131', workspace: 'ws_2131' },
+      resume: savedSession,
+    })
+
+    const cloud = http.createServer(async (req, res) => {
+      try {
+        const chunks: Buffer[] = []
+        for await (const chunk of req) chunks.push(chunk)
+        const body = JSON.parse(Buffer.concat(chunks).toString() || '{}') as { outcome?: string; reason?: string; report?: { session?: string } }
+        const url = new URL(req.url!, 'http://localhost')
+        const pathname = url.pathname
+        let result: unknown
+        if (pathname === '/v1/runner') result = { runner: { machineId: machine, machineName: 'update-test', live: true } }
+        else if (pathname === '/v1/runner/release') result = { released: true }
+        else if (pathname === '/v1/runner/folders') result = url.searchParams.has('elsewhere') ? { projects: [] } : { folders: [] }
+        else if (pathname === '/v1/runner/chats') result = { chats: [] }
+        else if (pathname === '/v1/runner/jobs') result = { jobs: jobState === 'finished' ? [] : [currentJob()] }
+        else if (pathname === `/v1/runner/jobs/${options.jobId}`) result = { job: currentJob() }
+        else if (pathname === `/v1/runner/jobs/${options.jobId}/claim`) {
+          if (jobState === 'waiting') {
+            jobState = 'claimed'
+            result = { claimed: true, job: currentJob() }
+          } else {
+            result = { claimed: false, reason: 'already_claimed' }
+          }
+        } else if (pathname === `/v1/runner/jobs/${options.jobId}/renew`) {
+          result = { renewed: jobState === 'claimed', stop: false }
+        } else if (pathname === `/v1/runner/jobs/${options.jobId}/history`) {
+          result = { messages: [] }
+        } else if (pathname === `/v1/runner/jobs/${options.jobId}/finish`) {
+          assert.ok(body.outcome)
+          finishes.push(body.outcome)
+          if (body.report?.session) savedSession = body.report.session
+          if (body.outcome === 'update_prepare') {
+            result = { finished: false, prepared: true }
+          } else if (body.outcome === 'update_resume') {
+            jobState = 'waiting'
+            result = { finished: false, resumed: true }
+          } else {
+            jobState = 'finished'
+            jobOutcome = body.outcome
+            jobReason = body.reason
+            result = { finished: true }
+          }
+        }
+        res.writeHead(result === undefined ? 404 : 200, { 'content-type': 'application/json' }).end(JSON.stringify(result))
+      } catch (error) {
+        res.writeHead(500).end(String(error))
+      }
+    })
+
+    let runner: Runner | undefined
+    const akbShim = path.join(runnerHome(), 'akb-shim')
+    fs.mkdirSync(akbShim, { recursive: true })
+    const start = () => runner = startRunner({
+      registration: async () => ({ machineId: machine, machineName: 'update-test', version: 'test', runtimes: [] }),
+      kind: 'terminal', heartbeatMs: 1000, pollMs: 25,
+      deps: {
+        ...defaultDeps(machine), watchMs: null, flushMs: 20, endMs: 100, stopMs: 1000, renewMs: 500, retryMs: 50,
+        api: { ...defaultDeps(machine).api, openLog: async () => null },
+        akb: () => ({
+          command: process.execPath,
+          args: ['-e', `console.log(JSON.stringify({ ok: true, blocks: [], output: '', env: {} }))`, '--'],
+          version: 'test',
+          shim: akbShim,
+        }),
+        runtimes: async () => [{ name: 'antigravity', installed: true }],
+        plan: (harness, prompt, _cwd, resume) => {
+          resumes.push(resume)
+          const args = ['-e', 'const t = setInterval(() => {}, 1000); process.on("SIGTERM", () => { clearInterval(t); process.exit(0) })']
+          return {
+            harness, prompt, command: process.execPath, args, env: process.env,
+            idleTimeoutMs: DEFAULT_IDLE_TIMEOUT_MS,
+            images: { mode: 'none', files: [] },
+            resumeId: resume ?? null,
+            transport: protocolTransport([process.execPath, ...args], {
+              structured: true,
+              cancelOnAbort: true,
+              turn: (io) => new Promise((resolve) => {
+                io.gotResumeId(resume ?? options.sessionId)
+                if (resume) {
+                  io.event?.({ kind: 'message', data: { text: 'Resumed after hot update.' } })
+                  resolve({ ok: true, result: 'Resumed after hot update.' })
+                  return
+                }
+                if (options.mode === 'schedule_wait') {
+                  io.event?.({ kind: 'tool_call', data: { toolCallId: 'timer-1', title: 'schedule', kind: 'other', status: 'in_progress' } })
+                } else {
+                  io.event?.({ kind: 'tool_call', data: { toolCallId: 'op-1', title: 'read_file', kind: 'read', status: 'in_progress' } })
+                }
+                const cancel = () => {
+                  if (options.mode === 'cancel_settle') {
+                    io.event?.({ kind: 'tool_call_update', data: { toolCallId: 'op-1', status: 'failed', result: 'cancelled' } })
+                  }
+                  resolve({ ok: false, error: 'Cancelled', failure: makeFailure('runtime', 'Cancelled', { code: 'cancelled' }) })
+                }
+                if (io.signal?.aborted) cancel()
+                else io.signal?.addEventListener('abort', cancel, { once: true })
+              }),
+            }),
+          }
+        },
+      },
+    })
+
+    try {
+      await new Promise<void>((resolve) => cloud.listen(0, '127.0.0.1', resolve))
+      process.env.AI4KANBAN_CLOUD_URL = `http://127.0.0.1:${(cloud.address() as AddressInfo).port}`
+      start()
+      if (options.mode === 'schedule_wait') {
+        await until(() => readCheckpoint(options.jobId)?.session === options.sessionId && readCheckpoint(options.jobId)?.submitted === true,
+          'Runner did not checkpoint the schedule wait')
+        const active = readCheckpoint(options.jobId)!
+        assert.deepEqual(active.pending, [])
+        assert.notEqual(active.effects, true)
+      } else {
+        await until(() => readCheckpoint(options.jobId)?.pending.includes('op-1') === true,
+          'Runner did not checkpoint the active Antigravity tool call')
+      }
+
+      await runner!.update()
+      const afterUpdate = readCheckpoint(options.jobId)!
+      assert.equal(afterUpdate.updating, true)
+      assert.deepEqual(afterUpdate.pending, [])
+      assert.equal(jobState, 'claimed')
+
+      start()
+      await until(() => jobState === 'finished' && readCheckpoint(options.jobId) === null,
+        'Restarted Runner did not auto-resume and finish the job')
+      assert.equal(jobOutcome, 'done', jobReason)
+      assert.deepEqual(resumes, [null, options.sessionId])
+      assert.ok(finishes.includes('update_prepare'))
+      assert.ok(finishes.includes('update_resume'))
+      assert.ok(!finishes.includes('failed'))
+    } finally {
+      try { await runner?.close() }
+      finally {
+        cloud.closeAllConnections()
+        await new Promise<void>((resolve) => cloud.close(() => resolve()))
+        process.env.AI4KANBAN_CLOUD_URL = previousCloudUrl
+        if (previousSupabaseUrl === undefined) delete process.env.AI4KANBAN_SUPABASE_URL
+        else process.env.AI4KANBAN_SUPABASE_URL = previousSupabaseUrl
+      }
+    }
+  }
+
+  it('excludes non-writing wait tools like schedule from pending and keeps write tools guarded', () => {
+    const checkpoint: Checkpoint = { pending: [] }
+    checkpointEvent(checkpoint, { kind: 'tool_call', data: { toolCallId: 't1', title: 'schedule', kind: 'other', status: 'in_progress' } }, 'antigravity')
+    checkpointEvent(checkpoint, { kind: 'tool_call', data: { toolCallId: 't2', title: 'default_api:schedule', kind: 'other', status: 'in_progress' } }, 'antigravity')
+    checkpointEvent(checkpoint, { kind: 'tool_call', data: { toolCallId: 't3', title: 'ScheduleWakeup', kind: 'other', status: 'in_progress' } }, 'claude-code')
+    assert.equal(checkpoint.submitted, true)
+    assert.deepEqual(checkpoint.pending, [])
+    assert.notEqual(checkpoint.effects, true)
+
+    checkpointEvent(checkpoint, { kind: 'tool_call', data: { toolCallId: 'w1', title: 'schedule', kind: 'edit', status: 'in_progress' } }, 'antigravity')
+    assert.deepEqual(checkpoint.pending, ['w1'])
+    assert.equal(checkpoint.effects, true)
+    assert.equal(settleCheckpointPending(checkpoint, { kind: 'tool_call_update', data: { toolCallId: 'w1', status: 'in_progress' } }), false)
+    assert.equal(settleCheckpointPending(checkpoint, { kind: 'tool_call_update', data: { toolCallId: 'w1', status: 'completed' } }), true)
+    assert.deepEqual(checkpoint.pending, [])
+  })
+
+  it('auto-resumes a discussion waiting on schedule across a Runner hot update', { timeout: 10_000 }, async () => {
+    await runHotUpdateScenario({ jobId: 'job_schedule_wait', sessionId: 'ag-session-schedule', mode: 'schedule_wait' })
+  })
+
+  it('removes pending tools completed during hot-update cancellation and auto-resumes', { timeout: 10_000 }, async () => {
+    await runHotUpdateScenario({ jobId: 'job_cancel_settle', sessionId: 'ag-session-cancel', mode: 'cancel_settle' })
   })
 })

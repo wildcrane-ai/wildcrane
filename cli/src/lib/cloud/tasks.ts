@@ -43,9 +43,10 @@ export function cloudStudio(name: string): string {
 }
 
 export async function call<T>(
-  method: 'GET' | 'POST' | 'PATCH' | 'PUT', route: string, body?: unknown, key?: string,
-  { allowResultError = false, downloadBytes, maxDownloadBytes, auth, signal }: {
-    signal?: AbortSignal; allowResultError?: boolean; downloadBytes?: number; maxDownloadBytes?: number; auth?: Extract<TokenResult, { ok: true }>
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', route: string, body?: unknown, key?: string,
+  { allowResultError = false, downloadBytes, maxDownloadBytes, auth, signal, timeoutMs }: {
+    signal?: AbortSignal; allowResultError?: boolean; downloadBytes?: number; maxDownloadBytes?: number;
+    auth?: Extract<TokenResult, { ok: true }>; timeoutMs?: number
   } = {},
 ): Promise<CloudCall<T> & { replayed?: boolean }> {
   if (!cloudConfigured()) return { ok: false, error: NOT_CONFIGURED, code: 'bad_request' }
@@ -56,7 +57,10 @@ export async function call<T>(
       : { ok: false, error: token.reason === 'expired' ? 'Cloud sign-in has expired. Sign in again.' : 'This machine is not signed in to Cloud.', code: 'unauthenticated' }
   }
   let response: Response
-  const timeout = AbortSignal.timeout(body instanceof Blob ? 10 * 60_000 : 20_000)
+  const defaultTimeout = body instanceof Blob || downloadBytes !== undefined || maxDownloadBytes !== undefined
+    ? 10 * 60_000
+    : 20_000
+  const timeout = AbortSignal.timeout(timeoutMs ?? defaultTimeout)
   try {
     response = await fetch(`${cloudEndpoints().api}${route}`, {
       method,
@@ -92,6 +96,7 @@ export async function call<T>(
       return { ok: false, error: (error as Error).message, code: 'invalid_response' }
     }
   }
+  if (response.status === 204) return { ok: true, value: undefined as T }
   const parsed = await readCloudJson(response)
   const problem = (response.ok && allowResultError ? null : cloudProblem(response, parsed))
     ?? (isRecord(parsed) ? null : invalidResponse('a valid JSON response'))

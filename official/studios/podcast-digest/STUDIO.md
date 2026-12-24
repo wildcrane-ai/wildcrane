@@ -30,7 +30,7 @@ previews:
 ## Workflow
 
 - **Media acquisition**: follow [reference acquisition](skills/reference-acquisition/SKILL.md) for external links and [ingest and transcription](references/ingest-and-transcribe.md) for podcast-specific ingest and transcription.
-- **Transcription**: verify the episode version. Reuse a matching timestamped transcript or transcribe local media with `akb tool transcribe`, then spot-check timeline alignment, speaker attribution, and terminology. For a video digest, obtain local video if the user has supplied only a transcript.
+- **Transcription**: verify the episode version. Read project media in place without copying it into task assets; reuse a matching timestamped transcript or transcribe directly with `akb tool transcribe`, then spot-check timeline alignment, speaker attribution, and terminology. For a video digest, obtain local video if the user has supplied only a transcript.
 - **Illustrated digest blog**: follow [digest format](references/digest-format.md) to write `digest.md` as a cohesive, framework-driven blog post that weaves verified video keyframe screenshots (`frames/*.jpg`, for video episodes) into the analysis, separates guest claims from editorial viewpoints, and raises sharp open questions for review. Revise or expand `digest.md` directly in response to reviewer feedback.
 
 ## Delivery
@@ -41,4 +41,4 @@ previews:
 
 ### digest
 
-Lead with `<Asset src="asset:digest.md" label="精读博客" />`, with relative Markdown images `frames/*.jpg` embedded in the flow for video episodes. Place `<Asset src="asset:transcript.vtt" label="原语逐字稿" />` below when verified timecodes are available. State the source, known duration, and languages briefly so the reviewer can assess the framing, viewpoints, and open questions.
+Lead with `<Asset src="asset:digest.md" label="精读博客" />`, with relative Markdown images `frames/*.jpg` embedded in the flow for video episodes. Place `<Asset src="asset:transcript.vtt" label="原语逐字稿" />` below when verified timecodes are available, and attach local project media read-only with `<Asset src="project:<rel-path>" ... />` when useful for verification (no copying or 100 MB cap). State the source, known duration, and languages briefly so the reviewer can assess the framing, viewpoints, and open questions.

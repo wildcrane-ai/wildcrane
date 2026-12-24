@@ -96,9 +96,9 @@ export async function cmdTranscribe(media: string, options: Options, cwd: string
       const wav = path.join(scratch, 'audio.wav')
       await extractAudio(input, wav)
       const { size } = await stat(wav)
-      const audio = await uploadAudio(task, wav, size, 'transcribe', key, 'audio/wav')
+      const uploadId = await uploadAudio(task, wav, size, 'transcription', 'audio/wav')
       const { id } = requireResponse(await audioCloudCall(() => call<{ id: string }>('POST', '/v1/transcriptions',
-        { audio, language }, `transcribe-${key}`), 3),
+        { task, upload_id: uploadId, language }, `transcribe-${key}`), 3),
       'a transcription job id', value => /^trn_[0-9a-z_]+$/.test(value.id))
       const transcript = await poll(id)
       const file = { language: transcript.language, segments: transcript.segments, source: { media } }

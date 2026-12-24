@@ -32,7 +32,8 @@ export function shotDeclarations(body: string, graph: Collected[], readText: (fi
         report('shots requires a video src and video variants.');
       }
     }
-    const shots = parseShotsAttribute(attrs.shots, variantsOf(attrs.variants, typeof attrs.src === 'string' ? attrs.src : ''));
+    const primary = typeof attrs.src === 'string' && attrs.src ? attrs.src : typeof attrs.bundle === 'string' ? attrs.bundle : '';
+    const shots = parseShotsAttribute(attrs.shots, variantsOf(attrs.variants, primary));
     if (!shots) {
       report('Expected shots to name a .yaml, .yml or .json file, or a JSON map keyed by the variant labels.');
       continue;

@@ -4,6 +4,8 @@ import path from 'node:path'
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.avif'])
 const VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov'])
+const PROJECT_PREFIX = 'project:'
+const BLOCKED_PROJECT_SEGMENTS = new Set(['.git', '.akb', '.ssh', '.aws', '.npmrc', '.netrc'])
 
 function fail(message) {
   process.stderr.write(`build-previews: ${message}\n`)
@@ -28,10 +30,75 @@ function safeJsonForScript(value) {
     .replaceAll('\u2029', '\\u2029')
 }
 
+function isBlockedProjectRelPath(relPath) {
+  for (const seg of relPath.split('/')) {
+    const lower = seg.toLowerCase()
+    if (BLOCKED_PROJECT_SEGMENTS.has(lower)) return true
+    if (lower === '.env' || (lower.startsWith('.env.') && lower !== '.env.example')) return true
+    if (lower.endsWith('.pem') || lower.endsWith('.key')) return true
+  }
+  return false
+}
+
+function decodeFilePath(source) {
+  try { return decodeURIComponent(source) } catch { return source }
+}
+
+function projectAssetPath(source) {
+  if (!source.startsWith(PROJECT_PREFIX)) return null
+  const file = decodeFilePath(source.slice(PROJECT_PREFIX.length))
+  if (!file || file.length > 1024 || file.startsWith('/') || file.endsWith('/') || /[\\:\u0000-\u001f\u007f]/.test(file)) return null
+  if (file.split('/').some(part => !part || part === '.' || part === '..')) return null
+  if (isBlockedProjectRelPath(file)) return null
+  return file
+}
+
+function encodeRelativePath(relPath) {
+  return relPath.split('/').map(encodeURIComponent).join('/')
+}
+
+function encodeProjectRef(relPath) {
+  return PROJECT_PREFIX + encodeRelativePath(relPath)
+}
+
+function assertProjectRef(ref, projectDir, label) {
+  const relPath = projectAssetPath(ref)
+  if (relPath === null) {
+    fail(`${label} (${ref}) is not a valid project:<rel-path> reference or points to a restricted project path.`)
+  }
+  if (!projectDir) {
+    fail(`${label} (${ref}) requires AKB_PROJECT_DIR (or --project-dir <path>) to resolve project: references.`)
+  }
+  const resolvedRoot = path.resolve(projectDir)
+  if (!fs.existsSync(resolvedRoot)) {
+    fail(`${label} (${ref}) project directory not found: ${resolvedRoot}.`)
+  }
+  const realRoot = fs.realpathSync(resolvedRoot)
+  const resolved = path.resolve(realRoot, relPath)
+  if (!resolved.startsWith(realRoot + path.sep)) {
+    fail(`${label} (${ref}) resolves outside project root.`)
+  }
+  const lstat = fs.lstatSync(resolved, { throwIfNoEntry: false })
+  if (!lstat) {
+    fail(`${label} (${ref}) not found at ${resolved}.`)
+  }
+  if (lstat.isSymbolicLink()) {
+    fail(`${label} (${ref}) cannot use symbolic links.`)
+  }
+  const realFile = fs.realpathSync(resolved)
+  if (realFile !== resolved || !realFile.startsWith(realRoot + path.sep)) {
+    fail(`${label} (${ref}) cannot use symbolic links.`)
+  }
+  if (!lstat.isFile()) {
+    fail(`${label} (${ref}) is not a file at ${resolved}.`)
+  }
+  return { src: encodeProjectRef(relPath), relPath }
+}
+
 function assertLocalRelative(relPath, baseDir, label) {
   if (typeof relPath !== 'string' || !relPath.trim()) fail(`${label} must be a non-empty relative path.`)
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(relPath) || relPath.startsWith('/') || relPath.startsWith('\\')) {
-    fail(`${label} (${relPath}) must be a local relative path inside ${path.basename(baseDir)}/.`)
+    fail(`${label} (${relPath}) must be a local relative path inside ${path.basename(baseDir)}/ or project:<rel-path>.`)
   }
   const normalized = path.posix.normalize(relPath.replaceAll('\\', '/'))
   if (normalized === '..' || normalized.startsWith('../') || normalized.includes('/../')) {
@@ -42,10 +109,29 @@ function assertLocalRelative(relPath, baseDir, label) {
   if (resolved !== root && !resolved.startsWith(root + path.sep)) {
     fail(`${label} (${relPath}) resolves outside ${path.basename(baseDir)}/.`)
   }
-  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+  const lstat = fs.lstatSync(resolved, { throwIfNoEntry: false })
+  if (!lstat) {
+    fail(`${label} (${relPath}) not found at ${resolved}.`)
+  }
+  if (lstat.isSymbolicLink()) {
+    fail(`${label} (${relPath}) cannot use symbolic links.`)
+  }
+  const realRoot = fs.realpathSync(root)
+  const realResolved = fs.realpathSync(resolved)
+  if (realResolved !== realRoot && !realResolved.startsWith(realRoot + path.sep)) {
+    fail(`${label} (${relPath}) resolves outside ${path.basename(baseDir)}/.`)
+  }
+  if (!lstat.isFile()) {
     fail(`${label} (${relPath}) not found at ${resolved}.`)
   }
   return normalized
+}
+
+function assertMediaRef(value, baseDir, projectDir, label) {
+  if (typeof value !== 'string' || !value.trim()) fail(`${label} must be a non-empty path.`)
+  if (value.startsWith(PROJECT_PREFIX)) return assertProjectRef(value, projectDir, label)
+  const normalized = assertLocalRelative(value, baseDir, label)
+  return { src: encodeRelativePath(normalized), relPath: normalized }
 }
 
 function formatTime(seconds) {
@@ -362,7 +448,7 @@ function parseYaml(source) {
   return result
 }
 
-function validateAndNormalize(shotsFile) {
+function validateAndNormalize(shotsFile, projectDir) {
   const dir = path.dirname(shotsFile)
   let raw
   try {
@@ -380,7 +466,7 @@ function validateAndNormalize(shotsFile) {
   const language = raw.language === 'en' ? 'en' : raw.language === 'zh' ? 'zh' : 'auto'
   const title = typeof raw.title === 'string' ? raw.title.trim() : ''
   const hasAudio = typeof raw.audio === 'string' && raw.audio.trim() !== ''
-  const audio = hasAudio ? assertLocalRelative(raw.audio, dir, 'audio') : null
+  const audio = hasAudio ? assertMediaRef(raw.audio, dir, projectDir, 'audio').src : null
 
   const seenIds = new Set()
   let prevEnd = 0
@@ -414,16 +500,17 @@ function validateAndNormalize(shotsFile) {
       if (!m || typeof m !== 'object' || Array.isArray(m)) {
         fail(`shot "${id}" media[${mIdx}] must be an object.`)
       }
-      const src = assertLocalRelative(m.src, dir, `shot "${id}" media[${mIdx}].src`)
-      const ext = path.extname(src).toLowerCase()
+      const resolved = assertMediaRef(m.src, dir, projectDir, `shot "${id}" media[${mIdx}].src`)
+      const ext = path.posix.extname(resolved.relPath).toLowerCase()
       let kind
       if (IMAGE_EXTS.has(ext)) kind = 'image'
       else if (VIDEO_EXTS.has(ext)) kind = 'video'
-      else fail(`shot "${id}" media[${mIdx}].src (${src}) has unsupported media extension "${ext}".`)
+      else fail(`shot "${id}" media[${mIdx}].src (${m.src}) has unsupported media extension "${ext}".`)
 
+      const fallbackName = path.posix.basename(resolved.relPath)
       const label = typeof m.label === 'string' ? m.label.trim() : ''
-      const alt = typeof m.alt === 'string' ? m.alt.trim() : label || path.basename(src)
-      return { src, kind, label: label || path.basename(src), alt }
+      const alt = typeof m.alt === 'string' ? m.alt.trim() : label || fallbackName
+      return { src: resolved.src, kind, label: label || fallbackName, alt }
     })
 
     return { id, name, start, end, text, notes, media }
@@ -436,7 +523,7 @@ function renderMediaItem(item, shotId) {
   const safeSrc = escapeHtml(item.src)
   const safeLabel = escapeHtml(item.label)
   const safeAlt = escapeHtml(item.alt)
-  const zoom = `title="${safeLabel}" data-zoom-kind="${item.kind}" data-zoom-src="${safeSrc}" data-zoom-label="${safeLabel}" data-zoom-alt="${safeAlt}" data-zoom-shot="${escapeHtml(shotId)}"`
+  const zoom = `title="${safeLabel}" data-zoom-kind="${item.kind}" data-zoom-label="${safeLabel}" data-zoom-alt="${safeAlt}" data-zoom-shot="${escapeHtml(shotId)}"`
   if (item.kind === 'video') {
     return `<figure class="media-card is-video">
       <div class="media-stage">
@@ -898,12 +985,15 @@ function renderHtml(data) {
       app.addEventListener('click', (e) => {
         const trigger = e.target.closest('.zoom-trigger');
         if (!trigger) return;
-        const { zoomSrc, zoomAlt, zoomShot, zoomLabel, zoomKind } = trigger.dataset;
+        const { zoomAlt, zoomShot, zoomLabel, zoomKind } = trigger.dataset;
         const isVideo = zoomKind === 'video';
+        const mediaEl = isVideo ? trigger.previousElementSibling : trigger.querySelector('img');
+        const zoomSrc = mediaEl ? mediaEl.getAttribute('src') : '';
+        if (!zoomSrc) return;
         lightboxImg.hidden = isVideo;
         lightboxVideo.hidden = !isVideo;
         if (isVideo) {
-          trigger.previousElementSibling.pause();
+          mediaEl.pause();
           lightboxVideo.src = zoomSrc;
         } else {
           lightboxImg.src = zoomSrc;
@@ -939,11 +1029,37 @@ function renderHtml(data) {
 `
 }
 
-function buildOne(shotsFile) {
-  const data = validateAndNormalize(shotsFile)
+function buildOne(shotsFile, projectDir) {
+  const data = validateAndNormalize(shotsFile, projectDir)
   const outFile = path.join(path.dirname(shotsFile), 'index.html')
   fs.writeFileSync(outFile, renderHtml(data), 'utf8')
   return outFile
+}
+
+function parseArgValue(args, flag) {
+  const idx = args.indexOf(flag)
+  if (idx === -1) return null
+  const value = args[idx + 1]
+  if (!value || value.startsWith('--')) fail(`missing path after ${flag}`)
+  return value
+}
+
+function inferProjectDir(explicitDir, ...hints) {
+  if (explicitDir) return path.resolve(explicitDir)
+  if (process.env.AKB_PROJECT_DIR && process.env.AKB_PROJECT_DIR.trim()) {
+    return path.resolve(process.env.AKB_PROJECT_DIR.trim())
+  }
+  for (const hint of hints) {
+    if (!hint) continue
+    let cur = path.resolve(hint)
+    while (true) {
+      if (path.basename(cur) === '.akb') return path.dirname(cur)
+      const parent = path.dirname(cur)
+      if (parent === cur) break
+      cur = parent
+    }
+  }
+  return null
 }
 
 function findCardBundles(cardText) {
@@ -967,13 +1083,13 @@ function findCardBundles(cardText) {
 
 function main() {
   const args = process.argv.slice(2)
-  const shotsIdx = args.indexOf('--shots')
-  if (shotsIdx !== -1) {
-    const target = args[shotsIdx + 1]
-    if (!target) fail('missing path after --shots')
-    const resolved = path.resolve(target)
+  const explicitProjectDir = parseArgValue(args, '--project-dir')
+  const shotsTarget = parseArgValue(args, '--shots')
+  if (shotsTarget) {
+    const resolved = path.resolve(shotsTarget)
     if (!fs.existsSync(resolved)) fail(`shots file not found: ${resolved}`)
-    const out = buildOne(resolved)
+    const projectDir = inferProjectDir(explicitProjectDir, process.env.AKB_ASSET_DIR, path.dirname(resolved))
+    const out = buildOne(resolved, projectDir)
     process.stdout.write(`Built ${out}\n`)
     return
   }
@@ -982,6 +1098,7 @@ function main() {
   const cardFile = process.env.AKB_CARD_FILE
   if (!assetDir) fail('set AKB_ASSET_DIR (via akb task validate) or pass --shots <path/to/shots.yaml>.')
 
+  const projectDir = inferProjectDir(explicitProjectDir, assetDir)
   const targets = new Set()
   const cardText = cardFile && fs.existsSync(cardFile) ? fs.readFileSync(cardFile, 'utf8') : ''
   const bundleDirs = findCardBundles(cardText)
@@ -1001,7 +1118,7 @@ function main() {
   if (targets.size === 0) return
 
   for (const shotsFile of targets) {
-    buildOne(shotsFile)
+    buildOne(shotsFile, projectDir)
   }
 }
 

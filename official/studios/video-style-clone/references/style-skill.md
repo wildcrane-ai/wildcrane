@@ -29,5 +29,7 @@ Work on a copy under its existing name. For minor rule, wording, or metadata edi
 
 ## Show the review
 
-- **Comparison (`video`)**: Pair `reference/excerpt.mp4` and `verification/index.html` in one `<Compare frame="motion" shots="asset:verification/shots.yaml">`. Put source time ranges and the source link in Preview text outside the video and Skill.
-- **Skill package (`style-skill`)**: Group `SKILL.md` and `references/*.md` in a `<Set>`. When extending or revising a Skill, pair each changed file with its `.diff` (outside the Skill) under the same `label`.
+- **Comparison (`video`)**: Pair the reference clip (`project:<rel-path>` when using an uncut short project file, or `asset:reference/excerpt.mp4`) and `asset:verification/index.html` in one `<Compare frame="motion" shots="asset:verification/shots.yaml">`. Put source time ranges and the source link in Preview text outside the video and Skill.
+- **Skill brief (`skill-brief`)**: Write a 5-second scannable Markdown brief for human reviewers—never embed or attach raw `SKILL.md`, `references/*.md`, or `.diff` files (those are Agent implementation source; reviewers verify quality in `video` and inspect source in the delivered folder).
+  - **New or extended Skill**: Put an original visual style board image (`<Asset>`) at the top if produced, followed by compact bullets for: delivery path and standalone vs. composable positioning (with companion pairing if composable); covered core moves (highlighting additions when extending) and explicit out-of-scope boundaries; external tool or asset dependencies; and a tight file list with a half-sentence purpose per file.
+  - **Minor Skill edit (no blind-test)**: Present a plain-language change brief with 3–5 change takeaways, impact scope, and the touched file list (no diffs).

@@ -29,7 +29,7 @@ Read [contract and runtimes](references/contract.md) when writing sub-compositio
 
 ## Live review
 
-- **Motion Preview**: keep the project (with relative paths for media, fonts, scripts, and scenes) in its own task Asset subfolder, point the Studio's `frame="motion"` component at its entry HTML, and refresh in place on revisions. Render the final MP4 only after approval.
+- **Motion Preview**: keep the project (with relative paths for trimmed shot clips, fonts, scripts, and scenes) in its own task Asset subfolder so HyperFrames `check`/`render` stays self-contained, point the Studio's `frame="motion"` component at its entry HTML, and refresh in place on revisions. Read large project originals in place and trim into `assets/` rather than copying raw source videos or WAV masters into task assets. Render the final MP4 only after approval.
 - **Compressed audio**: use MP3 or AAC (`.m4a`) for timed audio; keep WAV masters outside the synced preview project.
 - **Real-time effects**: favor transforms and opacity; keep animated blur, backdrop filters, and other costly effects small or brief, bake static effects into assets, and simplify anything that stutters on play or seek.
 - **Playback check**: play and seek the motion Preview with sound to verify playback, cues, and audio sync.

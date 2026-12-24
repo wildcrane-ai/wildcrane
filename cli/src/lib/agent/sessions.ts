@@ -5,7 +5,7 @@ import { ExecutionError } from './harnesses/shared/failures'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { agentRecovery, antigravityProviderFailure, isSessionMissingFailure, pauseLine, recoveryTurnPrompt, RETRY_FILE_ENV, resumeBlocked, retryContinuePrompt } from './retry'
+import { agentRecovery, antigravityPausedFailure, isSessionMissingFailure, pauseLine, recoveryTurnPrompt, RETRY_FILE_ENV, resumeBlocked, retryContinuePrompt } from './retry'
 import { addUsage } from './harnesses/shared/usage'
 import { workspaceTask } from '../cloud/tasks'
 import { activeStudioPin, missingStudioVersion, readStudioSession, readVersion, studioSessionOwnedByTask } from './cloud-studios'
@@ -176,7 +176,7 @@ function reap(runs: RunRecord[], reaped: RunRecord[] = [], restore: RunRecord[] 
     // `runIsLive` gives a run with no pid yet its PENDING_MS — the command that started it
     // hasn't spawned the watcher. Past that, nothing is ever going to report on it.
     if (r.status !== 'running' || matches && !matches(r) || runIsLive(r)) continue
-    const failedAntigravity = r.harness === 'antigravity' && (r.retryPause || antigravityProviderFailure(r.failure))
+    const failedAntigravity = r.harness === 'antigravity' && (r.retryPause || antigravityPausedFailure(r.failure))
     r.status = r.stopping ? 'stopped' : failedAntigravity ? 'error' : 'interrupted'
     r.code = r.status === 'error' ? 1 : null
     if (r.status === 'error') r.retryPause ??= 'manual'
@@ -363,6 +363,18 @@ function endedDeliveryRefusal(r: RunRecord, refusals?: Map<string, RunRefusal | 
 // The agent's process never came up. `notInstalled` answers for a run recorded before the mark.
 const neverStarted = (r: RunRecord): boolean => r.unspawned === true || !!r.errorWhy?.some((why) => why.kind === 'notInstalled')
 
+/** Confirmed ended before the first prompt was submitted, with no side effects,
+ *  and not continuing an existing session or landing a delivery. */
+export function canReplayFromOrigin(run: Pick<RunRecord, 'harness' | 'unspawned' | 'unsubmitted' | 'submitted' | 'result' | 'deliveryPhase' | 'resumedFrom' | 'continues' | 'failure' | 'retry' | 'errorWhy' | 'pendingWrites' | 'cleanup' | 'blocker' | 'status'>): boolean {
+  if (run.deliveryPhase === 'land' || run.submitted === true || run.result) return false
+  if (carriesSession(run as RunRecord)) return false
+  if (run.blocker || hasUnconfirmedCleanup(run)) return false
+  const failure = run.failure ?? run.retry?.pending?.failure
+  if (failure?.code === 'idle_timeout') return false
+  if (requiresOriginalSession(run.harness) && isSessionMissingFailure(failure)) return false
+  return neverStarted(run as RunRecord) || run.unsubmitted === true
+}
+
 /** Nothing stands behind this run to continue (#1321): an agent that never started, or one
  *  that never named its session. */
 const lacksSession = (r: RunRecord): boolean => neverStarted(r) || !resumeIdOf(r)
@@ -431,8 +443,9 @@ function manualResumeRefusal(run: RunRecord, evidence: ReturnType<typeof manualR
   if (mode === 'session' && !evidence.ownershipOk) {
     return refusal('runNoSession', 'The session belongs to another task.')
   }
+  const replayOrigin = mode === 'session' && !evidence.session && canReplayFromOrigin(run)
   const diagnostic = mode === 'session'
-    ? resumeBlocked({ stopped: evidence.stopped, session: evidence.session })
+    ? resumeBlocked({ stopped: evidence.stopped, session: replayOrigin ? 'origin' : evidence.session })
     : resumeBlocked(evidence)
   if (diagnostic) return refusal('runNoSession', diagnostic)
   if (run.runtime && runRuntimeById(run.runtime)?.harness !== run.harness) {
@@ -1024,6 +1037,7 @@ interface FreshStart {
   notes: string[]
   retry?: boolean
   again?: AgentRequest
+  keepFork?: boolean
 }
 
 export interface ResumeOptions {
@@ -1121,20 +1135,23 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
   const pending = !manual && prev.status !== 'stopped' && (automatic || !process.env[RETRY_FILE_ENV])
     ? prev.retry?.pending : undefined
   if (automatic && !pending) return refusal('runContinued', 'The automatic retry is no longer pending.')
-  const resetReplay = !isLand && pending?.sessionAction === 'reset_replay'
-  let session = forced || resetReplay ? undefined : resumeSessionId(prev)
+  const replayOrigin = !isLand && canReplayFromOrigin(prev)
+  let session = forced ? undefined : resumeSessionId(prev)
+  const resetReplay = !isLand && (pending?.sessionAction === 'reset_replay' || !forced && !session && replayOrigin)
+  if (resetReplay) session = undefined
   if (manual) {
     const evidence = manualRecoveryEvidence(prev, runs)
     const blocked = manualResumeRefusal(prev, evidence, manual)
     if (blocked) return blocked
-    session = requireSession ? evidence.session : undefined
+    session = requireSession && !resetReplay ? evidence.session : undefined
     if (!await executionHeld(executionOf())) return refusal('runContinued', pauseLine('authorization'))
   } else if (pending) {
     const evidence = runRecoveryEvidence(prev, session, runs)
     if (session && !evidence.ownershipOk) {
       return retryRefusal(prev, 'unsafe')
     }
-    const replayable = !requiresOriginalSession(prev.harness) && pending.failure.code !== 'idle_timeout' && (neverStarted(prev) || resetReplay)
+    const replayable = pending.failure.code !== 'idle_timeout'
+      && (replayOrigin || !requiresOriginalSession(prev.harness) && (neverStarted(prev) || resetReplay))
     if (agentRecovery({ ...evidence, replayable }) === 'unsafe') {
       return retryRefusal(prev, 'unsafe')
     }
@@ -1174,15 +1191,40 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
       throw error
     }
   } else {
-    const again = resetReplay || forced ? readSpec(prev.sessionId)?.again : undefined
+    const prevSpec = readSpec(prev.sessionId)
+    const forkSource = !forced && replayOrigin && prev.continues?.fork
+      ? prev.continues.resumeId ?? prevSpec?.plan.forkSource
+      : undefined
+    const again = resetReplay || forced ? prevSpec?.again : undefined
     const ask = again ?? retryAsk(prev) ?? requestOf(prev)
-    const started = await planRetry(prev, ask, sessionId, cwd)
-    if ('error' in started) return started
-    ;({ plan, fresh } = started)
-    fresh.again = again
-    const restart = restartPrompt(again ?? requestOf(prev), prev.deliveryId)
-    fresh.prompt = restart ?? [RESUME_PROMPT, fresh.prompt].join('\n\n')
-    if (!lacksSession(prev) && !forced) fresh.retry = false
+    plan = null
+    if (forkSource) {
+      const runtime = prev.runtime && runRuntimeById(prev.runtime) ? prev.runtime : undefined
+      plan = planFork({ harness: prev.harness, resumeId: forkSource, cwd }, prev.agent ?? agentForRun(ask),
+        runtime ? { pin: runtime } : {}, sessionId)
+      if (plan) {
+        fresh = {
+          prompt: prevSpec?.prompt ?? buildRun({ ...ask, title: titleOf(ask.id), runtime: plan.runtime, pictures: prev.pictures }, cwd),
+          notes: [],
+          retry: true,
+          again: prevSpec?.again,
+          keepFork: true,
+        }
+      }
+    }
+    if (!fresh) {
+      const started = await planRetry(prev, ask, sessionId, cwd)
+      if ('error' in started) return started
+      ;({ plan, fresh } = started)
+      fresh.again = again
+      if (replayOrigin && prevSpec) {
+        fresh.prompt = prevSpec.prompt
+      } else {
+        const restart = restartPrompt(again ?? requestOf(prev), prev.deliveryId)
+        fresh.prompt = restart ?? [RESUME_PROMPT, fresh.prompt].join('\n\n')
+      }
+      if (!lacksSession(prev) && !forced && !replayOrigin) fresh.retry = false
+    }
   }
   if (!plan) {
     const agent = prev.harness || 'the agent that started it'
@@ -1197,7 +1239,7 @@ export async function openResume(id: string, options?: boolean | ResumeOptions):
   if ('error' in opened) return opened
   if (!opened.spec.prompt && buildResume) opened.spec.prompt = buildResume
   if (opts?.notes?.trim() && strictBuild) opened.spec.prompt = [opened.spec.prompt || resumePrompt(prev.deliveryId, prev.action, prev.cardId ?? undefined), opts.notes].join('\n\n')
-  if (requireSession) {
+  if (requireSession && !resetReplay) {
     const cardId = prev.cardId ?? undefined
     const prompt = opened.spec.prompt || (compactTaskPrompt({ action: prev.action, id: cardId })
       ? resumePrompt(prev.deliveryId, prev.action, cardId) : '')
@@ -1284,7 +1326,9 @@ async function resumeHeld(
     cwd: plan.cwd,
     argv: plan.argv,
     ...(retry
-      ? {}
+      ? {
+          ...(fresh?.keepFork && prev.continues?.fork ? { continues: prev.continues, sessionCostFrom: prev.sessionCostFrom } : {}),
+        }
       : {
           resumeId: plan.resumeId ?? undefined,
           resumedFrom: prev.sessionId,
@@ -1332,7 +1376,8 @@ async function resumeHeld(
           return refusal('runNoSession', 'The previous execution could not be confirmed stopped.')
         }
       }
-      if (manual === 'session' && (evidence.session !== plan.resumeId || latest.harness !== plan.harness
+      if (manual === 'session' && ((plan.resumeId ? evidence.session !== plan.resumeId : !canReplayFromOrigin(latest))
+        || latest.harness !== plan.harness
         || !!latest.runtime && latest.runtime !== plan.runtime || !!latest.cwd && latest.cwd !== plan.cwd && !codingLand
         || latest.deliveryId !== prev.deliveryId)) {
         return refusal('runContinued', 'The original run changed. Check its latest record before resuming.')
@@ -1343,7 +1388,9 @@ async function resumeHeld(
     }
     if (automatic && latest.harness === 'antigravity') {
       const evidence = runRecoveryEvidence(latest, resumeSessionId(latest), all)
-      if (!evidence.ownershipOk || evidence.session !== plan.resumeId || resumeBlocked(evidence)) {
+      const replay = !plan.resumeId && canReplayFromOrigin(latest)
+      if (replay ? (!evidence.stopped || evidence.unconfirmedCleanup)
+        : (!evidence.ownershipOk || evidence.session !== plan.resumeId || resumeBlocked(evidence))) {
         return refusal('runNoSession', resumeBlocked(evidence) ?? 'Could not verify the original Antigravity session.')
       }
       record.retrySpend = runSpend(latest)
@@ -1391,13 +1438,13 @@ async function resumeHeld(
       r.pictures = record.pictures
     })
   }
-  // Antigravity and Grok forks can persist the session before the first task prompt.
-  const pending = pendingZcode ?? pendingGrokFork ?? (prev.harness === 'antigravity' && !prev.submitted && !prev.result
+  // Antigravity, Grok forks and pre-submit setup failures can retain their original prompt spec.
+  const pending = pendingZcode ?? pendingGrokFork ?? ((prev.harness === 'antigravity' || prev.unsubmitted) && !prev.submitted && !prev.result
     ? readSpec(prev.sessionId) : null)
   const again = fresh?.again ?? pendingGrokFork?.again
   const taskPrompt = compactTaskPrompt({ action: prev.action, id: prev.cardId ?? undefined })
   const prompt = fresh?.prompt ?? (taskPrompt ? '' : pending?.prompt) ?? ''
-  const studioAtLaunch = !!fresh || !pending?.prompt || pending.studioAtLaunch === true
+  const studioAtLaunch = pending ? pending.studioAtLaunch === true : !!fresh
   const taskTurn = taskPrompt && (fresh || pending)
     ? { transcript: again?.carry?.transcript ?? (pending ?? readSpec(prev.sessionId))?.taskTurn?.transcript }
     : undefined
@@ -1505,6 +1552,7 @@ export async function closeRun(
     failure?: RunRecord['failure']
     retryPause?: RunRecord['retryPause']
     retryHistory?: RunRecord['retryHistory']
+    unsubmitted?: boolean
     note?: string
     errorWhy?: RunReason[]
     noteWhy?: RunReason[]
@@ -1520,6 +1568,10 @@ export async function closeRun(
     if (res.error) run.error = res.error
     run.failure = res.failure
     run.retryPause = res.retryPause
+    if (res.unsubmitted && !run.submitted) {
+      run.unsubmitted = true
+      if (!carriesSession(run) && run.deliveryPhase !== 'land') run.resumeId = undefined
+    }
     if (res.retryHistory?.length) run.retryHistory = res.retryHistory
     if (run.retry) {
       delete run.retry.launching
@@ -1557,7 +1609,7 @@ export async function closeRun(
   recordReflection(closed)
   recordProjectDescription(closed)
   if (closed.status === 'done' || closed.harness !== 'antigravity' && !closed.retry?.pending
-    && !hasUnsentZcodePictures(closed) && !hasUnsentGrokForkPrompt(closed)) dropSpec(sessionId)
+    && !closed.unsubmitted && !hasUnsentZcodePictures(closed) && !hasUnsentGrokForkPrompt(closed)) dropSpec(sessionId)
   pruneLogs(new Set(readRuns().filter(runIsLive).map(run => run.sessionId)))
 }
 

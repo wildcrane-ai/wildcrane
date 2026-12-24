@@ -8,8 +8,11 @@ import { provenNewer } from './launcher'
 import { VERSION } from './protocol'
 import { openBrowser } from './settings-browser'
 import { compare, versionDir } from './update'
+import { createSidebarProxy, type SidebarContextRequest, type SidebarEntry } from './sidebar-proxy'
 import page from './settings.html'
 import client from 'virtual:settings-client'
+
+export type { SidebarContextRequest, SidebarEntry }
 
 export interface SettingsContext { path?: string; project?: string }
 export type SettingsAction = (action: string, body: Record<string, unknown>, context: SettingsContext) => Promise<unknown>
@@ -81,6 +84,23 @@ export async function openSettings(action: SettingsAction, context: SettingsCont
     } finally { fs.rmSync(lock, { force: true }) }
   }
   throw new Error('settings_unavailable')
+}
+
+export async function openSidebarEntry(action: SettingsAction, context: SidebarContextRequest = {}): Promise<SidebarEntry> {
+  if (process.env.WILDCRANE_JOB) throw new Error('nested_session')
+  const held = discover()
+  if (held) {
+    try {
+      const result = await control(held, 'sidebar', context)
+      if (result.ok) return await result.json() as SidebarEntry
+    } catch {}
+  }
+  await openSettings(action, context.projectDir ? { path: context.projectDir } : {}, false)
+  const ready = discover()
+  if (!ready) throw new Error('settings_unavailable')
+  const result = await control(ready, 'sidebar', context)
+  if (!result.ok) throw new Error('settings_unavailable')
+  return await result.json() as SidebarEntry
 }
 
 /** The newest Runner that ran here and carries a settings page, when newer than this one. */
@@ -167,6 +187,13 @@ export async function startSettingsServer(action: SettingsAction, port = 0) {
   }
   let origin = ''
   let record: RecordFile
+  const issueSettingsUrl = (context: SettingsContext): string => {
+    const ticket = random()
+    tickets.set(ticket, { context, until: Date.now() + 12 * 3600_000 })
+    keep()
+    return `${origin}/#${ticket}`
+  }
+  const sidebar = createSidebarProxy({ origin: () => origin, issueSettingsUrl })
   const json = (res: http.ServerResponse, code: number, value: unknown) => {
     res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(value))
   }
@@ -175,10 +202,27 @@ export async function startSettingsServer(action: SettingsAction, port = 0) {
     res.setHeader('x-settings-version', PAGE_VERSION)
     res.setHeader('referrer-policy', 'no-referrer')
     res.setHeader('x-content-type-options', 'nosniff')
+    if (req.headers.host !== origin.slice(7)) return json(res, 403, { error: 'forbidden' })
+    let parsedUrl: URL
+    try { parsedUrl = new URL(req.url ?? '/', origin) }
+    catch { return json(res, 400, { error: 'bad_request' }) }
+    try {
+      if (await sidebar.handle(req, res, parsedUrl)) return
+    } catch {
+      if (!res.headersSent) json(res, 500, { error: 'failed' })
+      return
+    }
     res.setHeader('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-    if (req.headers.host !== origin.slice(7) || (req.headers.origin && req.headers.origin !== origin)
-      || (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(String(req.headers['sec-fetch-site'])))) return json(res, 403, { error: 'forbidden' })
     const route = req.url
+    const fetchSite = req.headers['sec-fetch-site']
+    const allowTopLevelNavigation = req.method === 'GET'
+      && route === '/'
+      && req.headers.origin === undefined
+      && req.headers['sec-fetch-mode'] === 'navigate'
+      && req.headers['sec-fetch-dest'] === 'document'
+      && (fetchSite === 'same-site' || fetchSite === 'cross-site')
+    if ((req.headers.origin !== undefined && req.headers.origin !== origin)
+      || (fetchSite !== undefined && !['same-origin', 'none'].includes(String(fetchSite)) && !allowTopLevelNavigation)) return json(res, 403, { error: 'forbidden' })
     try {
       if (req.method === 'GET' && (route === '/' || route === '/settings-client.js')) {
         res.writeHead(200, { 'content-type': route === '/' ? 'text/html; charset=utf-8' : 'text/javascript; charset=utf-8' })
@@ -188,13 +232,16 @@ export async function startSettingsServer(action: SettingsAction, port = 0) {
       let raw = ''
       for await (const data of req) { raw += data; if (raw.length > 16_384) return json(res, 413, { error: 'too_large' }) }
       const body = JSON.parse(raw || '{}') as Record<string, unknown>
-      if (route === '/control/ping' || route === '/control/open') {
+      if (route === '/control/ping' || route === '/control/open' || route === '/control/sidebar') {
         if (req.headers.authorization !== `Bearer ${secret}`) return json(res, 403, { error: 'forbidden' })
         if (route === '/control/ping') return json(res, 200, { ready: true })
-        const ticket = random()
-        tickets.set(ticket, { context: { path: typeof body.path === 'string' ? body.path : undefined, project: typeof body.project === 'string' ? body.project : undefined }, until: Date.now() + 12 * 3600_000 })
-        keep()
-        return json(res, 200, { url: `${origin}/#${ticket}` })
+        if (route === '/control/sidebar') {
+          return json(res, 200, await sidebar.issueEntry({
+            projectDir: typeof body.projectDir === 'string' ? body.projectDir : undefined,
+            host: typeof body.host === 'string' ? body.host : undefined,
+          }))
+        }
+        return json(res, 200, { url: issueSettingsUrl({ path: typeof body.path === 'string' ? body.path : undefined, project: typeof body.project === 'string' ? body.project : undefined }) })
       }
       if (req.headers.origin !== origin) return json(res, 403, { error: 'forbidden' })
       if (route === '/session') {

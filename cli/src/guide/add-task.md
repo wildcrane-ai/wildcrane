@@ -1,9 +1,9 @@
 # Add tasks
 
-Create new work with `akb task create "<request>" --studio <id>` (add `--related` to link an existing card; read `--help` for other options). Use `--title "<title>"` only when drafting the card file yourself in this session without starting planning.
+Create new work with `akb task create "<request>" --studio <id>` (add `--related` to link an existing card; read `--help` for other options). Use `--title "<title>"` only when drafting the card file yourself in this session.
 
 - **Previews**: follow "Preview selection" in `$WILDCRANE_GUIDES_DIR/board.md` for the new task's Studio. Pass the selected IDs with `--previews` (use `""` for none) and use `--preview-definitions-file` for custom Previews. Check `akb task review <id>` before reporting them as saved.
-- **Dependencies**: create prerequisites first and pass their IDs with `--blocked-by` for grouped or standalone tasks. Prerequisites hold execution while refinement proceeds.
+- **Dependencies**: create prerequisites first and pass their IDs with `--blocked-by` for grouped or standalone tasks.
 - **Project context**: read relevant project files and `docs/kanban/memory/agents/planner/planning.md` before drafting.
 
 ## Group tasks

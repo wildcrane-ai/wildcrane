@@ -6,14 +6,14 @@ import gsap from 'gsap/dist/gsap.min.js' with { type: 'text' }
 import { MOTION_ASPECT, MOTION_SIZES } from '../../../preview-components/src/internal/frame-variants'
 import { encodeFileReferencePath, splitFileReference } from '../../../preview-components/src/internal/file-references'
 import { prependToHead } from '../../../preview-components/src/internal/hyperframe-document'
-import { decodeFilePath } from '../../../preview-components/src/internal/task-assets'
+import { decodeFilePath, isProjectRef, projectAssetPath } from '../../../preview-components/src/internal/task-assets'
 import { cssDestinations, htmlDestinations, htmlTags, htmlValue } from '../../../preview-components/src/internal/web-references'
 import { htmlPreviewBridge } from '../../../shared/html-preview-bridge.js'
-import { bundleFiles, BUNDLE_FILE_LIMIT } from './cloud/asset-bundle'
+import { bundleFiles } from './cloud/asset-bundle'
 import { isHtmlFile } from './dress-page'
 import { realPathOf } from './machine/project'
 import { mountMotion } from './motion-playback'
-import { ASSET_FILE_LIMIT } from './shared/file-limits'
+import { TEXT_BUFFER_LIMIT } from './shared/file-limits'
 
 const MOUNT = 'data-composition-src'
 const COLOR_GRADING = 'data-color-grading'
@@ -73,16 +73,32 @@ export class MotionPreviewError extends Error {
 
 export async function compileMotionPreview(
   entry: string,
-  options: { assetRoot?: string; observe?: (file: string) => void } = {},
+  options: {
+    assetRoot?: string
+    bundleRoot?: string
+    projectRoot?: string
+    rewriteProjectRef?: (relPath: string, suffix: string) => string
+    observe?: (file: string) => void
+    allowFile?: (file: string) => boolean
+    allowProjectFile?: (file: string) => boolean
+    stageOnlyVisited?: boolean
+  } = {},
 ) {
-  const { assetRoot, observe } = options
+  const { assetRoot, bundleRoot, projectRoot, rewriteProjectRef, observe, allowFile, allowProjectFile, stageOnlyVisited } = options
   const [
-    { bundleToSingleHtml, checkSubCompositionUsability, parseHTMLContent, parsesAsScript, RUNTIME_BOOTSTRAP_ATTR, validateHyperframeHtmlContract },
+    { bundleToSingleHtml, checkSubCompositionUsability, parseHTMLContent, parsesAsScript, RUNTIME_BOOTSTRAP_ATTR },
+    { lintHyperframeHtml },
     { getHyperframeRuntimeScript },
-  ] = await Promise.all([import('@hyperframes/core/compiler'), import('@hyperframes/core/runtime-script')])
-  const root = path.dirname(entry)
+  ] = await Promise.all([
+    import('@hyperframes/core/compiler'),
+    import('@hyperframes/core/lint'),
+    import('@hyperframes/core/runtime-script'),
+  ])
+  const root = bundleRoot ? realPathOf(bundleRoot) : path.dirname(entry)
+  const realProjectRoot = projectRoot ? realPathOf(projectRoot) : null
   const sources = new Map<string, string>()
   const files = new Set<string>()
+  const projectDeps = new Set<string>()
   const active = new Set<string>()
   let nested = false
 
@@ -93,10 +109,29 @@ export async function compileMotionPreview(
       throw Error('outside the motion project or inside a hidden path')
     }
     if (realPathOf(file) !== file) throw Error('symbolic links are not allowed')
+    if (allowFile && !allowFile(file)) throw Error('file is not allowed in this scope')
     const stat = fs.statSync(file, { throwIfNoEntry: false })
     if (!stat?.isFile()) return false
-    if (stat.size > ASSET_FILE_LIMIT) throw Error('this asset is over 100 MiB')
     return true
+  }
+
+  const resolveProjectRef = (src: string, file: string, offset: number, text: string): string => {
+    const report = (message: string) => new MotionPreviewError(file, lineOf(text, offset), `${src}: ${message}`)
+    const [base, suffix] = splitFileReference(src)
+    const rel = projectAssetPath(base)
+    if (!rel) throw report('invalid or restricted project path')
+    if (!realProjectRoot) throw report('project root is unavailable')
+    const target = path.resolve(realProjectRoot, rel)
+    if (!target.startsWith(realProjectRoot + path.sep)) throw report('outside the project directory')
+    if (realPathOf(target) !== target) throw report('symbolic links are not allowed')
+    if (allowProjectFile && !allowProjectFile(target)) throw report('file is not allowed in this scope')
+    const stat = fs.statSync(target, { throwIfNoEntry: false })
+    if (!stat?.isFile()) throw report('file not found')
+    observe?.(target)
+    projectDeps.add(target)
+    return rewriteProjectRef
+      ? rewriteProjectRef(rel, suffix)
+      : `/__wc_project__/${encodeFileReferencePath(rel.split('/'))}${suffix}`
   }
 
   const visit = (file: string) => {
@@ -104,13 +139,18 @@ export async function compileMotionPreview(
     if (!safeFile(file)) throw Error(`file not found: ${file}`)
     observe?.(file)
     files.add(file)
-    if (files.size > BUNDLE_FILE_LIMIT) throw Error(`A motion preview holds at most ${BUNDLE_FILE_LIMIT} files.`)
     const html = isHtmlFile(file)
     if (!html && !/\.css$/i.test(file)) return
+    if (fs.statSync(file).size > TEXT_BUFFER_LIMIT) throw Error('text file exceeds the 32 MiB limit')
     active.add(file)
     const text = fs.readFileSync(file, 'utf8')
     const edits: { start: number; end: number; value: string }[] = []
     const dependency = (src: string, offset: number, mount = false) => {
+      if (isProjectRef(src)) {
+        if (mount) throw new MotionPreviewError(file, lineOf(text, offset), `${src}: sub-compositions must stay inside the motion folder`)
+        resolveProjectRef(src, file, offset, text)
+        return undefined
+      }
       if (!mount && (!src || isRemote(src) && !/^(?:file|asset):/i.test(src))) return
       const report = (message: string) => new MotionPreviewError(file, lineOf(text, offset), `${src || MOUNT}: ${message}`)
       const name = decodeFilePath(splitFileReference(src)[0])
@@ -136,30 +176,58 @@ export async function compileMotionPreview(
       }
       return target
     }
-    for (const ref of html ? htmlDestinations(text) : cssDestinations(text)) dependency(ref.src, ref.start)
+    for (const ref of html ? htmlDestinations(text) : cssDestinations(text)) {
+      if (isProjectRef(ref.src)) {
+        const rewritten = resolveProjectRef(ref.src, file, ref.start, text)
+        edits.push({ start: ref.start, end: ref.end, value: html && !ref.rawText ? escapeAttribute(rewritten) : rewritten })
+      } else {
+        dependency(ref.src, ref.start)
+      }
+    }
     if (html) for (const tag of htmlTags(text)) {
       const grading = tag.attributes.get(COLOR_GRADING)
       if (grading) {
-        const lut = colorGradingLut(htmlValue(grading.src))
-        if (lut) dependency(lut, tag.offset + grading.start)
+        const rawGrading = htmlValue(grading.src)
+        const lut = colorGradingLut(rawGrading)
+        if (lut) {
+          if (isProjectRef(lut)) {
+            const rewritten = resolveProjectRef(lut, file, tag.offset + grading.start, text)
+            try {
+              const parsed = JSON.parse(rawGrading) as { lut?: unknown }
+              if (typeof parsed.lut === 'string') parsed.lut = rewritten
+              else if (parsed.lut && typeof parsed.lut === 'object') (parsed.lut as { src?: unknown }).src = rewritten
+              const start = tag.offset + grading.start
+              const end = tag.offset + grading.end
+              const value = escapeAttribute(JSON.stringify(parsed))
+              edits.push({ start, end, value: /["']/.test(text[start - 1] ?? '') ? value : `"${value}"` })
+            } catch { /* ignore */ }
+          } else {
+            dependency(lut, tag.offset + grading.start)
+          }
+        }
       }
-      // Mounts resolve from the entry during assembly. The compiler rebases src and href on its own.
-      for (const key of [MOUNT, ...(file === entry ? [] : ['poster', 'xlink:href'])]) {
+      // Mounts resolve from the entry during assembly. The compiler rebases src and href relative to the entry dir.
+      const nestedEntry = path.dirname(entry) !== root
+      const isExternalCode = tag.name === 'script' || (tag.name === 'link' && /\bstylesheet\b/i.test(tag.attributes.get('rel')?.src ?? ''))
+      const rebaseAttrs = file === entry ? [MOUNT] : [MOUNT, 'poster', 'xlink:href', ...(nestedEntry && !isExternalCode ? ['src', 'href'] : [])]
+      for (const key of rebaseAttrs) {
         const attribute = tag.attributes.get(key)
         if (!attribute) continue
         const src = htmlValue(attribute.src).trim()
+        if (key !== MOUNT && isProjectRef(src)) continue
         const start = tag.offset + attribute.start
         const end = tag.offset + attribute.end
         const mount = key === MOUNT
         nested ||= mount
         const target = dependency(src, start, mount)
         if (!target) continue
-        const name = relative(target)
+        const name = mount ? path.relative(path.dirname(entry), target).split(path.sep).join('/') : relative(target)
         const value = escapeAttribute(mount ? name : encodeFileReferencePath(name.split('/')) + splitFileReference(src)[1])
         edits.push({ start, end, value: /["']/.test(text[start - 1] ?? '') ? value : `"${value}"` })
       }
       if (file !== entry && tag.name === 'style') {
         for (const ref of cssDestinations(text.slice(tag.contentStart, tag.contentEnd))) {
+          if (isProjectRef(ref.src)) continue
           const start = tag.contentStart + ref.start - 1
           const end = tag.contentStart + ref.end + 1
           // Quoted imports need url() for the compiler's CSS path rewriter.
@@ -185,10 +253,16 @@ export async function compileMotionPreview(
 
   visit(entry)
   const inSubfolder = !!assetRoot && realPathOf(root).startsWith(realPathOf(assetRoot) + path.sep)
-  const stagedScope = nested || inSubfolder ? [...bundleFiles(root, true).values()] : [...files]
+  const rawScope = !stageOnlyVisited && (bundleRoot || nested || inSubfolder) ? [...bundleFiles(root, true).values()] : [...files]
+  const stagedScope = allowFile ? rawScope.filter(allowFile) : rawScope
   const stagedSet = new Set(stagedScope)
-  const guard = await validateHyperframeHtmlContract(prependToHead(sources.get(entry)!, inlineScript(gsap)))
-  if (!guard.isValid) throw new MotionPreviewError(entry, 1, guard.missingKeys.join('; '))
+  const entryRel = relative(entry)
+  const guard = await lintHyperframeHtml(
+    prependToHead(sources.get(entry)!, inlineScript(gsap)),
+    entryRel.includes('/') ? { compSrcPath: entryRel } : undefined,
+  )
+  const guardErrors = guard.findings.filter(finding => finding.severity === 'error').map(finding => finding.message)
+  if (guardErrors.length) throw new MotionPreviewError(entry, 1, guardErrors.join('; '))
 
   // Stage the same project scope used for validation and sync.
   const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'wildcrane-motion-'))
@@ -197,10 +271,13 @@ export async function compileMotionPreview(
     const stagingToSource = new Map<string, string>()
     for (const file of stagedScope) {
       observe?.(file)
+      const source = sources.get(file)
+      if (source === undefined && !INLINABLE_EXT.test(file) && (fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) > TEXT_BUFFER_LIMIT) {
+        continue
+      }
       const rel = relative(file)
       const target = path.join(staging, rel)
       fs.mkdirSync(path.dirname(target), { recursive: true })
-      const source = sources.get(file)
       if (source === undefined) fs.copyFileSync(file, target, fs.constants.COPYFILE_FICLONE)
       else fs.writeFileSync(target, source)
       stagingToSource.set(target, file)
@@ -208,7 +285,7 @@ export async function compileMotionPreview(
     }
     const readByBundler = new Set<string>()
     const output = await bundleToSingleHtml(staging, {
-      entryFile: path.basename(entry),
+      entryFile: relative(entry),
       inlineAssets: true,
       runtime: 'placeholder',
       staticGuard: false,
@@ -303,8 +380,8 @@ export async function compileMotionPreview(
     const bridge = htmlPreviewBridge.replace('<script>', '<script data-motion-preview>')
     const playback = inlineScript(`(${mountMotion.toString()})(${JSON.stringify(MOTION_ASPECT)},${JSON.stringify(MOTION_SIZES)});`)
     const preview = prependToHead(html, bridge + (hasGsap ? '' : inlineScript(gsap)) + playback)
-    if (Buffer.byteLength(preview) > ASSET_FILE_LIMIT) throw new Error('A preview variant is over 100 MiB.')
-    return { html: preview, dependencies, scope }
+    if (Buffer.byteLength(preview) > TEXT_BUFFER_LIMIT) throw new Error('A compiled motion preview exceeds 32 MiB.')
+    return { html: preview, dependencies, scope, projectDependencies: [...projectDeps] }
   } catch (error) {
     if (error instanceof Error) error.message = error.message.replaceAll(staging + path.sep, root + path.sep)
     throw error

@@ -1,0 +1,62 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "wildcrane",
+  "name": "WildCrane",
+  "version": "0.1.28",
+  "description": "Discuss goals in Orca, auto-start the local WildCrane Runner, and dispatch coding tasks to Orca live terminals and worktrees.",
+  "author": { "name": "WildCrane", "url": "https://wildcrane.ai" },
+  "repository": "https://github.com/wildcrane-ai/wildcrane",
+  "homepage": "https://wildcrane.ai",
+  "license": "Apache-2.0",
+  "engines": { "orca": ">=1.4.276" },
+  "pluginApi": 1,
+  "main": "worker/index.mjs",
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "workspace:create" },
+    { "kind": "agent:read" },
+    { "kind": "agent:launch" },
+    { "kind": "terminal:send" }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "wildcrane-sidebar",
+        "title": "WildCrane",
+        "icon": "layers",
+        "entry": "panel/index.html",
+        "ui": "html"
+      }
+    ],
+    "commands": [
+      { "id": "wildcrane.openBoard", "title": "WildCrane: Open Board" },
+      { "id": "wildcrane.openSettings", "title": "WildCrane: Open Settings" }
+    ],
+    "statusBarItems": [
+      {
+        "id": "wildcrane-status",
+        "text": "WildCrane",
+        "icon": "layers",
+        "tooltip": "WildCrane Runner",
+        "command": "wildcrane.openBoard"
+      }
+    ],
+    "events": [
+      { "on": "agent.status.changed" },
+      { "on": "workspace.changed" },
+      { "on": "workspace.removed" }
+    ],
+    "hooks": [
+      { "event": "agent.launch.before", "onError": "pass" }
+    ],
+    "mcpServers": [
+      {
+        "name": "wildcrane",
+        "command": "npx",
+        "args": ["-y", "wildcrane-runner@latest", "--mcp", "orca"]
+      }
+    ]
+  }
+}

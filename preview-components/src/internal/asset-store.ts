@@ -19,9 +19,9 @@ export type AssetInfo =
   | { layout: 'file'; entry: EntryInfo }
   | { layout: 'manifest'; entrypoint: string; entries: Record<string, EntryInfo> }
 
-export type AccessRequest = { path?: string; variants?: string[]; sources?: string[]; mode?: 'direct' | 'bundle' }
+export type AccessRequest = { path?: string; variants?: string[]; sources?: string[]; mode?: 'direct' | 'bundle'; motion?: boolean; root?: string; dirBundle?: boolean }
 export type AccessCandidate =
-  | { source: string; variant: string; state: 'ready'; url: string; content_type: string; size?: number; expires_at?: string; meta?: AssetMeta }
+  | { source: string; variant: string; state: 'ready'; url: string; content_type: string; size?: number; expires_at?: string; meta?: AssetMeta; inline_html?: string }
   | { source: string; variant: string; state: 'preparing'; retry_after_ms: number }
   | { source: string; variant: string; state: 'unavailable' }
 export type AssetAccess = { candidates: AccessCandidate[] }

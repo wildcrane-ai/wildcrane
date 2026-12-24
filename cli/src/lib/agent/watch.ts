@@ -60,7 +60,7 @@ import { createIdleWatchdog, idleFailure } from './idle'
 import { agentRecovery, antigravityProviderFailure, backoffMs, isSessionMissingFailure, makeFailure, MAX_RETRY_ATTEMPTS, pauseLine, planRetry, retryBudget, RETRY_FILE_ENV, retryContinuePrompt, retryLine, retryRecord, resumeBlocked, recoveryPrompt, waitForRetry, type ExecutionFailure, type RetryPause, type RetryRecord, type RetryRuntime, type SessionAction } from './retry'
 import { runtimeById } from './runtimes'
 import { executionFailure } from './harnesses/shared/failures'
-import { isPollingTool, turnSubmitted, type RunEvent } from './harnesses/shared/events'
+import { isNonWritingWaitTool, turnSubmitted, type RunEvent } from './harnesses/shared/events'
 import { executionHeld, executionOf } from '../cloud/execution'
 import {
   claimChanges,
@@ -263,7 +263,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
   const event = (e: RunEvent) => {
     observeActivity(e)
     const hadPending = pendingOperations.size > 0
-    if (e.kind === 'tool_call' && !isPollingTool(e.data.title)) {
+    if (e.kind === 'tool_call' && !isNonWritingWaitTool(e.data.title, e.data.kind)) {
       const mayWrite = !['read', 'search', 'fetch'].includes(e.data.kind)
       hadEffects ||= mayWrite
       if ((mayWrite || record.harness === 'antigravity') && !['completed', 'failed'].includes(e.data.status)) pendingOperations.add(e.data.toolCallId)
@@ -272,7 +272,10 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
     const newSubmission = !submitted && turnSubmitted(e)
     const operationsChanged = (record.cloudExecution || record.harness === 'antigravity') && hadPending !== (pendingOperations.size > 0)
     if (newSubmission || operationsChanged) patch(sessionId, run => {
-      if (newSubmission) run.submitted = true
+      if (newSubmission) {
+        run.submitted = true
+        delete run.unsubmitted
+      }
       if (operationsChanged) run.pendingWrites = pendingOperations.size > 0
     })
     submitted ||= newSubmission
@@ -325,7 +328,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
     ? readRuntimeContext(scope, record.harness, fromSession) : undefined
   const project = runnerProject(KANBAN)
   const savedWorkspaceDir = deliveryCwd(delivery ?? {})
-  const retryDiag = record.retry
+  const retryDiag = record.retry && carriesSession(record)
     ? record.failure
       ? retryContinuePrompt(record.failure, record.retry.attempt, record.retry.of)
       : [`Previous execution failed: ${record.retry.reason}`, recoveryPrompt].join('\n\n')
@@ -645,6 +648,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
       let resumeDiagnostic: string | undefined
       let retryHistory: RetryRecord[] | undefined = held.retryHistory ? [...held.retryHistory] : undefined
       let sessionAction: SessionAction | undefined
+      let unsubmitted = false
       if (failure && !sub && !taskCompleted) {
         const attempt = Math.max(held.retry?.attempt ?? 1, budget?.attempt() ?? 1)
         const missingSession = isSessionMissingFailure(failure)
@@ -659,17 +663,23 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
         const unconfirmedCleanup = pendingOperations.size > 0 || !subRunsStopped || subRunUnconfirmed || !!blocker
           || backgroundActive || turn?.cleanup?.status === 'unconfirmed'
           || (silent && (uncertainAtIdle || plan.idleRecovery && turn?.cleanup?.status !== 'confirmed'))
-        const tracksSubmission = plan.transport.structured || plan.transport.promptInput === 'protocol'
-        const canResetReplay = !requiresOriginalSession(record.harness) && !forkPending && !land && !silent && isStopped && !unconfirmedCleanup && !pendingOperations.size && !submitted
-          && (held.unspawned === true || (tracksSubmission && !hadEffects && !record.resumedFrom))
+        const tracksSubmission = plan.transport.promptInput === 'protocol'
+          || (!requiresOriginalSession(record.harness) && plan.transport.structured)
+        unsubmitted = !land && !silent && isStopped && !unconfirmedCleanup && !pendingOperations.size
+          && !submitted && !hadEffects && !held.result
+          && (held.unspawned === true || tracksSubmission)
+        const canResetReplay = unsubmitted && !carriesSession(record)
+          && !(requiresOriginalSession(record.harness) && missingSession)
         const recovery = missingSession
-          ? (canResetReplay && !requiresOriginalSession(record.harness) ? 'replay' : 'unsafe')
-          : agentRecovery({
-              stopped: isStopped,
-              session,
-              replayable: canResetReplay,
-              unconfirmedCleanup,
-            })
+          ? (canResetReplay ? 'replay' : 'unsafe')
+          : canResetReplay
+            ? 'replay'
+            : agentRecovery({
+                stopped: isStopped,
+                session,
+                replayable: canResetReplay,
+                unconfirmedCleanup,
+              })
         sessionAction = recovery === 'unsafe' ? 'pause_unsafe' : recovery === 'replay' ? 'reset_replay' : 'resume'
         const failedAttempt = retryRecord(failure, attempt, runtimeInfo(), sessionAction)
         retryHistory = [...(retryHistory ?? []), failedAttempt]
@@ -691,9 +701,10 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
               r.failure = failure
               r.error = said ?? failure.summary
               r.retryHistory = retryHistory
+              if (unsubmitted) r.unsubmitted = true
               if (sessionAction === 'reset_replay') {
                 r.resumeId = undefined
-                r.unspawned = true
+                if (!unsubmitted) r.unspawned = true
               }
               r.retry = { attempt, of: pending.of, reason: failure.summary, at: pending.at, since: held.retry?.since ?? held.startedAt, pending }
             })
@@ -729,6 +740,8 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
             r.retryPause = pause
             r.error = joinNotes(failure.summary, resumeDiagnostic ?? pauseLine(pause))
             r.retryHistory = retryHistory
+            if (unsubmitted) r.unsubmitted = true
+            if (sessionAction === 'reset_replay') r.resumeId = undefined
             if (r.retry) delete r.retry.pending
           })
           event({
@@ -747,6 +760,15 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
             },
           })
         }
+      } else if (asked && !sub && !taskCompleted) {
+        const mark = runMark(sessionId, agentStartedAt)
+        const root = child?.pid ? { pid: child.pid, since: agentStartedAt } : undefined
+        const isStopped = processesStopped(mark, root)
+        const subRunUnconfirmed = readRuns().some(r => r.parentId === sessionId && (r.pendingWrites || r.cleanup?.status === 'unconfirmed'))
+        const unconfirmedCleanup = pendingOperations.size > 0 || !subRunsStopped || subRunUnconfirmed || !!blocker
+          || backgroundActive || turn?.cleanup?.status === 'unconfirmed'
+        unsubmitted = !land && !silent && isStopped && !unconfirmedCleanup && !submitted && !hadEffects && !held.result
+          && (held.unspawned === true || plan.transport.promptInput === 'protocol')
       }
       asked ||= stoppedByUser()
       retrying &&= !asked
@@ -843,6 +865,7 @@ async function watch(sessionId: string, resume: typeof startResume, retryBackoff
         failure,
         retryPause,
         retryHistory,
+        unsubmitted: unsubmitted || undefined,
         note,
         errorWhy,
         noteWhy,

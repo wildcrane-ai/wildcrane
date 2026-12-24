@@ -12,9 +12,10 @@ import { LABELS, detectRuntimes, hints } from './runtimes'
 import { standaloneAkb } from './launcher'
 import { RUNTIMES } from './api'
 import { signIn } from './signin'
-import { acceptAlphaUpdates, saveAlphaUpdates } from './preferences'
+import { acceptAlphaUpdates, orcaDispatch, saveAlphaUpdates, saveOrcaDispatch } from './preferences'
 import { stopExecutors } from './settings-control'
-import { clearLocalAssetTicketCache } from './local-assets'
+import { clearGatewayFileCaches } from './gateway-fs'
+import { clearGatewayKeys } from './gateway-keys'
 import { pickFolder } from './settings-browser'
 import { registrationFailure } from './runner-log'
 import { WEB_URL } from './urls'
@@ -57,7 +58,7 @@ export function startSignIn(): void {
     if (signing !== held) return
     signAbort = null
     if (error) held.failed = error.why
-    else { signing = null; adoptLegacy(); noteActiveAccount(); clearLocalAssetTicketCache(); notify() }
+    else { signing = null; adoptLegacy(); noteActiveAccount(); clearGatewayFileCaches(); clearGatewayKeys(); notify() }
   })
 }
 
@@ -72,7 +73,8 @@ export async function signOut() {
   cancelSignIn()
   const dirs = allowedProjects()
   clearSession()
-  clearLocalAssetTicketCache()
+  clearGatewayFileCaches()
+  clearGatewayKeys()
   try {
     const stopped = await stopExecutors()
     for (const dir of dirs) cleanAkbForSignOut(dir)
@@ -81,11 +83,14 @@ export async function signOut() {
   } finally { stopping = false }
 }
 
+function realpathOf(dir: string): string {
+  try { return fs.realpathSync(dir) } catch { return dir }
+}
+
 export async function folderOf(cwd: string) {
   const list = await api.listFolders(machineId())
   if (!list.ok) return { ...failure(list), folders: [] as api.Folder[], folder: null }
-  const real = (dir: string) => { try { return fs.realpathSync(dir) } catch { return dir } }
-  return { folders: list.value.folders, folder: list.value.folders.find((f) => real(f.path) === real(cwd)) ?? null }
+  return { folders: list.value.folders, folder: list.value.folders.find((f) => realpathOf(f.path) === realpathOf(cwd)) ?? null }
 }
 
 export async function addFolder(dir: string, bind?: string, options?: { reset?: boolean; confirmDirty?: boolean }) {
@@ -106,6 +111,8 @@ export async function addFolder(dir: string, bind?: string, options?: { reset?: 
   if ('error' in found) return found
   let project = found.folder?.project
   if (found.folder && bind && bind !== project) return { error: 'folder_taken', message: 'taken', name: found.folder.name }
+  const previous = bind ? found.folders.find((f) => f.project === bind && (realpathOf(f.path) !== real)) : undefined
+  if (previous && keptForProject(previous.path, bind!)) return { error: 'busy' }
   if (!project) {
     const added = await api.addFolder(machineId(), path.basename(real) || real, real, bind)
     if (!added.ok) return failure(added)
@@ -120,6 +127,9 @@ export async function addFolder(dir: string, bind?: string, options?: { reset?: 
   }
   writeProjectMarker(real, project)
   try { allow(real) } catch { return { error: 'authorization_write', project } }
+  if (previous && !previous.managed && !found.folders.some((f) => f.project !== bind && realpathOf(f.path) === realpathOf(previous.path))) {
+    try { disallow(previous.path) } catch { /* Best-effort cleanup of previous custom grant. */ }
+  }
   retireKanbanSkill(real)
   notify()
   return { added: true, project }
@@ -203,7 +213,7 @@ export async function settingsState(context: SettingsContext, retryTransport = f
   adoptLegacy()
   const session = readSession()
   const currentMachineId = session ? machineId(session.subject) : (readRunnerMachineId() ?? '')
-  const base = { machine: machineName(), machineId: currentMachineId, signedIn: !!session, signing, context, acceptAlphaUpdates: acceptAlphaUpdates() }
+  const base = { machine: machineName(), machineId: currentMachineId, signedIn: !!session, signing, context, acceptAlphaUpdates: acceptAlphaUpdates(), orcaDispatch: orcaDispatch() }
   if (!session) return base
   noteActiveAccount(session.subject)
   if (retryTransport) await accessToken({ retryTransport: true })
@@ -237,11 +247,11 @@ export async function settingsState(context: SettingsContext, retryTransport = f
     const project = projects.find((p) => p.id === id)
     const workspace = workspaces.value.find((w) => w.id === project?.workspace)
     const workspaceId = workspace?.id ?? project?.workspace
-    return { workspace: workspaceId, workspace_name: workspace?.name, url: projectUrl(project, workspace, id) }
+    return { workspace: workspaceId, workspace_name: workspace?.name, general: Boolean(project?.general), url: projectUrl(project, workspace, id) }
   }
   return { ...base, account, ...connection,
     workspaces: workspaces.value,
-    projects: folders.value.folders.map((f) => ({ ...f, ...metadata(f.project), busy: keptForProject(f.path, f.project), missing: !fs.existsSync(f.path) })),
+    projects: folders.value.folders.map((f) => ({ ...f, ...metadata(f.project), busy: keptForProject(f.path, f.project), missing: !f.managed && !fs.existsSync(f.path) })),
     elsewhere: projects.filter((p) => !p.general && !folders.value.folders.some((f) => f.project === p.id)).map((p) => ({ project: p.id, name: p.name, ...metadata(p.id) })),
     ...(context.project && !projects.some((p) => p.id === context.project) ? { error: 'not_found' } : {}),
   }
@@ -262,6 +272,12 @@ export async function settingsAction(action: string, body: Record<string, unknow
     catch { return { error: 'preferences_write', acceptAlphaUpdates: acceptAlphaUpdates() } }
     if (previous !== body.acceptAlphaUpdates) requestRunnerReconnect()
     return { acceptAlphaUpdates: acceptAlphaUpdates() }
+  }
+  if (action === 'orcaDispatch') {
+    if (body.orcaDispatch !== 'auto' && body.orcaDispatch !== 'off') return { error: 'bad_request' }
+    try { saveOrcaDispatch(body.orcaDispatch) }
+    catch { return { error: 'preferences_write', orcaDispatch: orcaDispatch() } }
+    return { orcaDispatch: orcaDispatch() }
   }
   if (action === 'signIn') { startSignIn(); return { signing } }
   if (action === 'cancelSignIn') { cancelSignIn(); return { signing } }

@@ -12,10 +12,13 @@ import { compile } from 'tailwindcss'
 import TAILWIND from 'tailwindcss/index.css' with { type: 'text' }
 
 import { encodeFileReferencePath, splitFileReference } from '../../../preview-components/src/internal/file-references'
-import { decodeFilePath, isTaskAssetRef } from '../../../preview-components/src/internal/task-assets'
+import { decodeFilePath, isProjectRef, isTaskAssetRef } from '../../../preview-components/src/internal/task-assets'
 import { canvasSize, PREVIEW_CANVAS } from '../../../preview-components/src/internal/preview-canvas'
 import { cssDestinations } from '../../../preview-components/src/internal/web-references'
-import { dressPage, head, isHtmlFile } from './dress-page'
+import { dressPage, isHtmlFile, previewHead } from './dress-page'
+import { TEXT_BUFFER_LIMIT } from './shared/file-limits'
+
+export class MockupAccessError extends Error {}
 
 const DRAW_MS = 5000
 const MAX_FILES = 60
@@ -85,20 +88,34 @@ interface Graph {
   packages: Map<string, unknown>
 }
 
-function resolveFile(id: string, from: string, folder: string, observe?: (file: string) => void): string {
+function resolveFile(
+  id: string,
+  from: string,
+  folder: string,
+  observe?: (file: string) => void,
+  allowFile?: (file: string) => boolean,
+): string {
   const at = path.resolve(path.dirname(from), id)
-  if (at !== folder && !at.startsWith(folder + path.sep)) throw new Error(`${id} is outside the mockup's folder`)
+  if (at !== folder && !at.startsWith(folder + path.sep)) throw new MockupAccessError(`${id} is outside the mockup's folder`)
   const tries = path.extname(at) ? [at] : [...CODE_EXTS.map((e) => at + e), ...CODE_EXTS.map((e) => path.join(at, `index${e}`))]
   const file = tries.find(f => {
-    observe?.(f)
+    if (!allowFile) observe?.(f)
     return fs.statSync(f, { throwIfNoEntry: false })?.isFile()
   })
   if (!file) throw new Error(`no such file: ${id}`)
-  if (!fs.realpathSync(file).startsWith(fs.realpathSync(folder) + path.sep)) throw new Error(`${id} is outside the mockup's folder`)
-  return file
+  const realFile = fs.realpathSync(file)
+  if (!realFile.startsWith(fs.realpathSync(folder) + path.sep)) throw new MockupAccessError(`${id} is outside the mockup's folder`)
+  if (allowFile && (realFile !== file || !allowFile(realFile))) throw new MockupAccessError(`${id} is not allowed in this scope`)
+  if (allowFile) observe?.(realFile)
+  return realFile
 }
 
-async function readGraph(entry: string, source: string, observe?: (file: string) => void): Promise<Graph> {
+async function readGraph(
+  entry: string,
+  source: string,
+  observe?: (file: string) => void,
+  allowFile?: (file: string) => boolean,
+): Promise<Graph> {
   const folder = path.dirname(entry)
   const graph: Graph = { code: new Map(), links: new Map(), sheets: [], packages: new Map() }
   const walk = async (file: string): Promise<void> => {
@@ -106,6 +123,11 @@ async function readGraph(entry: string, source: string, observe?: (file: string)
     if (graph.code.size >= MAX_FILES) throw new Error(`a mockup imports more than ${MAX_FILES} files`)
     let location = file
     try {
+      if (file !== entry) {
+        const stat = fs.statSync(file, { throwIfNoEntry: false })
+        if (!stat?.isFile()) throw new Error(`no such file: ${file}`)
+        if (stat.size > TEXT_BUFFER_LIMIT) throw new Error('imported file exceeds size limit')
+      }
       const js = transform(file === entry ? source : fs.readFileSync(file, 'utf8'), { transforms: ['typescript', 'jsx', 'imports'], jsxRuntime: 'automatic', production: true, filePath: file }).code
       graph.code.set(file, js)
       const link = new Map<string, string>()
@@ -117,13 +139,15 @@ async function readGraph(entry: string, source: string, observe?: (file: string)
           if (!graph.packages.has(id)) graph.packages.set(id, await loadPackage(id))
           continue
         }
-        const target = resolveFile(id, file, folder, observe)
+        const target = resolveFile(id, file, folder, observe, allowFile)
         link.set(id, target)
         if (!target.endsWith('.css')) await walk(target)
         else if (!graph.sheets.includes(target)) graph.sheets.push(target)
       }
     } catch (error) {
-      throw new Error(`${location}: ${error instanceof Error ? error.message : String(error)}`)
+      const message = `${location}: ${error instanceof Error ? error.message : String(error)}`
+      if (error instanceof MockupAccessError) throw new MockupAccessError(message)
+      throw new Error(message)
     }
   }
   await walk(entry)
@@ -141,7 +165,7 @@ function rebaseCss(css: string, owner: string, folder: string): string {
   let result = ''
   let last = 0
   for (const ref of cssDestinations(css)) {
-    if (!ref.src || isTaskAssetRef(ref.src) || /^(?:[a-z][\w+.-]*:|\/|#)/i.test(ref.src)) continue
+    if (!ref.src || isTaskAssetRef(ref.src) || isProjectRef(ref.src) || /^(?:[a-z][\w+.-]*:|\/|#)/i.test(ref.src)) continue
     const [file, suffix] = splitFileReference(ref.src)
     const decoded = decodeFilePath(file)
     if (path.posix.isAbsolute(decoded) || path.win32.isAbsolute(decoded)) continue
@@ -154,7 +178,13 @@ function rebaseCss(css: string, owner: string, folder: string): string {
   return result + css.slice(last)
 }
 
-async function tailwindFor(markup: string, sheets: string[], folder: string, observe?: (file: string) => void): Promise<string> {
+async function tailwindFor(
+  markup: string,
+  sheets: string[],
+  folder: string,
+  observe?: (file: string) => void,
+  allowFile?: (file: string) => boolean,
+): Promise<string> {
   const source = sheets.length
     ? sheets.map(file => `@import "./${encodeFileReferencePath(path.relative(folder, file).split(path.sep))}";`).join('\n')
     : '@import "tailwindcss";'
@@ -167,11 +197,15 @@ async function tailwindFor(markup: string, sheets: string[], folder: string, obs
       const [relative] = splitFileReference(id)
       const decoded = decodeFilePath(relative)
       const at = path.resolve(from, decoded)
-      if (path.posix.isAbsolute(decoded) || path.win32.isAbsolute(decoded) || !at.startsWith(folder + path.sep)) throw new Error(`${id} is outside the mockup's folder`)
-      if (!fs.statSync(at, { throwIfNoEntry: false })?.isFile()) throw new Error(`no such stylesheet: ${id} (from ${path.relative(folder, from) || '.'})`)
-      if (!fs.realpathSync(at).startsWith(root)) throw new Error(`${id} is outside the mockup's folder`)
-      observe?.(at)
-      return { path: at, base: path.dirname(at), content: rebaseCss(fs.readFileSync(at, 'utf8'), at, folder) }
+      if (path.posix.isAbsolute(decoded) || path.win32.isAbsolute(decoded) || !at.startsWith(folder + path.sep)) throw new MockupAccessError(`${id} is outside the mockup's folder`)
+      const stat = fs.statSync(at, { throwIfNoEntry: false })
+      if (!stat?.isFile()) throw new Error(`no such stylesheet: ${id} (from ${path.relative(folder, from) || '.'})`)
+      const realAt = fs.realpathSync(at)
+      if (!realAt.startsWith(root)) throw new MockupAccessError(`${id} is outside the mockup's folder`)
+      if (allowFile && (realAt !== at || !allowFile(realAt))) throw new MockupAccessError(`${id} is not allowed in this scope`)
+      if (stat.size > TEXT_BUFFER_LIMIT) throw new Error('imported stylesheet exceeds size limit')
+      observe?.(realAt)
+      return { path: realAt, base: path.dirname(realAt), content: rebaseCss(fs.readFileSync(realAt, 'utf8'), realAt, folder) }
     },
   })
   const classes = [...markup.matchAll(/class="([^"]*)"/g)].flatMap((m) => m[1]!.split(/\s+/))
@@ -179,12 +213,17 @@ async function tailwindFor(markup: string, sheets: string[], folder: string, obs
 }
 
 /** Render a TSX or HTML mockup. */
-export async function drawMockup(entry: string, observe?: (file: string) => void): Promise<string> {
+export async function drawMockup(
+  entry: string,
+  observe?: (file: string) => void,
+  options?: { allowFile?: (file: string) => boolean },
+): Promise<string> {
+  const allowFile = options?.allowFile
   const source = fs.readFileSync(entry, 'utf8')
   if (isHtmlFile(entry)) return dressPage(source)
   // A synced TSX artifact has only rendered HTML on a computer without the source.
   if (/^<!doctype html><html>/i.test(source)) return source
-  const graph = await readGraph(entry, source, observe)
+  const graph = await readGraph(entry, source, observe, allowFile)
   const sandbox: Record<string, unknown> = { React, console: { log() {}, warn() {}, error() {}, info() {}, debug() {} } }
   const context = vm.createContext(sandbox)
   const deadline = Date.now() + DRAW_MS
@@ -218,10 +257,10 @@ export async function drawMockup(entry: string, observe?: (file: string) => void
   if (typeof Component !== 'function') throw new Error('the mockup has no default export to draw')
   sandbox.__draw = () => renderToStaticMarkup(React.createElement(Component as React.FunctionComponent))
   const markup = run('__draw()', context, entry, deadline) as string
-  const css = (await tailwindFor(markup, graph.sheets, path.dirname(entry), observe)).replace(/<\/style/gi, '<\\/style')
+  const css = (await tailwindFor(markup, graph.sheets, path.dirname(entry), observe, allowFile)).replace(/<\/style/gi, '<\\/style')
   const canvas = canvasSize(component.previewCanvas)
   const meta = canvas ? `<meta name="${PREVIEW_CANVAS}" content="${canvas.width}x${canvas.height}">` : ''
-  return `<!doctype html><html><head>${head}${meta}<style>${css}</style></head><body>${markup}</body></html>`
+  return `<!doctype html><html><head>${previewHead(Boolean(canvas))}${meta}<style>${css}</style></head><body>${markup}</body></html>`
 }
 
 /** Read the exact text used for dependency discovery and upload. */

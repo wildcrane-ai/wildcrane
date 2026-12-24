@@ -1,2 +1,3 @@
 export const BOARD_FILE_LIMIT = 10 * 1024 * 1024
-export const ASSET_FILE_LIMIT = 100 * 1024 * 1024
+export const TEXT_BUFFER_LIMIT = 32 * 1024 * 1024
+export const FAST_HASH_THRESHOLD = 32 * 1024 * 1024

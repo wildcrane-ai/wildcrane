@@ -12,7 +12,7 @@ import { frameVideo } from '../../../preview-components/src/internal/frame-varia
 import { storyboardAttributes, storyboardMigration } from '../../../preview-components/src/internal/format/storyboard'
 import { assetName } from './preview-path'
 import { validatePreviewFiles } from './preview-files'
-import { isTaskAssetRef } from '../../../preview-components/src/internal/task-assets'
+import { isProjectRef, isTaskAssetRef } from '../../../preview-components/src/internal/task-assets'
 import { assetRequiredProblem, assetVariantsProblem, bodyComponentTags } from '../../../preview-components/src/internal/references'
 import { readShotList } from '../../../preview-components/src/internal/format/shots'
 import { resolveBoardAsset } from './machine/asset-path'
@@ -152,8 +152,10 @@ export async function validateSpec(file: string, text: string, id?: number, cont
       const variants = line.match(/\bvariants='([^']*)'/)?.[1]
       const why = variants === undefined ? null : variantsProblem(variants, src, file, id)
       if (why) add(i + 1, 'mockup-variants', why)
-      else if (id !== undefined && isTaskAssetRef(src) && !existingAsset(file, id, src)) {
-        add(i + 1, 'asset-src', `src="${src}" must name a file within this task's asset folder. Fix the reference or add the file.`)
+      else if (id !== undefined && (isTaskAssetRef(src) || isProjectRef(src)) && !existingAsset(file, id, src)) {
+        add(i + 1, 'asset-src', isProjectRef(src)
+          ? `src="${src}" must name a valid, accessible file within this project directory.`
+          : `src="${src}" must name a file within this task's asset folder. Fix the reference or add the file.`)
       }
     }
     if (/^\s*<Storyboard\b/.test(line)) {
@@ -253,8 +255,8 @@ function variantsProblem(raw: string, src: string, card: string, id?: number): s
   if (problem) return problem.startsWith('src=') ? problem : `${problem} ${shape}`
   if (id === undefined) return null
   for (const file of Object.values(parsed as Record<string, string>)) {
-    if (!isTaskAssetRef(file) || !existingAsset(card, id, file)) {
-      return `Variant ${file} must name a file within this task's asset folder. Fix the reference or add the file.`
+    if ((!isTaskAssetRef(file) && !isProjectRef(file)) || !existingAsset(card, id, file)) {
+      return `Variant ${file} must name a valid file within this task's asset folder or project directory. Fix the reference or add the file.`
     }
   }
   return null
@@ -264,9 +266,9 @@ function compareProblem(attrs: Record<string, string>, card: string, id: number)
   const src = (message: string) => ({ rule: 'compare-src', message })
   const shots = (message: string) => ({ rule: 'compare-shots', message })
   for (const side of ['a', 'b'] as const) {
-    const named = assetName(attrs[side]!, id, [])
+    const named = assetName(attrs[side]!, id, [], true)
     if (!('name' in named)) return src(`Compare ${side} is ${named.actual}; expected ${named.expected}.`)
-    if (!existingAsset(card, id, attrs[side]!)) return src(`Compare ${side} ${attrs[side]} names no file in this card's asset folder. Write the file there or fix the path.`)
+    if (!existingAsset(card, id, attrs[side]!)) return src(`Compare ${side} ${attrs[side]} names no file in this card's asset folder or project directory. Write the file there or fix the path.`)
   }
   if (attrs.shots === undefined) return null
   const motion = attrs.frame === 'motion'
@@ -274,10 +276,10 @@ function compareProblem(attrs: Record<string, string>, card: string, id: number)
     return shots('Use shots on a motion Compare or a comparison of two videos.')
   }
   const read = (at: string): { data: unknown } | { message: string } => {
-    const named = assetName(at, id, ['json', 'yaml', 'yml'])
+    const named = assetName(at, id, ['json', 'yaml', 'yml'], true)
     if (!('name' in named)) return { message: `Compare shots is ${named.actual}; expected ${named.expected}.` }
     const file = existingAsset(card, id, at)
-    if (!file) return { message: `Compare shots ${at} names no file in this card's asset folder. Write the shot list there or fix the path.` }
+    if (!file) return { message: `Compare shots ${at} names no file in this card's asset folder or project directory. Write the shot list there or fix the path.` }
     try {
       return { data: readShotList(fs.readFileSync(file, 'utf8'), at, parseYaml) }
     } catch {

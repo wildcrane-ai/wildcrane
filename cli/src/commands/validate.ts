@@ -15,6 +15,7 @@ import { makeFailure } from '../lib/agent/retry'
 import { insideRun } from '../lib/agent/env'
 import { patch } from '../lib/agent/sessions'
 import { say, warn } from '../lib/io'
+import { realPathOf, runnerBoardRoot, stateRootOf } from '../lib/machine/project'
 import { BOARD_STATE, die, KANBAN, rel } from '../lib/paths'
 import { formatContractErrors, snapshotSpecs, validateSpec, type ContractError } from '../lib/spec-contract'
 import type { MoveResult } from '../lib/types'
@@ -66,10 +67,11 @@ function buildPreviews(held: HeldVersion, file: string, id: number): string | un
   const command = def.def.buildPreviews
   if (!command) return
   const cwd = materializeStudio(held)
+  const projectDir = realPathOf(runnerBoardRoot(KANBAN) ?? stateRootOf(KANBAN))
   const result = spawnSync(command, {
     cwd, shell: true, encoding: 'utf8',
     env: { ...process.env, AKB_TASK_ID: String(id), AKB_CARD_FILE: path.resolve(file),
-      AKB_ASSET_DIR: path.resolve(BOARD_STATE, 'assets', String(id)), AKB_STUDIO_DIR: cwd },
+      AKB_ASSET_DIR: path.resolve(BOARD_STATE, 'assets', String(id)), AKB_PROJECT_DIR: projectDir, AKB_STUDIO_DIR: cwd },
   })
   if (result.status === 0) return fs.readFileSync(file, 'utf8')
   const exit = result.error?.message ?? (result.signal ? `signal ${result.signal}` : `exit ${result.status}`)

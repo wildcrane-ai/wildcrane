@@ -25,6 +25,7 @@
   <a href="#full-architecture-and-multi-device-sync">Architecture</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#open-source-scope-and-repository-layout">Open Source</a> ·
+  <a href="#roadmap">Roadmap</a> ·
   <a href="#faq">FAQ</a>
 </p>
 
@@ -79,41 +80,41 @@ Take the official Video Localization & Dubbing Studio: `STUDIO.md` defines the w
 </p>
 
 <details>
-<summary><strong>What a real <code>STUDIO.md</code> looks like (official Faceless Talking-Head Studio excerpt)</strong></summary>
+<summary><strong>What a real <code>STUDIO.md</code> looks like (official Programmatic Video Studio excerpt)</strong></summary>
 
-Full source: [`official/studios/faceless-talking-head/STUDIO.md`](official/studios/faceless-talking-head/STUDIO.md). It declares three progressive review checkpoints (`config`, `media`, `video`) and uses `buildPreviews` to compile talking-head data into a dedicated preview bundle:
+Full source: [`official/studios/programmatic-video/STUDIO.md`](official/studios/programmatic-video/STUDIO.md). It declares three progressive review checkpoints (`config`, `media`, `video`) and uses `buildPreviews` to compile storyboard and narration data into a dedicated preview bundle:
 
 ```markdown
 ---
-name: Faceless Talking-Head
-names: { zh: 无脸口播 }
+name: Programmatic Video
+names: { zh: 编程化视频 }
 buildPreviews: node scripts/build-previews.mjs
 previews:
   config:
-    title: { en: Narration and style, zh: 口播与基调 }
-    description: { en: Review the script, short voice auditions, one visual sample, and cost estimate., zh: 审阅口播稿、短音色试听、一张基调样帧和费用估算。 }
+    title: { en: Script and style, zh: 脚本与风格 }
+    description: { en: Confirm style direction, aspect ratio, narration script and voice (when narrated), or paid budget., zh: 确认风格方案、画幅、口播稿与音色（含口播时）或付费预算。 }
   media:
-    title: { en: Shot media, zh: 逐镜素材 }
-    description: { en: Review the continuous shot-by-shot script and media panel with per-shot audio playback., zh: 在连续口播分镜面板中逐镜审阅选定素材与对应文字稿，并支持单句试听。 }
+    title: { en: Shots and media, zh: 逐镜分镜与素材 }
+    description: { en: Review the shot-by-shot storyboard, selected media or UI captures, and inline audio when narrated., zh: 逐镜审阅分镜文案、选定素材或真实界面采集，口播视频支持单句试听。 }
   video:
     title: { en: Video, zh: 成片 }
-    description: { en: Review the live HyperFrames composition with approved audio and shot media., zh: 基于已确认的音频和素材审阅实时 HyperFrames 成片。 }
+    description: { en: Review the live playable HyperFrames composition., zh: 审阅可播放的实时 HyperFrames 成片。 }
 ---
 
 ## Workflow
-- Once `config` is confirmed, lock the full narration track and timings, split into contiguous shots, and write `media/shots.yaml`.
-- During task validation, `buildPreviews` compiles the `media/index.html` review bundle automatically.
-- After `media` is approved, compose the live animated video using the Studio's bundled HyperFrames Skill.
+- Use bundled editing, narration, and screen-demo Skills to pick or pair styles, source media, and prepare audio.
+- When `media` is selected, write `media/shots.yaml`; `buildPreviews` compiles `media/index.html` during `akb task validate`.
+- Build or edit the live HyperFrames composition in `video/` matching `media/shots.yaml` and reusing approved audio.
 
 ## Delivery
-After `video` is approved, render and verify the MP4 locally, export it to the target folder, and record the delivery path.
+After `video` is approved, render and verify the MP4 locally, deliver it to the requested destination, and record the paths.
 
 ## Previews
 ### media
-Mount the compiled shot-by-shot script and media panel with `<Asset bundle="asset:media/" label="Shot media" />`.
+Show `<Asset bundle="asset:media/" label="Shots and media" />` to review shot order, copy or narration, and real media or UI captures.
 
 ### video
-Use a HyperFrames `<Asset frame="motion">` with shot markers to review layout, transitions, and caption sync.
+Show `<Asset src="asset:video/index.html" frame="motion" shots="asset:video/shots.yaml" />` to review motion craft, sound, and caption sync.
 ```
 
 </details>
@@ -134,7 +135,7 @@ Common deliverables require zero frontend code: built-in viewers handle images, 
   <img src="brand/readme/preview-frame.png" alt="Studio output routed to built-in Previews or an isolated-origin custom HTML Preview Frame integrated into the WildCrane host via window.wildcranePreview" width="880">
 </p>
 
-No platform can hardcode a dedicated viewer for every niche workflow. For example, the [Faceless Talking-Head Studio](official/studios/faceless-talking-head/STUDIO.md) needs a **shot-by-shot script and media review panel** — reading the continuous narration script while auditioning individual lines and checking each shot's visual asset. WildCrane does not bake in a talking-head viewer, so the Studio bundles its own lightweight HTML frame:
+No platform can hardcode a dedicated viewer for every niche workflow. For example, the [Programmatic Video Studio](official/studios/programmatic-video/STUDIO.md) needs a **shot-by-shot script and media review panel** — reading the continuous narration script while auditioning individual lines and checking each shot's visual asset or UI capture. WildCrane does not bake in a dedicated storyboard panel, so the Studio bundles its own lightweight HTML frame:
 
 - **Data separated from UI (`buildPreviews`)**: The task agent only writes structured data (such as `media/shots.yaml`) and local media files; the Studio's build hook compiles them into an offline preview bundle during validation, mounted via `<Asset bundle="asset:media/" />`.
 - **Isolated sandbox execution**: Custom frames run inside a sandboxed, isolated-origin `iframe` under a strict offline CSP (no outbound network fetches; all assets load from local relative paths). Use vanilla HTML/JS, Canvas, WebGL/Three.js, or any prebuilt frontend stack.
@@ -229,6 +230,12 @@ This repository contains WildCrane's local runtime, agent plugins, CLI, Preview 
 | [`docs/api/`](docs/api/) | Public API specs for Studio definitions, agent harness contracts, and task asset storage |
 
 WildCrane Cloud, the hosted Web Console, and the marketing website are closed source. The local runtime communicates with Cloud strictly through its public API. [Web Console](https://app.wildcrane.ai) · [Website](https://wildcrane.ai) · [Docs](https://wildcrane.ai/docs)
+
+---
+
+## Roadmap
+
+- **Always-on team Runner**: Run a persistent Runner on a shared server or cloud host instead of tying project files and task assets to an individual laptop, so teams keep continuous preview access and smooth asset continuity across offline devices and member handoffs.
 
 ---
 

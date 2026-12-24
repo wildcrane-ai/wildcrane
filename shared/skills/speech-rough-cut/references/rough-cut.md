@@ -8,6 +8,8 @@ node scripts/detect-silence.mjs --source <media> --transcript <akb.json> --out <
 node scripts/validate-rough-cut.mjs --plan <rough-cut.json> --transcript <akb.json>
 node scripts/apply-cut.mjs --plan <rough-cut.json> --transcript <akb.json> --out-dir <new-dir>
   [--no-normalize]
+node scripts/enhance-voice.mjs --input <edited.wav|edited.mp4> --out <out.wav|out.mp4>
+  [--time-map <time-map.json>] [--m4a <preview.m4a>] [--no-denoise]
 ```
 
 Pass the same local media to all three steps. Run from the transcription working directory when `source.media` in the input transcript is relative. Use the JSON from `akb tool transcribe`, with `language`, `source.media` and `segments[]`. Each segment has `id`, `text`, `start_ms` and `end_ms`. Optional `words[]` contains `text`, `start_ms` and `end_ms` in order, with positive durations and no overlap. An empty array and an omitted array both indicate segment-only timing.

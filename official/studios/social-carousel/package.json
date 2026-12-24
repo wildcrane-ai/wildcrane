@@ -1,0 +1,8 @@
+{
+  "scripts": {
+    "prepack": "node ../../scripts/pack-skills.mjs social-publish"
+  },
+  "wildcrane": {
+    "cover": "art/cover.webp"
+  }
+}

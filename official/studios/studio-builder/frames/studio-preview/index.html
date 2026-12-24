@@ -1,0 +1,1174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>STUDIO.md</title>
+<style>
+  :root {
+    --ink: #18181b;
+    --ink-body: #32323a;
+    --ink-soft: #63636b;
+    --ink-muted: #92929c;
+    --paper: #ffffff;
+    --surface: #f8f8f9;
+    --wash: #f2f2f4;
+    --hairline: rgba(24, 24, 27, 0.08);
+    --hairline-strong: rgba(24, 24, 27, 0.14);
+
+    --accent: #f25019;
+    --accent-deep: #d43d0a;
+    --peach-ink: #924921;
+
+    --cat-ink: #52525b;
+    --cat-tint: #f4f4f5;
+
+    --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+
+  [data-category="software-web"] { --cat-ink: #2b4570; --cat-tint: #f3f6fb; }
+  [data-category="writing"] { --cat-ink: #7a541a; --cat-tint: #faf6eb; }
+  [data-category="audio-video"] { --cat-ink: #5e3d78; --cat-tint: #f7f3fb; }
+  [data-category="games-interactive"] { --cat-ink: #9e3514; --cat-tint: #fbf3ef; }
+  [data-category="platform-tools"] { --cat-ink: #2a5941; --cat-tint: #f1f8f4; }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "kern", "liga", "calt";
+  }
+  body { font-size: 14px; line-height: 1.68; }
+
+  .page {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 28px 36px 44px;
+  }
+  .page.is-code-view {
+    max-width: none;
+    padding: 0;
+  }
+
+  .page :not(pre) > code {
+    font-family: var(--font-mono);
+    font-size: 0.855em;
+    background: rgba(24, 24, 27, 0.048);
+    border: 0;
+    border-radius: 4px;
+    padding: 1.5px 5px;
+    color: #27272a;
+  }
+
+  /* Standalone toolbar — ONLY shown outside WildCrane host */
+  .standalone-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 0 0 14px;
+    margin-bottom: 24px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .page.is-code-view .standalone-bar {
+    padding: 12px 20px;
+    margin-bottom: 0;
+  }
+  .standalone-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-muted);
+    font-family: var(--font-mono);
+    letter-spacing: 0.01em;
+  }
+  .standalone-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .seg {
+    display: inline-flex;
+    background: var(--wash);
+    border-radius: 7px;
+    padding: 2px;
+    gap: 1px;
+  }
+  .seg button {
+    border: 0;
+    background: transparent;
+    color: var(--ink-soft);
+    font: 550 12px/1 var(--font-sans);
+    padding: 5px 10px;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+  }
+  .seg button:hover { color: var(--ink); }
+  .seg button[aria-pressed="true"] {
+    background: var(--paper);
+    color: var(--ink);
+    font-weight: 650;
+    box-shadow: 0 1px 2px rgba(24, 24, 27, 0.08);
+  }
+  .lang-select {
+    border: 0;
+    background: var(--wash);
+    color: var(--ink);
+    font: 550 12px/1 var(--font-sans);
+    padding: 6px 10px;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+
+  /* Editorial Hero — open on pure white, zero box borders */
+  .hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 296px;
+    align-items: start;
+    gap: 38px;
+  }
+  .hero.no-media {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 700px;
+  }
+
+  .hero-body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .meta-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    margin-bottom: 10px;
+    font-size: 12px;
+    font-weight: 550;
+    color: var(--ink-soft);
+    line-height: 1.3;
+  }
+  .meta-cat {
+    color: var(--cat-ink);
+    font-weight: 650;
+  }
+  .meta-exp {
+    color: var(--peach-ink);
+    font-weight: 600;
+  }
+  .meta-sep {
+    color: var(--ink-muted);
+    opacity: 0.55;
+    user-select: none;
+  }
+
+  .studio-name {
+    margin: 0;
+    font-size: 28px;
+    font-weight: 760;
+    letter-spacing: -0.028em;
+    line-height: 1.18;
+    color: var(--ink);
+  }
+
+  .studio-desc {
+    margin: 12px 0 0;
+    font-size: 14.5px;
+    line-height: 1.72;
+    color: var(--ink-body);
+    text-wrap: pretty;
+  }
+
+  .studio-intro {
+    margin-top: 24px;
+    padding-top: 18px;
+    border-top: 1px solid var(--hairline);
+  }
+
+  /* Artwork showcase — gallery elevation, quiet text tabs below */
+  .artwork-col {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .artwork-frame {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--cat-tint);
+    box-shadow:
+      0 1px 2px rgba(24, 24, 27, 0.05),
+      0 10px 26px -6px rgba(24, 24, 27, 0.11),
+      0 0 0 1px rgba(24, 24, 27, 0.06);
+  }
+  .artwork-frame.is-og { aspect-ratio: 1.91 / 1; }
+  .artwork-frame img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .artwork-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-inline: 2px;
+  }
+  .text-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .text-tabs button {
+    position: relative;
+    border: 0;
+    background: transparent;
+    padding: 2px 0 4px;
+    color: var(--ink-muted);
+    font: 550 11.5px/1.2 var(--font-sans);
+    cursor: pointer;
+    transition: color 120ms ease;
+  }
+  .text-tabs button:hover { color: var(--ink); }
+  .text-tabs button[aria-pressed="true"] {
+    color: var(--ink);
+    font-weight: 680;
+  }
+  .text-tabs button[aria-pressed="true"]::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 1.5px;
+    border-radius: 1px;
+    background: var(--ink);
+  }
+  .artwork-caption {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--ink-muted);
+  }
+
+  /* Universal collapsible sections — hairline-separated, zero box borders */
+  .sections-list {
+    margin-top: 32px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  details.sec {
+    position: relative;
+    border-top: 1px solid var(--hairline);
+    padding-top: 10px;
+  }
+  details.sec[open] {
+    padding-bottom: 20px;
+  }
+  details.sec > summary {
+    list-style: none;
+    cursor: pointer;
+    user-select: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    margin-inline: -12px;
+    border-radius: 10px;
+    transition: background 120ms ease;
+  }
+  details.sec > summary::-webkit-details-marker { display: none; }
+  details.sec > summary:hover { background: var(--surface); }
+
+  .sec-head-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  .chev {
+    width: 13px;
+    height: 13px;
+    color: var(--ink-muted);
+    transition: transform 140ms ease, color 120ms ease;
+    flex: none;
+  }
+  details[open] > summary > .sec-head-left > .chev,
+  details[open] > summary > .pv-chev-wrap > .chev {
+    transform: rotate(90deg);
+  }
+  details.sec > summary:hover .chev { color: var(--ink-soft); }
+
+  .sec-title {
+    margin: 0;
+    font-size: 15.5px;
+    font-weight: 720;
+    letter-spacing: -0.016em;
+    color: var(--ink);
+    line-height: 1.3;
+  }
+  .sec-count {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sec-body {
+    padding: 8px 0 0;
+  }
+
+  /* Nested collapsible Preview items — compact scannable rows */
+  .previews-intro {
+    margin: 0 0 12px;
+    font-size: 13px;
+    line-height: 1.62;
+    color: var(--ink-soft);
+  }
+  .pv-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  details.pv-item {
+    position: relative;
+    border-radius: 10px;
+  }
+  details.pv-item + details.pv-item,
+  details.pv-item + .pv-static,
+  .pv-static + details.pv-item,
+  .pv-static + .pv-static {
+    border-top: 1px solid var(--hairline);
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+    padding-top: 6px;
+  }
+  details.pv-item > summary {
+    list-style: none;
+    cursor: pointer;
+    user-select: none;
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    gap: 8px;
+    align-items: start;
+    padding: 10px 12px;
+    margin-inline: -12px;
+    border-radius: 10px;
+    transition: background 120ms ease;
+  }
+  details.pv-item > summary::-webkit-details-marker { display: none; }
+  details.pv-item > summary:hover { background: var(--surface); }
+  .pv-chev-wrap {
+    display: flex;
+    align-items: center;
+    height: 21px;
+  }
+  .pv-summary-main { min-width: 0; }
+  .pv-head-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 5px 8px;
+    line-height: 1.4;
+  }
+  .pv-title {
+    font-size: 14.25px;
+    font-weight: 680;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+  }
+  .pv-desc {
+    margin: 3px 0 0;
+    font-size: 13px;
+    line-height: 1.56;
+    color: var(--ink-soft);
+  }
+  .pv-guide {
+    padding: 4px 0 14px 24px;
+  }
+  .pv-static {
+    padding: 10px 0 10px 24px;
+  }
+
+  /* Prose & Markdown — universal, zero assumptions about section structure */
+  .md {
+    color: var(--ink-body);
+    font-size: 13.75px;
+    line-height: 1.72;
+    overflow-wrap: break-word;
+  }
+  .md > *:first-child { margin-top: 0; }
+  .md > *:last-child { margin-bottom: 0; }
+  .md p { margin: 10px 0 0; text-wrap: pretty; }
+  .md h3 { margin: 20px 0 6px; font-size: 14.25px; font-weight: 700; color: var(--ink); letter-spacing: -0.01em; }
+  .md h4 { margin: 16px 0 4px; font-size: 13.5px; font-weight: 680; color: var(--ink); }
+  .md h5, .md h6 { margin: 14px 0 4px; font-size: 12.5px; font-weight: 680; color: var(--ink-soft); }
+  .md strong { font-weight: 680; color: var(--ink); }
+  .md strong code { font-weight: 600; color: var(--ink); }
+  .md ul, .md ol { margin: 8px 0 0; padding-left: 20px; }
+  .md li { margin-top: 7px; padding-left: 3px; }
+  .md li:first-child { margin-top: 0; }
+  .md li::marker { color: var(--ink-muted); font-weight: 600; }
+  .md li > ul, .md li > ol { margin-top: 6px; }
+  .md pre {
+    margin: 12px 0 0;
+    padding: 12px 14px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 0;
+    overflow-x: auto;
+    font-size: 12.25px;
+    line-height: 1.58;
+  }
+  .md pre code { background: none; padding: 0; font-size: inherit; white-space: pre-wrap; color: var(--ink); }
+  .md blockquote {
+    margin: 10px 0 0;
+    padding: 2px 0 2px 13px;
+    border-left: 2px solid var(--accent);
+    color: var(--ink-soft);
+  }
+  .md hr {
+    border: 0;
+    border-top: 1px solid var(--hairline);
+    margin: 16px 0;
+  }
+  .md a {
+    color: var(--ink);
+    text-decoration: underline;
+    text-decoration-color: rgba(24, 24, 27, 0.26);
+    text-underline-offset: 2.5px;
+  }
+  .md a:hover { color: var(--accent-deep); text-decoration-color: var(--accent-deep); }
+
+  /* Markdown tables — clean hairlines, zero outer border box */
+  .md .table-wrap {
+    margin: 12px 0 0;
+    overflow-x: auto;
+  }
+  .md table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    line-height: 1.55;
+  }
+  .md th, .md td {
+    padding: 8px 10px;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .md th:first-child, .md td:first-child { padding-left: 0; }
+  .md th:last-child, .md td:last-child { padding-right: 0; }
+  .md th {
+    font-size: 11.5px;
+    font-weight: 650;
+    color: var(--ink-soft);
+    border-bottom-color: var(--hairline-strong);
+  }
+  .md tr:last-child td { border-bottom: 0; }
+
+  /* Local reference — clean typographic link, zero box border */
+  .ref-link {
+    font-weight: 560;
+    color: var(--ink);
+    text-decoration: underline;
+    text-decoration-color: rgba(24, 24, 27, 0.18);
+    text-underline-offset: 2.5px;
+  }
+  .ref-path {
+    font-family: var(--font-mono);
+    font-size: 0.83em;
+    color: var(--ink-muted);
+    margin-left: 5px;
+  }
+
+  /* Source view — flush, zero outer frame */
+  .code-sheet { background: var(--paper); }
+  .code-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 20px;
+    border-bottom: 1px solid var(--hairline);
+    background: var(--paper);
+  }
+  .code-head-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-soft);
+  }
+  .copy-btn {
+    border: 0;
+    background: transparent;
+    color: var(--ink-soft);
+    font: 600 12px/1 var(--font-sans);
+    padding: 5px 9px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+  }
+  .copy-btn:hover { background: var(--wash); color: var(--ink); }
+
+  .code-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.6;
+  }
+  .code-table td { padding: 1px 12px; vertical-align: top; }
+  .code-table .ln {
+    width: 40px;
+    text-align: right;
+    color: var(--ink-muted);
+    user-select: none;
+    padding-left: 10px;
+    padding-right: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .code-table .txt { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+  .src-fm { background: var(--surface); }
+  .src-fm .txt { color: var(--ink-soft); }
+  .src-h2 .txt { font-weight: 700; color: var(--ink); }
+
+  @media (max-width: 720px) {
+    .page { padding: 20px 20px 32px; }
+    .hero {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 20px;
+    }
+    .artwork-col {
+      order: -1;
+      max-width: 360px;
+    }
+    .studio-name { font-size: 23px; }
+    details.sec > summary {
+      padding: 10px;
+      margin-inline: -10px;
+    }
+    details.pv-item > summary {
+      padding: 10px;
+      margin-inline: -10px;
+    }
+  }
+</style>
+</head>
+<body>
+<main class="page" id="app"></main>
+<script>
+(() => {
+  const DATA = __STUDIO_PREVIEW_DATA__;
+  const sdk = window.wildcranePreview || null;
+  const app = document.getElementById('app');
+
+  const COPY = {
+    zh: {
+      viewLabel: '视图',
+      langLabel: '语言',
+      readable: '阅读',
+      source: '原文',
+      previewsHeading: '审阅节点',
+      cover: '封面',
+      og: 'OG 图',
+      copySource: '复制原文',
+      copied: '已复制',
+      categories: {
+        'audio-video': '音视频',
+        'software-web': '软件与网页',
+        'writing': '写作',
+        'games-interactive': '游戏与互动',
+        'platform-tools': '平台与工具',
+      },
+      maturities: { experimental: '实验性', stable: '稳定' },
+      sections: {
+        Setup: '环境与默认配置',
+        Planning: '规划规则',
+        Workflow: '执行流程',
+        Work: '执行流程',
+        Delivery: '交付与验收',
+        Land: '交付与验收',
+        'Follow-up': '后续跟进',
+      },
+    },
+    en: {
+      viewLabel: 'View',
+      langLabel: 'Language',
+      readable: 'Readable',
+      source: 'Source',
+      previewsHeading: 'Review checkpoints',
+      cover: 'Cover',
+      og: 'OG image',
+      copySource: 'Copy source',
+      copied: 'Copied',
+      categories: {
+        'audio-video': 'Audio & video',
+        'software-web': 'Software & web',
+        'writing': 'Writing',
+        'games-interactive': 'Games & interactive',
+        'platform-tools': 'Platform tools',
+      },
+      maturities: { experimental: 'Experimental', stable: 'Stable' },
+      sections: {
+        Setup: 'Setup',
+        Planning: 'Planning',
+        Workflow: 'Workflow',
+        Work: 'Workflow',
+        Delivery: 'Delivery',
+        Land: 'Delivery',
+        'Follow-up': 'Follow-up',
+      },
+    },
+  };
+
+  const KNOWN_LANGS = {
+    zh: '中文',
+    'zh-CN': '简体中文',
+    'zh-Hans': '简体中文',
+    'zh-TW': '繁體中文',
+    'zh-Hant': '繁體中文',
+    en: 'EN',
+    ja: '日本語',
+    ko: '한국어',
+    es: 'Español',
+    fr: 'Français',
+    de: 'Deutsch',
+  };
+
+  const CHEV_SVG = '<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg>';
+
+  const params = new URLSearchParams(location.search);
+  const locales = DATA.locales && DATA.locales.length ? DATA.locales : ['zh', 'en'];
+  const matchLocale = (target) => {
+    const low = (target || '').toLowerCase();
+    return locales.find(l => l.toLowerCase() === low)
+      || locales.find(l => l.toLowerCase().split('-')[0] === low.split('-')[0])
+      || locales[0];
+  };
+
+  const sharedLang = sdk?.context?.sharedState?.lang;
+  let userPickedLang = Boolean(params.get('lang') || (typeof sharedLang === 'string' && sharedLang));
+  let lang = params.get('lang')
+    ? matchLocale(params.get('lang'))
+    : (typeof sharedLang === 'string' && sharedLang)
+      ? matchLocale(sharedLang)
+      : matchLocale(sdk?.context?.locale || document.documentElement.lang || 'zh');
+  let view = params.get('view') === 'source' ? 'source' : 'readable';
+  let artworkKind = params.get('art') === 'og' ? 'og' : 'cover';
+
+  const sectionOpen = new Map();
+  const previewOpen = new Map();
+
+  const isSectionOpen = (key) => sectionOpen.has(key) ? sectionOpen.get(key) : true;
+  const isPreviewOpen = (id) => previewOpen.has(id) ? previewOpen.get(id) : false;
+
+  const uiLang = () => /^zh\b/i.test(lang) ? 'zh' : 'en';
+  const t = () => COPY[uiLang()];
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function pickMap(map, fallback = '') {
+    if (!map) return fallback;
+    if (typeof map === 'string') return map;
+    const low = lang.toLowerCase();
+    const base = low.split('-')[0];
+    for (const [k, v] of Object.entries(map)) if (k.toLowerCase() === low) return v;
+    for (const [k, v] of Object.entries(map)) if (k.toLowerCase().split('-')[0] === base) return v;
+    return map.en || map.default || Object.values(map)[0] || fallback;
+  }
+
+  function pickArtwork(imageSet) {
+    if (!imageSet) return '';
+    if (typeof imageSet === 'string') return imageSet;
+    const localized = imageSet.localized;
+    if (localized && typeof localized === 'object') {
+      const low = lang.toLowerCase();
+      const base = low.split('-')[0];
+      for (const [k, v] of Object.entries(localized)) if (k.toLowerCase() === low) return v;
+      for (const [k, v] of Object.entries(localized)) if (k.toLowerCase().split('-')[0] === base) return v;
+    }
+    return imageSet.default || '';
+  }
+
+  function pickStudioName(names, defaultName) {
+    if (!names || typeof names !== 'object') return defaultName || '';
+    const low = lang.toLowerCase();
+    const base = low.split('-')[0];
+    for (const [k, v] of Object.entries(names)) if (k.toLowerCase() === low) return v;
+    for (const [k, v] of Object.entries(names)) if (k.toLowerCase().split('-')[0] === base) return v;
+    return defaultName || names.en || Object.values(names)[0] || '';
+  }
+
+  function langLabel(code) {
+    if (KNOWN_LANGS[code]) return KNOWN_LANGS[code];
+    const hit = Object.keys(KNOWN_LANGS).find(k => k.toLowerCase() === code.toLowerCase());
+    if (hit) return KNOWN_LANGS[hit];
+    try {
+      const name = new Intl.DisplayNames([code], { type: 'language' }).of(code);
+      if (name) return name;
+    } catch {}
+    return code.toUpperCase();
+  }
+
+  function formatInline(raw) {
+    let s = esc(raw);
+    const codes = [];
+    s = s.replace(/`([^`]+)`/g, (_, code) => {
+      const idx = codes.length;
+      codes.push('<code>' + code + '</code>');
+      return '\u0000CODE' + idx + '\u0000';
+    });
+    s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, href) => {
+      if (/^https?:\/\//i.test(href)) {
+        return '<a href="' + href + '" target="_blank" rel="noopener noreferrer">' + label + '</a>';
+      }
+      return '<span class="ref-link">' + label + '</span><span class="ref-path">' + href + '</span>';
+    });
+    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+    s = s.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');
+    s = s.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codes[Number(idx)]);
+    return s;
+  }
+
+  function splitTableRow(line) {
+    return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim());
+  }
+
+  function isTableSep(line) {
+    return /^\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test((line || '').trim());
+  }
+
+  function renderMarkdown(text) {
+    if (!text) return '';
+    const lines = text.replace(/\r\n/g, '\n').split('\n');
+    let out = '';
+    let i = 0;
+
+    const flushList = (ordered) => {
+      const tag = ordered ? 'ol' : 'ul';
+      let html = '<' + tag + '>';
+      while (i < lines.length) {
+        const line = lines[i];
+        const m = ordered ? /^(\d+)\.\s+(.*)$/.exec(line) : /^[-*]\s+(.*)$/.exec(line);
+        if (!m) break;
+        const firstText = ordered ? m[2] : m[1];
+        i++;
+        const subLines = [];
+        let inFence = false;
+        while (i < lines.length) {
+          const cur = lines[i];
+          if (inFence) {
+            const stripped = cur.replace(/^\s{2,4}/, '');
+            subLines.push(stripped);
+            if (/^```/.test(stripped)) inFence = false;
+            i++;
+            continue;
+          }
+          if (/^\s{2,}\S/.test(cur)) {
+            const stripped = cur.replace(/^\s{2,3}/, '');
+            if (/^```/.test(stripped)) inFence = true;
+            subLines.push(stripped);
+            i++;
+            continue;
+          }
+          if (!cur.trim() && i + 1 < lines.length && /^\s{2,}\S/.test(lines[i + 1])) {
+            subLines.push('');
+            i++;
+            continue;
+          }
+          break;
+        }
+        const subHtml = subLines.length ? renderMarkdown(subLines.join('\n')) : '';
+        html += '<li>' + formatInline(firstText) + subHtml + '</li>';
+      }
+      html += '</' + tag + '>';
+      return html;
+    };
+
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.trim()) { i++; continue; }
+      if (/^```/.test(line)) {
+        i++;
+        const buf = [];
+        while (i < lines.length && !/^```/.test(lines[i])) { buf.push(lines[i]); i++; }
+        if (i < lines.length) i++;
+        out += '<pre><code>' + esc(buf.join('\n')) + '</code></pre>';
+        continue;
+      }
+      if (/^(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line.trim())) {
+        out += '<hr />';
+        i++;
+        continue;
+      }
+      const hm = /^(#{3,6})\s+(.*)$/.exec(line);
+      if (hm) {
+        const lvl = hm[1].length;
+        out += '<h' + lvl + '>' + formatInline(hm[2]) + '</h' + lvl + '>';
+        i++;
+        continue;
+      }
+      if (/^>\s?/.test(line)) {
+        const q = [];
+        while (i < lines.length && /^>\s?/.test(lines[i])) { q.push(lines[i].replace(/^>\s?/, '')); i++; }
+        out += '<blockquote>' + formatInline(q.join(' ')) + '</blockquote>';
+        continue;
+      }
+      if (line.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+        const heads = splitTableRow(line);
+        i += 2;
+        const bodyRows = [];
+        while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+          bodyRows.push(splitTableRow(lines[i]));
+          i++;
+        }
+        out += '<div class="table-wrap"><table><thead><tr>'
+          + heads.map(h => '<th>' + formatInline(h) + '</th>').join('')
+          + '</tr></thead><tbody>'
+          + bodyRows.map(r => '<tr>' + heads.map((_, idx) => '<td>' + formatInline(r[idx] || '') + '</td>').join('') + '</tr>').join('')
+          + '</tbody></table></div>';
+        continue;
+      }
+      if (/^\d+\.\s+/.test(line)) {
+        out += flushList(true);
+        continue;
+      }
+      if (/^[-*]\s+/.test(line)) {
+        out += flushList(false);
+        continue;
+      }
+      const para = [];
+      while (i < lines.length && lines[i].trim()
+        && !/^(#{3,6}\s+|[-*]\s+|\d+\.\s+|```|>|(?:-{3,}|\*{3,}|_{3,})\s*$)/.test(lines[i])
+        && !(lines[i].includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1]))) {
+        para.push(lines[i].trim());
+        i++;
+      }
+      out += '<p>' + formatInline(para.join(' ')) + '</p>';
+    }
+    return out;
+  }
+
+  function renderSourceTable(sourceText) {
+    const lines = (sourceText || '').replace(/\r\n/g, '\n').split('\n');
+    let inFm = false;
+    return '<table class="code-table">' + lines.map((line, idx) => {
+      let isFmLine = false;
+      if (idx === 0 && line === '---') { inFm = true; isFmLine = true; }
+      else if (inFm) {
+        isFmLine = true;
+        if (line === '---') inFm = false;
+      }
+      const cls = isFmLine ? ' class="src-fm"' : (!inFm && /^##\s+/.test(line)) ? ' class="src-h2"' : '';
+      return '<tr' + cls + '><td class="ln">' + (idx + 1) + '</td><td class="txt">' + esc(line) + '</td></tr>';
+    }).join('') + '</table>';
+  }
+
+  function syncHostControls() {
+    if (!sdk || !sdk.setControls) return;
+    const c = t();
+    const controls = [
+      {
+        type: 'segmented',
+        id: 'view',
+        label: c.viewLabel,
+        value: view,
+        options: [
+          { value: 'readable', label: c.readable, icon: 'eye' },
+          { value: 'source', label: c.source, icon: 'code' },
+        ],
+      },
+    ];
+    if (locales.length > 1) {
+      const langOptions = locales.map(code => ({ value: code, label: langLabel(code) }));
+      controls.push({
+        type: locales.length <= 3 ? 'segmented' : 'dropdown',
+        id: 'lang',
+        label: c.langLabel,
+        value: lang,
+        options: langOptions,
+        shared: true,
+      });
+    }
+    sdk.setControls(controls);
+  }
+
+  function renderArtwork() {
+    const c = t();
+    const cover = pickArtwork(DATA.studio.cover);
+    const og = pickArtwork(DATA.studio.ogImage);
+    const hasCover = Boolean(cover);
+    const hasOg = Boolean(og) && og !== cover;
+    if (!hasCover && !hasOg) return '';
+
+    const activeKind = hasCover && hasOg ? artworkKind : hasCover ? 'cover' : 'og';
+    const isOg = activeKind === 'og';
+    const src = isOg ? og : cover;
+
+    const barHtml = hasCover && hasOg
+      ? '<div class="artwork-bar"><div class="text-tabs" role="group">' +
+          '<button type="button" data-art-kind="cover" aria-pressed="' + (activeKind === 'cover') + '">' + esc(c.cover) + '</button>' +
+          '<button type="button" data-art-kind="og" aria-pressed="' + (activeKind === 'og') + '">OG</button>' +
+        '</div></div>'
+      : (!hasCover && hasOg ? '<div class="artwork-bar"><span class="artwork-caption">' + esc(c.og) + '</span></div>' : '');
+
+    return '<div class="artwork-col">' +
+      '<div class="artwork-frame' + (isOg ? ' is-og' : '') + '"><img src="' + esc(src) + '" alt="' + esc(isOg ? c.og : c.cover) + '" /></div>' +
+      barHtml +
+    '</div>';
+  }
+
+  function renderReadable() {
+    const c = t();
+    const d = DATA.studio;
+    const displayName = pickStudioName(d.names, d.name);
+    const displayDesc = pickMap(d.descriptions, d.description);
+    const artworkHtml = renderArtwork();
+
+    const metaParts = [];
+    if (d.category) {
+      metaParts.push('<span class="meta-cat">' + esc(c.categories[d.category] || d.category) + '</span>');
+    }
+    if (d.maturity && d.maturity !== 'stable') {
+      metaParts.push('<span class="meta-exp">' + esc(c.maturities[d.maturity] || d.maturity) + '</span>');
+    }
+    const metaRow = metaParts.join('<span class="meta-sep" aria-hidden="true">·</span>');
+
+    const heroHtml = '<section class="hero' + (artworkHtml ? '' : ' no-media') + '">' +
+      '<div class="hero-body">' +
+        (metaParts.length ? '<div class="meta-line">' + metaRow + '</div>' : '') +
+        '<h1 class="studio-name">' + esc(displayName) + '</h1>' +
+        (displayDesc ? '<p class="studio-desc">' + esc(displayDesc) + '</p>' : '') +
+      '</div>' +
+      artworkHtml +
+    '</section>';
+
+    const introHtml = DATA.intro ? '<div class="studio-intro md">' + renderMarkdown(DATA.intro) + '</div>' : '';
+
+    let previewsHtml = '';
+    const allPreviews = DATA.previews || [];
+    if (allPreviews.length) {
+      const items = allPreviews.map((pv) => {
+        const title = pickMap(pv.title, pv.id);
+        const desc = pickMap(pv.description, '');
+        const headLine = '<div class="pv-head-line"><span class="pv-title">' + esc(title) + '</span></div>'
+          + (desc ? '<p class="pv-desc">' + esc(desc) + '</p>' : '');
+        if (!pv.guide) {
+          return '<div class="pv-static">' + headLine + '</div>';
+        }
+        return '<details class="pv-item" data-pv-id="' + esc(pv.id) + '"' + (isPreviewOpen(pv.id) ? ' open' : '') + '>' +
+          '<summary>' +
+            '<span class="pv-chev-wrap">' + CHEV_SVG + '</span>' +
+            '<div class="pv-summary-main">' + headLine + '</div>' +
+          '</summary>' +
+          '<div class="pv-guide md">' + renderMarkdown(pv.guide) + '</div>' +
+        '</details>';
+      }).join('');
+
+      previewsHtml = '<details class="sec" data-sec-key="__previews__"' + (isSectionOpen('__previews__') ? ' open' : '') + '>' +
+        '<summary>' +
+          '<div class="sec-head-left">' +
+            CHEV_SVG +
+            '<span class="sec-title">' + esc(c.previewsHeading) + '</span>' +
+            '<span class="sec-count">' + allPreviews.length + '</span>' +
+          '</div>' +
+        '</summary>' +
+        '<div class="sec-body">' +
+          (d.previewsIntro ? '<p class="previews-intro">' + formatInline(d.previewsIntro) + '</p>' : '') +
+          '<div class="pv-list">' + items + '</div>' +
+        '</div>' +
+      '</details>';
+    }
+
+    const secItemsHtml = (DATA.sections || []).map(sec => {
+      const title = c.sections[sec.key] || sec.key;
+      return '<details class="sec" data-sec-key="' + esc(sec.key) + '"' + (isSectionOpen(sec.key) ? ' open' : '') + '>' +
+        '<summary>' +
+          '<div class="sec-head-left">' +
+            CHEV_SVG +
+            '<span class="sec-title">' + esc(title) + '</span>' +
+          '</div>' +
+        '</summary>' +
+        '<div class="sec-body md">' + renderMarkdown(sec.content) + '</div>' +
+      '</details>';
+    }).join('');
+
+    return heroHtml + introHtml + '<div class="sections-list">' + previewsHtml + secItemsHtml + '</div>';
+  }
+
+  function renderSourceView() {
+    const c = t();
+    return '<section class="code-sheet">' +
+      '<div class="code-head">' +
+        '<div class="code-head-left"><span>STUDIO.md</span></div>' +
+        '<button type="button" class="copy-btn" data-copy="source">' + esc(c.copySource) + '</button>' +
+      '</div>' +
+      renderSourceTable(DATA.source) +
+    '</section>';
+  }
+
+  function renderStandaloneBar() {
+    if (sdk) return '';
+    const c = t();
+    const viewBtns = ['readable', 'source'].map(v =>
+      '<button type="button" data-local-view="' + v + '" aria-pressed="' + (view === v) + '">' + esc(c[v]) + '</button>'
+    ).join('');
+    let langControl = '';
+    if (locales.length > 1) {
+      if (locales.length <= 3) {
+        langControl = '<div class="seg" role="group">' + locales.map(code =>
+          '<button type="button" data-local-lang="' + esc(code) + '" aria-pressed="' + (lang === code) + '">' + esc(langLabel(code)) + '</button>'
+        ).join('') + '</div>';
+      } else {
+        langControl = '<select class="lang-select" data-local-lang-select="1" aria-label="' + esc(c.langLabel) + '">' + locales.map(code =>
+          '<option value="' + esc(code) + '"' + (lang === code ? ' selected' : '') + '>' + esc(langLabel(code)) + '</option>'
+        ).join('') + '</select>';
+      }
+    }
+    return '<div class="standalone-bar">' +
+      '<span class="standalone-title">STUDIO.md</span>' +
+      '<div class="standalone-controls">' +
+        '<div class="seg" role="group">' + viewBtns + '</div>' +
+        langControl +
+      '</div>' +
+    '</div>';
+  }
+
+  function reportHeight() {
+    if (!sdk || !sdk.resize) return;
+    if (sdk.context && sdk.context.mode === 'fullscreen') return;
+    const h = Math.ceil(app.getBoundingClientRect().height);
+    if (h > 0) sdk.resize(h);
+  }
+
+  function copyText(text, btn) {
+    const markCopied = () => {
+      const orig = btn.textContent;
+      btn.textContent = t().copied;
+      setTimeout(() => { btn.textContent = orig; }, 1400);
+    };
+    const fallbackCopy = () => {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); markCopied(); } catch {}
+      document.body.removeChild(ta);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(markCopied, fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
+  }
+
+  function render() {
+    document.documentElement.lang = uiLang() === 'zh' ? 'zh-CN' : 'en';
+    app.classList.toggle('is-code-view', view === 'source');
+    if (DATA.studio.category) app.setAttribute('data-category', DATA.studio.category);
+    else app.removeAttribute('data-category');
+    const content = view === 'source' ? renderSourceView() : renderReadable();
+    app.innerHTML = renderStandaloneBar() + content;
+    syncHostControls();
+    requestAnimationFrame(reportHeight);
+  }
+
+  app.addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    if (btn.dataset.localView) {
+      view = btn.dataset.localView;
+      render();
+      return;
+    }
+    if (btn.dataset.localLang) {
+      userPickedLang = true;
+      lang = btn.dataset.localLang;
+      render();
+      return;
+    }
+    if (btn.dataset.artKind) {
+      artworkKind = btn.dataset.artKind;
+      render();
+      return;
+    }
+    if (btn.dataset.copy) {
+      copyText(DATA.source || '', btn);
+    }
+  });
+
+  app.addEventListener('change', (e) => {
+    const sel = e.target.closest('select[data-local-lang-select]');
+    if (!sel) return;
+    userPickedLang = true;
+    lang = sel.value;
+    render();
+  });
+
+  app.addEventListener('toggle', (e) => {
+    const el = e.target;
+    if (el && el.tagName === 'DETAILS') {
+      if (el.dataset.secKey) sectionOpen.set(el.dataset.secKey, el.open);
+      else if (el.dataset.pvId) previewOpen.set(el.dataset.pvId, el.open);
+    }
+    requestAnimationFrame(reportHeight);
+  }, true);
+
+  if (sdk) {
+    sdk.onControl((id, val) => {
+      if (id === 'view' && typeof val === 'string') {
+        view = val;
+        render();
+      } else if (id === 'lang' && typeof val === 'string') {
+        userPickedLang = true;
+        lang = matchLocale(val);
+        render();
+      }
+    });
+    sdk.onContext((ctx) => {
+      const nextShared = ctx?.sharedState?.lang;
+      if (typeof nextShared === 'string' && nextShared) {
+        const matched = matchLocale(nextShared);
+        if (matched !== lang) {
+          userPickedLang = true;
+          lang = matched;
+          render();
+          return;
+        }
+      } else if (!userPickedLang && ctx && ctx.locale) {
+        const next = matchLocale(ctx.locale);
+        if (next !== lang) {
+          lang = next;
+          render();
+          return;
+        }
+      }
+      requestAnimationFrame(reportHeight);
+    });
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(reportHeight).observe(app);
+    }
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>
