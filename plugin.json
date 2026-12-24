@@ -1,7 +1,7 @@
 {
   "name": "wildcrane",
   "displayName": "WildCrane",
-  "version": "0.1.28",
+  "version": "0.1.29",
   "description": "Write ~50 lines of STUDIO.md to build a Personal AI Studio—review real outputs, refine in chat, and run with Antigravity CLI across desktop and phone.",
   "author": {
     "name": "WildCrane",
