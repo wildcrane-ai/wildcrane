@@ -180,7 +180,7 @@ const OUTDATED = {
   cursor: "WildCrane's Runner is out of date and could not update, so tasks no longer run on this computer. Tell the user to check the network, then restart Cursor.",
   orca: "WildCrane's Runner is out of date and could not update, so tasks no longer run on this computer. Tell the user to check the network, then reload Orca.",
   zcode: "WildCrane's Runner is out of date and could not update, so tasks no longer run on this computer. Tell the user to check the network, then restart ZCode.",
-  dsh: "WildCrane's Runner is out of date and could not update, so tasks no longer run on this computer. Tell the user to check the network, then restart dsh.",
+  dsh: "WildCrane's Runner is out of date and could not update, so tasks no longer run on this computer. Tell the user to update `wildcrane-dsh`, run `wildcrane-dsh install`, and restart `dsh web`.",
   opencode: "WildCrane's Runner is out of date and could not update. Check the network, then restart OpenCode.",
   grok: "WildCrane's Runner is out of date and could not update, so tasks no longer run on this computer. Tell the user to check the network, then restart Grok Build.",
   antigravity: "WildCrane's Runner is out of date and could not update. Check the network, then restart Antigravity CLI.",
@@ -385,6 +385,7 @@ export function server(): Server {
 
 export async function main(as: Host = 'claude-code'): Promise<void> {
   host = as
+  process.env.WILDCRANE_RUNNER_KIND = host
   useRunnerHome()
   captureRunnerOutput('launcher', { source: host }, true)
   // stdout carries the protocol: whatever else the Runner prints goes to stderr.

@@ -2,7 +2,16 @@
 # Starts the plugin's component on Node 24 or later. A host opened from the Dock often has no
 # Node on its PATH, so the usual install places are tried too.
 set -u
-here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+self=$0
+while [ -L "$self" ]; do
+  dir=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd)
+  target=$(readlink "$self")
+  case "$target" in
+    /*) self=$target ;;
+    *) self="$dir/$target" ;;
+  esac
+done
+here=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd)
 entry="$here/../dist/start.mjs"
 
 # Node's fetch ignores https_proxy without this.
@@ -20,7 +29,13 @@ for node in "$(command -v node 2>/dev/null)" \
   $(ls -d "${NVM_DIR:-$HOME/.nvm}"/versions/node/v*/bin/node 2>/dev/null | sort -r) \
   $(ls -d "$HOME"/.local/share/fnm/node-versions/v*/installation/bin/node 2>/dev/null) \
   "$HOME"/.asdf/shims/node "$HOME"/.local/share/mise/shims/node; do
-  if [ -n "$node" ] && ok "$node"; then exec "$node" "$entry" "$@"; fi
+  if [ -n "$node" ] && ok "$node"; then
+    if [ "${1:-}" = "dsh" ]; then
+      exec "$node" "$entry" "$@"
+    else
+      exec "$node" "$entry" dsh "$@"
+    fi
+  fi
 done
 
 echo 'WildCrane needs Node.js 24 or later. Install it from https://nodejs.org (or `brew install node`), then restart dsh.' >&2

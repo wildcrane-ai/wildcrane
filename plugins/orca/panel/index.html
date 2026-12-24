@@ -827,8 +827,13 @@
       align-items: center;
     }
 
-    .wc-staged-rm:hover {
+    .wc-staged-rm:hover:not(:disabled) {
       color: var(--wc-embed-fg-strong);
+    }
+
+    .wc-staged-rm:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
     }
 
     .wc-textarea {
@@ -1054,6 +1059,7 @@
         elsewhereBody: (h) => `这段对话在 ${h} 里进行。目标在这里查看和发起。`,
         fileTooLarge: '单个附件不能超过 4 MB。',
         tooManyFiles: '每条消息最多添加 5 个附件。',
+        messageTooLarge: '消息正文过长，请精简后重试。',
         sendFailed: '发送失败，请重试。',
         startFailed: '发起任务失败，请重试。',
       } : {
@@ -1093,6 +1099,7 @@
         elsewhereBody: (h) => `This chat happens in ${h}. Review and start its goals here.`,
         fileTooLarge: 'Each attachment must be 4 MB or smaller.',
         tooManyFiles: 'Up to 5 attachments per message.',
+        messageTooLarge: 'Message is too long. Please shorten it and try again.',
         sendFailed: 'Failed to send. Please try again.',
         startFailed: 'Could not start task. Please try again.',
       };
@@ -1111,6 +1118,9 @@
 
       const MAX_FILE_BYTES = 4 * 1024 * 1024;
       const MAX_ATTACHMENTS = 5;
+      const RPC_CHUNK_BASE64_CHARS = 40960;
+      const MAX_RPC_JSON_BYTES = 64 * 1024 - 1024;
+      const textEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
 
       function brandLogoSvg(theme) {
         const ink = theme === 'dark' ? '#ffffff' : '#24231f';
@@ -1163,7 +1173,7 @@
         startingGoalId: null,
         goalError: '',
         draftText: '',
-        attachments: [], // Array<{ id, name, mimeType, dataBase64 }>
+        attachments: [], // Array<{ id, name, mimeType, byteSize, dataBase64 }>
         selectedRuntimeId: null,
         runtimeMenuOpen: false,
         sending: false,
@@ -1237,11 +1247,65 @@
         return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
       }
 
+      function jsonByteLength(value) {
+        const raw = JSON.stringify(value === undefined ? null : value);
+        if (textEncoder) return textEncoder.encode(raw).length;
+        return unescape(encodeURIComponent(raw)).length;
+      }
+
+      function estimateBase64Bytes(base64) {
+        if (!base64) return 0;
+        const pad = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+        return Math.max(0, Math.floor((base64.length * 3) / 4) - pad);
+      }
+
       async function pluginRequest(name, input) {
         if (!orca || !orca.plugin || typeof orca.plugin.request !== 'function') {
           throw new Error('Orca plugin bridge is unavailable.');
         }
+        if (input !== undefined && jsonByteLength(input) > MAX_RPC_JSON_BYTES) {
+          throw new Error(COPY.messageTooLarge);
+        }
         return orca.plugin.request(name, input);
+      }
+
+      async function discardUploads(uploadIds) {
+        if (!Array.isArray(uploadIds) || uploadIds.length === 0) return;
+        try {
+          await pluginRequest('wildcrane.attachment.discard', { uploadIds });
+        } catch {}
+      }
+
+      async function uploadAttachments(attachments) {
+        const uploadedIds = [];
+        try {
+          for (const att of attachments) {
+            const dataBase64 = att.dataBase64 || '';
+            const byteSize = att.byteSize > 0 ? att.byteSize : estimateBase64Bytes(dataBase64);
+            const totalChunks = Math.max(1, Math.ceil(dataBase64.length / RPC_CHUNK_BASE64_CHARS));
+            const began = await pluginRequest('wildcrane.attachment.begin', {
+              name: att.name,
+              mimeType: att.mimeType,
+              totalChunks,
+              byteSize,
+            });
+            const uploadId = began && began.uploadId;
+            if (!uploadId) throw new Error(COPY.sendFailed);
+            uploadedIds.push(uploadId);
+            for (let index = 0; index < totalChunks; index++) {
+              const start = index * RPC_CHUNK_BASE64_CHARS;
+              await pluginRequest('wildcrane.attachment.chunk', {
+                uploadId,
+                index,
+                data: dataBase64.slice(start, start + RPC_CHUNK_BASE64_CHARS),
+              });
+            }
+          }
+          return uploadedIds;
+        } catch (err) {
+          await discardUploads(uploadedIds);
+          throw err;
+        }
       }
 
       function openExternal(url) {
@@ -1359,10 +1423,12 @@
       }
 
       async function addFiles(fileList) {
+        if (store.sending) return;
         const incoming = Array.from(fileList || []);
         if (!incoming.length) return;
         store.composerError = '';
         for (const file of incoming) {
+          if (store.sending) break;
           if (store.attachments.length >= MAX_ATTACHMENTS) {
             store.composerError = COPY.tooManyFiles;
             break;
@@ -1372,11 +1438,13 @@
             continue;
           }
           const dataBase64 = await readFileBase64(file);
+          if (store.sending) break;
           if (!dataBase64) continue;
           store.attachments.push({
             id: uuid(),
             name: file.name || 'attachment',
             mimeType: file.type || 'text/plain',
+            byteSize: file.size > 0 ? file.size : estimateBase64Bytes(dataBase64),
             dataBase64,
           });
         }
@@ -1397,42 +1465,95 @@
       }
 
       async function submitComposer() {
-        const body = store.draftText.trim();
+        const prevDraftText = store.draftText;
+        const body = prevDraftText.trim();
         if (store.sending || (!body && store.attachments.length === 0)) return;
         const rt = currentRuntime();
         const runtimeId = rt ? rt.id : undefined;
-        const attachments = store.attachments.map(({ name, mimeType, dataBase64 }) => ({ name, mimeType, dataBase64 }));
+        const prevAttachments = store.attachments.map((att) => ({ ...att }));
         const idempotencyKey = uuid();
+        const sendViewKind = store.view.kind;
+        const sendDiscussionId = sendViewKind === 'chat' ? store.view.id : null;
+        const placeholderIds = prevAttachments.map(() => '00000000-0000-0000-0000-000000000000');
+
+        if (sendViewKind === 'new') {
+          const probe = {
+            body,
+            ...(runtimeId ? { runtimeId } : {}),
+            ...(placeholderIds.length ? { attachmentIds: placeholderIds } : {}),
+            idempotencyKey,
+          };
+          if (jsonByteLength(probe) > MAX_RPC_JSON_BYTES) {
+            store.composerError = COPY.messageTooLarge;
+            render();
+            return;
+          }
+        } else if (sendViewKind === 'chat') {
+          const probe = {
+            id: sendDiscussionId,
+            body,
+            ...(runtimeId ? { runtimeId } : {}),
+            ...(placeholderIds.length ? { attachmentIds: placeholderIds } : {}),
+            idempotencyKey,
+          };
+          if (jsonByteLength(probe) > MAX_RPC_JSON_BYTES) {
+            store.composerError = COPY.messageTooLarge;
+            render();
+            return;
+          }
+        } else {
+          return;
+        }
+
+        let uploadedIds = [];
+        let optimisticId = null;
+        let prevDiscussionState = null;
 
         store.sending = true;
         store.composerError = '';
-        render();
 
         try {
-          if (store.view.kind === 'new') {
+          if (sendViewKind === 'new') {
+            render();
+            uploadedIds = await uploadAttachments(prevAttachments);
             const created = await pluginRequest('wildcrane.discussion.create', {
               body,
               ...(runtimeId ? { runtimeId } : {}),
-              ...(attachments.length ? { attachments } : {}),
+              ...(uploadedIds.length ? { attachmentIds: uploadedIds } : {}),
               idempotencyKey,
             });
+            uploadedIds = [];
             store.sending = false;
-            store.draftText = '';
-            store.attachments = [];
-            if (created && created.id) {
-              await openDiscussion(created.id, '');
+            if (store.view.kind === 'new') {
+              store.draftText = '';
+              store.attachments = [];
+              if (created && created.id) {
+                await openDiscussion(created.id, '');
+              } else {
+                leaveChat();
+              }
             } else {
-              leaveChat();
+              render();
             }
-          } else if (store.view.kind === 'chat') {
-            const id = store.view.id;
+          } else if (sendViewKind === 'chat') {
+            const id = sendDiscussionId;
+            optimisticId = `local-${idempotencyKey}`;
+            const imageNames = prevAttachments
+              .filter((a) => String(a.mimeType || '').startsWith('image/'))
+              .map((a) => a.name);
+            const textAttachments = prevAttachments
+              .filter((a) => !String(a.mimeType || '').startsWith('image/'))
+              .map((a) => ({ name: a.name }));
             const optimisticMsg = {
-              id: `local-${idempotencyKey}`,
+              id: optimisticId,
               role: 'user',
               text: body,
               createdAt: new Date().toISOString(),
+              ...(imageNames.length ? { imageNames } : {}),
+              ...(textAttachments.length ? { textAttachments } : {}),
             };
-            if (store.discussion) {
+            if (store.discussion && store.discussion.id === id) {
+              prevDiscussionState = store.discussion.state;
               store.discussion.messages = [...(store.discussion.messages || []), optimisticMsg];
               store.discussion.state = 'replying';
             }
@@ -1440,19 +1561,42 @@
             store.attachments = [];
             render({ scrollBottom: true });
 
+            uploadedIds = await uploadAttachments(prevAttachments);
             await pluginRequest('wildcrane.discussion.reply', {
               id,
               body,
               ...(runtimeId ? { runtimeId } : {}),
-              ...(attachments.length ? { attachments } : {}),
+              ...(uploadedIds.length ? { attachmentIds: uploadedIds } : {}),
               idempotencyKey,
             });
+            uploadedIds = [];
             store.sending = false;
-            await refreshActiveDiscussion(true);
+            if (store.view.kind === 'chat' && store.view.id === id) {
+              await refreshActiveDiscussion(true);
+            } else {
+              render();
+            }
           }
         } catch (err) {
+          await discardUploads(uploadedIds);
           store.sending = false;
-          store.composerError = (err && err.message) || COPY.sendFailed;
+          const sameNewView = sendViewKind === 'new' && store.view.kind === 'new';
+          const sameChatView = sendViewKind === 'chat' && store.view.kind === 'chat' && store.view.id === sendDiscussionId;
+          if (sameChatView) {
+            if (store.discussion && store.discussion.id === sendDiscussionId) {
+              if (optimisticId) {
+                store.discussion.messages = (store.discussion.messages || []).filter((m) => m.id !== optimisticId);
+              }
+              if (prevDiscussionState !== null && store.discussion.state === 'replying') {
+                store.discussion.state = prevDiscussionState;
+              }
+            }
+            store.draftText = prevDraftText;
+            store.attachments = prevAttachments;
+            store.composerError = (err && err.message) || COPY.sendFailed;
+          } else if (sameNewView) {
+            store.composerError = (err && err.message) || COPY.sendFailed;
+          }
           render();
         }
       }
@@ -1493,7 +1637,7 @@
                 ${store.attachments.map((att) => `
                   <span class="wc-staged-item">
                     <span class="wc-staged-name">${esc(att.name)}</span>
-                    <button type="button" class="wc-staged-rm" data-action="remove-att" data-id="${esc(att.id)}" aria-label="Remove">${ICONS.x}</button>
+                    <button type="button" class="wc-staged-rm" data-action="remove-att" data-id="${esc(att.id)}" aria-label="Remove" ${store.sending ? 'disabled' : ''}>${ICONS.x}</button>
                   </span>
                 `).join('')}
               </div>
@@ -1888,9 +2032,11 @@
         } else if (action === 'open-discussion') {
           void openDiscussion(target.getAttribute('data-id'), target.getAttribute('data-title'));
         } else if (action === 'attach') {
+          if (store.sending) return;
           fileInput.value = '';
           fileInput.click();
         } else if (action === 'remove-att') {
+          if (store.sending) return;
           const id = target.getAttribute('data-id');
           store.attachments = store.attachments.filter((a) => a.id !== id);
           render();
@@ -1953,6 +2099,7 @@
         const files = e.clipboardData && e.clipboardData.files;
         if (files && files.length > 0) {
           e.preventDefault();
+          if (store.sending) return;
           void addFiles(files);
         }
       });
@@ -1961,6 +2108,7 @@
         if (store.view.kind !== 'new' && store.view.kind !== 'chat') return;
         if (e.dataTransfer && e.dataTransfer.types && e.dataTransfer.types.includes('Files')) {
           e.preventDefault();
+          if (store.sending) return;
           const box = document.getElementById('composer-box');
           if (box) box.classList.add('is-dragover');
         }
@@ -1978,11 +2126,13 @@
         const files = e.dataTransfer && e.dataTransfer.files;
         if (files && files.length > 0) {
           e.preventDefault();
+          if (store.sending) return;
           void addFiles(files);
         }
       });
 
       fileInput.addEventListener('change', () => {
+        if (store.sending) return;
         if (fileInput.files && fileInput.files.length > 0) {
           void addFiles(fileInput.files);
         }

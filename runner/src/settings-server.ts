@@ -6,6 +6,7 @@ import path from 'node:path'
 import { runnerCwd, runnerHome } from './home'
 import { provenNewer } from './launcher'
 import { VERSION } from './protocol'
+import { isPinnedRunnerMode } from './runner-policy'
 import { openBrowser } from './settings-browser'
 import { compare, versionDir } from './update'
 import { createSidebarProxy, type SidebarContextRequest, type SidebarEntry } from './sidebar-proxy'
@@ -105,7 +106,8 @@ export async function openSidebarEntry(action: SettingsAction, context: SidebarC
 
 /** The newest Runner that ran here and carries a settings page, when newer than this one. */
 const newerPage = () => {
-  const version = process.env.WILDCRANE_SETTINGS_CHILD ? null : provenNewer(VERSION)
+  if (process.env.WILDCRANE_SETTINGS_CHILD || isPinnedRunnerMode()) return null
+  const version = provenNewer(VERSION)
   return version && fs.existsSync(path.join(versionDir(version), 'dist', 'settings.mjs')) ? version : null
 }
 
@@ -132,7 +134,7 @@ async function startNewer(action: SettingsAction, port = 0): Promise<boolean> {
 /** The owner swaps its page to each newer Runner on the same port, so open tabs carry on. */
 function follow(next: typeof served): void {
   served = next
-  if (follower || process.env.WILDCRANE_SETTINGS_CHILD) return
+  if (follower || process.env.WILDCRANE_SETTINGS_CHILD || isPinnedRunnerMode()) return
   follower = setInterval(() => void followNewest(), 5000)
   follower.unref()
 }

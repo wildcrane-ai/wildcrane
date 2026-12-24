@@ -73,6 +73,18 @@ export function validateManifests() {
         errors.push(`${plugin.file}: extensions.com.openai.interface.shortDescription must be 1..30 chars`)
       }
     }
+    if (plugin.name === 'dsh') {
+      if (data.bin?.['wildcrane-dsh'] !== 'server/bin/wildcrane') {
+        errors.push(`${plugin.file}: bin.wildcrane-dsh must be "server/bin/wildcrane" (no leading ./)`)
+      }
+      const pinned = data.wildcrane?.runner
+      if (typeof pinned?.version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(pinned.version)) {
+        errors.push(`${plugin.file}: wildcrane.runner.version must be an exact semver`)
+      }
+      if (typeof pinned?.integrity !== 'string' || !/^sha512-[A-Za-z0-9+/]+=*$/.test(pinned.integrity)) {
+        errors.push(`${plugin.file}: wildcrane.runner.integrity must be a sha512 SRI digest`)
+      }
+    }
     if (plugin.name === 'opencode') {
       if (data.bin?.['wildcrane-opencode'] !== 'dist/manage.mjs') {
         errors.push(`${plugin.file}: bin.wildcrane-opencode must be "dist/manage.mjs" (no leading ./)`)

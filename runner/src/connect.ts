@@ -18,6 +18,7 @@ import { accountGeneration, executorRecord } from './settings-control'
 import { readSession } from '../../cli/src/lib/cloud/session'
 import { askDueAgents } from './agents'
 import { followAkb, sweepAkb } from './akb-version'
+import { isPinnedRunnerMode } from './runner-policy'
 import * as api from './api'
 import { startShareSnapshots } from './share-snapshots'
 import { noteActiveAccount, SWEEP_MS, sweepCache, sweepStudios } from './cache'
@@ -129,7 +130,9 @@ export function startRunner(options: Options, lock?: MachineLock): Runner {
     logSync('registration', { ok: answer.ok, ...(!answer.ok ? { code: answer.code, error: answer.error } : {}) })
     if (answer.ok) {
       registeredAt = Date.now()
-      void followAkb(answer.value.akb)
+      if (!isPinnedRunnerMode(process.env, process.env.WILDCRANE_RUNNER_KIND ?? options.kind)) {
+        void followAkb(answer.value.akb)
+      }
     }
     return answer
   }

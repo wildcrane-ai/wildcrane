@@ -15,6 +15,8 @@ import { runnerHome } from './home'
 export const PACKAGE = 'wildcrane-runner'
 export const OFFICIAL_REGISTRY = 'https://registry.npmjs.org'
 const TIMEOUT_MS = 60_000
+const MAX_REDIRECTS = 5
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
 export const versionsDir = () => path.join(runnerHome(), 'bin', 'runner')
 /** Where versions went before #2147: an older launcher still starts them from there. */
@@ -30,13 +32,25 @@ export interface Package {
 
 const RUNNER: Package = { name: PACKAGE, dirOf: versionDir, entryOf }
 
-export type Install = { ok: true; dir: string } | { ok: false; why: 'unreachable' | 'integrity' | 'node'; detail: string }
+export interface InstallOptions {
+  nodeVersion?: string
+  expectedIntegrity?: string | null
+}
+
+export type Install =
+  | { ok: true; dir: string; integrity?: string }
+  | { ok: false; why: 'unreachable' | 'integrity' | 'node'; detail: string }
+
+export const isSha512Integrity = (value: unknown): value is string =>
+  typeof value === 'string' && /^sha512-[A-Za-z0-9+/]+=*$/.test(value.trim())
 
 interface RegistryKey {
   keyid: string
   key: string
   expires: string | null
 }
+
+class IntegrityError extends Error {}
 
 let testRegistryOverride: string | null = null
 let cachedKeys: { source: string; keys: Map<string, crypto.KeyObject> } | null = null
@@ -56,9 +70,50 @@ function resolveRegistry(): { ok: true; url: string } | { ok: false; detail: str
   return { ok: true, url: OFFICIAL_REGISTRY }
 }
 
+function isTrustedRegistryUrl(rawUrl: string, registryUrl: string): boolean {
+  try {
+    const target = new URL(rawUrl)
+    const base = new URL(registryUrl)
+    if (!testRegistryOverride && (target.protocol !== 'https:' || target.origin !== OFFICIAL_REGISTRY)) return false
+    return target.origin === base.origin
+  } catch {
+    return false
+  }
+}
+
+async function fetchOfficial(rawUrl: string, registryUrl: string, signal?: AbortSignal): Promise<Response> {
+  let current = rawUrl
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    if (!isTrustedRegistryUrl(current, registryUrl)) {
+      throw new IntegrityError(`request outside official registry: ${current}`)
+    }
+    const response = await fetch(current, { signal, redirect: 'manual' })
+    if (REDIRECT_STATUSES.has(response.status)) {
+      const location = response.headers.get('location')
+      void response.body?.cancel().catch(() => {})
+      if (!location) throw new IntegrityError(`redirect ${response.status} without location`)
+      let next: string
+      try { next = new URL(location, current).toString() }
+      catch { throw new IntegrityError('invalid redirect location') }
+      if (!isTrustedRegistryUrl(next, registryUrl)) {
+        throw new IntegrityError(`redirect outside official registry: ${next}`)
+      }
+      if (hop === MAX_REDIRECTS) throw new IntegrityError('too many redirects')
+      current = next
+      continue
+    }
+    if (response.url && !isTrustedRegistryUrl(response.url, registryUrl)) {
+      void response.body?.cancel().catch(() => {})
+      throw new IntegrityError(`final URL outside official registry: ${response.url}`)
+    }
+    return response
+  }
+  throw new IntegrityError('too many redirects')
+}
+
 async function registryKeys(registryUrl: string): Promise<Map<string, crypto.KeyObject>> {
   if (cachedKeys?.source === registryUrl) return cachedKeys.keys
-  const answer = await fetch(`${registryUrl}/-/npm/v1/keys`, { signal: AbortSignal.timeout(TIMEOUT_MS) })
+  const answer = await fetchOfficial(`${registryUrl}/-/npm/v1/keys`, registryUrl, AbortSignal.timeout(TIMEOUT_MS))
   if (!answer.ok) throw new Error(`keys answered ${answer.status}`)
   const body = (await answer.json()) as { keys?: RegistryKey[] }
   const keys = new Map<string, crypto.KeyObject>()
@@ -92,12 +147,12 @@ async function verifySignature(
   return false
 }
 
-async function downloadTarball(url: string): Promise<Buffer> {
+async function downloadTarball(url: string, registryUrl: string): Promise<Buffer> {
   const controller = new AbortController()
   const expire = () => controller.abort(new Error('tarball download timed out waiting for data'))
   let timeout = setTimeout(expire, TIMEOUT_MS)
   try {
-    const download = await fetch(url, { signal: controller.signal })
+    const download = await fetchOfficial(url, registryUrl, controller.signal)
     if (!download.ok) {
       controller.abort()
       throw new Error(`download answered ${download.status}`)
@@ -119,12 +174,21 @@ async function downloadTarball(url: string): Promise<Buffer> {
   }
 }
 
-export const install = (version: string, nodeVersion?: string) => installPackage(RUNNER, version, nodeVersion)
+export const install = (version: string, options?: string | InstallOptions) => installPackage(RUNNER, version, options)
 
 /** Download, check and unpack one version. A version already unpacked is reused. */
-export async function installPackage(pkg: Package, version: string, nodeVersion = process.versions.node): Promise<Install> {
+export async function installPackage(pkg: Package, version: string, options?: string | InstallOptions): Promise<Install> {
+  const nodeVersion = typeof options === 'string' ? options : (options?.nodeVersion ?? process.versions.node)
+  const rawExpected = typeof options === 'string' ? undefined : options?.expectedIntegrity
+  const pinnedIntegrity = rawExpected ? rawExpected.trim() : null
+  if (pinnedIntegrity && !isSha512Integrity(pinnedIntegrity)) {
+    return { ok: false, why: 'integrity', detail: 'invalid expected sha512 integrity' }
+  }
+
   const dir = pkg.dirOf(version)
-  if (fs.existsSync(pkg.entryOf(dir))) return { ok: true, dir }
+  if (fs.existsSync(pkg.entryOf(dir))) {
+    return { ok: true, dir, ...(pinnedIntegrity ? { integrity: pinnedIntegrity } : {}) }
+  }
 
   const reg = resolveRegistry()
   if (!reg.ok) return { ok: false, why: 'integrity', detail: reg.detail }
@@ -133,28 +197,40 @@ export async function installPackage(pkg: Package, version: string, nodeVersion 
   let meta: { dist?: { tarball?: string; integrity?: string; signatures?: Array<{ keyid?: string; sig?: string }> }; engines?: { node?: string } }
   let tarball: Buffer
   try {
-    const answer = await fetch(`${registryUrl}/${pkg.name}/${encodeURIComponent(version)}`, { signal: AbortSignal.timeout(TIMEOUT_MS) })
+    const answer = await fetchOfficial(`${registryUrl}/${pkg.name}/${encodeURIComponent(version)}`, registryUrl, AbortSignal.timeout(TIMEOUT_MS))
     if (!answer.ok) return { ok: false, why: 'unreachable', detail: `registry answered ${answer.status}` }
     meta = (await answer.json()) as typeof meta
     const range = meta.engines?.node
     if (range && !satisfies(nodeVersion, range)) return { ok: false, why: 'node', detail: range }
     if (!meta.dist?.tarball) return { ok: false, why: 'unreachable', detail: 'no tarball' }
-    if (!testRegistryOverride && !meta.dist.tarball.startsWith(`${OFFICIAL_REGISTRY}/`)) {
+    if (!isTrustedRegistryUrl(meta.dist.tarball, registryUrl)) {
       return { ok: false, why: 'integrity', detail: 'tarball outside official registry' }
     }
-    tarball = await downloadTarball(meta.dist.tarball)
+    const metaIntegrity = meta.dist.integrity?.trim() ?? ''
+    if (!isSha512Integrity(metaIntegrity)) {
+      return { ok: false, why: 'integrity', detail: 'sha512 mismatch' }
+    }
+    if (pinnedIntegrity && metaIntegrity !== pinnedIntegrity) {
+      return { ok: false, why: 'integrity', detail: 'pinned sha512 mismatch' }
+    }
+    tarball = await downloadTarball(meta.dist.tarball, registryUrl)
   } catch (e) {
+    if (e instanceof IntegrityError) return { ok: false, why: 'integrity', detail: e.message }
     return { ok: false, why: 'unreachable', detail: e instanceof Error ? e.message : String(e) }
   }
 
-  const expected = /^sha512-(.+)$/.exec(meta.dist.integrity ?? '')?.[1]
-  const actual = crypto.createHash('sha512').update(tarball).digest('base64')
-  if (!expected || expected !== actual) return { ok: false, why: 'integrity', detail: 'sha512 mismatch' }
+  const metaIntegrity = meta.dist.integrity!.trim()
+  const actualIntegrity = `sha512-${crypto.createHash('sha512').update(tarball).digest('base64')}`
+  if (metaIntegrity !== actualIntegrity) return { ok: false, why: 'integrity', detail: 'sha512 mismatch' }
+  if (pinnedIntegrity && pinnedIntegrity !== actualIntegrity) {
+    return { ok: false, why: 'integrity', detail: 'pinned sha512 mismatch' }
+  }
 
   try {
-    const signed = await verifySignature(registryUrl, pkg.name, version, meta.dist.integrity!, meta.dist.signatures)
+    const signed = await verifySignature(registryUrl, pkg.name, version, metaIntegrity, meta.dist.signatures)
     if (!signed) return { ok: false, why: 'integrity', detail: 'dist.signatures verification failed' }
   } catch (e) {
+    if (e instanceof IntegrityError) return { ok: false, why: 'integrity', detail: e.message }
     return { ok: false, why: 'unreachable', detail: e instanceof Error ? e.message : String(e) }
   }
 
@@ -169,10 +245,10 @@ export async function installPackage(pkg: Package, version: string, nodeVersion 
     fs.rmSync(staging, { recursive: true, force: true })
     return { ok: false, why: 'integrity', detail: e instanceof Error ? e.message : String(e) }
   }
-  return { ok: true, dir }
+  return { ok: true, dir, integrity: actualIntegrity }
 }
 
-/** Unpack an npm tarball's `package/` into `into`. Refuses any path that leaves it. */
+/** Unpack an npm tarball's `package/` into `into`. Refuses links and any path that leaves it. */
 export function extract(tar: Buffer, into: string): void {
   let offset = 0
   let longName: string | null = null
@@ -196,6 +272,7 @@ export function extract(tar: Buffer, into: string): void {
     const prefix = field(345, 155)
     const name = longName ?? (prefix ? `${prefix}/${field(0, 100)}` : field(0, 100))
     longName = null
+    if (type === '1' || type === '2') throw new Error(`refusing link ${name}`)
     if (type !== '0' && type !== '5') continue
 
     const relative = name.replace(/^[^/]+\//, '')

@@ -11,6 +11,7 @@ import { BUNDLED_SHIM, akbArgs, akbHome, bundledAkb, type Akb } from './akb'
 import { busy, IDLE_MS } from './cache'
 import { runnerCwd } from './home'
 import { AKB_CONTRACT, AKB_VERSION } from './protocol'
+import { isPinnedRunnerMode } from './runner-policy'
 import { installPackage, type Package } from './update'
 
 const CHECK_MS = 10_000
@@ -58,6 +59,7 @@ const usable = (dir: string) => fs.existsSync(entryOf(dir)) && packageInfo(dir).
 
 /** The akb to start a step on. Its folder's time says when it was last chosen. */
 export function currentAkb(): Akb {
+  if (isPinnedRunnerMode()) return bundledAkb()
   const { current } = readAkbState()
   if (!current) return bundledAkb()
   const dir = akbVersionDir(current)
@@ -99,7 +101,7 @@ async function fetchVersion(version: string): Promise<void> {
 
 /** Act on a registration's `akb`. Never throws, and a download does not hold up what called it. */
 export async function followAkb(named: { version: string | null } | undefined): Promise<void> {
-  if (!named) return
+  if (!named || isPinnedRunnerMode()) return
   const { version } = named
   try {
     if (version !== null && !VERSION.test(version)) return

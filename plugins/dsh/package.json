@@ -1,6 +1,6 @@
 {
   "name": "wildcrane-dsh",
-  "version": "0.1.28",
+  "version": "0.1.29",
   "description": "Write ~50 lines of STUDIO.md to build a Personal AI Studio—review real outputs, refine in chat, and run with DeepSeek Harness across desktop and phone.",
   "author": {
     "name": "WildCrane",
@@ -17,6 +17,15 @@
   },
   "license": "Apache-2.0",
   "keywords": ["wildcrane", "deepseek-harness", "dsh", "dsh-plugin", "ai-studio", "studio-md", "personal-ai", "agent-skills", "previews"],
+  "bin": {
+    "wildcrane-dsh": "server/bin/wildcrane"
+  },
   "files": ["cordis.patch.yml", "server/bin/wildcrane", "server/dist/start.mjs", "skills"],
+  "wildcrane": {
+    "runner": {
+      "version": "0.6.179",
+      "integrity": "sha512-Jb+rASd7XSLR8Qj0p/ERk1jeFLtpxJoLipaffhdbkD7OLn1n4OKyFrWGcBH6UJT0rprHIUa+pZ8oT5pPxYkKLA=="
+    }
+  },
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
 }

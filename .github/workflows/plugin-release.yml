@@ -41,6 +41,19 @@ jobs:
             [ "plugin-v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME, $file $version"; exit 1; }
           done
           node runner/scripts/mcp-registry.mjs validate
+      - name: Verify pinned dsh Runner manifest against npm
+        run: |
+          runner_version=$(node -p "require('./plugins/dsh/package.json').wildcrane?.runner?.version ?? ''")
+          runner_integrity=$(node -p "require('./plugins/dsh/package.json').wildcrane?.runner?.integrity ?? ''")
+          [ -n "$runner_version" ] && [ -n "$runner_integrity" ] || {
+            echo "::error::plugins/dsh/package.json must declare wildcrane.runner.version and wildcrane.runner.integrity"
+            exit 1
+          }
+          npm_integrity=$(npm view "wildcrane-runner@$runner_version" dist.integrity --registry https://registry.npmjs.org | tr -d '[:space:]')
+          [ "$npm_integrity" = "$runner_integrity" ] || {
+            echo "::error::wildcrane-runner@$runner_version integrity mismatch (manifest=$runner_integrity, npm=$npm_integrity)"
+            exit 1
+          }
       - run: npm ci
         working-directory: cli
       - run: npm install --include=dev

@@ -9,6 +9,9 @@ import zlib from 'node:zlib'
 import { setTimeout as delay } from 'node:timers/promises'
 import { after, beforeEach, describe, it, type TestContext } from 'node:test'
 
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+
 import { DEFAULT_IDLE_TIMEOUT_MS } from '../../cli/src/lib/agent/idle'
 import { protocolTransport } from '../../cli/src/lib/agent/harnesses/transport'
 import { makeFailure } from '../../cli/src/lib/agent/retry'
@@ -16,10 +19,12 @@ import { akbVersionDir, currentAkb, followAkb, readAkbState } from '../src/akb-v
 import { startRunner, type Runner } from '../src/connect'
 import { runnerHome, useRunnerHome } from '../src/home'
 import { defaultDeps } from '../src/jobs'
-import { launch, readState } from '../src/launcher'
+import { launch, pluginEntry, pluginOf, provenNewer, readState } from '../src/launcher'
+import { createInstallMcpServer, installPlanOf, runInstallCommand } from '../src/plugin-install-mcp'
 import { AKB_CONTRACT, AKB_VERSION } from '../src/protocol'
 import { checkpointEvent, readCheckpoint, settleCheckpointPending, type Checkpoint } from '../src/recovery'
-import { setTestRegistry, versionDir } from '../src/update'
+import { resolveRunnerPolicy } from '../src/runner-policy'
+import { extract, install, OFFICIAL_REGISTRY, setTestRegistry, versionDir } from '../src/update'
 
 // The launcher against a stand-in registry and Cloud. Each fake Runner version records that it
 // ran, then connects, crashes or hangs.
@@ -52,13 +57,16 @@ const runnerScript = (behaviour: string) => `import { createRequire } from 'node
 
 interface Published {
   script: string
+  pluginScript?: string
   corrupt?: boolean
   badSignature?: boolean
+  redirectTo?: string
   download?: (res: http.ServerResponse, tar: Buffer) => void
 }
 
 let published: Record<string, Published> = {}
 let target: string | null = null
+let requests: string[] = []
 let own: { version: string; entry: string }
 const registryKeys = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
 const registryKeyId = 'npm-test-key-1'
@@ -70,6 +78,7 @@ const signDist = (name: string, version: string, integrity: string) => [{
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url!, 'http://x')
+  requests.push(url.pathname)
   if (url.pathname === '/-/npm/v1/keys') {
     return void res.end(JSON.stringify({ keys: [{ keyid: registryKeyId, key: registrySpkiBase64, expires: null }] }))
   }
@@ -77,15 +86,23 @@ const server = http.createServer((req, res) => {
     return void res.end(JSON.stringify({ version: target, restartable: true }))
   }
   const meta = /^\/(wildcrane(?:-runner)?)\/(.+)$/.exec(url.pathname)
-  const tgz = /^\/tarballs\/([^/]+)\/(.+)\.tgz$/.exec(url.pathname)
-  const [, name, encodedVersion] = meta ?? tgz ?? []
-  const version = decodeURIComponent(encodedVersion ?? '')
+  const tgz = /^\/(tarballs|tarballs-direct)\/([^/]+)\/(.+)\.tgz$/.exec(url.pathname)
+  const name = meta?.[1] ?? tgz?.[2] ?? ''
+  const encodedVersion = meta?.[2] ?? tgz?.[3] ?? ''
+  const version = decodeURIComponent(encodedVersion)
   const pkg = published[version]
   if (!pkg) return void res.writeHead(404).end()
   const tar = name === 'wildcrane'
     ? tarball({ 'package/package.json': JSON.stringify({ akbContract: AKB_CONTRACT }), 'package/bin/ai4kanban.mjs': pkg.script })
-    : tarball({ 'package/package.json': '{}', 'package/dist/runner.mjs': runnerScript(pkg.script) })
+    : tarball({
+      'package/package.json': '{}',
+      'package/dist/runner.mjs': runnerScript(pkg.script),
+      ...(pkg.pluginScript ? { 'package/dist/plugin.mjs': pkg.pluginScript } : {}),
+    })
   if (tgz) {
+    if (tgz[1] === 'tarballs' && pkg.redirectTo) {
+      return void res.writeHead(302, { location: pkg.redirectTo }).end()
+    }
     if (pkg.download) return pkg.download(res, tar)
     return void res.end(tar)
   }
@@ -122,6 +139,10 @@ beforeEach(() => {
   fs.writeFileSync(own.entry, runnerScript(CONNECTS))
   published = {}
   target = null
+  requests = []
+  for (const key of ['WILDCRANE_RUNNER_DIR', 'WILDCRANE_RUNNER_PIN', 'WILDCRANE_RUNNER_SHA512', 'WILDCRANE_RUNNER_AUTO_UPDATE', 'WILDCRANE_RUNNER_REQUIRE_CONFIRM', 'WILDCRANE_RUNNER_KIND']) {
+    delete process.env[key]
+  }
 })
 
 const ran = () => fs.readFileSync(path.join(runnerHome(), 'ran'), 'utf8').trim().split('\n')
@@ -525,5 +546,168 @@ describe('hot update recovery', () => {
 
   it('removes pending tools completed during hot-update cancellation and auto-resumes', { timeout: 10_000 }, async () => {
     await runHotUpdateScenario({ jobId: 'job_cancel_settle', sessionId: 'ag-session-cancel', mode: 'cancel_settle' })
+  })
+})
+
+function tarballWithSymlink(): Buffer {
+  const header = Buffer.alloc(512)
+  header.write('package/dist/link', 0)
+  header.write('0000777\0', 100)
+  header.write('00000000000\0', 124)
+  header.write('2', 156)
+  header.write('/etc/passwd', 157)
+  header.write('        ', 148)
+  let sum = 0
+  for (const b of header) sum += b
+  header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148)
+  return Buffer.concat([header, Buffer.alloc(1024)])
+}
+
+function runnerTarballIntegrity(version: string, script: string, pluginScript?: string): string {
+  const tar = tarball({
+    'package/package.json': '{}',
+    'package/dist/runner.mjs': runnerScript(script),
+    ...(pluginScript ? { 'package/dist/plugin.mjs': pluginScript } : {}),
+  })
+  return `sha512-${crypto.createHash('sha512').update(tar).digest('base64')}`
+}
+
+describe('DSH pinned runner, integrity and confirmation', () => {
+  it('rejects cross-origin redirects on tarball download and allows same-origin redirects', async () => {
+    let crossOriginHits = 0
+    const otherServer = http.createServer((_req, res) => {
+      crossOriginHits++
+      res.writeHead(200).end('evil')
+    })
+    await new Promise<void>((resolve) => otherServer.listen(0, '127.0.0.1', resolve))
+    try {
+      const otherPort = (otherServer.address() as AddressInfo).port
+      published['1.3.0'] = { script: CONNECTS, redirectTo: `http://127.0.0.1:${otherPort}/evil.tgz` }
+      const rejected = await install('1.3.0')
+      assert.equal(rejected.ok, false)
+      assert.equal(rejected.why, 'integrity')
+      assert.match(rejected.detail, /redirect outside official registry/)
+      assert.equal(crossOriginHits, 0)
+      assert.ok(!fs.existsSync(versionDir('1.3.0')))
+
+      published['1.3.1'] = { script: CONNECTS, redirectTo: '/tarballs-direct/wildcrane-runner/1.3.1.tgz' }
+      const allowed = await install('1.3.1')
+      assert.equal(allowed.ok, true)
+      assert.ok(fs.existsSync(path.join(versionDir('1.3.1'), 'dist', 'runner.mjs')))
+    } finally {
+      otherServer.closeAllConnections()
+      await new Promise<void>((resolve) => otherServer.close(() => resolve()))
+    }
+  })
+
+  it('rejects a tarball when expected pinned sha512 does not match, and rejects symlink entries on extract', async () => {
+    published['1.4.0'] = { script: CONNECTS }
+    const wrong = `sha512-${crypto.createHash('sha512').update('wrong').digest('base64')}`
+    const failed = await install('1.4.0', { expectedIntegrity: wrong })
+    assert.equal(failed.ok, false)
+    assert.equal(failed.why, 'integrity')
+    assert.match(failed.detail, /pinned sha512 mismatch/)
+    assert.ok(!fs.existsSync(versionDir('1.4.0')))
+
+    const right = runnerTarballIntegrity('1.4.0', CONNECTS)
+    const ok = await install('1.4.0', { expectedIntegrity: right })
+    assert.equal(ok.ok, true)
+    assert.equal(ok.integrity, right)
+
+    const into = path.join(runnerHome(), 'symlink-test')
+    assert.throws(() => extract(tarballWithSymlink(), into), /refusing link/)
+  })
+
+  it('disables askTarget, provenNewer and followAkb in pinned mode (DSH default)', async () => {
+    published['1.2.0'] = { script: CONNECTS }
+    target = '1.2.0'
+    assert.equal(await launch(own), 0)
+    assert.equal(readState().verified, '1.2.0')
+
+    requests = []
+    published['1.3.0'] = { script: CONNECTS }
+    target = '1.3.0'
+    assert.equal(await launch(own, { kind: 'dsh' }), 0)
+    assert.deepEqual(ran(), ['1.2.0', '1.0.0'])
+    assert.ok(!requests.includes('/v1/runner/version'))
+    assert.equal(provenNewer('1.0.0', 'dsh'), null)
+
+    process.env.WILDCRANE_RUNNER_KIND = 'dsh'
+    published['1.5.0'] = { script: akbScript('1.5.0') }
+    await followAkb({ version: '1.5.0' })
+    assert.equal(currentAkb().version, AKB_VERSION)
+    assert.ok(!fs.existsSync(akbVersionDir('1.5.0')))
+    assert.ok(!requests.includes('/wildcrane/1.5.0'))
+  })
+
+  it('makes zero network requests on DSH startup until confirmed, then verifies and installs via MCP or CLI', async () => {
+    const pinnedVersion = '1.6.0'
+    const pluginScript = 'export const loaded = true\n'
+    const expectedIntegrity = runnerTarballIntegrity(pinnedVersion, CONNECTS, pluginScript)
+    published[pinnedVersion] = { script: CONNECTS, pluginScript }
+    target = '1.9.0'
+
+    const manifestRoot = path.join(runnerHome(), 'dsh-plugin')
+    fs.mkdirSync(manifestRoot, { recursive: true })
+    fs.writeFileSync(path.join(manifestRoot, 'package.json'), JSON.stringify({
+      name: 'wildcrane-dsh',
+      version: '0.1.28',
+      wildcrane: { runner: { version: pinnedVersion, integrity: expectedIntegrity } },
+    }))
+
+    assert.equal(await pluginEntry('dsh', '1.0.0', { manifestRoot }), null)
+    assert.deepEqual(requests, [])
+
+    const policy = resolveRunnerPolicy('dsh', '1.0.0', { manifestRoot })
+    assert.equal(policy.pinned, true)
+    assert.equal(policy.requireConfirm, true)
+    assert.equal(policy.version, pinnedVersion)
+    assert.equal(policy.expectedIntegrity, expectedIntegrity)
+
+    const cliErrors: string[] = []
+    const nonInteractiveCode = await runInstallCommand(policy, { yes: false, isTTY: false, stderr: (line) => cliErrors.push(line) })
+    assert.equal(nonInteractiveCode, 1)
+    assert.deepEqual(requests, [])
+
+    const plan = installPlanOf(policy, '1.0.0')
+    const mcp = createInstallMcpServer(plan)
+    const client = new Client({ name: 'test-client', version: '1.0.0' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await Promise.all([mcp.connect(serverTransport), client.connect(clientTransport)])
+    try {
+      const statusCall = await client.callTool({ name: 'wildcrane_status', arguments: {} })
+      assert.equal(statusCall.isError, true)
+      const statusBody = JSON.parse(((statusCall.content as Array<{ text: string }>)[0])!.text)
+      assert.equal(statusBody.error, 'runner_not_installed')
+      assert.equal(statusBody.version, pinnedVersion)
+      assert.equal(statusBody.registry, OFFICIAL_REGISTRY)
+      assert.equal(statusBody.integrity, expectedIntegrity)
+      assert.deepEqual(requests, [])
+
+      const dryRun = await client.callTool({ name: 'wildcrane_install_runner', arguments: {} })
+      assert.notEqual(dryRun.isError, true)
+      const dryBody = JSON.parse(((dryRun.content as Array<{ text: string }>)[0])!.text)
+      assert.equal(dryBody.status, 'confirmation_required')
+      assert.equal(dryBody.version, pinnedVersion)
+      assert.equal(dryBody.integrity, expectedIntegrity)
+      assert.equal(dryBody.cliCommand, 'wildcrane-dsh install')
+      assert.deepEqual(requests, [])
+
+      const confirmed = await client.callTool({ name: 'wildcrane_install_runner', arguments: { confirm: true } })
+      assert.notEqual(confirmed.isError, true)
+      const confirmedBody = JSON.parse(((confirmed.content as Array<{ text: string }>)[0])!.text)
+      assert.equal(confirmedBody.installed, true)
+      assert.equal(confirmedBody.restartRequired, true)
+      assert.equal(confirmedBody.version, pinnedVersion)
+      assert.equal(confirmedBody.integrity, expectedIntegrity)
+      assert.ok(fs.existsSync(pluginOf(versionDir(pinnedVersion))))
+    } finally {
+      await Promise.all([client.close(), mcp.close()])
+    }
+
+    requests = []
+    const resolved = await pluginEntry('dsh', '1.0.0', { manifestRoot })
+    assert.equal(resolved, pluginOf(versionDir(pinnedVersion)))
+    assert.deepEqual(requests, [])
   })
 })

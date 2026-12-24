@@ -15,6 +15,14 @@ const STATE_PUSH_THROTTLE_MS = 400
 const EXIT_POLL_MS = 4_000
 const EXIT_GRACE_MS = 5_000
 const REPLY_POLL_MS = 1_500
+const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024
+const MAX_ATTACHMENT_BASE64_CHARS = Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4
+const MAX_ATTACHMENTS_PER_MESSAGE = 5
+const MAX_CHUNK_BASE64_CHARS = 40_960
+const MAX_ATTACHMENT_CHUNKS = 256
+const MAX_STAGED_BASE64_BUDGET = 32 * 1024 * 1024
+const STAGED_ATTACHMENT_TTL_MS = 120_000
+const STAGED_ATTACHMENT_SWEEP_MS = 30_000
 const DEFAULT_SETTINGS_URL = 'http://127.0.0.1:47821/settings'
 const DEFAULT_WEB_URL = 'https://app.wildcrane.ai'
 
@@ -209,6 +217,10 @@ export function createWildCraneWorker(orca) {
   const pendingLinks = new Map()
   /** Short-lived env payloads waiting for agent.launch.before */
   const pendingEnvQueue = []
+  /** uploadId -> staged chunk upload session */
+  const stagedAttachments = new Map()
+  let stagedTotalChars = 0
+  let stagedSweepTimer = null
 
   let cachedProjects = []
   let cachedWorkspaces = []
@@ -292,6 +304,191 @@ export function createWildCraneWorker(orca) {
   function removePendingEnv(token) {
     const idx = pendingEnvQueue.findIndex((item) => item.token === token)
     if (idx !== -1) pendingEnvQueue.splice(idx, 1)
+  }
+
+  function stagedEntryCost(entry) {
+    return Math.max(entry.reservedChars, entry.totalChars)
+  }
+
+  function stopStagedSweep() {
+    if (stagedSweepTimer) {
+      clearInterval(stagedSweepTimer)
+      stagedSweepTimer = null
+    }
+  }
+
+  function deleteStagedAttachment(uploadId) {
+    const entry = stagedAttachments.get(uploadId)
+    if (!entry) return false
+    stagedTotalChars = Math.max(0, stagedTotalChars - stagedEntryCost(entry))
+    stagedAttachments.delete(uploadId)
+    if (stagedAttachments.size === 0) stopStagedSweep()
+    return true
+  }
+
+  function pruneStagedAttachments(now = Date.now()) {
+    for (const [uploadId, entry] of [...stagedAttachments.entries()]) {
+      if (entry.expiresAt <= now) {
+        deleteStagedAttachment(uploadId)
+      }
+    }
+  }
+
+  function ensureStagedSweep() {
+    if (disposed || stagedSweepTimer || stagedAttachments.size === 0) return
+    stagedSweepTimer = setInterval(() => {
+      pruneStagedAttachments()
+    }, STAGED_ATTACHMENT_SWEEP_MS)
+    stagedSweepTimer.unref?.()
+  }
+
+  function clearStagedAttachments() {
+    stopStagedSweep()
+    stagedAttachments.clear()
+    stagedTotalChars = 0
+  }
+
+  function beginStagedAttachment(input) {
+    pruneStagedAttachments()
+    const name = typeof input?.name === 'string' && input.name.trim() ? input.name.trim() : 'attachment'
+    const mimeType = typeof input?.mimeType === 'string' ? input.mimeType.trim() : ''
+    const totalChunks = input?.totalChunks
+    const byteSize = input?.byteSize
+    if (!Number.isInteger(byteSize) || byteSize < 1) {
+      throw makePanelError('invalid_params', 'Invalid attachment byteSize.')
+    }
+    if (byteSize > MAX_ATTACHMENT_BYTES) {
+      throw makePanelError('too_large', 'Attachment exceeds 4 MB limit.')
+    }
+    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > MAX_ATTACHMENT_CHUNKS) {
+      throw makePanelError('invalid_params', 'Invalid attachment totalChunks.')
+    }
+    const reservedChars = Math.ceil(byteSize / 3) * 4
+    if (reservedChars > MAX_ATTACHMENT_BASE64_CHARS || stagedTotalChars + reservedChars > MAX_STAGED_BASE64_BUDGET) {
+      throw makePanelError('too_large', 'Attachment staging quota exceeded.')
+    }
+    const uploadId = crypto.randomUUID()
+    stagedAttachments.set(uploadId, {
+      name,
+      mimeType,
+      byteSize,
+      totalChunks,
+      chunks: new Array(totalChunks),
+      received: 0,
+      reservedChars,
+      totalChars: 0,
+      expiresAt: Date.now() + STAGED_ATTACHMENT_TTL_MS,
+    })
+    stagedTotalChars += reservedChars
+    ensureStagedSweep()
+    return { uploadId }
+  }
+
+  function appendStagedChunk(input) {
+    const now = Date.now()
+    pruneStagedAttachments(now)
+    const uploadId = typeof input?.uploadId === 'string' ? input.uploadId.trim() : ''
+    const index = input?.index
+    const data = input?.data
+    const entry = uploadId ? stagedAttachments.get(uploadId) : null
+    if (!entry) {
+      throw makePanelError('invalid_params', 'Attachment upload not found or expired.')
+    }
+    if (!Number.isInteger(index) || index < 0 || index >= entry.totalChunks) {
+      throw makePanelError('invalid_params', 'Invalid attachment chunk index.')
+    }
+    if (typeof data !== 'string' || data.length === 0) {
+      throw makePanelError('invalid_params', 'Invalid attachment chunk data.')
+    }
+    if (data.length > MAX_CHUNK_BASE64_CHARS) {
+      throw makePanelError('too_large', 'Attachment chunk exceeds size limit.')
+    }
+    const prev = entry.chunks[index]
+    const prevLen = typeof prev === 'string' ? prev.length : 0
+    const nextTotalChars = entry.totalChars - prevLen + data.length
+    if (nextTotalChars > MAX_ATTACHMENT_BASE64_CHARS) {
+      throw makePanelError('too_large', 'Attachment exceeds 4 MB limit.')
+    }
+    const oldCost = stagedEntryCost(entry)
+    const nextCost = Math.max(entry.reservedChars, nextTotalChars)
+    if (stagedTotalChars - oldCost + nextCost > MAX_STAGED_BASE64_BUDGET) {
+      throw makePanelError('too_large', 'Attachment staging quota exceeded.')
+    }
+    entry.chunks[index] = data
+    if (prevLen === 0) entry.received += 1
+    entry.totalChars = nextTotalChars
+    stagedTotalChars = stagedTotalChars - oldCost + nextCost
+    entry.expiresAt = now + STAGED_ATTACHMENT_TTL_MS
+    return { ok: true, received: entry.received }
+  }
+
+  function discardStagedAttachments(input) {
+    pruneStagedAttachments()
+    if (input?.uploadIds !== undefined && !Array.isArray(input.uploadIds)) {
+      throw makePanelError('invalid_params', 'uploadIds must be an array.')
+    }
+    const uploadIds = Array.isArray(input?.uploadIds) ? input.uploadIds : []
+    for (const id of uploadIds) {
+      if (typeof id === 'string' && id.trim()) {
+        deleteStagedAttachment(id.trim())
+      }
+    }
+    return { ok: true }
+  }
+
+  function validateAttachmentsInput(attachmentIds, inlineAttachments) {
+    pruneStagedAttachments()
+    if (attachmentIds.length + inlineAttachments.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+      throw makePanelError('invalid_params', `At most ${MAX_ATTACHMENTS_PER_MESSAGE} attachments are allowed.`)
+    }
+    const seen = new Set()
+    for (const rawId of attachmentIds) {
+      const uploadId = typeof rawId === 'string' ? rawId.trim() : ''
+      if (!uploadId || seen.has(uploadId)) {
+        throw makePanelError('invalid_params', 'Invalid or duplicate attachment uploadId.')
+      }
+      seen.add(uploadId)
+      const entry = stagedAttachments.get(uploadId)
+      if (!entry) {
+        throw makePanelError('invalid_params', 'Attachment upload not found or expired.')
+      }
+      if (entry.received !== entry.totalChunks) {
+        throw makePanelError('invalid_params', 'Attachment upload is incomplete.')
+      }
+      for (let i = 0; i < entry.totalChunks; i++) {
+        if (typeof entry.chunks[i] !== 'string') {
+          throw makePanelError('invalid_params', 'Attachment upload is incomplete.')
+        }
+      }
+      if (entry.totalChars > MAX_ATTACHMENT_BASE64_CHARS) {
+        throw makePanelError('too_large', 'Attachment exceeds 4 MB limit.')
+      }
+    }
+    for (const item of inlineAttachments) {
+      if (!item || typeof item !== 'object') continue
+      if (typeof item.dataBase64 === 'string' && item.dataBase64.length > MAX_ATTACHMENT_BASE64_CHARS) {
+        throw makePanelError('too_large', 'Attachment exceeds 4 MB limit.')
+      }
+    }
+  }
+
+  function consumeAttachments(attachmentIds, inlineAttachments) {
+    validateAttachmentsInput(attachmentIds, inlineAttachments)
+    const resolved = []
+    for (const rawId of attachmentIds) {
+      const uploadId = rawId.trim()
+      const entry = stagedAttachments.get(uploadId)
+      deleteStagedAttachment(uploadId)
+      resolved.push({
+        name: entry.name,
+        mimeType: entry.mimeType,
+        dataBase64: entry.chunks.join(''),
+      })
+    }
+    for (const item of inlineAttachments) {
+      resolved.push(item)
+    }
+    return resolved
   }
 
   function consumePendingEnv(event) {
@@ -1362,17 +1559,29 @@ export function createWildCraneWorker(orca) {
           }
           return mapped
         }),
+        orca.panels.handle('wildcrane.attachment.begin', async (input) => beginStagedAttachment(input)),
+        orca.panels.handle('wildcrane.attachment.chunk', async (input) => appendStagedChunk(input)),
+        orca.panels.handle('wildcrane.attachment.discard', async (input) => discardStagedAttachments(input)),
         orca.panels.handle('wildcrane.discussion.create', async (input) => {
           const body = typeof input?.body === 'string' ? input.body : ''
-          const attachments = Array.isArray(input?.attachments) ? input.attachments : []
+          if (input?.attachmentIds !== undefined && !Array.isArray(input.attachmentIds)) {
+            throw makePanelError('invalid_params', 'attachmentIds must be an array.')
+          }
+          if (input?.attachments !== undefined && !Array.isArray(input.attachments)) {
+            throw makePanelError('invalid_params', 'attachments must be an array.')
+          }
+          const attachmentIds = Array.isArray(input?.attachmentIds) ? input.attachmentIds : []
+          const inlineAttachments = Array.isArray(input?.attachments) ? input.attachments : []
           const idempotencyKey = typeof input?.idempotencyKey === 'string' && input.idempotencyKey
             ? input.idempotencyKey
             : crypto.randomUUID()
-          if (!body.trim() && attachments.length === 0) {
+          if (!body.trim() && attachmentIds.length === 0 && inlineAttachments.length === 0) {
             throw makePanelError('invalid_params', 'Message body or attachment is required.')
           }
+          validateAttachmentsInput(attachmentIds, inlineAttachments)
           if (!cachedWorkspaceId) await buildPanelState()
           if (!cachedWorkspaceId) throw makePanelError('unavailable', 'Project is not bound.')
+          const attachments = consumeAttachments(attachmentIds, inlineAttachments)
           const { images, text_attachments } = splitAttachments(attachments)
           const payload = {
             workspace: cachedWorkspaceId,
@@ -1396,13 +1605,21 @@ export function createWildCraneWorker(orca) {
         orca.panels.handle('wildcrane.discussion.reply', async (input) => {
           const id = typeof input?.id === 'string' ? input.id.trim() : ''
           const body = typeof input?.body === 'string' ? input.body : ''
-          const attachments = Array.isArray(input?.attachments) ? input.attachments : []
+          if (input?.attachmentIds !== undefined && !Array.isArray(input.attachmentIds)) {
+            throw makePanelError('invalid_params', 'attachmentIds must be an array.')
+          }
+          if (input?.attachments !== undefined && !Array.isArray(input.attachments)) {
+            throw makePanelError('invalid_params', 'attachments must be an array.')
+          }
+          const attachmentIds = Array.isArray(input?.attachmentIds) ? input.attachmentIds : []
+          const inlineAttachments = Array.isArray(input?.attachments) ? input.attachments : []
           const idempotencyKey = typeof input?.idempotencyKey === 'string' && input.idempotencyKey
             ? input.idempotencyKey
             : crypto.randomUUID()
-          if (!id || (!body.trim() && attachments.length === 0)) {
+          if (!id || (!body.trim() && attachmentIds.length === 0 && inlineAttachments.length === 0)) {
             throw makePanelError('invalid_params', 'Discussion id and message body are required.')
           }
+          const attachments = consumeAttachments(attachmentIds, inlineAttachments)
           const { images, text_attachments } = splitAttachments(attachments)
           const payload = {
             body,
@@ -1503,6 +1720,7 @@ export function createWildCraneWorker(orca) {
       if (statePushTimer) clearTimeout(statePushTimer)
       stopReplyPoll()
       stopSseStream()
+      clearStagedAttachments()
       reconnectTimer = null
       watchTimer = null
       exitPollTimer = null

@@ -3,7 +3,7 @@
   "name": "ai.wildcrane/wildcrane",
   "title": "WildCrane",
   "description": "Write ~50 lines of STUDIO.md to build a Personal AI Studio—review outputs and run local agents.",
-  "version": "0.1.28",
+  "version": "0.1.29",
   "websiteUrl": "https://wildcrane.ai/",
   "repository": {
     "url": "https://github.com/wildcrane-ai/wildcrane",

@@ -11,6 +11,7 @@ import { compare, entryOf, install, versionDir, versionsDir } from './update'
 import { busy, hold } from './cache'
 import { errno, logRunner, startRunnerLogMaintenance } from './runner-log'
 import { akbHome, bundledAkb, writeAkbShim } from './akb'
+import { isPinnedRunnerMode, isRunnerVersion, resolveRunnerPolicy, type RunnerPolicy } from './runner-policy'
 
 const ASK_MS = 5_000
 const CONNECT_MS = 2 * 60_000
@@ -18,7 +19,7 @@ const RETRY_MS = 5 * 60_000
 const STABLE_UPDATE_MS = 15 * 60_000
 const ALPHA_UPDATE_MS = 60_000
 const PREFERENCE_CHECK_MS = 5_000
-const isVersion = (value: unknown): value is string => typeof value === 'string' && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(value)
+const isVersion = isRunnerVersion
 
 interface Candidate {
   version: string
@@ -52,7 +53,11 @@ function writeState(state: State): void {
   fs.renameSync(staged, stateFile())
 }
 
-function verify(candidate: Candidate): void {
+function verify(candidate: Candidate, pinned = false): void {
+  if (pinned) {
+    standaloneAkb(path.dirname(candidate.entry))
+    return
+  }
   const state = readState()
   const changed = state.verified !== candidate.version
   state.verified = candidate.version
@@ -114,7 +119,8 @@ function verifiedCandidate(): Candidate | null {
   return fs.existsSync(entry) ? { version: verified, entry } : null
 }
 
-export function provenNewer(own: string): string | null {
+export function provenNewer(own: string, source?: string): string | null {
+  if (isPinnedRunnerMode(process.env, source)) return null
   const verified = verifiedCandidate()
   return verified && compare(verified.version, own) > 0 ? verified.version : null
 }
@@ -138,6 +144,7 @@ export function standaloneAkb(dist?: string): string | null {
 const cached = (candidate: Candidate): boolean => candidate.entry === entryOf(versionDir(candidate.version))
 
 async function findUpdate(own: Candidate, current: Candidate, source: string, online = false): Promise<Candidate | null> {
+  if (isPinnedRunnerMode(process.env, source)) return null
   const desired = await askTarget(launcherMachineId())
   if (!desired || online && !desired.restartable || waiting(desired, current.version)) return null
   const version = desired.version
@@ -162,8 +169,19 @@ async function findUpdate(own: Candidate, current: Candidate, source: string, on
 
 export const pluginOf = (dir: string) => path.join(dir, 'dist', 'plugin.mjs')
 
-export async function pluginEntry(source?: string, bundled?: string): Promise<string | null> {
-  if (process.env.WILDCRANE_RUNNER_DIR) return pluginOf(process.env.WILDCRANE_RUNNER_DIR)
+export interface PluginEntryOptions {
+  manifestRoot?: string
+  allowDownload?: boolean
+}
+
+export function installedPluginEntry(policy: RunnerPolicy, bundled?: string): string | null {
+  if (policy.localDir) return pluginOf(policy.localDir)
+  if (policy.pinned) {
+    const version = policy.version ?? bundled
+    if (!version) return null
+    const entry = pluginOf(versionDir(version))
+    return fs.existsSync(entry) ? entry : null
+  }
   const { verified, retry } = readState()
   let names: string[] = []
   try { names = fs.readdirSync(versionsDir()) } catch { /* nothing installed */ }
@@ -171,14 +189,43 @@ export async function pluginEntry(source?: string, bundled?: string): Promise<st
     .sort((a, b) => a === verified ? -1 : b === verified ? 1 : compare(b, a))
     .filter((v) => retry?.version !== v || retry.after <= Date.now())
   const current = installed.find((v) => !bundled || compare(v, bundled) >= 0)
-  if (current) return pluginOf(versionDir(current))
+  return current ? pluginOf(versionDir(current)) : null
+}
+
+export async function pluginEntry(source?: string, bundled?: string, options: PluginEntryOptions = {}): Promise<string | null> {
+  const policy = resolveRunnerPolicy(source, bundled, { manifestRoot: options.manifestRoot })
+  const existing = installedPluginEntry(policy, bundled)
+  if (existing) return existing
+  if (options.allowDownload === false || policy.requireConfirm) return null
+
+  if (policy.pinned) {
+    const version = policy.version ?? bundled
+    if (!version) return null
+    const got = await install(version, { expectedIntegrity: policy.expectedIntegrity })
+    if (!got.ok) {
+      logRunner('launcher', 'update_failed', { version, source, stage: 'download', code: got.why })
+      return null
+    }
+    if (fs.existsSync(pluginOf(got.dir))) {
+      logRunner('launcher', 'update_ready', { version, source, stage: 'download' })
+      return pluginOf(got.dir)
+    }
+    return null
+  }
+
+  const { verified, retry } = readState()
+  let names: string[] = []
+  try { names = fs.readdirSync(versionsDir()) } catch { /* nothing installed */ }
+  const installed = names.filter((v) => isVersion(v) && fs.existsSync(pluginOf(versionDir(v))))
+    .sort((a, b) => a === verified ? -1 : b === verified ? 1 : compare(b, a))
+    .filter((v) => retry?.version !== v || retry.after <= Date.now())
 
   const target = await askTarget(launcherMachineId())
   // The plugin's own release carries its launcher, even when Cloud targets an older Runner.
   const offered = target && (!bundled || compare(target.version, bundled) >= 0) && !cooling(target.version) ? target.version : undefined
   for (const version of new Set([offered, bundled])) {
     if (!version) continue
-    const got = await install(version)
+    const got = await install(version, { expectedIntegrity: policy.expectedIntegrity })
     if (!got.ok) {
       logRunner('launcher', 'update_failed', { version, source, stage: 'download', code: got.why })
       continue
@@ -228,11 +275,12 @@ function runOnce(own: Candidate, candidate: Candidate, options: LaunchOptions, t
         child.send({ type: 'update' }, () => {})
       } finally { checking = false }
     }
+    const pinned = isPinnedRunnerMode(process.env, fields.source)
     const override = Number(process.env.WILDCRANE_UPDATE_MS)
     let alpha = initialAlpha
     const updateMs = () => override || (alpha ? ALPHA_UPDATE_MS : STABLE_UPDATE_MS)
     let nextCheck = performance.now() + updateMs()
-    const poll = setInterval(() => {
+    const poll = pinned ? null : setInterval(() => {
       if (!connected || !child.connected || checking || stopping || update) return
       const enabled = acceptAlphaUpdates()
       const now = performance.now()
@@ -280,7 +328,7 @@ function runOnce(own: Candidate, candidate: Candidate, options: LaunchOptions, t
         connected = true
         logRunner('launcher', 'connected', fields)
         if (timer) clearTimeout(timer)
-        verify(candidate)
+        verify(candidate, pinned)
         if (trial) status(t.updated(candidate.version))
       }
       options.onMessage?.(message)
@@ -288,7 +336,7 @@ function runOnce(own: Candidate, candidate: Candidate, options: LaunchOptions, t
     let spawnError: Error | undefined
     child.once('error', (error) => { spawnError = error })
     child.once('close', (code, signal) => {
-      clearInterval(poll)
+      if (poll) clearInterval(poll)
       clearTimeout(forceKill)
       if (timer) clearTimeout(timer)
       process.off('SIGINT', onInt)
@@ -329,10 +377,11 @@ export async function launch(own: Candidate, options: LaunchOptions = {}): Promi
 }
 
 async function supervise(own: Candidate, source: string, options: LaunchOptions): Promise<number> {
-  const verified = verifiedCandidate()
+  const pinned = isPinnedRunnerMode(process.env, source)
+  const verified = pinned ? null : verifiedCandidate()
   const current = verified && (cached(own) || compare(verified.version, own.version) > 0) ? verified : own
   let alpha = acceptAlphaUpdates()
-  let candidate = await findUpdate(own, current, source) ?? current
+  let candidate = pinned ? current : (await findUpdate(own, current, source) ?? current)
   let previous = candidate.version === current.version ? null : current
   while (!options.signal?.aborted) {
     if (previous && compare(candidate.version, previous.version) < 0) logRunner('launcher', 'rollback', { version: candidate.version, source })
